@@ -10,8 +10,9 @@ BLOCK_DIRS = (DATA + "/StreamingAssets/AssetBundles/blocks", DATA + "/Persistent
 # gi-2 adds SkinnedMeshRenderer routes for facial curves; gi-3 keeps only character
 # data plus the material and texture files their renderers lead to; gi-4 also keeps
 # each family's skill objects for the name-paired preview; gi-5 adds the effect prefabs
-# whose Follow component mounts those skill objects on a character point.
-INDEX_VERSION = "gi-5-" + zzz_runtime.PARSER_COMMIT[:12]
+# whose Follow component mounts those skill objects on a character point; gi-6 adds the
+# static meshes under each such Animator and keeps the family's effect prefabs with them.
+INDEX_VERSION = "gi-6-" + zzz_runtime.PARSER_COMMIT[:12]
 ensure_runtime = zzz_runtime.ensure_runtime
 
 

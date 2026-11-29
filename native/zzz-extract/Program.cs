@@ -130,7 +130,7 @@ internal static class Program
                         // Renderer routes prove facial curve targets in both games; both games index controllers (authored sequences).
                         if (type is not (ClassIDType.Mesh or ClassIDType.Avatar or ClassIDType.AnimationClip
                             or ClassIDType.SkinnedMeshRenderer or ClassIDType.AnimatorController)
-                            && !(operation == "read" && type is (ClassIDType.Texture2D or ClassIDType.Material))
+                            && !(operation == "read" && type is (ClassIDType.Texture2D or ClassIDType.Material or ClassIDType.MeshRenderer))
                             && !(gi && files && type == ClassIDType.Material)) continue;
                         if (operation == "read" && (file.fileName != (string?)request["cab"]
                             || ordinal != (int?)request["file_ordinal"] || info.m_PathID != (long?)request["path_id"])) continue;
@@ -149,6 +149,13 @@ internal static class Program
                                 path_id = info.m_PathID,
                                 textures = PropMaterials.TextureFiles(reader)
                             });
+                            continue;
+                        }
+                        if (type == ClassIDType.MeshRenderer && operation == "read")
+                        {
+                            // Static effect meshes: the same texture slots and default visibility as skinned props.
+                            if (exported is not null) throw new InvalidDataException();
+                            exported = PropMaterials.Renderer(new MeshRenderer(reader), manager.assetsFileList, game);
                             continue;
                         }
                         if (type == ClassIDType.SkinnedMeshRenderer && operation == "read")

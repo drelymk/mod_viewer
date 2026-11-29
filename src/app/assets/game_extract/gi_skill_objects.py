@@ -41,6 +41,13 @@ the game data the viewer reads ties them to the character, so they are paired by
   An object no Follow prefab holds keeps the character's origin, facing the same way. The
   object clip's own curves place it from there.
 - The object must not move by root motion, as the character's clips play in place.
+- Effect props are the same for static models: an effect prefab of the family (``Eff_<family>_<label>``)
+  whose Follow component names a character point and whose generic-rig Animator (on the prefab root or
+  below it) plays a controller over meshes with no skin. The prefab itself is the evidence: its nodes
+  are the object's skeleton (rest from the prefab's transforms, a node authored at scale 0 binds at
+  scale 1, as clips grow it), each mesh is rigid to its node, the Animator's controller gives the
+  runs, and a run pairs with the character clip a state is named after exactly (no length fill: an
+  effect may end before the clip, holding its last pose). Meshes must be proven visible by default.
 
 Geometry keeps the object's own skin (its Avatar's bones, at most 256), placed in asset
 space through the rig root; each pair is baked per converted clip into a ``prop-track-v2``
@@ -56,7 +63,7 @@ import zlib
 
 import numpy as np
 
-from app.assets.animations import MAX_PROP_BONES, PROP_AFFINE_TRACK_LAYOUT, read_clip
+from app.assets.animations import MAX_PROP_BONES, MAX_PROP_VERTICES, PROP_AFFINE_TRACK_LAYOUT, read_clip
 from . import gi_animation, gi_index, gi_props, zzz_index, zzz_prop_textures, zzz_props
 from .animator_sequences import _fade, _playable
 from .pipeline import rest_worlds
@@ -76,9 +83,10 @@ RUN_FRAME = 1 / 60
 MOTION_ATTRIBUTES = range(7)
 # Character points outside the Avatar live under this child of the character's root.
 POINT_ROOT = "Root"
-# Show points no character prefab or clip defines (Keqing's ``ShowR``) are mounted on the hand
-# point beside them, an assumption: the game's own fallback is not readable.
-POINT_ALIASES = {"ShowR": "CatalystR", "ShowL": "CatalystL"}
+# Show points no character prefab or clip defines (Keqing's ``ShowR``, Citlali's ``HandItemL``) are
+# mounted on the hand point beside them (the hand's catalyst point or weapon bone), an assumption:
+# the game's own fallback is not readable.
+POINT_ALIASES = {"ShowR": "CatalystR", "ShowL": "CatalystL", "HandItemR": "WeaponR", "HandItemL": "WeaponL"}
 # The mount keeps the point's rotation; a point scaled this close to nothing has none.
 MIN_POINT_SCALE = 1e-6
 # A ``Bone`` marker (with its number) in clip and prefab names distinguishes nothing.
@@ -248,9 +256,25 @@ def _placement(prefabs, *names, controller=None):
     return placement, None
 
 
+def _effect_objects(index, family, cabs):
+    """[(Follow row, Animator item, controller row)] of the family's effect prefabs whose Animator (a
+    generic rig without an Avatar) plays a controller over static meshes, in a stable order."""
+    found = []
+    for row in index:
+        if row["type"] != "Follow" or not row["name"].startswith(f"Eff_{family}_"):
+            continue
+        for item in row["animators"]:
+            if item["avatar"] is not None or not item.get("meshes"):
+                continue
+            controller = _held(cabs, item)[1]
+            if controller is not None:
+                found.append((row, item, controller))
+    return sorted(found, key=lambda entry: (entry[0]["name"], entry[1]["path"], zzz_index.identity(entry[0])))
+
+
 def point_hashes(index, chosen):
-    """Path hashes of the character points the family's skill objects may follow outside the
-    Avatar (``Root/<point>`` and ``Root``), kept while the character's clips convert."""
+    """Path hashes of the character points the family's skill objects and effect props may follow
+    outside the Avatar (``Root/<point>`` and ``Root``), kept while the character's clips convert."""
     token = _token(chosen["family"])
     # The family's skill-object Avatars and controllers (generic-rig Animators have only the latter).
     owned = {zzz_index.identity(row) for _thing, rows in _objects(index, token) for row in rows}
@@ -260,6 +284,7 @@ def point_hashes(index, chosen):
     names = {_point(row) for row in index if row["type"] == "Follow" and row["follow"] and any(
         target is not None and zzz_index.identity(target) in owned
         for item in row["animators"] for target in _held(cabs, item))}
+    names |= {_point(row) for row, _item, _controller in _effect_objects(index, chosen["family"], cabs) if row["follow"]}
     return frozenset({_hash(f"{POINT_ROOT}/{name}") for name in names} | ({_hash(POINT_ROOT)} if names else set()))
 
 
@@ -330,6 +355,50 @@ def _mounts(placement, keys, library, rig, avatar, anchor, partner, cancel, worl
     return result
 
 
+def _chains(client, cabs, row, cancel):
+    """[(first state's name, [(clip row, state, transition into it or None)], whether the run starts at
+    the controller's entry state)]: from each plain state, the states it reaches without gameplay input
+    (each state's only exit-time transition without conditions)."""
+    check_cancelled(cancel)
+    try:
+        document = client.read(row)
+        states, entry = document.get("states"), document.get("default_state")
+    except ExtractionCancelled:
+        raise
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return []
+    if not isinstance(states, list) or len(states) > gi_animation.MAX_STATES:
+        return []
+    clips = {}
+    for number, state in enumerate(states):
+        motions = state.get("motions") if isinstance(state, dict) else None
+        leaves = motions[0].get("leaves") if isinstance(motions, list) and len(motions) == 1 and motions[0] else None
+        # Only plain, unmirrored states at normal speed play one clip as authored.
+        if (isinstance(leaves, list) and len(leaves) == 1 and _playable(states, number)
+                and not state.get("mirror") and not state.get("mirror_param")):
+            target = gi_index.resolve_pointer(cabs, leaves[0]["cab"], leaves[0]["path_id"])
+            if target is not None:
+                clips[number] = target
+    found = []
+    for first in sorted(clips):
+        chain, current = [(clips[first], states[first], None)], first
+        while True:
+            automatic = [edge for edge in states[current].get("transitions") or []
+                         if edge.get("has_exit_time") and not edge.get("conditions")]
+            if len(automatic) != 1:
+                break
+            following = automatic[0].get("dest")
+            if following not in clips or any(state is states[following] for _row, state, _edge in chain):
+                chain = None
+                break
+            chain.append((clips[following], states[following], automatic[0]))
+            current = following
+        name = states[first].get("name")
+        if chain and isinstance(name, str) and name:
+            found.append((name, chain, first == entry))
+    return found
+
+
 def _runs(client, index, cabs, token, things, cancel):
     """{object: [(names, [(clip row, state, transition into it or None)], controller identity)]}
     from each plain state of the objects' own controllers (see the module docstring)."""
@@ -342,46 +411,13 @@ def _runs(client, index, cabs, token, things, cancel):
         if thing is None:
             continue
         label = rest[len(thing) + 1:]
-        check_cancelled(cancel)
-        try:
-            document = client.read(row)
-            states, entry = document.get("states"), document.get("default_state")
-        except ExtractionCancelled:
-            raise
-        except (ValueError, KeyError, TypeError, AttributeError):
-            continue
-        if not isinstance(states, list) or len(states) > gi_animation.MAX_STATES:
-            continue
-        clips = {}
-        for number, state in enumerate(states):
-            motions = state.get("motions") if isinstance(state, dict) else None
-            leaves = motions[0].get("leaves") if isinstance(motions, list) and len(motions) == 1 and motions[0] else None
-            # Only plain, unmirrored states at normal speed play one clip as authored.
-            if (isinstance(leaves, list) and len(leaves) == 1 and _playable(states, number)
-                    and not state.get("mirror") and not state.get("mirror_param")):
-                target = gi_index.resolve_pointer(cabs, leaves[0]["cab"], leaves[0]["path_id"])
-                if target is not None:
-                    clips[number] = target
         clip_prefix = f"{prefix}{thing}_"
-        for first in sorted(clips):
-            chain, current = [(clips[first], states[first], None)], first
-            while True:
-                automatic = [edge for edge in states[current].get("transitions") or []
-                             if edge.get("has_exit_time") and not edge.get("conditions")]
-                if len(automatic) != 1:
-                    break
-                following = automatic[0].get("dest")
-                if following not in clips or any(state is states[following] for _row, state, _edge in chain):
-                    chain = None
-                    break
-                chain.append((clips[following], states[following], automatic[0]))
-                current = following
-            name = states[first].get("name")
-            if chain and isinstance(name, str) and name:
-                names = [name, *([f"{label}_{name}"] if label else []),
-                         *([clips[first]["name"][len(clip_prefix):]] if clips[first]["name"].startswith(clip_prefix) else []),
-                         *([label] if label and first == entry else [])]
-                result[thing].append((names, chain, zzz_index.identity(row)))
+        for name, chain, entered in _chains(client, cabs, row, cancel):
+            first = chain[0][0]["name"]
+            names = [name, *([f"{label}_{name}"] if label else []),
+                     *([first[len(clip_prefix):]] if first.startswith(clip_prefix) else []),
+                     *([label] if label and entered else [])]
+            result[thing].append((names, chain, zzz_index.identity(row)))
     return result
 
 
@@ -399,10 +435,16 @@ def _fits(end, timeline, duration):
     return duration - RUN_FRAME - DURATION_TOLERANCE <= end <= duration + DURATION_TOLERANCE
 
 
-def _run_partner(names, timeline, end, characters, partners):
+def _run_partner(names, timeline, end, characters, partners, effect=False):
     """The one character clip of ``partners`` a run fills whose words a name has exactly, or
-    else whose action word and other words in order a name has; None otherwise."""
-    fitting = [partner for partner in partners if _fits(end, timeline, partner["duration"])]
+    else whose action word and other words in order a name has; None otherwise. An effect run
+    (static models) pairs only with the clip whose full name a state has, even when it ends early."""
+    fitting = [partner for partner in partners if _fits(end, timeline, partner["duration"])
+               or (effect and end is not None and end <= partner["duration"] + DURATION_TOLERANCE)]
+    if effect:
+        found = {id(partner): partner for partner in fitting
+                 if any(name.casefold() == partner["name"].casefold() for name in names)}
+        return next(iter(found.values())) if len(found) == 1 else None
     for match in (lambda words, within: words == within, _contains):
         found = {id(partner): partner for name in names for partner in fitting
                  if match(_tokens(name), characters[id(partner)][1])}
@@ -467,7 +509,7 @@ def _spans(names, timeline, end, sequences, keyed, characters):
     return list(found.values())
 
 
-def _sequence(documents, timeline, work, bones, times, root):
+def _sequence(documents, timeline, work, bones, times, root, lenient=False):
     """Frame-major locals of a run at ``times`` (run seconds; each state from its start,
     crossfading into the next for the transition's duration; a last non-looping state holds
     its end), or (None, reason)."""
@@ -477,7 +519,7 @@ def _sequence(documents, timeline, work, bones, times, root):
         # A looping state wraps past its end; a state ending exactly there keeps its last frame.
         local = (np.where(local > state.length, np.mod(local, state.length), local) if state.loop
                  else np.minimum(local, state.length))
-        locals_, reason = _locals(document, work, bones, document["start"] + local, root)
+        locals_, reason = _locals(document, work, bones, document["start"] + local, root, lenient)
         if locals_ is None:
             return None, reason
         if output is None:
@@ -488,10 +530,11 @@ def _sequence(documents, timeline, work, bones, times, root):
     return output, None
 
 
-def _locals(clip, work, bones, times, root=None):
+def _locals(clip, work, bones, times, root=None, lenient=False):
     """Frame-major local (xyz, xyzw, scale xyz) transforms of the object's bones at ``times``
     (clip seconds), or (None, reason). ``root`` replaces the Avatar root's rest with the effect
-    prefab's own transform of the Animator, which the clip may still animate."""
+    prefab's own transform of the Animator, which the clip may still animate. An effect prefab's
+    skeleton holds only its meshes' nodes, so a ``lenient`` read ignores curves of other nodes."""
     sampled = sample_channels(clip, work, times, 0)
     by_hash = {bone["hash"]: number for number, bone in enumerate(bones)}
     rest = np.array([[*bone["translation"], *bone["rotation"], *bone["scale"]] for bone in bones], dtype=float)
@@ -511,6 +554,8 @@ def _locals(clip, work, bones, times, root=None):
             continue
         bone = by_hash.get(binding["path"])
         attribute = binding["attribute"]
+        if bone is None and lenient:
+            continue
         if bone is None or attribute not in (1, 2, 3) or (bone, attribute) in written:
             return None, "The object clip animates bones its skeleton does not have."
         written.add((bone, attribute))
@@ -538,7 +583,7 @@ def _track(locals_, bones, rest, anchor, mount):
 
 def _place(placement):
     """(parent chain matrix, Animator rest) of an effect prefab placement (identity, None without one)."""
-    if placement is None:
+    if placement is None or not placement[1]:
         return np.eye(4), None
     nodes = [dict(translation=translation, rotation=rotation, scale=scale, parent=number - 1)
              for number, (translation, rotation, scale) in enumerate(placement[1])]
@@ -548,10 +593,12 @@ def _place(placement):
     return parent, [*translation, *rotation, *scale]
 
 
-def _tracks(client, thing, clips, runs, suffixes, sequences, bones, rest, anchor, cancel, skip, prefabs, mounting):
+def _tracks(client, thing, clips, runs, suffixes, sequences, bones, rest, anchor, cancel, skip, prefabs, mounting,
+            effect=False):
     """[(track bytes, paired character clip, converted clip key)] of the object's clips and
     controller runs that pair by name, and of runs that play through a character sequence's
-    leading steps; ``mounting(placement, partner, keys)`` gives the mounts (:func:`_mounts`)."""
+    leading steps; ``mounting(placement, partner, keys)`` gives the mounts (:func:`_mounts`). An ``effect``
+    object (static models, see the module docstring) pairs only through its controller's state names."""
     exact, loose, characters = suffixes
     partners = list(exact.values())
     keyed = {key: partner for partner in partners for key in partner["clips"]}
@@ -583,9 +630,9 @@ def _tracks(client, thing, clips, runs, suffixes, sequences, bones, rest, anchor
                 raise
             except (ValueError, KeyError, TypeError):
                 continue
-            if (partner := _run_partner(names, timeline, end, characters, partners)) is not None:
+            if (partner := _run_partner(names, timeline, end, characters, partners, effect)) is not None:
                 jobs.append((chain, [(partner, partner["clips"], 0.0)], True, names[:1], controller, timeline))
-            elif len(found := _spans(names, timeline, end, sequences, keyed, characters)) == 1:
+            elif not effect and len(found := _spans(names, timeline, end, sequences, keyed, characters)) == 1:
                 steps = [(partner, [key], offset) for partner, key, offset in found[0]]
                 spans.append((chain, steps, False, names[:1], controller, timeline))
             else:
@@ -607,12 +654,13 @@ def _tracks(client, thing, clips, runs, suffixes, sequences, bones, rest, anchor
         claims = Counter(id(steps[0][0]) for _chain, steps, *_rest in jobs)
         # Clips that pair on their own keep their tracks over sequence spans.
         return _emit(jobs + spans, claims, document, client.work, thing, bones, rest, anchor, cancel, skip, prefabs,
-                     characters, mounting)
+                     characters, mounting, effect)
     finally:
         clear_samples(client.work)
 
 
-def _emit(jobs, claims, document, work, thing, bones, rest, anchor, cancel, skip, prefabs, characters, mounting):
+def _emit(jobs, claims, document, work, thing, bones, rest, anchor, cancel, skip, prefabs, characters, mounting,
+          effect=False):
     """The tracks of paired jobs (see :func:`_tracks`), first claim of each converted clip winning."""
     found, taken = [], set()
     for chain, steps, loosely, names, controller, timeline in jobs:
@@ -638,10 +686,12 @@ def _emit(jobs, claims, document, work, thing, bones, rest, anchor, cancel, skip
             for partner, keys, offset in steps:
                 if timeline is None:
                     clip = document(chain[0][0])
-                    locals_, reason = _locals(clip, work, bones, np.linspace(clip["start"], clip["stop"], partner["frames"]), root)
+                    locals_, reason = _locals(clip, work, bones, np.linspace(clip["start"], clip["stop"], partner["frames"]), root,
+                                              effect)
                 else:
                     locals_, reason = _sequence([document(row) for row, _state, _edge in chain], timeline, work, bones,
-                                                offset + np.linspace(0, partner["duration"], partner["frames"]), root)
+                                                offset + np.linspace(0, partner["duration"], partner["frames"]), root,
+                                                effect)
                 if locals_ is None:
                     reasons.add(reason)
                     continue
@@ -685,8 +735,72 @@ def _geometry(client, index, thing, avatar_row, avatar, anchor, reference, toler
     return found
 
 
+def _effect_skeleton(item):
+    """(bones, bind bones, {node path: bone number}) of an effect prefab Animator's static meshes: the
+    Animator's own node (path "") and every node down to a mesh, with the prefab's local transforms.
+    A node authored at scale 0 (a prop its clip grows in) binds at scale 1."""
+    bones = [dict(path="", hash=_hash(""), parent=-1, translation=[0.0, 0.0, 0.0], rotation=[0.0, 0.0, 0.0, 1.0],
+                  scale=[1.0, 1.0, 1.0])]
+    nodes = {"": 0}
+    for mesh in item["meshes"]:
+        names = mesh["path"].split("/") if mesh["path"] else []
+        parent = 0
+        for depth, local in enumerate(mesh["chain"]):
+            path = "/".join(names[:depth + 1])
+            if path not in nodes:
+                nodes[path] = len(bones)
+                bones.append(dict(path=path, hash=_hash(path), parent=parent, **local))
+            elif any(not np.allclose(bones[nodes[path]][key], local[key], atol=1e-6) for key in local):
+                raise ValueError("The effect prefab's node transforms disagree.")
+            parent = nodes[path]
+    if len(bones) > MAX_PROP_BONES:
+        raise ValueError("The effect prefab exceeds the prop bone limit.")
+    bind = [{**bone, "scale": [value if abs(value) >= MIN_POINT_SCALE else 1.0 for value in bone["scale"]]}
+            for bone in bones]
+    return bones, bind, nodes
+
+
+def _effect_geometry(client, prefab, item, cabs, nodes, worlds, anchor, reference, cancel, skip, thing):
+    """[(mesh row, mesh, encoded parts, renderer row)] of an effect prefab Animator's static meshes
+    that are unskinned, drawn by default and rigid to their nodes (``worlds`` are the bind worlds)."""
+    found = []
+    for node in item["meshes"]:
+        check_cancelled(cancel)
+        label = node["path"].rsplit("/", 1)[-1] or thing
+        row = gi_index.resolve_pointer(cabs, node["mesh"]["cab"], node["mesh"]["path_id"], "Mesh")
+        if row is None:
+            skip(thing, "The effect mesh pointer does not resolve to one mesh.", label)
+            continue
+        renderer = dict(type="MeshRenderer", name="", block=prefab["block"], **node["renderer"])
+        try:
+            visible = client.read(renderer).get("visible")
+            mesh = client.read(row)
+        except ExtractionCancelled:
+            raise
+        except (ValueError, KeyError, TypeError, AttributeError):
+            skip(thing, "The effect mesh or its renderer could not be read.", label)
+            continue
+        if visible is not True:
+            skip(thing, "The effect prefab hides the mesh by default." if visible is False
+                 else "The effect mesh's default visibility could not be proven.", row["name"])
+            continue
+        count = len(mesh.get("vertices") or []) // 3
+        if mesh.get("weights") or mesh.get("bone_hashes") or not 0 < count <= MAX_PROP_VERTICES:
+            skip(thing, "The effect mesh is skinned or has unsupported geometry.", row["name"])
+            continue
+        bone = nodes[node["path"]]
+        # A static mesh is rigid to its own node: one full-weight influence per vertex.
+        rigid = dict(mesh, bone_indices=[[bone, 0, 0, 0]] * count, weights=[[1.0, 0.0, 0.0, 0.0]] * count)
+        encoded, reason = zzz_props.encode_parts(rigid, list(range(len(worlds))), anchor @ worlds[bone], reference)
+        if encoded is None:
+            skip(thing, reason or "The effect mesh has no usable geometry.", row["name"])
+            continue
+        found.append((row, mesh, encoded, renderer))
+    return found
+
+
 def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, captured, payloads, existing, routed, sequences):
-    """Add the family's name-paired skill objects to ``library/Props``; returns (entries, skipped).
+    """Add the family's skill objects and effect props to ``library/Props``; returns (entries, skipped).
 
     ``body_clips`` maps a converted body clip's row identity to its name, duration, frame
     count, converted clip keys and, per key, the point tracks :func:`point_hashes` asked
@@ -695,17 +809,18 @@ def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, 
     """
     token = _token(chosen["family"])
     objects = _objects(index, token)[:MAX_OBJECTS]
-    if not objects:
+    cabs = gi_index.by_cab(index)
+    effects = _effect_objects(index, chosen["family"], cabs)[:MAX_OBJECTS]
+    if not objects and not effects:
         return [], []
     writer = Writer(library, existing)
     skipped = writer.skipped
 
-    def skip(thing, reason, source=None):
-        skipped.append(dict(kind="skill_object", name=thing, **({"source": source} if source else {}), reason=reason))
+    def skip(thing, reason, source=None, kind="skill_object"):
+        skipped.append(dict(kind=kind, name=thing, **({"source": source} if source else {}), reason=reason))
 
     suffixes = _suffixes(token, body_clips)
     clips = _object_clips(index, token, [thing for thing, _rows in objects])
-    cabs = gi_index.by_cab(index)
     follows = [row for row in index if row["type"] == "Follow"]
     runs = _runs(client, index, cabs, token, [thing for thing, _rows in objects], cancel)
     anchor = rest_worlds(rig["bones"], affine=True)[0]
@@ -714,6 +829,26 @@ def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, 
 
     def mounting(placement, partner, keys):
         return _mounts(placement, keys, library, rig, chosen["avatar"], anchor, partner, cancel, worlds_of)
+
+    def publish(tracks, geometry, count):
+        """Write the object's tracks (only once a mesh shows them) and one prop per mesh section."""
+        written = {}
+        for data, partner, key in tracks:
+            file, digest = writer.write(data, track=True)
+            written[key] = dict(file=file, sha256=digest, frame_count=partner["frames"], duration=partner["duration"],
+                                start=0.0, end=partner["duration"])
+        for row, mesh, parts in geometry:
+            # A multi-material mesh is one prop per material section (the writer's part material).
+            before = len(writer.materials)
+            writer.add(row["name"], [(number if len(parts) > 1 else None, part) for number, part in enumerate(parts)],
+                       socket=None, bone_count=count, tracks=written, track_layout=PROP_AFFINE_TRACK_LAYOUT)
+            for entry, section in writer.materials[before:]:
+                entry["source"] = zzz_index.identity(row)
+                if section is not None:
+                    entry["section"] = section
+                entries.append(entry)
+                meshes.append(mesh)
+
     for thing, rows in objects:
         if len(rows) != 1:
             skip(thing, "Several skill object models share this name.")
@@ -737,24 +872,35 @@ def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, 
         geometry = _geometry(client, index, thing, rows[0], avatar, anchor, reference, tolerance, cancel, skip) if tracks else []
         if not geometry:
             continue
-        # Tracks are written only once a mesh shows them.
-        written = {}
-        for data, partner, key in tracks:
-            file, digest = writer.write(data, track=True)
-            written[key] = dict(file=file, sha256=digest, frame_count=partner["frames"], duration=partner["duration"],
-                                start=0.0, end=partner["duration"])
-        for row, mesh, parts in geometry:
-            # A multi-material mesh is one prop per material section (the writer's part material).
-            before = len(writer.materials)
-            writer.add(row["name"], [(number if len(parts) > 1 else None, part) for number, part in enumerate(parts)],
-                       socket=None, bone_count=len(bones), tracks=written, track_layout=PROP_AFFINE_TRACK_LAYOUT)
-            for entry, section in writer.materials[before:]:
-                entry["source"] = zzz_index.identity(row)
-                if section is not None:
-                    entry["section"] = section
-                entries.append(entry)
-                meshes.append(mesh)
+        publish(tracks, [(row, mesh, parts) for row, mesh, parts in geometry], len(bones))
         routes.update(gi_props.routes(index, {zzz_index.identity(rows[0])}, avatar, files))
+    for prefab, item, controller in effects:
+        thing = prefab["name"] + (f"/{item['path']}" if item["path"] else "")
+
+        def skip_effect(name, reason, source=None):
+            skip(name, reason, source, "effect_prefab")
+        try:
+            bones, bind, nodes = _effect_skeleton(item)
+        except ValueError as error:
+            skip_effect(thing, str(error))
+            continue
+        rest = np.asarray(rest_worlds(bind, affine=True))
+        own = zzz_index.identity(controller)
+        placement = None
+        if prefab["enabled"] and prefab["follow"] is not None:
+            placement = (_point(prefab), tuple((tuple(node["translation"]), tuple(node["rotation"]), tuple(node["scale"]))
+                                               for node in item["chain"]))
+        # The prefab is the evidence for placement; its controller's states are the runs.
+        runs_here = [([name], chain, own) for name, chain, _entered in _chains(client, cabs, controller, cancel)]
+        tracks = _tracks(client, thing, {}, runs_here, suffixes, sequences, bones, rest, anchor, cancel, skip_effect,
+                         [(None, placement, own)], mounting, effect=True)
+        geometry = _effect_geometry(client, prefab, item, cabs, nodes, rest, anchor, reference, cancel, skip_effect,
+                                    thing) if tracks else []
+        if not geometry:
+            continue
+        publish(tracks, [(row, mesh, parts) for row, mesh, parts, _renderer in geometry], len(bones))
+        for row, _mesh, _parts, renderer in geometry:
+            routes[zzz_index.identity(row)] = [*routes.get(zzz_index.identity(row), ()), renderer]
     if entries:
         zzz_prop_textures.attach(entries, meshes, client, chosen, index, library, cancel, captured, None,
                                  route=lambda _chosen, _mesh, source: sorted(routes.get(source, ()), key=zzz_index.identity),

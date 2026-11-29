@@ -7,7 +7,9 @@ files those renderers lead to. Kept meshes, clips and files retain every copy of
 serialized file (CAB), so a CAB found in several blocks stays as ambiguous as before.
 Skill objects named for a character family (``SkillObj_<token>_<object>``) keep their
 models, renderers, ``Ani_SkillObj_<token>_`` clips and controllers for name pairing,
-plus the effect prefabs whose Follow component mounts them on a character point.
+plus the effect prefabs whose Follow component mounts them on a character point. Effect prefabs
+named for a character family (``Eff_<family>_<label>``) whose Animator plays a controller over static
+meshes keep those meshes, their controller and clips, and the files their materials live in.
 """
 
 import hashlib
@@ -33,6 +35,7 @@ SCAN_FILES = 8 * MAX_FILES
 TYPES = ("Mesh", "Avatar", "AnimationClip", "AnimatorController", "SkinnedMeshRenderer", "Follow")
 MAX_FOLLOW_ANIMATORS = 64
 MAX_FOLLOW_DEPTH = 64
+MAX_FOLLOW_MESHES = 64
 
 
 def _pointer(value):
@@ -54,21 +57,40 @@ def _numbers(value, count):
             and all(type(item) in (int, float) and math.isfinite(item) and abs(item) <= 1e6 for item in value))
 
 
+def _chain(value):
+    """Local transforms down a node path (empty for the starting node itself)."""
+    return (isinstance(value, list) and len(value) <= MAX_FOLLOW_DEPTH and all(
+        isinstance(node, dict) and set(node) == {"translation", "rotation", "scale"}
+        and _numbers(node["translation"], 3) and _numbers(node["rotation"], 4) and _numbers(node["scale"], 3)
+        for node in value))
+
+
+def _mesh_node(value):
+    """A static mesh at or below an Animator: its path from the Animator, the transforms along it,
+    the mesh pointer, its renderer's location and the (lower-case) files its materials live in."""
+    return (isinstance(value, dict) and set(value) == {"path", "chain", "mesh", "renderer", "materials"}
+            and isinstance(value["path"], str) and len(value["path"]) <= 4096
+            and _chain(value["chain"]) and len(value["chain"]) == (len(value["path"].split("/")) if value["path"] else 0)
+            and _pointer(value["mesh"]) and _pointer(value["renderer"])
+            and all(key in value["renderer"] for key in ("offset", "file_ordinal"))
+            and isinstance(value["materials"], list) and len(value["materials"]) <= 64
+            and all(isinstance(name, str) and len(name) <= 256 for name in value["materials"]))
+
+
 def _follow(row):
-    """An effect prefab root's Follow point (None when unreadable) and the Animators beneath it,
-    each with its Avatar and controller pointers (either may be null, not both) and the local
-    transforms from the root's child down to it."""
+    """An effect prefab root's Follow point (None when unreadable) and the Animators at or beneath it,
+    each with its Avatar and controller pointers (either may be null, not both), the local transforms
+    from the root's child down to it (empty for the root itself) and the static meshes at or below it."""
     point, animators = row.get("follow"), row.get("animators")
     return ((point is None or (isinstance(point, str) and len(point) <= 256)) and type(row.get("enabled")) is bool
             and isinstance(animators, list) and 0 < len(animators) <= MAX_FOLLOW_ANIMATORS and all(
-                isinstance(item, dict) and set(item) == {"avatar", "controller", "path", "chain"}
+                isinstance(item, dict) and set(item) - {"meshes"} == {"avatar", "controller", "path", "chain"}
                 and (item["avatar"] is not None or item["controller"] is not None)
                 and all(item[key] is None or _pointer(item[key]) for key in ("avatar", "controller"))
-                and isinstance(item["path"], str) and len(item["path"]) <= 4096
-                and isinstance(item["chain"], list) and 0 < len(item["chain"]) <= MAX_FOLLOW_DEPTH and all(
-                    isinstance(node, dict) and set(node) == {"translation", "rotation", "scale"}
-                    and _numbers(node["translation"], 3) and _numbers(node["rotation"], 4) and _numbers(node["scale"], 3)
-                    for node in item["chain"])
+                and isinstance(item["path"], str) and len(item["path"]) <= 4096 and _chain(item["chain"])
+                and len(item["chain"]) == (len(item["path"].split("/")) if item["path"] else 0)
+                and isinstance(item.get("meshes", []), list) and len(item.get("meshes", [])) <= MAX_FOLLOW_MESHES
+                and all(_mesh_node(node) for node in item.get("meshes", []))
                 for item in animators))
 
 
@@ -182,6 +204,14 @@ def _clip_files(client, controllers, cancel):
     return cabs
 
 
+def _effect(row, families):
+    """Whether a Follow row is an effect prefab (``Eff_<family>_<label>``) of one of the character
+    ``families`` whose generic-rig Animator plays a controller over static meshes."""
+    return (any(row["name"].startswith(f"Eff_{family}_") for family in families)
+            and any(item["avatar"] is None and item["controller"] is not None and item.get("meshes")
+                    for item in row["animators"]))
+
+
 def limit(client, rows, entries, material_textures, cancel):
     """Keep only the rows and file locations character extraction reads."""
     avatars = [row for row in rows if row["type"] == "Avatar"]
@@ -190,10 +220,15 @@ def limit(client, rows, entries, material_textures, cancel):
     # A family's last name token also names its skill objects (paired by name only).
     tokens = {family.rsplit("_", 1)[-1] for family in families}
     objects = [row for row in avatars if (match := SKILL_OBJECT.fullmatch(row["name"])) and match["token"] in tokens]
+    effects = [row for row in rows if row["type"] == "Follow" and _effect(row, families)]
     bundles = {(row["block"], row["offset"]) for row in (*characters, *objects)}
     mesh_files = {row["cab"].casefold() for row in rows
                   if row["type"] == "Mesh" and (row["block"], row["offset"]) in bundles}
-    meshes = [row for row in rows if row["type"] == "Mesh" and row["cab"].casefold() in mesh_files]
+    # Static effect meshes live in files of their own; their pointers name them.
+    effect_meshes = {(node["mesh"]["cab"].casefold(), node["mesh"]["path_id"])
+                     for row in effects for item in row["animators"] for node in item.get("meshes", [])}
+    meshes = [row for row in rows if row["type"] == "Mesh"
+              and (row["cab"].casefold() in mesh_files or (row["cab"].casefold(), row["path_id"]) in effect_meshes)]
     drawn = {(row["cab"].casefold(), row["path_id"]) for row in meshes}
     renderers, material_files = [], set()
     for row in rows:
@@ -206,12 +241,19 @@ def limit(client, rows, entries, material_textures, cancel):
         # Material files feed only the file table below; routes keep their indexed fields.
         renderers.append({key: value for key, value in route.items() if key != "materials"})
         material_files |= _names(row.get("materials"))
+    material_files |= {name.casefold() for row in effects for item in row["animators"]
+                       for node in item.get("meshes", []) for name in node["materials"]}
     controllers = [row for row in rows if row["type"] == "AnimatorController" and row["name"] in families]
     # Skill objects' own controllers (named like their clips) chain object clips, which may
     # carry other names; like character controllers, they keep every clip they point to.
     object_controllers = [row for row in rows if row["type"] == "AnimatorController"
                           and (match := SKILL_CLIP.fullmatch(row["name"])) and match["token"] in tokens]
     controllers += object_controllers
+    # The controllers of effect prefabs play the clips that time their meshes.
+    played = {(item["controller"]["cab"].casefold(), item["controller"]["path_id"])
+              for row in effects for item in row["animators"] if item["controller"] is not None and item.get("meshes")}
+    controllers += [row for row in rows if row["type"] == "AnimatorController"
+                    and (row["cab"].casefold(), row["path_id"]) in played and row not in controllers]
     clip_files = _clip_files(client, controllers, cancel)
     clip_files |= {row["cab"].casefold() for row in rows if row["type"] == "AnimationClip"
                    and (match := SKILL_CLIP.fullmatch(row["name"])) and match["token"] in tokens}
@@ -219,9 +261,9 @@ def limit(client, rows, entries, material_textures, cancel):
     # Effect prefabs whose Animators have a kept skill object's Avatar or play one of their
     # controllers (resolved again, unambiguously, on use).
     held = {(row["cab"].casefold(), row["path_id"]) for row in (*objects, *object_controllers)}
-    follows = [row for row in rows if row["type"] == "Follow" and any(
+    follows = [row for row in rows if row["type"] == "Follow" and (row in effects or any(
         (item[key]["cab"].casefold(), item[key]["path_id"]) in held
-        for item in row["animators"] for key in ("avatar", "controller") if item[key] is not None)]
+        for item in row["animators"] for key in ("avatar", "controller") if item[key] is not None))]
     wanted = set(material_files)
     for cab in material_files:
         wanted |= material_textures.get(cab, set())

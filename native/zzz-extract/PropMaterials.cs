@@ -22,7 +22,7 @@ internal static class PropMaterials
         return new { cab, path_id = pointer.m_PathID };
     }
 
-    internal static object Renderer(SkinnedMeshRenderer renderer, IReadOnlyList<SerializedFile> files, Game game)
+    internal static object Renderer(Renderer renderer, IReadOnlyList<SerializedFile> files, Game game)
     {
         if (renderer.m_Materials.Count > 64) throw new InvalidDataException();
         var visible = Visible(renderer, game, files, out var animator);
@@ -46,7 +46,7 @@ internal static class PropMaterials
     // Whether the prefab draws the renderer by default: it is enabled and its GameObject and
     // every ancestor up to and including the Animator's are active. Null when the renderer or
     // a GameObject's serialized layout does not prove those flags (each must be consumed exactly).
-    private static bool? Visible(SkinnedMeshRenderer renderer, Game game, IReadOnlyList<SerializedFile> files, out object? animator)
+    private static bool? Visible(Renderer renderer, Game game, IReadOnlyList<SerializedFile> files, out object? animator)
     {
         animator = null;
         if (renderer.m_Enabled is not bool enabled) return null;
@@ -113,7 +113,7 @@ internal static class PropMaterials
     }
 
     // Distinct serialized files a renderer's materials live in (null pointers excluded).
-    internal static string[] MaterialFiles(SkinnedMeshRenderer renderer)
+    internal static string[] MaterialFiles(Renderer renderer)
     {
         if (renderer.m_Materials.Count > 64) throw new InvalidDataException();
         return renderer.m_Materials.Where(pointer => pointer.m_PathID != 0)

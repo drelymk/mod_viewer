@@ -20,14 +20,17 @@ proof is in [weight-rig.md](weight-rig.md).
   materials name. Kept rows keep every CAB copy.
 - Skill objects (`SkillObj_<token>_…` Avatars, token = the family name's last part)
   keep their bundle's meshes, renderers and `Ani_SkillObj_<token>_` clip CABs, plus
-  `Follow` rows (index `gi-5`): effect prefab roots with a
+  `Follow` rows (index `gi-6`): effect prefab roots with a
   `MoleMole.MonoEffectPluginFollow` component (by in-file MonoScript class), the
   point name in its first serialized field (null unless a length-prefixed printable
   name), its enabled flag, and each Animator below with explicit Avatar/controller
   pointers (either may be null, not both) and local transforms from the root's child
-  to the Animator. Keep only rows whose Animators have a kept skill-object Avatar or
-  controller. Resolve pointers only by case-insensitive CAB + PathID; a CAB in
-  several blocks is ambiguous.
+  to the Animator (empty when it is on the root) and the static meshes (`MeshFilter` pointer
+  beside a `MeshRenderer`) at or below it. Keep rows whose Animators have a kept skill-object
+  Avatar or controller, and family effect prefabs (`Eff_<family>_<label>`, Avatar-less Animator
+  playing a controller over static meshes) with their meshes, controller, clips and material
+  files. Resolve pointers only by case-insensitive CAB + PathID; a CAB in several blocks is
+  ambiguous.
 
 ## Mesh proof
 
@@ -84,6 +87,19 @@ proof is in [weight-rig.md](weight-rig.md).
   completes before the head leaves. Speed other than 1 never joins. Windows are
   `NormalizedTime` (Genshin) or `FrameCount` (ZZZ). Runs inside a longer chain are
   dropped. Locomotion is game-code driven and never sequenced.
+- With no ordinary continuation, a state's exit-time edges that each hold one named
+  condition on the same parameter continue the chain when together they cover every
+  value (e.g. `!= 1` and `!= 0`) and every branch plays the same clip with the same
+  timing (a camera variant sharing one clip); any other mix stays unresolved. Both
+  games use it.
+- Genshin alone passes `release=True`: a chain's last state flagged `loop` continues
+  through its one named, window-free conditioned edge to a direct plain state in the same
+  sub-machine (path parent), as if the end input arrived after one loop pass (or at the
+  edge's exit time) and then holding it for later routing. Selector destinations,
+  other sub-machines, several candidates or an unflagged state end the chain.
+  ZZZ keeps it off: its states share one coarse sub-machine, so nothing separates holds
+  (`Action_Interact_01_Loop`) from the `Idle` AFK edge and `Walk`/`Run` loops, which
+  would append `Idle_AFK_01` to nearly every chain.
 
 ## Props
 
@@ -144,3 +160,11 @@ proof is in [weight-rig.md](weight-rig.md).
   `ShowR`/`ShowL` points use `CatalystR`/`CatalystL` (an assumption). Tracks are
   baked per converted clip. Objects no Follow prefab holds sit at the character
   origin facing the same way, placed and timed by their own curves (scale included).
+- Effect props (static models, `_effect_objects`): the prefab is the evidence. Its nodes are the
+  skeleton (prefab rest; a node authored at scale 0 binds at 1, its clip grows it), each mesh
+  must read unskinned and be proven drawn by default through its `MeshRenderer`, and is rigid
+  to its node. Runs come from the Animator's controller; a run pairs only with the one
+  character clip a state is named exactly after, may end before it (the last pose holds) and
+  never spans sequences. Curves of nodes without meshes are ignored. Follow points no file
+  defines (`HandItemL`/`R`, `ShowR`/`L`) alias the hand's weapon bone or catalyst point
+  (an assumption). Skips are `kind` `effect_prefab`; unpaired effects are not reported.

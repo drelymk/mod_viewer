@@ -21,7 +21,7 @@ MAX_HEADS = 16384
 MAX_ROUTE = 64
 # A destination of 30000 + i is selector i of the same state machine.
 SELECTOR_BASE = 30000
-IF, IF_NOT, GREATER, LESS, GREATER_EQUAL, LESS_EQUAL = 1, 2, 3, 4, 9, 10
+IF, IF_NOT, GREATER, LESS, NOT_EQUAL, EQUAL, GREATER_EQUAL, LESS_EQUAL = 1, 2, 3, 4, 6, 7, 9, 10
 
 # ``rate`` is None for a normalized-time parameter, else the parameter's frames per second.
 Window = namedtuple("Window", "param rate")
@@ -159,6 +159,132 @@ def _continuation(controller, current, signature, clips, start, earliest, window
     return leave, transition, destination
 
 
+def _holds(mode, value, threshold):
+    """Whether a parameter ``value`` satisfies a condition, or None for a mode this module cannot evaluate."""
+    if mode == IF:
+        return value != 0
+    if mode == IF_NOT:
+        return value == 0
+    comparisons = {GREATER: value > threshold, LESS: value < threshold, GREATER_EQUAL: value >= threshold,
+                   LESS_EQUAL: value <= threshold, NOT_EQUAL: value != threshold, EQUAL: value == threshold}
+    return comparisons.get(mode)
+
+
+def _covers(conditions):
+    """Whether one parameter always satisfies at least one of ``(mode, threshold)`` conditions.
+
+    Every condition is piecewise constant between its thresholds, so the thresholds,
+    the gaps between them and both unbounded ends decide it.
+    """
+    points = sorted({float(threshold) for _mode, threshold in conditions} | {0.0})
+    probes = points + [(low + high) / 2 for low, high in zip(points, points[1:])] + [points[0] - 1, points[-1] + 1]
+    return all(any(_holds(mode, value, threshold) is True for mode, threshold in conditions) for value in probes)
+
+
+def _variants(controller, current, signature, clips, start, earliest, window):
+    """The chain's next edge when the state's exit-time edges branch on one input and agree.
+
+    Returns ``(leave seconds, transition, destination)`` or None. Each such edge has one
+    named condition on the same parameter and the conditions together cover every value
+    of it, so one always fires; the chain continues only when every branch plays the same
+    clip with the same timing (an input the game picks never changes the preview).
+    """
+    states, duration = controller["states"], clips[current][1]
+    transitions = states[current].get("transitions")
+    group, param = [], None
+    for transition in transitions if isinstance(transitions, list) else []:
+        if not isinstance(transition, dict) or transition.get("has_exit_time") is not True:
+            continue
+        parsed = _conditions(transition, window, strict=True)
+        if parsed is None or parsed[1] or parsed[2]:
+            continue
+        if not parsed[0]:
+            if transition.get("conditions"):
+                return None  # A window-only edge belongs to the ordinary continuation.
+            continue
+        if parsed[0] <= signature:
+            return None  # An edge the chain's own input satisfies belongs to the ordinary continuation.
+        if len(parsed[0]) != 1:
+            return None
+        [(name, mode, threshold)] = parsed[0]
+        if not isinstance(name, str) or param not in (None, name):
+            return None
+        param = name
+        group.append((transition, mode, threshold))
+    if len(group) < 2 or not _covers([(mode, threshold) for _transition, mode, threshold in group]):
+        return None
+    found = set()
+    for transition, mode, threshold in group:
+        offset, fade, exit_time = transition.get("offset"), transition.get("duration"), transition.get("exit_time")
+        if not finite(offset) or not 0 <= offset < 1 or not finite(fade) or fade < 0 or not finite(exit_time)                 or not 0 < exit_time <= 1:
+            return None
+        destination = _route(controller["selectors"], transition.get("dest"), signature | {(param, mode, threshold)},
+                             window, len(states))
+        if destination not in clips:
+            return None
+        found.add((clips[destination][0], float(exit_time), float(offset), float(fade),
+                   transition.get("fixed_duration") is True, destination))
+    if len({item[:5] for item in found}) != 1:
+        return None
+    transition, destination = group[0][0], min(item[5] for item in found)
+    leave = max(float(transition["exit_time"]) * duration, earliest)
+    if leave <= start or leave > duration:
+        return None
+    return leave, transition, destination
+
+
+def _machine(state):
+    """The sub-state machine a state sits in (its path without the state's own name), or None."""
+    path = state.get("path") if isinstance(state, dict) else None
+    return path.rpartition(".")[0] or None if isinstance(path, str) else None
+
+
+def _release(controller, current, signature, clips, chain, start, earliest, window):
+    """The end-input exit of a looping state: ``(leave seconds, transition, destination, signature)`` or None.
+
+    A state flagged as looping plays until the game raises an input that ends it
+    (a start/loop/end show releasing into its end clip). That input is not the one
+    that entered the chain, so the preview assumes it arrives after one full pass
+    of the loop, or at the edge's own exit time when it has one. Only a single
+    unambiguous edge qualifies: named conditions with no window, a direct plain
+    destination in the same sub-state machine (a path parent) that is not yet in
+    the chain. Selector destinations are interruptions back to idle, another
+    sub-machine is a hand-over to locomotion, and an extra qualifying edge leaves
+    the exit unresolved.
+    """
+    states, duration = controller["states"], clips[current][1]
+    if states[current].get("loop") is not True:
+        return None
+    machine = _machine(states[current])
+    transitions = states[current].get("transitions")
+    candidates = []
+    for transition in transitions if isinstance(transitions, list) else []:
+        if not isinstance(transition, dict):
+            continue
+        destination = transition.get("dest")
+        if type(destination) is not int or destination >= SELECTOR_BASE:
+            continue
+        parsed = _conditions(transition, window, strict=True)
+        if parsed is None or not parsed[0] or not _named(parsed[0]) or parsed[1] or parsed[2]:
+            continue
+        offset, fade, exit_time = transition.get("offset"), transition.get("duration"), transition.get("exit_time")
+        has_exit = transition.get("has_exit_time") is True
+        if (not finite(offset) or not 0 <= offset < 1 or not finite(fade) or fade < 0
+                or (has_exit and (not finite(exit_time) or not 0 < exit_time <= 1))):
+            continue
+        if (destination in clips and destination not in chain and destination != current and machine is not None
+                and _machine(states[destination]) == machine):
+            candidates.append((transition, destination, parsed[0]))
+    if len(candidates) != 1:
+        return None
+    transition, destination, edge_signature = candidates[0]
+    leave = max(float(transition["exit_time"]) * duration if transition.get("has_exit_time") is True else duration,
+                earliest)
+    if leave <= start or leave > duration:
+        return None
+    return leave, transition, destination, signature | edge_signature
+
+
 def _heads(controller, clips, window):
     """Chain starts in priority order: Any State, entry selectors, states nothing leads to, other edge targets."""
     states, selectors = controller["states"], controller["selectors"]
@@ -223,12 +349,14 @@ def _playable(states, index):
     return finite(speed) and abs(speed - 1.0) <= 1e-6
 
 
-def derive(controller, clips, window=NORMALIZED_TIME, prefix=""):
+def derive(controller, clips, window=NORMALIZED_TIME, prefix="", release=False):
     """Derive the deterministic authored chains of a controller's base state machine.
 
     ``clips`` maps a converted plain state's index to ``(clip id, duration)``.
     Returns manifest sequences with per-step times in seconds of each step's clip;
-    ``prefix`` starts every name (to tell several controllers apart).
+    ``prefix`` starts every name (to tell several controllers apart). ``release``
+    lets a chain leave a looping state through its single end-input edge (see
+    :func:`_release`).
     """
     states = controller.get("states") if isinstance(controller, dict) else None
     if (not isinstance(states, list) or not isinstance(controller.get("any_state"), list)
@@ -245,6 +373,13 @@ def derive(controller, clips, window=NORMALIZED_TIME, prefix=""):
         earliest = starts[0]
         while True:
             found = _continuation(controller, chain[-1], signature, clips, starts[-1], earliest, window)
+            if found is None:
+                found = _variants(controller, chain[-1], signature, clips, starts[-1], earliest, window)
+            if found is None and release:
+                released = _release(controller, chain[-1], signature, clips, chain, starts[-1], earliest, window)
+                if released:
+                    # The end input is raised from here on, which later routing and edges see.
+                    found, signature = released[:3], released[3]
             if found is None:
                 break
             leave, transition, destination = found
