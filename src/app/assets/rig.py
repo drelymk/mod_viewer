@@ -448,22 +448,65 @@ def _game_bone_mapping(bone_map, bone_ids, offset=0):
     return mapping, sorted({int(bone) for bone in bone_ids if str(bone) not in mapping})
 
 
+def _merged_family_bone_map(rig, family):
+    """A WWMI merged family's component palettes joined in layout order, or None if any is not a list."""
+    references = [next(p for p in rig["components"] if
+                       (p["geometry_hash"], p["component_ordinal"])
+                       == (item["geometry_hash"], item["component_ordinal"])) for item in family]
+    if any(not isinstance(p["bone_map"], list) for p in references):
+        return None
+    return [bone for p in references for bone in p["bone_map"]]
+
+
+def _wwmi_reference_dir(binding, directory, palette, cache):
+    """The Asset's captured-reference folder when the palette's reference geometry is unchanged, else None.
+
+    Only the face-morph binding depends on it; a stale or missing reference never stops the rig.
+    """
+    try:
+        metadata_path = paths.safe_asset_path(binding.root, binding.metadata)
+        if not metadata_path or paths.relative_asset_path(directory, metadata_path) is None:
+            return None
+        metadata_key = "metadata", metadata_path
+        if metadata_key not in cache:
+            cache[metadata_key] = _json(metadata_path)
+        metadata = cache[metadata_key]
+        if metadata.get("vb0_hash") != binding.geometry_hash:
+            return None
+        reference_dir = os.path.dirname(metadata_path)
+        ordinal = palette["component_ordinal"]
+        component = metadata["components"][ordinal]
+        if (component.get("index_offset") != palette["first_index"]
+                or component.get("index_count") != palette["index_count"]):
+            return None
+        for extension, fingerprint in (("vb", "vertex_sha256"), ("ib", "index_sha256")):
+            reference = paths.safe_asset_path(
+                directory, os.path.relpath(os.path.join(reference_dir, f"Component {ordinal}.{extension}"), directory))
+            if not reference or not _file_matches(reference, palette[fingerprint], cache, 64 * 1024 * 1024):
+                return None
+        return reference_dir
+    except (OSError, ValueError, TypeError, KeyError, IndexError):
+        return None
+
+
 def resolve_game_rig(binding, source, bone_ids, enabled_roots, cache, *,
                      blend_sha256=None, merged_layout=(), captured_palette=False, positions=b"", morph_signature=(), morph_topology=()):
-    """Read optional rig data only for a retained exact Asset/range binding.
+    """Read optional rig data for a retained exact Asset/range binding.
 
-    Unsupported skin namespaces and changed reference geometry keep the
-    ordinary inferred-rig path. A proven palette binds even when it lacks some
-    used IDs; those are reported and stay at rest. Authored weights are untouched.
+    A binding to an enabled Asset with a valid `Rig.json` always binds its rig; only a
+    missing or unsafe Asset (or no palette for the bound component) keeps the
+    ordinary inferred-rig path. A palette the mod's INI or Blend content proves wins;
+    otherwise the bound component's own palette (or, for a merged WWMI source, the
+    Asset's merged palette) is used. A palette binds even when it lacks some used
+    IDs; those are reported and stay at rest. Changed reference geometry only drops
+    the morph binding. Authored weights are untouched.
     """
     if binding is not None and binding.asset_type in ("ZZMI", "GIMI"):
         # GIMI shares the hash-Asset palette proof; only ZZZ has a merged skeleton layout.
         return _resolve_zzz_rig(binding, source, bone_ids, enabled_roots, cache, blend_sha256, captured_palette,
                                 merged_layout if binding.asset_type == "ZZMI" else (), positions, morph_signature,
                                 morph_topology)
-    if (binding is None or binding.asset_type != "WWMI"
-            or source.encoding not in ("wwmi_u8_4", "wwmi_u8_8")
-            or (source.vertex_vg_file and not source.blend_remap)):
+    if binding is None or binding.asset_type != "WWMI":
         return None
     try:
         admitted = _admitted_rig(binding, enabled_roots, cache)
@@ -478,68 +521,52 @@ def resolve_game_rig(binding, source, bone_ids, enabled_roots, cache, *,
                        c["first_index"], c["index_count"])
                    == (binding.geometry_hash, binding.component_ordinal,
                        binding.first_index, binding.index_count)]
-        if len(matches) != 1:
+        if not matches:
             return None
         palette = matches[0]
-        references = [palette]
+        # Merged and VertexVG IDs (and R16 Blend IDs) are absolute palette slots; `vg_offset` stays provenance.
+        merged_source = (source.bone_id_namespace in ("wwmi_merged", "wwmi_vertex_vg") or bool(source.blend_remap)
+                         or source.encoding == "wwmi_u16_8")
         if captured_palette:
             bone_map = palette["bone_map"]
         elif source.bone_id_namespace == "wwmi_component":
-            # Native per-component skinning: the INI proof names the game
-            # component whose palette is bound, which must be this binding.
-            if source.bone_id_domain != wwmi_component_domain(
-                    binding.geometry_hash, binding.first_index, binding.index_count):
-                return None
-            bone_map = palette["bone_map"]
-        elif len(profiles) == 1 and not source.blend_remap:
+            # Native per-component skinning: the INI names the game component whose palette is bound.
+            named = [c for c in rig["components"] if source.bone_id_domain == wwmi_component_domain(
+                c["geometry_hash"], c["first_index"], c["index_count"])]
+            bone_map = named[0]["bone_map"] if len(named) == 1 else palette["bone_map"]
+        elif len(profiles) == 1 and not source.blend_remap and not source.vertex_vg_file:
             bone_map = profiles[0]["bone_map"]
         else:
             family = [item for item in rig.get("wwmi_merged_palette", [])
                       if item["geometry_hash"] == binding.geometry_hash]
-            expected = tuple((p["geometry_hash"], p["first_index"], p["index_count"],
-                              p["vg_offset"], p["vg_count"]) for p in family)
-            if (not expected or merged_layout != expected
-                    or not any(p["component_ordinal"] == binding.component_ordinal
-                               and p["vg_offset"] == source.bone_id_offset for p in family)):
-                return None
-            references = [next(p for p in rig["components"] if
-                               (p["geometry_hash"], p["component_ordinal"])
-                               == (item["geometry_hash"], item["component_ordinal"])) for item in family]
-            if any(not isinstance(p["bone_map"], list) for p in references):
-                return None
-            bone_map = [bone for p in references for bone in p["bone_map"]]
-        metadata_path = paths.safe_asset_path(binding.root, binding.metadata)
-        if not metadata_path or paths.relative_asset_path(directory, metadata_path) is None:
-            return None
-        metadata_key = "metadata", metadata_path
-        if metadata_key not in cache:
-            cache[metadata_key] = _json(metadata_path)
-        metadata = cache[metadata_key]
-        if metadata.get("vb0_hash") != binding.geometry_hash:
-            return None
-        reference_dir = os.path.dirname(metadata_path)
-        for reference_palette in references:
-            ordinal = reference_palette["component_ordinal"]
-            component = metadata["components"][ordinal]
-            if (component.get("index_offset") != reference_palette["first_index"]
-                    or component.get("index_count") != reference_palette["index_count"]):
-                return None
-            for extension, fingerprint in (("vb", "vertex_sha256"), ("ib", "index_sha256")):
-                reference = paths.safe_asset_path(
-                    directory, os.path.relpath(os.path.join(
-                        reference_dir, f"Component {ordinal}.{extension}"), directory))
-                if not reference or not _file_matches(reference, reference_palette[fingerprint], cache, 64 * 1024 * 1024):
-                    return None
-        offset = 0 if source.bone_id_namespace == "wwmi_merged" or source.blend_remap else source.bone_id_offset
+            def entry(p):
+                return p["geometry_hash"], p["first_index"], p["index_count"], p["vg_offset"], p["vg_count"]
+
+            # The INI may declare only some components (split mods); each declared entry
+            # must still equal the Asset's, so IDs keep their absolute palette slots.
+            declared = {tuple(item) for item in merged_layout}
+            proven = bool(family and declared and len(declared) == len(merged_layout)
+                          and declared <= {entry(p) for p in family}
+                          and any(p["component_ordinal"] == binding.component_ordinal
+                                  and p["vg_offset"] == source.bone_id_offset
+                                  and entry(p) in declared for p in family))
+            # A merged or remapped source indexes the Asset's merged palette whether or not
+            # the INI's layout was proven; any other source indexes its component's own palette.
+            merged = _merged_family_bone_map(rig, family) if family and (proven or merged_source) else None
+            bone_map = merged if merged is not None else palette["bone_map"]
+        offset = 0 if merged_source else source.bone_id_offset
         mapping, unmapped = _game_bone_mapping(bone_map, bone_ids, offset)
-        morph_binding = {key: palette[key] for key in ("vertex_sha256", "index_sha256")}
-        if not captured_palette:
-            vertices = _mod_morph_vertices(directory, reference_dir, palette, positions, cache, morph_signature, morph_topology)
-            morph_binding = {**morph_binding, "vertices": vertices} if vertices is not None else None
+        morph_binding = None
+        reference_dir = _wwmi_reference_dir(binding, directory, palette, cache)
+        if reference_dir is not None:
+            morph_binding = {key: palette[key] for key in ("vertex_sha256", "index_sha256")}
+            if not captured_palette:
+                vertices = _mod_morph_vertices(directory, reference_dir, palette, positions, cache, morph_signature, morph_topology)
+                morph_binding = {**morph_binding, "vertices": vertices} if vertices is not None else None
         return dict(id=rig["id"], version=rig["version"], bones=rig["bones"], bone_map=mapping,
                     unmapped_bone_ids=unmapped, humanoid_controls=rig.get("humanoid_controls"),
                     morph_binding=morph_binding)
-    except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError):
+    except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError, StopIteration):
         return None
 
 
@@ -660,19 +687,22 @@ def _zzz_stream_bone_map(palettes, offset=0, count=None):
     return mapping
 
 
-def _hash_asset_palette(binding, enabled_roots, cache):
-    """The unique verified version-2 palette of an exact hash-Asset binding, or None.
+def _hash_asset_palette(binding, enabled_roots, cache, *, strict=True):
+    """The verified version-2 palette of an exact hash-Asset binding, or None.
 
-    Returns (directory, rig, palette, metadata component).
+    Returns (directory, rig, palette, metadata component). ``strict`` (attachment weights,
+    which belong to separate geometry) needs the one unique palette whose captured files
+    verify. Otherwise the first matching palette serves and its component is None when the
+    captured files do not verify, which only withholds the morph reference and stream evidence.
     """
     # Many meshes share one binding; resolve its Asset paths once per request.
-    key = "hash-asset-palette", binding, frozenset(enabled_roots)
+    key = "hash-asset-palette", binding, frozenset(enabled_roots), strict
     if key not in cache:
-        cache[key] = _verified_hash_asset_palette(binding, enabled_roots, cache)
+        cache[key] = _verified_hash_asset_palette(binding, enabled_roots, cache, strict)
     return cache[key]
 
 
-def _verified_hash_asset_palette(binding, enabled_roots, cache):
+def _verified_hash_asset_palette(binding, enabled_roots, cache, strict):
     admitted = _admitted_rig(binding, enabled_roots, cache)
     if not admitted:
         return None
@@ -690,10 +720,15 @@ def _verified_hash_asset_palette(binding, enabled_roots, cache):
                and (binding.index_count is None or p["index_count"] == binding.index_count)
                and (binding.component_ordinal is None or p["component_ordinal"] == binding.component_ordinal)
                and (binding.metadata_entry is None or p.get("metadata_entry") == binding.metadata_entry)]
-    if len(matches) != 1 and not (
-            wildcard and matches and len({(p["metadata_file"], p["metadata_entry"]) for p in matches}) == 1):
+    if not matches or (strict and len(matches) != 1 and not (
+            wildcard and len({(p["metadata_file"], p["metadata_entry"]) for p in matches}) == 1)):
         return None
     palette = matches[0]
+    if not strict:
+        try:
+            return directory, rig, palette, _zzz_metadata(directory, palette, cache)
+        except (OSError, ValueError, TypeError, KeyError, IndexError):
+            return directory, rig, palette, None
     metadata = paths.safe_asset_path(binding.root, binding.metadata)
     expected = paths.safe_asset_path(directory, palette.get("metadata_file", ""))
     if not metadata or not expected or os.path.normcase(metadata) != os.path.normcase(expected):
@@ -717,48 +752,56 @@ def _resolve_zzz_rig(binding, source, bone_ids, enabled_roots, cache, digest, ca
                      positions, signature, topology):
     # Attachment weights exist only for an Asset's own weightless GIMI capture.
     attachment = source.bone_id_namespace == ATTACHMENT_NAMESPACE
-    # Any Blend layout with raw palette IDs (no remap, VG table or offset) indexes the stream palette.
-    if ((attachment and not (captured and binding.asset_type == "GIMI"))
-            or source.blend_remap or source.vertex_vg_file or source.bone_id_offset):
+    if attachment and not (captured and binding.asset_type == "GIMI"):
         return None
     try:
-        found = _hash_asset_palette(binding, enabled_roots, cache)
+        found = _hash_asset_palette(binding, enabled_roots, cache, strict=attachment)
         if found is None or ("attachment" in found[2]) != attachment:
             return None
         directory, rig, palette, component = found
         mapping = palette["bone_map"]
         own_geometry = True
-        # Captured palettes are proven during extraction. Edited mod streams
-        # require a verified INI palette proof, not just matching numeric IDs.
-        if merged_layout and not captured:
-            mapping = _zzz_merged_bone_map(rig, directory, component, merged_layout, cache)
-            if mapping is None:
-                return None
-        elif not captured:
-            profiles = [p for p in rig["skin_bindings"] if p["encoding"] == source.encoding and p["sha256"] == digest]
-            if len(profiles) == 1:
-                mapping = profiles[0]["bone_map"]
+        absolute = False
+        # Captured palettes are proven during extraction. An edited mod stream takes the
+        # palette its INI or Blend content proves; with no proof it indexes the bound
+        # component's own palette, as the Asset's rig and animations are bound to it.
+        if not captured:
+            proven = None
+            if merged_layout:
+                proven = _zzz_merged_bone_map(rig, directory, component or {}, merged_layout, cache)
+                absolute = proven is not None
             else:
-                # The proven native stream decides the palette, even when
-                # another component's override draws that stream.
-                # Hashes the Asset never captured (level-of-detail copies, hashes a game
-                # patch changed) are no evidence; every captured one must name one stream.
-                evidence = _zzz_captured_hashes(
-                    rig, directory, (*source.native_palette_hashes, *source.native_position_hashes), cache)
-                stream = _zzz_stream_palettes(rig, directory, evidence, cache)
-                mapping = _zzz_stream_bone_map(stream) if stream else None
-                if mapping is None:
-                    return None
-                own_geometry = any(p is palette for p in stream)
+                profiles = [p for p in rig["skin_bindings"]
+                            if p["encoding"] == source.encoding and p["sha256"] == digest]
+                if len(profiles) == 1:
+                    proven = profiles[0]["bone_map"]
+                else:
+                    # The native stream decides the palette, even when another component's
+                    # override draws that stream. Hashes the Asset never captured (level-of-detail
+                    # copies, hashes a game patch changed) are no evidence; every captured one
+                    # must name one stream.
+                    evidence = _zzz_captured_hashes(
+                        rig, directory, (*source.native_palette_hashes, *source.native_position_hashes), cache)
+                    stream = _zzz_stream_palettes(rig, directory, evidence, cache)
+                    proven = _zzz_stream_bone_map(stream) if stream else None
+                    if proven is not None:
+                        own_geometry = any(p is palette for p in stream)
+            if proven is not None:
+                mapping = proven
         # No single captured component's morph reference describes a wildcard section's geometry.
         own_geometry = own_geometry and binding.first_index is not None
-        mapping, unmapped = _game_bone_mapping(mapping, bone_ids)
+        # Raw Blend IDs are palette indexes plus any authored offset; VertexVG IDs and a merged
+        # layout's segments are absolute slots.
+        mapping, unmapped = _game_bone_mapping(
+            mapping, bone_ids, 0 if absolute or source.blend_remap or source.vertex_vg_file else source.bone_id_offset)
         if not own_geometry:
             # The bound component's morph reference describes different geometry.
             return dict(id=rig["id"], version=2, bones=rig["bones"], bone_map=mapping, unmapped_bone_ids=unmapped,
                         humanoid_controls=rig.get("humanoid_controls"), morph_binding=None)
-        morph_binding = {key: palette[key] for key in ("vertex_sha256", "index_sha256")}
-        if not captured:
+        # The morph reference is the captured geometry; unverified files withhold it, never the rig.
+        morph_binding = ({key: palette[key] for key in ("vertex_sha256", "index_sha256")}
+                         if component is not None else None)
+        if not captured and morph_binding is not None:
             reference = _zzz_morph_reference(directory, palette, cache)
             vertices = (_mod_morph_vertices(directory, directory, palette, positions, cache, signature, topology,
                                             reference=reference) if reference is not None else None)

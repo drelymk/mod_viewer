@@ -62,7 +62,9 @@ export function morphBaseline(state, morph = state.animationMorph) {
   return { positions, normals };
 }
 
-export function sampleMorphWeights(clip, values, time) {
+// `blink` (0 open, 1 closed) lifts the eye-closing channels the backend named in
+// `morphs.blink`, so a held expression can still blink; it never lowers a weight.
+export function sampleMorphWeights(clip, values, time, blink = 0) {
   const morphs = clip.morphs;
   if (!morphs) return null;
   const position = Math.max(0, Math.min(1, time / clip.duration)) * (clip.frame_count - 1);
@@ -73,6 +75,11 @@ export function sampleMorphWeights(clip, values, time) {
   for (let index = 0; index < count; index++) {
     const left = values[offset + first * count + index];
     morphs.weights[index] = left + (values[offset + next * count + index] - left) * (position - first);
+  }
+  if (blink > 0 && Array.isArray(morphs.blink)) {
+    for (const index of morphs.blink) {
+      if (index >= 0 && index < count) morphs.weights[index] = Math.max(morphs.weights[index], blink);
+    }
   }
   return morphs;
 }
@@ -146,10 +153,10 @@ export function mergeClipMorphs(clips) {
 
 // Weighted sum of several clips' facial weights in a merged source. Channels a
 // clip does not animate contribute zero, i.e. its captured expression.
-export function sampleMergedMorphWeights(merged, layers) {
+export function sampleMergedMorphWeights(merged, layers, blink = 0) {
   merged.weights.fill(0);
   for (const [clip, values, time, factor] of layers) {
-    const morphs = factor > 0 ? sampleMorphWeights(clip, values, time) : null;
+    const morphs = factor > 0 ? sampleMorphWeights(clip, values, time, blink) : null;
     const map = morphs && merged.maps.get(morphs);
     if (!map) continue;
     for (let index = 0; index < map.length; index++) merged.weights[map[index]] += morphs.weights[index] * factor;

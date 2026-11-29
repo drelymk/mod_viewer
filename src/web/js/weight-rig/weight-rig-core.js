@@ -94,6 +94,7 @@ let humanoidRigEditSession = null;
 let assetRigContext = null;
 let animationBinding = null;
 let animationBindingGeneration = -1;
+let animationLibraryPublished = false;
 
 function getAnimationBinding() {
   if (!modelWeightState.loaded) return null;
@@ -381,7 +382,8 @@ const animationProps = createAnimationProps({
   materialFor: propMaterial,
 });
 const rigAnimation = createRigAnimation({
-  getRig: () => getAnimationBinding()?.rig || modelSkinningRig?.gameRig || null,
+  // Clips exist for the viewer only once the Animation section published its library.
+  getRig: () => (animationLibraryPublished ? getAnimationBinding()?.rig || modelSkinningRig?.gameRig || null : null),
   loadClip: async (token, id) => {
     const api = await bridgeReady();
     return assetAnimationSource() ? api.get_asset_animation(token, id) : api.get_model_animation(token, id);
@@ -430,6 +432,7 @@ const rigAnimation = createRigAnimation({
 });
 // The clip library needs only installed weights: rebuild the binding and publish it.
 function publishAnimationLibrary() {
+  animationLibraryPublished = true;
   animationBindingGeneration = -1;
   notifyModelWeightChanged();
   return rigAnimation.snapshot();
@@ -444,9 +447,12 @@ function manualPose(action) {
 
 export const weightRigApi = Object.freeze({
   getRigAnimationState: rigAnimation.snapshot,
-  loadRigAnimationLibrary: async () => {
+  // `onlyIfPublished` rebuilds a library the Animation section already published
+  // (after new parts) instead of publishing one.
+  loadRigAnimationLibrary: async ({ onlyIfPublished = false } = {}) => {
     const generation = modelWeightGeneration;
     await ensureAllWeightsLoaded();
+    if (onlyIfPublished && !animationLibraryPublished) return null;
     return { ...publishAnimationLibrary(), stale: generation !== modelWeightGeneration };
   },
   selectRigAnimation: rigAnimation.select,
@@ -732,6 +738,11 @@ function rigSnapshot() {
   };
 }
 
+// A replaced model starts with every Weight/Rig section collapsed and unloaded.
+function notifyWeightRigReset() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('mod-viewer-weight-rig-reset'));
+}
+
 function notifyModelRigChanged() {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(
@@ -799,6 +810,7 @@ function resetModelWeightState() {
   modelWeightGeneration += 1;
   animationBinding = null;
   animationBindingGeneration = -1;
+  animationLibraryPublished = false;
   humanoidControlRigCacheKey = '';
   humanoidControlRigSnapshotCache = null;
   rigPresetSession?.reset();
@@ -813,6 +825,7 @@ function resetModelWeightState() {
   rigRuntime.resetRigPresetState();
   notifyModelWeightChanged();
   notifyModelRigChanged();
+  notifyWeightRigReset();
 }
 
 export function registerWeightRigMesh(mesh) {

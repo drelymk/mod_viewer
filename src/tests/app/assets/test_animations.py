@@ -757,6 +757,28 @@ def test_idle_blink_crossfades_genshin_eyes_from_their_captured_pose(names, rest
         idle_blink({**morphs, "rest_weights": {"name": float("nan")}})
 
 
+@pytest.mark.parametrize(("names", "weights", "extra", "expected"), [
+    # Held expression without the closing shape: columns are added for it.
+    (["Smile"], [0.2, 0.3], {}, (["Smile", "E_Close"], [0.2, 0, 0.3, 0], [1])),
+    # The closing shape is present but held: it is reused in place.
+    (["E_Close", "Smile"], [0, 0.2, 0.05, 0.3], {}, (["E_Close", "Smile"], [0, 0.2, 0.05, 0.3], [0])),
+    # A clip that animates its own blink is never altered, nor one with captured renderer poses.
+    (["E_Close"], [0, 1], {}, None),
+    (["Smile"], [0.2, 0.3], {"rest_weights": {}}, None),
+])
+def test_static_face_blink_extends_only_clips_that_never_blink(names, weights, extra, expected):
+    from app.assets.animation_morphs import static_face_blink
+
+    components = [dict(targets=[dict(name="E_Close"), dict(name="Smile")])]
+    data = struct.pack(f"<{len(weights)}f", *weights)
+    result = static_face_blink(dict(names=names, components=components, **extra), data, 0, 2)
+    if expected is None:
+        assert result is None
+    else:
+        assert result[0] == expected[0] and result[2] == expected[2]
+        assert struct.unpack(f"<{len(expected[1])}f", result[1]) == pytest.approx(expected[1])
+
+
 def blink_library(tmp_path, names):
     """A library directory holding sparse blink targets ``names`` (Morph01.bin) and a plain clip's bone data."""
     rig, source = sample()
@@ -800,8 +822,12 @@ def test_clips_without_facial_curves_share_the_library_blink_targets(tmp_path, m
     assert plain["idle_morphs"]["data"] == {"url": "/geometry/2", "length": len(target_data)}
     assert published == [bone_data, target_data]
 
+    # A held expression keeps its own targets and gains zero-weight eye-closing columns to blink with.
     facial = sessions.load(token, "facial")["clip"]
-    assert "idle_morphs" not in facial and facial["morphs"]["names"] == ["Smile"]
+    assert "idle_morphs" not in facial and facial["morphs"]["names"] == ["Smile", "E_Close"]
+    assert facial["morphs"]["blink"] == [1]
+    assert published[2] == bone_data + struct.pack("<4f", 0, 0, 1, 0)
+    assert facial["data"]["length"] == len(published[2])
     assert sorted(released) == ["/geometry/1", "/geometry/2"]
 
     # A library with no eye-closing shape plays plain clips without an idle face.

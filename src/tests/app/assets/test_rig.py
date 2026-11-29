@@ -64,14 +64,21 @@ def test_rig_resolution_fingerprint_palette_and_reference_lifecycle(tmp_path):
     assert read()["id"] == first["id"]
     assert read(fingerprint="a" * 64)["bone_map"] == {"7": 0, "8": 1}
     assert read(fingerprint="a" * 64)["id"] == first["id"]
-    assert read(fingerprint="f" * 64) is None
+    # Without a matching Blend fingerprint the bound component's own palette binds.
+    unproven = read(fingerprint="f" * 64)
+    assert unproven["bone_map"] == {"7": 1} and unproven["unmapped_bone_ids"] == [8]
     # A used ID the proven palette lacks binds anyway; it is reported and stays at rest.
     partial = resolve_game_rig(binding, source, (7, 9), enabled, {}, blend_sha256=fingerprint)
     assert partial["bone_map"] == first["bone_map"] and partial["unmapped_bone_ids"] == [9]
     assert resolve_game_rig(binding, source, (7,), set(), {}, blend_sha256=fingerprint) is None
+    # Changed reference geometry withholds only the morph binding; the rig and bones still bind.
     (asset / "10101010" / "Component 0.vb").write_bytes(b"changed")
-    assert read() is None
+    changed = read()
+    assert changed["bone_map"] == first["bone_map"]
+    assert resolve_game_rig(binding, source, (7, 8), enabled, {}, captured_palette=True)["morph_binding"] is None
     (asset / "10101010" / "Component 0.vb").write_bytes(b"reference vertices")
+    assert set(resolve_game_rig(binding, source, (7, 8), enabled, {}, captured_palette=True)["morph_binding"]) == {
+        "vertex_sha256", "index_sha256"}
     raw["bones"][1]["translation"][0] = 4
     (asset / "Rig.json").write_text(json.dumps(raw))
     assert read()["id"] != first["id"]
@@ -100,15 +107,19 @@ def test_rig_rejects_invalid_schema(tmp_path, field, value):
         validate_rig(raw)
 
 
-def test_rig_rejects_metadata_outside_the_exact_asset(tmp_path):
+def test_rig_never_reads_metadata_outside_the_exact_asset(tmp_path):
     asset, raw, binding, source, fingerprint = rig_fixture(tmp_path)
     other = asset.parent / "Other01"
     other.mkdir()
     (other / "Metadata.json").write_text(json.dumps({"vb0_hash": "10101010", "components": []}))
     from dataclasses import replace
     outside = replace(binding, metadata="Other01/Metadata.json")
+    # The foreign metadata is ignored (only the morph binding would need it); the rig still binds.
+    resolved = resolve_game_rig(outside, source, (7,), {os.path.normcase(binding.root)}, {},
+                                blend_sha256=fingerprint)
+    assert resolved["bone_map"] == {"7": 1, "8": 0}
     assert resolve_game_rig(outside, source, (7,), {os.path.normcase(binding.root)}, {},
-                            blend_sha256=fingerprint) is None
+                            captured_palette=True)["morph_binding"] is None
     (asset / "Rig.json").write_text(json.dumps({**raw, "bones": raw["bones"] * 4097}))
     assert resolve_game_rig(binding, source, (7,), {os.path.normcase(binding.root)}, {},
                             blend_sha256=fingerprint) is None
@@ -161,14 +172,33 @@ def test_stock_merged_palette_admits_changed_weights_with_full_reference_proof(t
     proxy = resolve_game_rig(other_binding, proxy_source, (0, 2),
                              {os.path.normcase(binding.root)}, {}, merged_layout=layout)
     assert proxy["bone_map"] == first["bone_map"]
-    assert resolve(()) is None
-    assert resolve(layout[:1]) is None
-    assert resolve(((*layout[0][:4], 3), layout[1])) is None
-    assert resolve(current_source=replace(source, bone_id_offset=2)) is None
-    assert resolve(current_source=replace(source, encoding="wwmi_u16_8")) is None
-    assert resolve(current_source=replace(source, vertex_vg_file="remap.buf")) is None
+    # A VertexVG source whose remap tables were not proven still holds absolute merged palette
+    # slots: the Asset's merged palette binds and `vg_offset` is not added again.
+    unverified_vg = replace(proxy_source, blend_remap=None)
+    assert resolve_game_rig(other_binding, unverified_vg, (0, 1, 2), {os.path.normcase(binding.root)}, {},
+                            merged_layout=())["bone_map"] == first["bone_map"]
+    # R16 Blend IDs are absolute merged slots as well.
+    r16 = replace(shared_source, encoding="wwmi_u16_8", bone_id_namespace="model")
+    assert resolve_game_rig(other_binding, r16, (0, 1, 2), {os.path.normcase(binding.root)}, {})[
+        "bone_map"] == first["bone_map"]
+    # A split mod may declare only some components, each equal to the Asset's.
+    assert resolve(layout[:1])["bone_map"] == first["bone_map"]
+    # An unproven layout still binds: a plain source indexes its component's own palette,
+    # a merged or remapped one the Asset's merged palette.
+    own = {"0": 1, "1": 0}
+    for unproven in ((), layout[1:], (layout[0], layout[0]), ((*layout[0][:4], 3), layout[1])):
+        assert resolve(unproven)["bone_map"] == own
+        assert resolve(unproven)["unmapped_bone_ids"] == [2]
+        assert resolve_game_rig(other_binding, shared_source, (0, 1, 2), {os.path.normcase(binding.root)}, {},
+                                merged_layout=unproven)["bone_map"] == first["bone_map"]
+    shifted = resolve(current_source=replace(source, bone_id_offset=2))
+    assert shifted["bone_map"] == {"2": 1, "3": 0} and shifted["unmapped_bone_ids"] == [0, 1]
+    # Encoding and VertexVG shape decide only how IDs are read, never whether the rig binds.
+    assert resolve(current_source=replace(source, encoding="wwmi_u16_8"))["bone_map"] == first["bone_map"]
+    assert resolve(current_source=replace(source, vertex_vg_file="remap.buf"))["bone_map"] == first["bone_map"]
+    # Another component's changed reference never touches this component's rig or morph binding.
     (geometry / "Component 1.vb").write_bytes(b"changed undrawn reference")
-    assert resolve() is None
+    assert resolve()["bone_map"] == first["bone_map"]
     for invalid in (declaration[:1], [declaration[0], declaration[0]],
                     [declaration[0], {**declaration[1], "vg_offset": 3}],
                     [declaration[0], {**declaration[1], "vg_offset": True}]):
@@ -194,10 +224,12 @@ def test_native_component_palette_maps_local_ids_only_for_its_bound_component(tm
 
     assert resolve()["bone_map"] == {"0": 1, "1": 0}
     assert resolve(ids=(0, 2))["unmapped_bone_ids"] == [2]
-    assert resolve(replace(native, bone_id_domain=wwmi_component_domain("10101010", 18, 6))) is None
-    assert resolve(replace(native, bone_id_namespace="model", bone_id_domain="model")) is None
+    # A domain naming no rig component binds the bound component's own palette.
+    assert resolve(replace(native, bone_id_domain=wwmi_component_domain("10101010", 18, 6)))["bone_map"] == {"0": 1, "1": 0}
+    # No domain proof: the same component palette binds, as the Asset's rig is bound to it.
+    assert resolve(replace(native, bone_id_namespace="model", bone_id_domain="model"))["bone_map"] == {"0": 1, "1": 0}
     (asset / "10101010" / "Component 0.vb").write_bytes(b"changed")
-    assert resolve() is None
+    assert resolve()["bone_map"] == {"0": 1, "1": 0}
 
 
 def test_explicit_humanoid_mapping_validation_and_fingerprint_lifecycle(tmp_path):
@@ -280,8 +312,11 @@ def test_lazy_skin_preview_publishes_verified_rig_without_remapping_weights(tmp_
     (mod / "Meshes" / "Blend.buf").write_bytes(blend + bytes(8))
     fallback = preview.get_model_skinning_preview(str(mod))
     assert fallback["status"] == "ok"
-    assert fallback["game_rigs"] == {}
     assert fallback["meshes"]["Mesh01"]["bone_ids"] == [7, 8]
+    # Edited Blend content no longer matches the fingerprint; the component's own palette binds.
+    assert len(fallback["game_rigs"]) == 1
+    assert fallback["meshes"]["Mesh01"]["game_bone_map"] == {"7": 1}
+    assert fallback["meshes"]["Mesh01"]["game_unmapped_bone_ids"] == [8]
 
 
 @pytest.mark.parametrize("case", ["half", "float", "uv", "topology", "count", "missing", "no_uv", "invalid_uv", "truncated",
@@ -498,20 +533,24 @@ def test_zzz_native_stream_palette_is_shared_by_every_component_and_drawing_over
     assert drawn_elsewhere["bone_map"] == {"0": 5, "1": 6, "2": 7} and drawn_elsewhere["morph_binding"] is None
     beyond = resolve("aaaaaaaa", 1, (0, 3))
     assert beyond["bone_map"] == own["bone_map"] and beyond["unmapped_bone_ids"] == [3]
-    assert resolve("aaaaaaaa", 1, (0,), (native, "22222222")) is None
-    # Hashes the Asset never captured (a patch-changed Blend hash) are no evidence; a captured position hash may name the stream.
-    assert resolve("aaaaaaaa", 1, (0, 1, 2), ("99999999",)) is None
+    # Hashes naming two captured streams, or none the Asset captured (a patch-changed Blend
+    # hash), prove nothing; the bound component's own palette binds with its own morph reference.
+    for hashes in ((native, "22222222"), ("99999999",)):
+        unproven = resolve("aaaaaaaa", 1, (0, 1, 2), hashes)
+        assert unproven["bone_map"] == {"2": 7} and unproven["unmapped_bone_ids"] == [0, 1]
+        assert unproven["morph_binding"]["vertices"] == [0]
+    # A captured position hash may name the stream.
     # That position hash names stream 1, whose palette then binds; IDs it lacks stay at rest.
     other_stream = resolve("aaaaaaaa", 1, (0, 1, 2), ("99999999",), positions=("22222222",))
     assert other_stream["bone_map"] == {"0": 8} and other_stream["unmapped_bone_ids"] == [1, 2]
     assert other_stream["morph_binding"] is None
     assert resolve("aaaaaaaa", 1, (0, 1, 2), ("99999999",), positions=("11111111",))["bone_map"] == own["bone_map"]
     # A Blend hash the Asset knows for another stream is a conflict, not a patch change.
-    assert resolve("aaaaaaaa", 1, (0, 1, 2), ("44444444", "99999999"), positions=("11111111",)) is None
+    assert resolve("aaaaaaaa", 1, (0, 1, 2), ("44444444", "99999999"), positions=("11111111",))["bone_map"] == {"2": 7}
     # A Blend also fed to streams the Asset never captured (level-of-detail copies) keeps the captured stream's
     # palette; every captured hash, position hashes included, must still name that stream.
     assert resolve("aaaaaaaa", 1, (0, 1, 2), (native, "99999999"))["bone_map"] == own["bone_map"]
-    assert resolve("aaaaaaaa", 1, (0, 1, 2), (native, "99999999"), positions=("22222222",)) is None
+    assert resolve("aaaaaaaa", 1, (0, 1, 2), (native, "99999999"), positions=("22222222",))["bone_map"] == {"2": 7}
     # Packed and rigid Blend layouts carry raw palette IDs of the same stream.
     for layout in (("wwmi_u8_4", 8), ("rigid_u32_1", 4)):
         assert resolve("aaaaaaaa", 1, (0, 1, 2), layout=layout)["bone_map"] == own["bone_map"]
@@ -519,15 +558,16 @@ def test_zzz_native_stream_palette_is_shared_by_every_component_and_drawing_over
         # Merged skeleton layouts are a ZZZ program; GIMI keeps the native stream palette.
         assert resolve("aaaaaaaa", 1, (0, 1, 2), merged_layout=(("44444444", 0, 4),))["bone_map"] == own["bone_map"]
     model["components"].append(component("aaaaaaaa", 2, 0, {"0": 9}))
-    assert resolve("aaaaaaaa", 1, (0,)) is None
+    # A stream whose captured components disagree on a joint proves nothing; the component's own palette binds.
+    assert resolve("aaaaaaaa", 1, (0,))["bone_map"] == {"2": 7}
     # A section without match_first_index names every component of its hash. Their one shared stream
     # binds the palette, but no single component's morph reference describes its geometry.
     model["components"].pop()
     wildcard = resolve("aaaaaaaa", None, (0, 1, 2), count=None)
     assert wildcard["bone_map"] == own["bone_map"] and wildcard["morph_binding"] is None
-    # Components spread over several streams are not proven.
+    # Components spread over several streams are not proven; the captured stream evidence still decides.
     model["components"].append(component("aaaaaaaa", 3, 1, {"0": 8}))
-    assert resolve("aaaaaaaa", None, (0, 1, 2), count=None) is None
+    assert resolve("aaaaaaaa", None, (0, 1, 2), count=None)["bone_map"] == own["bone_map"]
 
 
 @pytest.mark.parametrize("status, range_status, first_index, asset_type, admitted", [

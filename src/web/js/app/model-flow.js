@@ -9,7 +9,7 @@ import {
   stageAssetSectionRemoval,
 } from './asset-texture-export.js';
 import { loadMissingAssetParts, resetAssetFillState, updateAssetFillButton } from './asset-fill.js';
-import { shouldAutoLoadWeightRig, shouldAutoRestoreMissingAssetParts } from '../ui/settings.js';
+import { getAutoLoadSections, shouldAutoRestoreMissingAssetParts } from '../ui/settings.js';
 import { fitTo, isRendererAvailable, setBloomSuppressedByDebug } from '../scene/scene.js';
 import { requestRender } from '../scene/render-scheduler.js';
 import { setRightDockEnabled } from '../panels/right-dock.js';
@@ -496,18 +496,24 @@ async function loadAssetAt(path, entry = {}, handlers = {}) {
 async function autoLoadWeightRig(source) {
   try {
     const isCurrent = () => viewerState.currentSource === source;
-    if (!(await shouldAutoLoadWeightRig()) || !isCurrent()) return;
+    const auto = await getAutoLoadSections();
+    const names = Object.keys(auto).filter((name) => auto[name]);
+    if (!names.length || !isCurrent()) return;
     await waitForModelTextures(isCurrent);
     if (!isCurrent()) return;
     const feature = await loadWeightRigFeature();
     if (!isCurrent()) return;
-    // Weight, Rig and animation load in parallel once the shared weights decode,
-    // so the default clip starts without waiting for the Rig or Physics.
-    const activation = feature.loadWeightRigForModel();
-    const animation = await feature.loadRigAnimationLibrary();
-    if (isCurrent() && !animation.stale && !animation.selected && animation.clips.length)
-      await feature.selectRigAnimation(findDefaultAnimationId(animation) ?? animation.clips[0].id);
-    await activation;
+    // Animation expands in its own request so the default clip starts without waiting
+    // for the Rig or Physics; the requests share the weight decode.
+    const others = names.filter((name) => name !== 'animation');
+    const rest = others.length ? feature.expandWeightRigSections(others) : null;
+    if (auto.animation) {
+      const { animation, stale } = await feature.expandWeightRigSections(['animation']);
+      if (isCurrent() && !stale && animation?.clips?.length && !animation.selected) {
+        await feature.selectRigAnimation(findDefaultAnimationId(animation) ?? animation.clips[0].id);
+      }
+    }
+    await rest;
   } catch (error) {
     console.error('Automatic Weight/Rig loading failed:', error);
   }

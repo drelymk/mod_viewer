@@ -122,7 +122,12 @@ function initGameFolders(root) {
     .catch((failure) => apply({ error: failure.message }));
 }
 let autoRestoreMissingAssetParts = false;
-let autoLoadWeightRig = false;
+const autoLoad = { weight: false, rig: false, animation: false };
+const autoLoadPreferences = new Map([
+  ['autoLoadWeight', 'weight'],
+  ['autoLoadRig', 'rig'],
+  ['autoLoadAnimation', 'animation'],
+]);
 let persistence = null;
 
 export async function shouldAutoRestoreMissingAssetParts() {
@@ -130,16 +135,18 @@ export async function shouldAutoRestoreMissingAssetParts() {
   return autoRestoreMissingAssetParts;
 }
 
-export async function shouldAutoLoadWeightRig() {
+export async function getAutoLoadSections() {
   await persistence?.ready;
-  return autoLoadWeightRig;
+  return { ...autoLoad };
 }
 
 export function initSettingsDialog() {
   const button = $('settings-btn');
   const backdrop = $('settings-backdrop');
   const checkbox = $('settings-auto-restore');
-  const weightRigCheckbox = $('settings-auto-load-weight-rig');
+  const autoLoadCheckboxes = Object.fromEntries(
+    Object.keys(autoLoad).map((name) => [name, $(`settings-auto-load-${name}`)]),
+  );
   const applyAppearance = initAppearanceControls((...args) => persistence.change(...args));
   persistence = createPreferencePersistence({
     getMethod: 'get_viewer_preferences',
@@ -150,9 +157,10 @@ export function initSettingsDialog() {
       if (name === 'autoRestoreMissingAssetParts') {
         autoRestoreMissingAssetParts = value;
         checkbox.checked = value;
-      } else if (name === 'autoLoadWeightRig') {
-        autoLoadWeightRig = value;
-        weightRigCheckbox.checked = value;
+      } else if (autoLoadPreferences.has(name)) {
+        const section = autoLoadPreferences.get(name);
+        autoLoad[section] = value;
+        autoLoadCheckboxes[section].checked = value;
       }
     },
   });
@@ -160,10 +168,12 @@ export function initSettingsDialog() {
     autoRestoreMissingAssetParts = checkbox.checked;
     persistence.change('autoRestoreMissingAssetParts', checkbox.checked);
   });
-  weightRigCheckbox.addEventListener('change', () => {
-    autoLoadWeightRig = weightRigCheckbox.checked;
-    persistence.change('autoLoadWeightRig', autoLoadWeightRig);
-  });
+  for (const [name, section] of autoLoadPreferences) {
+    autoLoadCheckboxes[section].addEventListener('change', () => {
+      autoLoad[section] = autoLoadCheckboxes[section].checked;
+      persistence.change(name, autoLoad[section]);
+    });
+  }
   initGameFolders(backdrop);
 
   const close = () => {

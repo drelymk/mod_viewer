@@ -1675,6 +1675,29 @@ def test_wuwa_texture_roles_need_matching_captured_pixels(native, expected):
     assert wuwa_props._learn(Reader(), "HD", parts) == expected
 
 
+@pytest.mark.parametrize("rows,roles", [
+    # Slot label first with the role as a trailing marker; unmarked rows prove nothing.
+    ([["TextureSlot00", ".dds", "aaaaaaaa", "a.dds", "Diffuse"], ["TextureSlot01", ".dds", "bbbbbbbb", "b.dds"],
+      ["TextureSlot02", ".dds", "cccccccc", "c.dds", "LightMap"]], ["diffuse", "light_map"]),
+    # Role-first rows from older Metadata still read.
+    ([["Diffuse", ".dds", "aaaaaaaa", "a.dds"], ["TextureSlot01", ".dds", "bbbbbbbb", "b.dds"]], ["diffuse"]),
+    # Roles the viewer cannot prove from captures, and non-DDS files, are left out.
+    ([["TextureSlot00", ".dds", "aaaaaaaa", "a.dds", "NormalMap"], ["TextureSlot01", ".jpg", "bbbbbbbb", "b.dds", "Diffuse"]], []),
+])
+def test_wuwa_captured_textures_read_either_metadata_shape(tmp_path, rows, roles):
+    header = bytearray(148)
+    header[:4], header[84:88] = b"DDS ", b"DX10"
+    (tmp_path / "geometry").mkdir()
+    for number, name in enumerate(("a.dds", "b.dds", "c.dds")):
+        (tmp_path / "geometry" / name).write_bytes(bytes(header) + bytes([number + 1]) * 16)
+    (tmp_path / "geometry" / "Metadata.json").write_text(json.dumps(
+        dict(vb0_hash="11111111", components=[dict(texture_hashes=[rows])])))
+    payloads = wuwa_props._captured_payloads(
+        str(tmp_path), dict(geometry=[dict(metadata="geometry/Metadata.json")]),
+        dict(geometry_hash="11111111", component_ordinal=0))
+    assert sorted(role for role, _raw in payloads.values()) == sorted(roles)
+
+
 @pytest.mark.parametrize("parameters,expected", [
     # A prop material's proven parameter feeds its role; unproven parameters feed nothing.
     ({"MainTex": "Texture01", "Ramp": "Texture02"}, {"diffuse": "Texture01"}),

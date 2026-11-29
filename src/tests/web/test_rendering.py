@@ -14,7 +14,7 @@ from core.materials.profiles import material_profile_for
 from tests.support.dds_data import dx10_dds, mode6_block, uncompressed_dds
 
 from .payloads import append_stream, model_payload, solid_texture, split_color_dds, textured_payload, weighted_payload
-from .support import bridge_calls, mesh_pixel, mesh_pixels, open_model, project_mesh_points, wait_loaded, wait_texture, prepare_compute_clock, set_geometry_blob
+from .support import bridge_calls, expand_weight_rig_sections, mesh_pixel, mesh_pixels, open_model, project_mesh_points, wait_loaded, wait_texture, prepare_compute_clock, set_geometry_blob
 
 
 def _open_fixture(viewer, payload, extra=None):
@@ -32,6 +32,7 @@ def _activate_rig(page, *, humanoid=False):
           ]);
         }""")
     page.locator('#weight-rig-tab').click()
+    expand_weight_rig_sections(page)
     page.evaluate("""async () => {
       const {weightRigApi} = await import('./js/weight-rig/weight-rig-core.js');
       window.__rigApi = weightRigApi;

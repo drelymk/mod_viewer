@@ -41,7 +41,7 @@ def test_shared_source_rig_palette_admission_matrix(module_page, variant):
 
 def test_asset_shared_weight_buffer_adopts_extracted_sparse_rig_lifecycle(viewer):
     from .payloads import weighted_payload
-    from .support import open_model, wait_loaded
+    from .support import expand_weight_rig_sections, open_model, wait_loaded
 
     payload, weights = weighted_payload(include_second_member=True)
     payload['metadata'].update(source_kind='asset', asset=dict(rig_session='asset-session', path='Asset01'))
@@ -59,6 +59,7 @@ def test_asset_shared_weight_buffer_adopts_extracted_sparse_rig_lifecycle(viewer
     open_model(page, 'model01')
     wait_loaded(page, 2)
     page.locator('#weight-rig-tab').click()
+    expand_weight_rig_sections(page)
     page.evaluate('''async () => {
       const {weightRigApi}=await import('./js/weight-rig/weight-rig-core.js');
       window.__rigApi=weightRigApi;

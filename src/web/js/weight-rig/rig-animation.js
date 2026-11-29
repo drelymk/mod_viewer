@@ -1,7 +1,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { getLocale, t } from '../i18n/index.js';
 import { mergeClipMorphs, sampleMergedMorphWeights, sampleMorphWeights } from './animation-morphs.js';
-import { createIdleBlink, sampleIdleBlink } from './idle-blink.js';
+import { createIdleBlink, idleBlinkWeight, sampleIdleBlink } from './idle-blink.js';
 import { createSecondaryMotion, intersectSecondaryMasks, secondaryBoneMask } from './secondary-motion.js';
 
 // The locale-aware natural name order every animation picker shares.
@@ -301,6 +301,9 @@ export function createRigAnimation({
     let playback = { clip: clip.id, time };
     const elapsed = elapsedForPose;
     elapsedForPose = 0;
+    // Clips whose facial weights hold the eyes open carry their own blink channels;
+    // paused playback keeps the eyes open.
+    const blink = playing ? idleBlinkWeight(idleTime) : 0;
     if (outgoing && fadeDuration > 0) {
       const weight = Math.min(1, fadeElapsed / fadeDuration);
       const [from, to, blended] = bindPose(rig).locals;
@@ -310,24 +313,28 @@ export function createRigAnimation({
       transforms = composePose(rig, secondary.apply(rig, blendLocalPose(from, to, weight, blended), mask, elapsed));
       if (weight < 0.5) playback = { clip: outgoing.clip.id, time: outgoing.time };
       if (faces) {
-        morphs = sampleMergedMorphWeights(faces, [
-          [outgoing.clip, outgoing.values, outgoing.time, 1 - weight],
-          [clip, values, time, weight],
-        ]);
+        morphs = sampleMergedMorphWeights(
+          faces,
+          [
+            [outgoing.clip, outgoing.values, outgoing.time, 1 - weight],
+            [clip, values, time, weight],
+          ],
+          blink,
+        );
       } else {
         // Without a merged source each clip keeps its own sparse targets, so
         // facial weights switch halfway.
         morphs =
           weight < 0.5
-            ? sampleMorphWeights(outgoing.clip, outgoing.values, outgoing.time)
-            : sampleMorphWeights(clip, values, time);
+            ? sampleMorphWeights(outgoing.clip, outgoing.values, outgoing.time, blink)
+            : sampleMorphWeights(clip, values, time, blink);
       }
     } else {
       const locals = applyRootMotion(rig, sampleLocalPose(rig, clip, values, time, bindPose(rig).locals[0]), motion);
       transforms = composePose(rig, secondary.apply(rig, locals, secondaryBoneMask(rig, clip), elapsed));
       morphs = faces
-        ? sampleMergedMorphWeights(faces, [[clip, values, time, 1]])
-        : sampleMorphWeights(clip, values, time);
+        ? sampleMergedMorphWeights(faces, [[clip, values, time, 1]], blink)
+        : sampleMorphWeights(clip, values, time, blink);
     }
     applyPose(transforms, { finalize, morphs: morphs || sampleIdleBlink(idle, idleTime, playing), playback });
   };

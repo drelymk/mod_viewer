@@ -43,16 +43,26 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   translations, near-unit quaternions, uniform v1 reference scales (uniform mirror
   allowed) or nonsingular v2 affine scales, and reference VB/IB fingerprints. v2
   keeps nonuniform scale and sparse palettes.
-- The palette binding must be proven by one of: an explicit Blend-content
-  fingerprint; an Asset-declared stock WWMI merged palette with same-INI template
-  proof; a stock ZZMI binding proven against captured native position/Blend hashes;
-  or a native WWMI per-component palette (below). Unproven pipelines, unsupported
-  namespaces, stale reference geometry and invalid sidecars keep inference.
+- An exact Asset binding with a valid `Rig.json` always binds its rig and clips;
+  INI/Blend palette proofs only choose the palette. A proof wins when it holds: an
+  explicit Blend-content fingerprint; an Asset-declared stock WWMI merged palette
+  with same-INI template proof (the INI may declare only some components, as split
+  mods do, if each declared entry equals the Asset's and includes the bound
+  component); a stock ZZMI binding proven against captured native position/Blend
+  hashes; or a native WWMI per-component palette (below). With no proof, IDs index
+  the bound component's own palette (a merged, VertexVG, remapped or R16 WWMI
+  source, the Asset's merged palette, whose IDs are absolute slots); IDs it lacks
+  stay at rest. Decode shape, a duplicated Asset palette (the first binds) and
+  stale or unreadable reference geometry or captured metadata never stop the rig:
+  they only withhold the face-morph binding and stream evidence. Only identity and
+  safety stop it: no exact binding to an enabled Asset, an invalid or missing
+  `Rig.json`, no palette for the bound component, a v1 rig for ZZMI/GIMI, and
+  attachment weights (strict: they belong to separate geometry).
 - A ZZMI/GIMI section without `match_first_index` matches every draw of its hash, so it
   has no range: it is never exact evidence for an Asset, but when the mod's exact parts
-  prove one Asset it binds to it with an unknown range. Its rig binds only through the
-  one native stream every captured component of that hash shares (no attachment, no
-  conflicting stream) and carries no morph reference. A first index matching no captured
+  prove one Asset it binds to it with an unknown range. Its rig prefers the one native
+  stream every captured component of that hash shares (no attachment, no conflicting
+  stream), else the first palette, and carries no morph reference. A first index matching no captured
   range binds like a hash-only draw, its range unknown.
 - Retain every proof in the loaded manifest/skinning source; never reread INIs on
   Weight access. Admission never depends on character/mod names or numeric ID
@@ -130,7 +140,7 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   stream whose captured palette maps that segment. The drawn stream must be a
   segment; uncaptured segments stay unmapped; nothing else in the closure rebinds
   `vb0`/`vb2`. Never infer a namespace from numeric IDs or offsets.
-- ZZMI v2 mods otherwise need an exact Blend-content fingerprint or a same-INI
+- ZZMI v2 mods otherwise prove a palette by an exact Blend-content fingerprint or a same-INI
   file-backed vb2 binding whose captured position/Blend hashes all name one captured
   stream (uncaptured hashes are not evidence). Any raw-ID Blend layout qualifies
   (32-byte, packed 8/16-byte, rigid 4-byte); only 32-byte is inferred from Position
@@ -142,7 +152,7 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   never gate it (ZZZ and GIMI). Menu shaders and position-only shape compute do not
   change palette identity. Absent hash-Asset ordinals resolve only through a unique
   geometry-hash/range match.
-- GIMI mods prove a palette only through a stock skinning pass: a safe
+- GIMI mods prove a palette through a stock skinning pass: a safe
   `TextureOverride` closure binding a file-backed unaliased stride-32 Blend at vb1
   with `handling = skip` and `draw = <count>, 0`; only stock texture/ORFix/NNFix
   helpers are allowed. First-index-only hash Assets match a unique captured

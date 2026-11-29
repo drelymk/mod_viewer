@@ -1,7 +1,10 @@
 export default {
-  'settings.autoLoadWeightRig': 'ウェイト/リグを自動読み込み',
-  'settings.autoLoadWeightRigDescription':
-    'モデル、テクスチャ、パーツの自動復元が完了した後にウェイト/リグを読み込み、最初のアニメーションを再生します。',
+  'settings.autoLoad': '自動読み込み',
+  'settings.autoLoadDescription':
+    'モデルの読み込みが完了すると、ウェイト/リグタブのこれらのセクションを自動的に展開して読み込みます。アニメーションは既定のクリップも再生します。',
+  'settings.autoLoadWeight': 'ウェイト',
+  'settings.autoLoadRig': 'リグ',
+  'settings.autoLoadAnimation': 'アニメーション',
   'animation.select': 'アニメーションを選択',
   'animation.previous': '前のアニメーション',
   'animation.next': '次のアニメーション',

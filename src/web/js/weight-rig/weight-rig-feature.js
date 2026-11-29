@@ -81,7 +81,7 @@ export async function loadWeightRigFeature() {
       ...core.weightRigApi,
       createRigOverlayController: overlay.createRigOverlayController,
       weightRigStatus: status.weightRigStatus,
-      loadWeightRigForModel: panel.loadWeightRigForModel,
+      expandWeightRigSections: panel.expandWeightRigSections,
       isWeightRigActivating: panel.isWeightRigActivating,
     };
     panel.initWeightRigPanel();

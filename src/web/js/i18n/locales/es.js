@@ -1,7 +1,10 @@
 export default {
-  'settings.autoLoadWeightRig': 'Cargar pesos/rig automáticamente',
-  'settings.autoLoadWeightRigDescription':
-    'Carga los pesos/rig cuando finalicen el modelo, las texturas y la restauración automática de piezas. Reproduce la primera animación disponible.',
+  'settings.autoLoad': 'Carga automática',
+  'settings.autoLoadDescription':
+    'Cuando termina de cargarse un modelo, expande y carga automáticamente estas secciones de Peso/Rig. Animación también reproduce el clip predeterminado.',
+  'settings.autoLoadWeight': 'Peso',
+  'settings.autoLoadRig': 'Rig',
+  'settings.autoLoadAnimation': 'Animación',
   'animation.select': 'Seleccionar animación',
   'animation.previous': 'Animación anterior',
   'animation.next': 'Animación siguiente',

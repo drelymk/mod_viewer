@@ -1,7 +1,10 @@
 export default {
-  'settings.autoLoadWeightRig': 'Автозагрузка весов/рига',
-  'settings.autoLoadWeightRigDescription':
-    'Загружать веса/риг после модели, текстур и автоматического восстановления частей. Воспроизводить первую доступную анимацию.',
+  'settings.autoLoad': 'Автозагрузка',
+  'settings.autoLoadDescription':
+    'После загрузки модели автоматически разворачивать и загружать эти разделы вкладки «Вес/Риг». Анимация также воспроизводит клип по умолчанию.',
+  'settings.autoLoadWeight': 'Вес',
+  'settings.autoLoadRig': 'Риг',
+  'settings.autoLoadAnimation': 'Анимация',
   'animation.select': 'Выбрать анимацию',
   'animation.previous': 'Предыдущая анимация',
   'animation.next': 'Следующая анимация',

@@ -185,8 +185,10 @@ When an original Asset has an extracted game rig (step 9), Assets and compatible
 mods use its named skeleton instead, and `ANIMATION` lists the game's clips and
 sequences. Clips include facial morphs, spring-bone secondary motion and props;
 in-game cloth simulation and game events are not replayed. Animation suspends
-Weight physics, and manual posing stops playback. Turn on `Settings` > `Auto load
-Weight/Rig` to load the rig and start the first animation automatically. See
+Weight physics, and manual posing stops playback. `Settings` > `Auto load Weight`,
+`Auto load Rig` and `Auto load Animation` each expand and load their section (the
+Weight/Rig tab's `WEIGHT`, `RIG` and `ANIMATION` sections start collapsed) after the
+model finishes loading; `Animation` also plays the default animation. See
 [Asset rig sidecars](docs/asset-rig.md) for the formats.
 
 Rig tools only pose the preview; they never write poses into the mod.

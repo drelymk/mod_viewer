@@ -803,14 +803,22 @@
       <input id="settings-auto-restore" type="checkbox" role="switch" aria-labelledby="settings-auto-restore-label"
              aria-describedby="settings-auto-restore-description">
     </label>
-    <label class="settings-option" for="settings-auto-load-weight-rig">
-      <span class="settings-option-copy">
-        <span id="settings-auto-load-weight-rig-label" class="settings-option-title" data-i18n="settings.autoLoadWeightRig">Auto load Weight/Rig</span>
-        <span id="settings-auto-load-weight-rig-description" class="modal-field-hint" data-i18n="settings.autoLoadWeightRigDescription">Load Weight/Rig after the model, textures and automatic part restoration finish. Play the first available animation.</span>
-      </span>
-      <input id="settings-auto-load-weight-rig" type="checkbox" role="switch" aria-labelledby="settings-auto-load-weight-rig-label"
-             aria-describedby="settings-auto-load-weight-rig-description">
-    </label>
+    <section class="settings-auto-load" aria-labelledby="settings-auto-load-title" aria-describedby="settings-auto-load-description">
+      <h5 id="settings-auto-load-title" class="settings-option-title" data-i18n="settings.autoLoad">Auto load</h5>
+      <p id="settings-auto-load-description" class="modal-field-hint" data-i18n="settings.autoLoadDescription">After a model finishes loading, expand and load these Weight/Rig sections automatically. Animation also plays the default clip.</p>
+      <label class="settings-auto-load-option" for="settings-auto-load-weight">
+        <span id="settings-auto-load-weight-label" class="settings-option-title" data-i18n="settings.autoLoadWeight">Weight</span>
+        <input id="settings-auto-load-weight" type="checkbox" role="switch" aria-labelledby="settings-auto-load-weight-label">
+      </label>
+      <label class="settings-auto-load-option" for="settings-auto-load-rig">
+        <span id="settings-auto-load-rig-label" class="settings-option-title" data-i18n="settings.autoLoadRig">Rig</span>
+        <input id="settings-auto-load-rig" type="checkbox" role="switch" aria-labelledby="settings-auto-load-rig-label">
+      </label>
+      <label class="settings-auto-load-option" for="settings-auto-load-animation">
+        <span id="settings-auto-load-animation-label" class="settings-option-title" data-i18n="settings.autoLoadAnimation">Animation</span>
+        <input id="settings-auto-load-animation" type="checkbox" role="switch" aria-labelledby="settings-auto-load-animation-label">
+      </label>
+    </section>
     <section class="settings-game-folders" aria-labelledby="settings-game-folders-title">
       <h5 id="settings-game-folders-title" class="settings-option-title" data-i18n="settings.gameFolders">Game directory</h5>
       <p class="modal-field-hint" data-i18n="settings.gameFoldersHint">Saved folders prefill the game folder when extracting.</p>

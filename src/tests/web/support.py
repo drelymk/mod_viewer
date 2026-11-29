@@ -243,6 +243,22 @@ def wait_loaded(page, count=1):
     page.locator('.draw-item').first.wait_for()
 
 
+ALL_AUTO_LOAD = {'autoLoadWeight': True, 'autoLoadRig': True, 'autoLoadAnimation': True}
+
+
+def expand_weight_rig_sections(page, order=(2, 1, 0)):
+    """Expand every collapsed Weight/Rig section (Weight, Rig, Animation indexes), as a user does.
+
+    Animation goes first by default: its clips need only the shared weights, so
+    they are ready before the slower Rig branch starts.
+    """
+    toggles = page.locator('.weight-rig-section-toggle')
+    toggles.first.wait_for()
+    for index in order:
+        if toggles.nth(index).get_attribute('aria-expanded') == 'false':
+            toggles.nth(index).click()
+
+
 def bridge_calls(page, name):
     return page.evaluate("name => window.__bridge.calls.filter(call => call.name === name).map(call => call.args)", name)
 

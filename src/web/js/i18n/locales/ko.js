@@ -1,7 +1,10 @@
 export default {
-  'settings.autoLoadWeightRig': '웨이트/리그 자동 로드',
-  'settings.autoLoadWeightRigDescription':
-    '모델, 텍스처 및 자동 부품 복원이 완료되면 웨이트/리그를 로드하고 첫 번째 애니메이션을 재생합니다.',
+  'settings.autoLoad': '자동 로드',
+  'settings.autoLoadDescription':
+    '모델 로드가 끝나면 웨이트/리그 탭의 이 섹션들을 자동으로 펼쳐 로드합니다. 애니메이션은 기본 클립도 재생합니다.',
+  'settings.autoLoadWeight': '웨이트',
+  'settings.autoLoadRig': '리그',
+  'settings.autoLoadAnimation': '애니메이션',
   'animation.select': '애니메이션 선택',
   'animation.previous': '이전 애니메이션',
   'animation.next': '다음 애니메이션',
