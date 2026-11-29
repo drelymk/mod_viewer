@@ -241,7 +241,7 @@ def _explicit_textures(root, metadata_relative, component, ordinal, files, textu
     rows = component.get("texture_hashes")
     for row in rows if isinstance(rows, list) else ():
         for item in canonical_rows(row):
-            if len(item) < 4 or not isinstance(item[3], str):
+            if not isinstance(item[3], str):
                 continue
             path = asset_paths.safe_asset_path(root, os.path.join(os.path.dirname(metadata_relative), item[3]))
             role = row_role(item)

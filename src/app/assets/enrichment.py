@@ -91,7 +91,8 @@ def _texture_records(binding, raw):
         return []
     records = []
     compact = is_viewer_metadata(raw)
-    native_wwmi = (isinstance(raw, dict) and binding.asset_type == "WWMI" and raw.get("vb0_hash")
+    wwmi = binding.asset_type == "WWMI"
+    native_wwmi = (isinstance(raw, dict) and wwmi and raw.get("vb0_hash")
                    and (compact or any(authored_range(entry, 0) for entry in _entries(raw)
                                        if isinstance(entry, dict))))
     for entry in _entries(raw):
@@ -131,10 +132,7 @@ def _texture_records(binding, raw):
         textures = entry.get("texture_hashes", entry.get("textureHashes"))
         if not isinstance(textures, list) or position >= len(textures):
             continue
-        row = textures[position] or []
-        wwmi = binding.asset_type == "WWMI"
-        if wwmi:
-            row = canonical_rows(row)
+        row = canonical_rows(textures[position]) if wwmi else textures[position] or []
         for item in row:
             if not isinstance(item, list) or len(item) < 3:
                 continue

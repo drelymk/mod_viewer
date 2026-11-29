@@ -179,7 +179,7 @@ drawindexed = 3,0,0
       "TextureSlot01Variant001"], {1: 1}),
 ])
 def test_labelled_slots_are_proven_only_between_gapless_named_neighbours(labels, expected):
-    from app.assets.metadata import labelled_slots as _labelled_slots
+    from app.assets.texture_rows import labelled_slots as _labelled_slots
 
     row = [[label, ".dds", f"{index:08x}", "x.dds"] for index, label in enumerate(labels)]
     assert _labelled_slots(row) == expected
@@ -1288,8 +1288,8 @@ def _rows(*labels):
     return [[label, ".dds", f"{index:08x}", f"f{index}.dds"] for index, label in enumerate(labels)]
 
 
-@pytest.mark.parametrize(("name", "rows", "options", "expected"), [
-    ("in-place role", _rows("TextureSlot00", "Diffuse", "TextureSlot02"), {},
+@pytest.mark.parametrize(("name", "rows", "expected"), [
+    ("in-place role", _rows("TextureSlot00", "Diffuse", "TextureSlot02"),
      [["TextureSlot00", ".dds", "00000000", "f0.dds"],
       ["TextureSlot01", ".dds", "00000001", "f1.dds", "Diffuse"],
       ["TextureSlot02", ".dds", "00000002", "f2.dds"]]),
@@ -1297,28 +1297,23 @@ def _rows(*labels):
      [*_rows("Diffuse")[:1], *[["NormalMap", "", "", None]] * 2,
       ["TextureSlot00", ".dds", "00000010", "a.dds"], ["TextureSlot01", ".dds", "00000011", "b.dds"],
       ["TextureCandidate", ".dds", "00000000", "f0.dds", "diffuse"], ["TextureSlot03", ".dds", "00000013", "c.dds"]],
-     {}, [["TextureSlot00", ".dds", "00000010", "a.dds"], ["TextureSlot01", ".dds", "00000011", "b.dds"],
+     [["TextureSlot00", ".dds", "00000010", "a.dds"], ["TextureSlot01", ".dds", "00000011", "b.dds"],
           ["TextureSlot02", ".dds", "00000000", "f0.dds", "Diffuse"], ["TextureSlot03", ".dds", "00000013", "c.dds"]]),
     ("later choice with the hash of one slot",
      [*_rows("Diffuse"), ["TextureSlot00", ".dds", "00000001", "a.dds"], ["TextureSlot01", ".dds", "00000000", "f0.dds"]],
-     {}, [["TextureSlot00", ".dds", "00000001", "a.dds"], ["TextureSlot01", ".dds", "00000000", "f0.dds", "Diffuse"]]),
+     [["TextureSlot00", ".dds", "00000001", "a.dds"], ["TextureSlot01", ".dds", "00000000", "f0.dds", "Diffuse"]]),
     ("later choice naming no captured slot is kept as an extra row",
-     [*_rows("Diffuse"), ["TextureSlot00", ".dds", "00000001", "a.dds"]], {},
+     [*_rows("Diffuse"), ["TextureSlot00", ".dds", "00000001", "a.dds"]],
      [["TextureSlot00", ".dds", "00000001", "a.dds"], ["TextureExtra01", ".dds", "00000000", "f0.dds", "Diffuse"]]),
-    ("migration drops it instead", [*_rows("Diffuse"), ["TextureSlot00", ".dds", "00000001", "a.dds"]],
-     {"drop_unmatched": True}, [["TextureSlot00", ".dds", "00000001", "a.dds"]]),
     ("two slots with the same hash prove neither",
      [*_rows("Diffuse"), ["TextureSlot00", ".dds", "00000000", "f0.dds"], ["TextureSlot01", ".dds", "00000000", "f0.dds"]],
-     {"drop_unmatched": True}, [["TextureSlot00", ".dds", "00000000", "f0.dds"], ["TextureSlot01", ".dds", "00000000", "f0.dds"]]),
-    ("a log may place a row the layout cannot",
-     [*_rows("Diffuse"), ["TextureSlot01", ".dds", "00000001", "a.dds"]],
-     {"slot_of": lambda index, item: 0 if index == 0 else None},
-     [["TextureSlot00", ".dds", "00000000", "f0.dds", "Diffuse"], ["TextureSlot01", ".dds", "00000001", "a.dds"]]),
+     [["TextureSlot00", ".dds", "00000000", "f0.dds"], ["TextureSlot01", ".dds", "00000000", "f0.dds"],
+      ["TextureExtra01", ".dds", "00000000", "f0.dds", "Diffuse"]]),
 ])
-def test_canonical_rows_read_old_and_new_shapes_as_slot_first_rows(name, rows, options, expected):
+def test_canonical_rows_read_old_and_new_shapes_as_slot_first_rows(name, rows, expected):
     from app.assets.texture_rows import canonical_rows
 
-    assert canonical_rows(rows, **options) == expected
+    assert canonical_rows(rows) == expected
     assert canonical_rows(expected) == expected  # the new shape is its own canonical form
 
 

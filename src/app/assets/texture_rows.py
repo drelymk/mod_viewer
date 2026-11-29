@@ -8,16 +8,20 @@ role moves: extraction sets it where it proves a role, and a saved choice moves
 it onto the row holding the chosen file.
 
 Older Metadata used the role as the first element. ``canonical_rows`` reads that
-shape too, so old Assets keep loading and migration is one function.
+shape too, so old Assets keep loading without a manual migration.
 """
 
 import re
 
-from .metadata import ROLE_LABELS, labelled_slots, texture_role
+from .metadata import ROLE_LABELS, texture_role
 
 
 _CAPTURED = re.compile(r"TextureSlot(\d+)(Variant\d+)?", re.I)
-_EXTRA = re.compile(r"TextureExtra\d+", re.I)
+_EXTRA = re.compile(r"TextureExtra(\d+)", re.I)
+
+
+def _label(item):
+    return item[0] if isinstance(item, list) and item and isinstance(item[0], str) else None
 
 
 def slot_label(slot):
@@ -29,23 +33,40 @@ def role_label(role):
     return ROLE_LABELS["normal_map" if role == "normal_data" else role]
 
 
-def is_row_label(label):
-    return isinstance(label, str) and bool(_CAPTURED.fullmatch(label) or _EXTRA.fullmatch(label))
-
-
 def row_slot(item):
     """Shader slot of a primary-pass row, else None (variants and extras have none)."""
-    match = _CAPTURED.fullmatch(item[0]) if isinstance(item, list) and item and isinstance(item[0], str) else None
+    match = _CAPTURED.fullmatch(_label(item) or "")
     return int(match[1]) if match and not match[2] else None
 
 
 def is_extra(item):
-    return isinstance(item, list) and bool(item) and isinstance(item[0], str) and bool(_EXTRA.fullmatch(item[0]))
+    return bool(_EXTRA.fullmatch(_label(item) or ""))
 
 
 def row_role(item):
     """Role key carried by a new-shape row's trailing label, else None."""
     return texture_role(item[4]) if isinstance(item, list) and len(item) > 4 else None
+
+
+def labelled_slots(row):
+    """Map row index to shader slot for role-labelled entries of an old-shape row.
+
+    Old rows list the primary pass in slot order, naming unlabelled entries
+    ``TextureSlotNN`` and labelled ones by role (other passes trail as
+    ``...VariantNNN``). A labelled entry's slot is proven only between named
+    neighbours with no hidden gap; otherwise it stays unknown.
+    """
+    named = {index: slot for index, item in enumerate(row) if (slot := row_slot(item)) is not None}
+    slots = {}
+    for index, item in enumerate(row):
+        if index in named or _label(item) is None:
+            continue
+        before = max((i for i in named if i < index), default=None)
+        after = min((i for i in named if i > index), default=None)
+        if (before is not None and after is not None
+                and named[after] - named[before] == after - before):
+            slots[index] = named[before] + index - before
+    return slots
 
 
 def captured_row(texture, extension, reference):
@@ -54,7 +75,8 @@ def captured_row(texture, extension, reference):
     if _CAPTURED.fullmatch(label):
         return [label, extension, texture["hash"], reference]
     row = [slot_label(texture["slot"]), extension, texture["hash"], reference]
-    return [*row, role_label(texture_role(label))] if texture_role(label) else row
+    role = texture_role(label)
+    return [*row, role_label(role)] if role else row
 
 
 def _row(label, item, role):
@@ -73,8 +95,9 @@ def _same_hash(left, right):
 
 def set_role(rows, target, role):
     """Move ``role`` onto ``target``, taking it from any row that held it."""
+    key = texture_role(role_label(role))
     for item in rows:
-        if len(item) > 4 and texture_role(item[4]) == texture_role(role_label(role)):
+        if row_role(item) == key:
             del item[4:]
     if target is not None:
         del target[4:]
@@ -82,34 +105,31 @@ def set_role(rows, target, role):
 
 
 def next_extra_label(rows):
-    used = {int(label[len("TextureExtra"):]) for label in (r[0] for r in rows) if _EXTRA.fullmatch(label)}
+    used = {int(match[1]) for item in rows if (match := _EXTRA.fullmatch(_label(item) or ""))}
     return f"TextureExtra{next(n for n in range(1, len(used) + 2) if n not in used):02d}"
 
 
-def canonical_rows(rows, *, slot_of=None, drop_unmatched=False):
+def canonical_rows(rows):
     """Return ``rows`` in the slot-first shape, reading either shape.
 
-    A role row at a proven position takes that slot (``slot_of(index, item)`` may
-    prove it from an extraction log instead). A role row with no slot is a later
-    choice: it moves onto the one primary-pass row with the same hash, otherwise
-    it becomes an ``TextureExtra`` row, or is dropped with ``drop_unmatched``.
-    Empty role rows were explicit clears, recorded by the authored roles instead.
+    A role row at a proven position takes that slot. A role row with no slot is a
+    later choice: it moves onto the one primary-pass row with the same hash,
+    otherwise it becomes a ``TextureExtra`` row. Empty role rows were explicit
+    clears, recorded by the authored roles instead.
     """
     rows = rows if isinstance(rows, list) else []
     proven = labelled_slots(rows)
     result, chosen = [], []
     for index, item in enumerate(rows):
-        if not isinstance(item, list) or len(item) < 3 or not isinstance(item[0], str):
+        label = _label(item)
+        if label is None or len(item) < 3:
             continue
-        label = item[0]
-        if is_row_label(label):
+        if _CAPTURED.fullmatch(label) or _EXTRA.fullmatch(label):
             result.append(_row(label, item, row_role(item)))
             continue
         candidate = label.casefold() == "texturecandidate"
         role = row_role(item) if candidate else texture_role(label)
         slot = proven.get(index)
-        if slot is None and slot_of is not None:
-            slot = slot_of(index, item)
         if slot is not None:
             held = next((row for row in result if row[0] == slot_label(slot)), None)
             if held is None:
@@ -126,7 +146,7 @@ def canonical_rows(rows, *, slot_of=None, drop_unmatched=False):
         matches = [row for row in result if row_slot(row) is not None and _same_hash(row[2], item[2])]
         if len(matches) == 1 and (len(matches[0]) < 5 or row_role(matches[0]) == role):
             set_role(result, matches[0], role)
-        elif not drop_unmatched:
+        else:
             extra = _row(next_extra_label(result), item, None)
             result.append(extra)
             set_role(result, extra, role)
