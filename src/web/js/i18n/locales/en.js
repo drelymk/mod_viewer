@@ -1,7 +1,10 @@
 export default {
-  'settings.autoLoadWeightRig': 'Auto load Weight/Rig',
-  'settings.autoLoadWeightRigDescription':
-    'Load Weight/Rig after the model, textures and automatic part restoration finish. Play the first available animation.',
+  'settings.autoLoad': 'Auto load',
+  'settings.autoLoadDescription':
+    'After a model finishes loading, expand and load these Weight/Rig sections automatically. Animation also plays the default clip.',
+  'settings.autoLoadWeight': 'Weight',
+  'settings.autoLoadRig': 'Rig',
+  'settings.autoLoadAnimation': 'Animation',
   'animation.select': 'Select animation',
   'animation.previous': 'Previous animation',
   'animation.next': 'Next animation',

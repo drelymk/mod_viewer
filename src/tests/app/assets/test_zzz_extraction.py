@@ -206,25 +206,26 @@ filename = blend.buf
     manifest = preview._skinning_manifests[str(mod)]
     key = next(iter(manifest))
     manifest[key] = replace(retained, skinning_source=replace(retained.skinning_source, native_palette_hashes=("44444444",)))
-    assert preview.get_model_skinning_preview(str(mod))["game_rigs"] == {}
+    # A hash the Asset never captured is no evidence; the bound component's own palette binds.
+    assert len(preview.get_model_skinning_preview(str(mod))["game_rigs"]) == 1
     manifest[key] = retained
-    # Missing ordinals may resolve only when the captured hash/range is unique.
+    # A captured hash/range that is not unique binds its first palette.
     rig_file = asset / "Rig.json"
     original = rig_file.read_bytes()
     ambiguous = json.loads(original)
     ambiguous["components"].append({**ambiguous["components"][0], "component_ordinal": 1})
     rig_file.write_text(json.dumps(ambiguous))
-    assert preview.get_model_skinning_preview(str(mod))["game_rigs"] == {}
+    assert len(preview.get_model_skinning_preview(str(mod))["game_rigs"]) == 1
     rig_file.write_bytes(original)
     # A positively weighted ID the proven palette lacks still adopts it; that ID stays at rest.
     (mod / "blend.buf").write_bytes(struct.pack("<4f4I", .75, .25, 0, 0, 8, 99, 0, 0) * 4)
     partial = preview.get_model_skinning_preview(str(mod))
     assert partial["status"] == "ok" and list(partial["game_rigs"]) == [rig["id"]]
     assert [entry["game_unmapped_bone_ids"] for entry in partial["meshes"].values()] == [[99]]
-    # Changed captured metadata must invalidate even an otherwise matching stock program.
+    # Changed captured metadata voids the stock-program proof, not the rig.
     (mod / "blend.buf").write_bytes(struct.pack("<4f4I", .75, .25, 0, 0, 8, 12, 0, 0) * 4)
     (asset / "hash.json").write_text(json.dumps(metadata) + "\n")
-    assert preview.get_model_skinning_preview(str(mod))["game_rigs"] == {}
+    assert len(preview.get_model_skinning_preview(str(mod))["game_rigs"]) == 1
     preview.clear_loaded_model()
 
 
@@ -283,11 +284,13 @@ def test_zzz_package_reimport_and_exact_capture_admission_lifecycle(tmp_path, sh
     assert resolve(captured_palette=True)["bone_map"] == {"8": 1, "12": 2}
     digest = rig["skin_bindings"][0]["sha256"]
     assert resolve(blend_sha256=digest)["version"] == 2
-    assert resolve(blend_sha256="0" * 64) is None
+    assert resolve(blend_sha256="0" * 64)["bone_map"] == {"8": 1, "12": 2}
     assert resolve_game_rig(binding, source, [99], {root}, {}, captured_palette=True) is None
     vb = Path(root) / part.skinning.file
     vb.write_text(vb.read_text().replace("0.75", "0.7"))
-    assert resolve(captured_palette=True) is None
+    # Changed captured geometry withholds only the morph binding.
+    changed = resolve(captured_palette=True)
+    assert changed["bone_map"] == {"8": 1, "12": 2} and changed["morph_binding"] is None
 
 
 def test_zzz_serialized_inverse_binds_preserve_affine_placement(tmp_path):

@@ -1,6 +1,9 @@
 export default {
-  'settings.autoLoadWeightRig': '自动加载权重/骨架',
-  'settings.autoLoadWeightRigDescription': '模型、纹理和自动部件恢复完成后加载权重/骨架，并播放第一个可用动画。',
+  'settings.autoLoad': '自动加载',
+  'settings.autoLoadDescription': '模型加载完成后，自动展开并加载权重/骨架标签页中的这些部分。动画还会播放默认剪辑。',
+  'settings.autoLoadWeight': '权重',
+  'settings.autoLoadRig': '骨架',
+  'settings.autoLoadAnimation': '动画',
   'animation.select': '选择动画',
   'animation.previous': '上一个动画',
   'animation.next': '下一个动画',

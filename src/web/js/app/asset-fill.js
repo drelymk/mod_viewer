@@ -198,7 +198,8 @@ export async function loadMissingAssetParts({ automatic = false } = {}) {
     state.assetFill.loaded = true;
     state.assetFill.fillId = transactionFillId;
     const weightRig = getLoadedWeightRigFeature();
-    if (weightRig?.getModelWeightState().loaded) await weightRig.loadRigAnimationLibrary();
+    // Only an already published library follows the new parts; filling never loads Animation.
+    if (weightRig?.getModelWeightState().loaded) await weightRig.loadRigAnimationLibrary({ onlyIfPublished: true });
     if (!assetFillOperationIsCurrent(operation, path)) {
       await rollback();
       return false;

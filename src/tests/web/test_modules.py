@@ -1366,7 +1366,9 @@ def test_settings_wait_for_saved_preference_and_preserve_changes_during_load(mod
       document.body.innerHTML = `<button id="settings-btn"></button>
         <div id="settings-backdrop"><section id="settings-dialog">
           <button id="settings-close"></button><input id="settings-auto-restore" type="checkbox">
-          <input id="settings-auto-load-weight-rig" type="checkbox">
+          <input id="settings-auto-load-weight" type="checkbox">
+          <input id="settings-auto-load-rig" type="checkbox">
+          <input id="settings-auto-load-animation" type="checkbox">
           <button id="settings-done"></button></section></div>`;
       let resolveRead;
       let resolveSaved;
@@ -1385,7 +1387,7 @@ def test_settings_wait_for_saved_preference_and_preserve_changes_during_load(mod
       let checked = false;
       const reading = settings.shouldAutoRestoreMissingAssetParts().then(value => {checked = true; return value;});
       let rigChecked = false;
-      const rigReading = settings.shouldAutoLoadWeightRig().then(value => {rigChecked = true; return value;});
+      const rigReading = settings.getAutoLoadSections().then(value => {rigChecked = true; return value;});
       await Promise.resolve();
       const waiting = !checked && !rigChecked;
       const input = document.getElementById('settings-auto-restore');
@@ -1395,10 +1397,10 @@ def test_settings_wait_for_saved_preference_and_preserve_changes_during_load(mod
       await persistence.ready;
       const enabled = await reading;
       const rigDefault = await rigReading;
-      const rigInput = document.getElementById('settings-auto-load-weight-rig');
+      const rigInput = document.getElementById('settings-auto-load-rig');
       rigInput.checked = true;
       rigInput.dispatchEvent(new Event('change'));
-      const rigEnabled = await settings.shouldAutoLoadWeightRig();
+      const rigEnabled = await settings.getAutoLoadSections();
       input.checked = false;
       input.dispatchEvent(new Event('change'));
       const disabled = await settings.shouldAutoRestoreMissingAssetParts();
@@ -1407,8 +1409,9 @@ def test_settings_wait_for_saved_preference_and_preserve_changes_during_load(mod
     }""")
     assert result == {
         'waiting': True, 'enabled': True, 'disabled': False, 'checked': False,
-        'rigDefault': False, 'rigEnabled': True,
-        'writes': [{'autoRestoreMissingAssetParts': True}, {'autoLoadWeightRig': True},
+        'rigDefault': {'weight': False, 'rig': False, 'animation': False},
+        'rigEnabled': {'weight': False, 'rig': True, 'animation': False},
+        'writes': [{'autoRestoreMissingAssetParts': True}, {'autoLoadRig': True},
                    {'autoRestoreMissingAssetParts': False}],
     }
 
@@ -2616,6 +2619,45 @@ def test_weight_rig_activation_cancels_after_model_rebaseline(module_page):
     }""")
     assert result['result']['stale'] is True
     assert result['calls'] == []
+
+
+def test_weight_rig_activation_loads_only_requested_branches_and_shares_running_work(module_page):
+    result = module_page.evaluate("""async () => {
+      const {createWeightRigActivationSession} = await import('./js/weight-rig/weight-rig-activation-session.js');
+      let releaseRig;
+      const rigGate = new Promise(resolve => { releaseRig = resolve; });
+      const calls = [];
+      const session = createWeightRigActivationSession({
+        getGeneration: () => 1,
+        ensureWeightsLoaded: async () => ({loaded: true}),
+        waitForWeightReadyPaint: async () => {},
+        branches: {
+          weight: async () => { calls.push('weight'); return {selection: true}; },
+          rig: async () => { calls.push('rig'); await rigGate; return {loaded: true}; },
+          animation: async () => { calls.push('animation'); return {clips: []}; },
+        },
+      });
+      const animation = await session.activate(['animation']);
+      const afterAnimation = [...calls];
+      const rigRequest = session.activate(['rig']);
+      const everything = session.activate();
+      while (!calls.includes('weight')) await new Promise(resolve => setTimeout(resolve, 0));
+      releaseRig();
+      const [rig, all] = await Promise.all([rigRequest, everything]);
+      const finished = [...calls];
+      session.invalidate();
+      await session.activate(['weight']);
+      return {animationKeys: Object.keys(animation).sort(), afterAnimation, rigKeys: Object.keys(rig).sort(),
+        allKeys: Object.keys(all).sort(), stale: [animation.stale, rig.stale, all.stale], finished, final: calls};
+    }""")
+    assert result['animationKeys'] == ['animation', 'stale', 'weights']
+    assert result['afterAnimation'] == ['animation']
+    assert result['rigKeys'] == ['rig', 'stale', 'weights']
+    assert result['allKeys'] == ['animation', 'rig', 'stale', 'weight', 'weights']
+    assert result['stale'] == [False, False, False]
+    # The Rig ran once for both overlapping requests and finished branches were not repeated.
+    assert result['finished'] == ['animation', 'rig', 'weight']
+    assert result['final'] == ['animation', 'rig', 'weight', 'weight']
 
 
 def test_source_rig_surface_failure_recovery_and_cache_lifecycle(module_page):

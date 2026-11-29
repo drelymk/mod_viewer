@@ -48,7 +48,10 @@
   verified hash cannot activate unrelated replacements.
 - Ordered, conditional slot writes are kept separately from material roles. Only
   semantic or unambiguous component hash evidence promotes them to role rules; an
-  ambiguous numeric slot stays a manual choice. Exported slot declarations need
+  ambiguous numeric slot stays a manual choice. The one exception is the
+  metadata-proven diffuse slot with several unconditional files (untracked runtime
+  routes): keep the route naming the labelled hash, else the first, never the Asset
+  fallback. Exported slot declarations need
   matching component geometry, an independently labelled Asset hash/role and the
   bound mod-relative filename; once established for a draw the role applies to
   its conditional writes, including null. Keep declarations per INI and never

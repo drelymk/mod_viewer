@@ -9,17 +9,21 @@ function afterWeightReadyPaint() {
 const failure = (error) => ({ error: error instanceof Error ? error.message : String(error) });
 const succeeded = (result) => result !== false && !result?.error;
 
+export const ACTIVATION_BRANCHES = Object.freeze(['weight', 'rig', 'animation']);
+
 /**
- * Activate Weight/Rig in two stages. The shared stage decodes the model's
- * weights, which every feature reads, and lets the Weight-ready state paint.
- * Then three independent branches run in parallel:
+ * Activate Weight/Rig sections in two stages. The shared stage decodes the
+ * model's weights, which every feature reads, and lets the Weight-ready state
+ * paint. Then only the requested branches run, in parallel:
  * - weight: restore the saved bone selection, then sync Physics to it (Physics
  *   consumes the selected source rigs directly, so it never waits on the Rig);
  * - rig: build the model rig;
  * - animation: publish the game-clip library, which needs only the weights.
+ * `activate(names)` may be called repeatedly with different branches (one call
+ * per expanded section); later calls add work without cancelling earlier ones.
  * A branch that succeeds is kept until `invalidate()` (called on every model
- * rebaseline); a failed one retries on the next activation without rerunning
- * the others.
+ * rebaseline); a failed one retries on the next request without rerunning the
+ * others, and a branch already running is shared by concurrent requests.
  */
 export function createWeightRigActivationSession({
   getGeneration,
@@ -28,26 +32,37 @@ export function createWeightRigActivationSession({
   waitForWeightReadyPaint = afterWeightReadyPaint,
 } = {}) {
   let activationSerial = 0;
-  let activeActivation = null;
+  // Requests of the current generation, keyed by their branch list.
+  let current = null;
   let painted = false;
   const done = new Map();
+  const running = new Map();
 
   function runBranch(name, isCurrent) {
     if (done.has(name)) return Promise.resolve(done.get(name));
-    return Promise.resolve()
+    if (running.has(name)) return running.get(name);
+    const request = Promise.resolve()
       .then(() => branches[name]?.({ isCurrent }))
       .catch(failure)
       .then((result) => {
         if (isCurrent() && succeeded(result)) done.set(name, result);
         return result;
+      })
+      .finally(() => {
+        if (running.get(name) === request) running.delete(name);
       });
+    running.set(name, request);
+    return request;
   }
 
-  function activate() {
+  function activate(requested = ACTIVATION_BRANCHES) {
+    const names = ACTIVATION_BRANCHES.filter((name) => requested.includes(name));
     const generation = getGeneration();
-    if (activeActivation?.generation === generation) return activeActivation.promise;
-    const serial = ++activationSerial;
-    const isCurrent = () => serial === activationSerial && generation === getGeneration();
+    if (current?.generation !== generation) current = { generation, serial: ++activationSerial, requests: new Map() };
+    const session = current;
+    const key = names.join(',');
+    if (session.requests.has(key)) return session.requests.get(key);
+    const isCurrent = () => session.serial === activationSerial && generation === getGeneration();
 
     const promise = (async () => {
       let weights;
@@ -62,23 +77,26 @@ export function createWeightRigActivationSession({
         if (!isCurrent()) return { weights, stale: true };
         painted = true;
       }
-      const [weight, rig, animation] = await Promise.all(
-        ['weight', 'rig', 'animation'].map((name) => runBranch(name, isCurrent)),
-      );
-      return { weights, weight, rig, animation, stale: !isCurrent() };
+      const results = await Promise.all(names.map((name) => runBranch(name, isCurrent)));
+      return {
+        weights,
+        ...Object.fromEntries(names.map((name, index) => [name, results[index]])),
+        stale: !isCurrent(),
+      };
     })().finally(() => {
-      if (activeActivation?.serial === serial) activeActivation = null;
+      if (session.requests.get(key) === promise) session.requests.delete(key);
     });
 
-    activeActivation = { generation, serial, promise };
+    session.requests.set(key, promise);
     return promise;
   }
 
   function invalidate() {
     activationSerial += 1;
-    activeActivation = null;
+    current = null;
     painted = false;
     done.clear();
+    running.clear();
   }
 
   return { activate, invalidate };

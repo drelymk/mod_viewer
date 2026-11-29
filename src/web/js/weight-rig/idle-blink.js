@@ -35,6 +35,11 @@ export function idleBlinkWeight(time) {
   return 1 - smooth((elapsed - CLOSE - HOLD) / OPEN);
 }
 
+/** Blink closure for clips whose own eye shapes are held; paused playback keeps eyes open. */
+export function heldFaceBlink(time, playing) {
+  return playing ? idleBlinkWeight(time) : 0;
+}
+
 /** Prepare a backend `idle_morphs` descriptor once its shared target buffer is loaded. */
 export function createIdleBlink(descriptor, buffer) {
   const scales = Array.isArray(descriptor.scales) ? Float32Array.from(descriptor.scales) : null;

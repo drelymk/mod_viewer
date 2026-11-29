@@ -25,7 +25,8 @@ def test_viewer_preferences_explicit_lifecycle_preserves_other_config(tmp_path):
         "toonShading": True, "grid": False, "smoothShading": False,
         "textureMode": "diffuse", "keyLightIntensity": 0.75,
         "navigationGizmo": False, "autoRestoreMissingAssetParts": True,
-        "panelOpacity": 0, "language": "es", "autoLoadWeightRig": True,
+        "panelOpacity": 0, "language": "es",
+        "autoLoadWeight": True, "autoLoadRig": False, "autoLoadAnimation": True,
         "leftDockWidth": 400, "rightDockWidth": 500,
     }
     for name, value in settings.items():
@@ -41,7 +42,8 @@ def test_viewer_preferences_explicit_lifecycle_preserves_other_config(tmp_path):
         "toonShading": False, "grid": True, "smoothShading": True,
         "textureMode": "all", "keyLightIntensity": 1,
         "navigationGizmo": True, "autoRestoreMissingAssetParts": False,
-        "panelOpacity": 58, "language": "en", "autoLoadWeightRig": False,
+        "panelOpacity": 58, "language": "en",
+        "autoLoadWeight": False, "autoLoadRig": False, "autoLoadAnimation": False,
         "leftDockWidth": 338, "rightDockWidth": 316,
     }
     assert viewer_preferences.save_preferences(defaults, filename) == defaults
@@ -72,6 +74,31 @@ def test_legacy_glossy_preferences_load_and_save_as_numeric_levels(tmp_path, leg
     assert type(saved["glossy"]) is int
 
 
+def test_legacy_auto_load_weight_rig_migrates_to_split_preferences(tmp_path):
+    filename = tmp_path / "config.json"
+    value = {"version": 1, "modFolders": [], "viewerPreferences": {
+        "autoLoadWeightRig": True, "autoLoadRig": False,
+    }}
+    filename.write_text(json.dumps(value), encoding="utf-8")
+    assert viewer_preferences.load_preferences(filename) == {
+        "autoLoadWeight": True, "autoLoadRig": False, "autoLoadAnimation": True,
+    }
+
+    assert viewer_preferences.save_preferences({"autoLoadAnimation": False}, filename) == {
+        "autoLoadWeight": True, "autoLoadRig": False, "autoLoadAnimation": False,
+    }
+    saved = json.loads(filename.read_text(encoding="utf-8"))["viewerPreferences"]
+    assert saved == {
+        "autoLoadWeight": True, "autoLoadRig": False, "autoLoadAnimation": False,
+    }
+
+    fresh = tmp_path / "fresh.json"
+    viewer_preferences.save_preferences({"autoLoadWeightRig": True}, fresh)
+    assert json.loads(fresh.read_text(encoding="utf-8"))["viewerPreferences"] == {
+        "autoLoadWeight": True, "autoLoadRig": True, "autoLoadAnimation": True,
+    }
+
+
 @pytest.mark.parametrize("changes", [
     {"panelOpacity": -1}, {"panelOpacity": 101}, {"panelOpacity": 2.5},
     {"panelOpacity": True}, {"panelOpacity": "58"}, {"panelOpacity": float("nan")},
@@ -80,6 +107,9 @@ def test_legacy_glossy_preferences_load_and_save_as_numeric_levels(tmp_path, leg
     None, [], {"orientation": 90}, {"wireframe": 1}, {"grid": "false"},
     {"autoRestoreMissingAssetParts": "true"}, {"autoRestoreMissingAssetParts": 1},
     {"autoLoadWeightRig": "true"}, {"autoLoadWeightRig": 1},
+    {"autoLoadWeight": "true"}, {"autoLoadWeight": 1},
+    {"autoLoadRig": "true"}, {"autoLoadRig": 1},
+    {"autoLoadAnimation": "true"}, {"autoLoadAnimation": 1},
     {"environment": "unknown"}, {"textureMode": "unknown"},
     {"ambientOcclusion": True}, {"ambientOcclusion": -0.1},
     {"ambientOcclusion": 1.1}, {"keyLightIntensity": 1.6},

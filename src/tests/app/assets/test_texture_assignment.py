@@ -138,7 +138,8 @@ drawindexed = 3,0,0
                                "elif $mode == 2\nps-t3 = null\nendif", "Components-0-1 t=replacement.dds"),
                               ("ps-t3 = ResourceOwned\nif $mode == 1\nps-t3 = ResourceOther\n"
                                "elif $mode == 2\nps-t3 = null\nendif", "owned.dds"),
-                              ("ps-t3 = ResourceSlot\nif $native_pass\nps-t3 = ResourceOther\nendif", None)):
+                              ("ps-t3 = ResourceSlot\nif $native_pass\nps-t3 = ResourceOther\nendif",
+                               "Components-0-1 t=replacement.dds")):
         ini.write_text(text.replace("__BINDING__", binding), encoding="utf-8")
         context = ModLoadContext(str(mod), build_mod_ini_snapshot([str(ini)], str(mod)),
                                  asset_folders=[{"type": "WWMI", "path": str(root), "enabled": True}])
@@ -203,6 +204,21 @@ def test_only_metadata_proves_the_diffuse_slot():
     assert resolve(3) == "Components-3 t=color.dds"
     # Without Metadata proof no slot is assigned.
     assert resolve(None) is None
+
+
+@pytest.mark.parametrize(("files", "expected"), [
+    (["first.dds", "aaaaaaaa.dds"], "aaaaaaaa.dds"),
+    (["first.dds", "second.dds"], "first.dds"),
+])
+def test_conflicting_unconditional_diffuse_routes_keep_the_likely_or_first(files, expected):
+    from core.geometry.draw_call import SlotTextureBinding
+    from app.assets.enrichment import _apply_slot_hashes
+
+    draw = DrawCall(slot_textures=[
+        SlotTextureBinding(3, f"Resource{index}", name) for index, name in enumerate(files)])
+    _apply_slot_hashes(draw, [TextureSemanticEvidence("diffuse", "aaaaaaaa", slot=3)])
+    assert draw.texture_default("diffuse") == expected
+    assert draw.texture_variants == []
 
 
 @pytest.mark.parametrize(("name", "authored", "directory", "ordinal", "expected"), [

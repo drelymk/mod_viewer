@@ -1260,12 +1260,23 @@ def test_toolbar_groups_environment_popover_and_weight_rig_sections(viewer):
     toggles = page.locator('.weight-rig-section-toggle')
     toggles.nth(0).wait_for()
     assert toggles.count() == 3
-    section = page.locator('.weight-rig-section').nth(0)
+    sections = page.locator('.weight-rig-section')
+    section = sections.nth(0)
+    # Every section starts collapsed and unloaded.
+    for index in range(3):
+        assert 'collapsed' in sections.nth(index).get_attribute('class')
+        assert toggles.nth(index).get_attribute('aria-expanded') == 'false'
+    assert section.locator('.weight-rig-advanced').is_hidden()
+    assert bridge_calls(page, 'weights') == []
+    toggles.nth(0).click()
+    assert 'collapsed' not in section.get_attribute('class')
+    assert toggles.nth(0).get_attribute('aria-expanded') == 'true'
     toggles.nth(0).click()
     assert 'collapsed' in section.get_attribute('class')
-    assert section.locator('.weight-rig-advanced').is_hidden()
     assert toggles.nth(0).get_attribute('aria-expanded') == 'false'
+    toggles.nth(0).click()
 
+    # Expansion is per model: a reload starts collapsed again.
     page.reload()
     page.wait_for_function('window.modViewer !== undefined')
     open_model(page, 'fixture-01')

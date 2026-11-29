@@ -4,9 +4,12 @@ from . import config
 
 
 PREFERENCES_KEY = "viewerPreferences"
+LEGACY_AUTO_LOAD_KEY = "autoLoadWeightRig"
+AUTO_LOAD_KEYS = ("autoLoadWeight", "autoLoadRig", "autoLoadAnimation")
 BOOLEAN_KEYS = {
     "wireframe", "outlines", "bloom", "toonShading", "grid",
-    "smoothShading", "navigationGizmo", "autoRestoreMissingAssetParts", "autoLoadWeightRig",
+    "smoothShading", "navigationGizmo", "autoRestoreMissingAssetParts",
+    LEGACY_AUTO_LOAD_KEY, *AUTO_LOAD_KEYS,
 }
 CHOICES = {
     "language": ("en", "zh-CN", "ja", "ko", "es", "ru"),
@@ -42,6 +45,10 @@ def _validated_preferences(value):
         if not valid:
             raise ValueError(f"Invalid viewer preference: {key}.")
         validated[key] = setting
+    if LEGACY_AUTO_LOAD_KEY in validated:
+        legacy = validated.pop(LEGACY_AUTO_LOAD_KEY)
+        for key in AUTO_LOAD_KEYS:
+            validated.setdefault(key, legacy)
     return validated
 
 

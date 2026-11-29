@@ -2,6 +2,7 @@
 // domains while keeping Weight and Rig picking lifecycles separate.
 
 import { weightRigApi } from '../weight-rig/weight-rig-core.js';
+import { ACTIVATION_BRANCHES } from '../weight-rig/weight-rig-activation-session.js';
 import { createIcon } from '../ui/ui-icons.js';
 const {
   activateWeightRig,
@@ -58,7 +59,7 @@ import { LANGUAGE_CHANGED, applyTranslations, getLocale, t } from '../i18n/index
 
 let panel = null;
 let ui = null;
-let loadingPromise = null;
+const pendingLoads = new Set();
 let latestWeightState = null;
 let latestRigState = null;
 
@@ -102,41 +103,34 @@ function addText(parent, className, value = '', translationKey = null) {
   return node;
 }
 
-function readSectionCollapsed(storageKey) {
-  try {
-    return localStorage.getItem(storageKey) === 'true';
-  } catch {
-    return false;
-  }
+// Sections start collapsed and unloaded on every model; expanding one loads what it
+// shows. The state is per model and never persisted.
+const sections = new Map();
+
+function setSectionExpanded(name, expanded) {
+  const { section, toggle } = sections.get(name);
+  section.classList.toggle('collapsed', !expanded);
+  toggle.setAttribute('aria-expanded', String(expanded));
 }
 
-function writeSectionCollapsed(storageKey, collapsed) {
-  try {
-    localStorage.setItem(storageKey, String(collapsed));
-  } catch {
-    /* private mode */
-  }
+function expandedSectionNames() {
+  return ACTIVATION_BRANCHES.filter((name) => !sections.get(name).section.classList.contains('collapsed'));
 }
 
-function addSection(parent, title) {
+function addSection(parent, name) {
   const section = document.createElement('section');
   section.className = 'weight-rig-section';
-  const key = { WEIGHT: 'weightRig.weight', RIG: 'weightRig.rig', ANIMATION: 'weightRig.animation' }[title];
-  const storageKey = `mod-viewer.weight-rig.${title.toLowerCase()}.collapsed`;
   const toggle = document.createElement('button');
   toggle.type = 'button';
   toggle.className = 'weight-rig-section-toggle';
   toggle.appendChild(createIcon('chevron-down'));
-  addText(toggle, 'weight-rig-section-title', '', key);
-  const applyCollapsed = (collapsed) => {
-    section.classList.toggle('collapsed', collapsed);
-    toggle.setAttribute('aria-expanded', String(!collapsed));
-  };
-  applyCollapsed(readSectionCollapsed(storageKey));
+  addText(toggle, 'weight-rig-section-title', '', `weightRig.${name}`);
+  sections.set(name, { section, toggle });
+  setSectionExpanded(name, false);
   toggle.addEventListener('click', () => {
-    const collapsed = !section.classList.contains('collapsed');
-    applyCollapsed(collapsed);
-    writeSectionCollapsed(storageKey, collapsed);
+    const expanded = section.classList.contains('collapsed');
+    setSectionExpanded(name, expanded);
+    if (expanded) void loadWeightRigSections([name]);
   });
   section.appendChild(toggle);
   parent.appendChild(section);
@@ -288,7 +282,7 @@ function buildBonePicker(section) {
 }
 
 function buildWeightSection(parent) {
-  const section = addSection(parent, 'WEIGHT');
+  const section = addSection(parent, 'weight');
   buildBonePicker(section);
   buildWeightModelPicker(section);
 
@@ -512,7 +506,7 @@ function buildMainRigControls(parent) {
 }
 
 function buildRigSection(parent) {
-  const section = addSection(parent, 'RIG');
+  const section = addSection(parent, 'rig');
 
   addText(section, 'weight-rig-control-label', '', 'weightRig.selectedJoint');
   const joint = document.createElement('select');
@@ -660,7 +654,7 @@ function buildRigSection(parent) {
 }
 
 function buildAnimationSection(parent) {
-  const section = addSection(parent, 'ANIMATION');
+  const section = addSection(parent, 'animation');
   const select = document.createElement('select');
   select.className = 'rig-preset-select rig-animation-select';
   select.setAttribute('aria-label', t('weightRig.animation'));
@@ -1235,20 +1229,27 @@ function closePopover() {
 }
 
 export function isWeightRigActivating() {
-  return !!loadingPromise || !!getModelRigState().loading;
+  return pendingLoads.size > 0 || !!getModelRigState().loading;
 }
 
-export function loadWeightRigForModel() {
-  if (loadingPromise) return loadingPromise;
-  const request = activateWeightRig().finally(() => {
-    if (loadingPromise !== request) return;
-    loadingPromise = null;
+const activationChanged = () => window.dispatchEvent(new CustomEvent('mod-viewer-weight-rig-activation-changed'));
+
+// Load the named sections' data; the session shares work between overlapping requests.
+function loadWeightRigSections(names) {
+  const request = activateWeightRig(names).finally(() => {
+    pendingLoads.delete(request);
     syncAnimation();
-    window.dispatchEvent(new CustomEvent('mod-viewer-weight-rig-activation-changed'));
+    activationChanged();
   });
-  loadingPromise = request;
-  window.dispatchEvent(new CustomEvent('mod-viewer-weight-rig-activation-changed'));
+  pendingLoads.add(request);
+  activationChanged();
   return request;
+}
+
+// Expand the sections and load them: what an enabled Auto load option does.
+export function expandWeightRigSections(names) {
+  for (const name of names) setSectionExpanded(name, true);
+  return loadWeightRigSections(names);
 }
 
 export function initWeightRigPanel() {
@@ -1269,7 +1270,6 @@ export function initWeightRigPanel() {
   window.addEventListener('mod-viewer-model-rig-changed', (event) => {
     syncAnimation();
     latestRigState = event.detail;
-    if (!event.detail?.loading && !event.detail?.loaded) loadingPromise = null;
     syncRigOptions(event.detail);
     syncStatus();
   });
@@ -1299,7 +1299,13 @@ export function initWeightRigPanel() {
       closePopover();
       if (latestWeightState?.picking) cancelWeightModelPicking();
       if (latestRigState?.jointPickIntent) cancelRigJointPicking();
-    } else void loadWeightRigForModel();
+    } else {
+      const expanded = expandedSectionNames();
+      if (expanded.length) void loadWeightRigSections(expanded);
+    }
+  });
+  window.addEventListener('mod-viewer-weight-rig-reset', () => {
+    for (const name of ACTIVATION_BRANCHES) setSectionExpanded(name, false);
   });
   document.addEventListener('pointerdown', (event) => {
     if (ui?.popover?.hidden || ui.picker.contains(event.target)) return;

@@ -403,10 +403,21 @@ def _apply_slot_hashes(draw, evidence, declarations=(), geometry_hash=None):
     component_slots = [item for item in draw.slot_textures
                        if item.slot == diffuse_slot
                        and (item.resource is None or item.file)]
-    # Multiple untracked runtime routes cannot be selected by slot number alone.
-    defaults = {item.file for item in component_slots if not item.conditions}
-    if len(defaults) > 1:
-        component_slots = []
+    # Several unconditional files at the diffuse slot are untracked runtime routes
+    # (e.g. layout probes). Keep one rather than fall back to the Asset texture:
+    # prefer the route naming the labelled diffuse hash, else the first authored.
+    unconditional = [item for item in component_slots if not item.conditions]
+    if len({item.file for item in unconditional}) > 1:
+        diffuse_hashes = {item.texture_hash.casefold() for item in evidence
+                          if item.role == "diffuse" and item.texture_hash}
+        likely = [item for item in unconditional
+                  if diffuse_hashes.intersection(
+                      {value.casefold() for value in item.texture_hashes})
+                  or any(value in f"{item.file} {item.resource}".casefold()
+                         for value in diffuse_hashes)]
+        keep = (likely or unconditional)[0]
+        component_slots = [item for item in component_slots
+                           if item.conditions or item is keep]
     declared_roles = {}
     for geometry, texture_hash, role, filename in declarations:
         roles = {item.role for item in by_hash.get(texture_hash, ()) if item.role}

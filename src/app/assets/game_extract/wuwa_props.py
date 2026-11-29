@@ -29,6 +29,7 @@ from app.assets import paths
 from app.assets.animations import (MAX_PROP_INDICES, MAX_PROP_TRACK_BYTES, MAX_PROP_VERTICES, MAX_PROPS, PROP_LAYOUT,
                                    pack_prop)
 from app.assets.loader.wwmi import _metadata_paths
+from app.assets.texture_rows import canonical_rows, row_role
 from . import unity_dds
 from .native import read_limited, read_mesh
 from .pipeline import document, package_name, rest_worlds
@@ -36,8 +37,8 @@ from .runtime import ExtractionCancelled, check_cancelled
 
 MODEL_CONFIG = "Client/Content/Aki/Data/Entity/CDT_ModelConfig"
 CHARACTER_ROOT = "Client/Content/Aki/Character/"
-# Captured texture labels -> viewer texture roles extraction can prove byte-exactly.
-CAPTURED_ROLES = {"Diffuse": "diffuse", "LightMap": "light_map", "MaterialMap": "material_map"}
+# Viewer texture roles extraction can prove byte-exactly from captured textures.
+CAPTURED_ROLES = frozenset({"diffuse", "light_map", "material_map"})
 TIERS = ("HD", "UHD")
 # Unreal pixel format -> (DXGI unorm, DXGI sRGB, bytes per 4x4 block or None for 4 bytes per pixel).
 FORMATS = {
@@ -226,9 +227,10 @@ def _captured_payloads(root, record, part):
             continue
         result = {}
         for group in groups if isinstance(groups, list) else []:
-            for item in group if isinstance(group, list) else []:
-                if (not isinstance(item, list) or len(item) != 4 or item[0] not in CAPTURED_ROLES
-                        or item[1] != ".dds" or not isinstance(item[3], str)):
+            # Rows read in either Metadata shape: slot label first with the role last, or role first.
+            for item in canonical_rows(group):
+                role = row_role(item)
+                if role not in CAPTURED_ROLES or item[1] != ".dds" or not isinstance(item[3], str):
                     continue
                 try:
                     raw = read_limited(Path(file).parent / Path(item[3]).name, MAX_TEXTURE_BYTES + 148, "Captured texture")
@@ -236,7 +238,7 @@ def _captured_payloads(root, record, part):
                     continue
                 payload = unity_dds.top_mip(raw)
                 if payload is not None:
-                    result[hashlib.sha256(payload).hexdigest()] = (CAPTURED_ROLES[item[0]], raw)
+                    result[hashlib.sha256(payload).hexdigest()] = (role, raw)
         return result
     return {}
 

@@ -56,15 +56,21 @@ and props as the viewer plays them. How each game produces them is in the
   Switching clips freezes the displayed pose until the replacement is ready, then
   starts at zero, keeping only active and incoming clips; failures still release
   ownership and restore the baseline.
-- Opening Weight/Rig decodes the shared weights (then one ready paint), then runs
-  three independent branches in parallel: Weight (saved selection, then Physics),
-  Rig (model rig build) and Animation (clip library). Successful branches are kept
-  per generation; only failed ones retry. Clips play while the Rig builds: an
-  installed rig or newly attached Physics rebinds the shown clip instead of
-  stopping it. Stale loads never activate a replacement model. The opt-in Auto
-  load Weight/Rig preference starts activation after automatic Asset Fill and
-  requested textures settle and plays the default clip once the library is ready,
-  detached from the model transition and cancelled on every source replacement.
+- The Weight/Rig tab's Weight, Rig and Animation sections start collapsed on every
+  model, are never persisted and load only when expanded (a replaced model collapses
+  them again). Expanding one decodes the shared weights (then one ready paint) and
+  runs only its branch: Weight (saved selection, then Physics), Rig (model rig
+  build) or Animation (clip library). Requests add work without cancelling earlier
+  ones; running and successful branches are shared per generation, only failed ones
+  retry. Clips exist for the viewer only once Animation published its library
+  (Asset Fill refreshes a published one, never publishes). Clips play while the Rig
+  builds: an installed rig or newly attached Physics rebinds the shown clip instead
+  of stopping it. Stale loads never activate a replacement model. The opt-in Auto
+  load Weight, Rig and Animation preferences (legacy `autoLoadWeightRig` migrates
+  to all three) expand and load their sections after automatic Asset Fill and
+  requested textures settle; Animation also plays the default clip once the library
+  is ready, detached from the model transition and cancelled on every source
+  replacement.
 - Rig clips share the viewport playback bar (clip selector, previous/next, Play/
   Pause, seeking) synchronized with the Weight/Rig panel; models without clips keep
   ordinary mod playback controls.
@@ -72,10 +78,16 @@ and props as the viewer plays them. How each game produces them is in the
   deterministic idle blink: the backend alone names it (whole-face, else a
   left/right pair, never one eye) from the manifest's optional `idle_face` (a clip
   `morphs` document), else the first catalog clip that has one;
-  playback time drives it; paused playback and clips with facial curves are never
-  altered; failure leaves the clip playable. Genshin clips record captured
+  playback time drives it; paused playback and clips that animate their own blink
+  are never altered; failure leaves the clip playable. Genshin clips record captured
   `rest_weights`; the blink uses one renderer's `Eye_WinkB` pair and crossfades its
   captured channels to closed through per-shape `scales`.
+- A facial clip that holds its expression (no eye-closing shape in its own sparse
+  targets moves by 0.2 or more, no `rest_weights`) blinks with its own eye-closing
+  shape: the backend appends the missing shape as zero weight columns and names the
+  blink channels in `morphs.blink`; playback lifts them to the blink weight, never
+  lowers a weight, and keeps paused eyes open. Clips that key their own blink are
+  never altered.
 
 ## Secondary motion
 

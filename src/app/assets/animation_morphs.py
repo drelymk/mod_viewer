@@ -64,6 +64,40 @@ def blink_targets(components):
     return sides if len(sides) >= 2 else []
 
 
+# A facial clip whose eye-closing weight moves this much (or more) over its frames blinks by itself.
+_AUTHORED_BLINK_RANGE = 0.2
+
+
+def static_face_blink(morphs, data, offset, frames):
+    """Eye-closing columns for a facial clip that never blinks on its own, or None.
+
+    A clip with facial weights but no moving eye-closing shape (a held expression)
+    would otherwise stay open-eyed forever. When its own sparse targets include an
+    eye-closing shape, return ``(names, weights, indices)``: the clip's names plus the
+    missing shapes, its frame-major weights with zero columns for them, and the
+    blink shapes' indices in those names. Clips with captured ``rest_weights``
+    (renderer-specific closed poses) and clips that animate a blink are left alone.
+    """
+    names = morphs.get("names") if isinstance(morphs, dict) else None
+    if not isinstance(names, list) or "rest_weights" in morphs:
+        return None
+    blink = blink_targets(morphs.get("components"))
+    if not blink:
+        return None
+    weights = np.frombuffer(data, "<f4", count=frames * len(names), offset=offset).reshape(frames, len(names))
+    for name in blink:
+        if name in names:
+            column = weights[:, names.index(name)]
+            if float(column.max() - column.min()) >= _AUTHORED_BLINK_RANGE:
+                return None
+    added = [name for name in blink if name not in names]
+    if len(names) + len(added) > 256:
+        return None
+    columns = np.concatenate([weights, np.zeros((frames, len(added)), "<f4")], axis=1)
+    names = names + added
+    return names, columns.astype("<f4").tobytes(), [names.index(name) for name in blink]
+
+
 # Genshin's closed-eye pose is the Eye_WinkB pair on one renderer; game clips blink with it.
 _GENSHIN_BLINK = re.compile(r"([0-9a-f]{8}):[0-9a-f]{8}:Eye_WinkB_([LR])")
 

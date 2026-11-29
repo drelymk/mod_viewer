@@ -3,7 +3,7 @@ import pytest
 import struct
 
 from .payloads import model_payload, weighted_payload
-from .support import bridge_calls, open_model, wait_loaded
+from .support import ALL_AUTO_LOAD, bridge_calls, expand_weight_rig_sections, open_model, wait_loaded
 
 
 def wait_activation_settled(page, rig='!feature.getModelRigState().loading'):
@@ -25,7 +25,7 @@ def test_auto_weight_rig_cancels_deferred_work_on_model_switch(viewer, stage):
         payload['textures'] = {'diffuse::texture01.png': '/fixture-pending.png'}
         payload['meshes']['mesh-00']['tex_key'] = 'diffuse::texture01.png'
     page = viewer({'model01': payload, 'model02': model_payload(), 'fixture-weights': weights},
-                  preferences={'autoLoadWeightRig': True, 'autoRestoreMissingAssetParts': True},
+                  preferences={**ALL_AUTO_LOAD, 'autoRestoreMissingAssetParts': True},
                   native={'fill': {'status': 'nothing_missing'}})
     requests = []
     page.route('**/fixture-pending.png', lambda route: requests.append(route))
@@ -80,7 +80,7 @@ def test_auto_weight_rig_load_order_and_viewport_playback_lifecycle(viewer, kind
         animation_sequences=[sequence])}
     weights['meshes']['mesh-00'].update(game_rig_id='rig01', game_bone_map={'0': 0, '1': 1})
     page = viewer({'model01': payload, 'model02': model_payload(), 'fixture-weights': weights},
-                  preferences={'autoLoadWeightRig': True, 'autoRestoreMissingAssetParts': True},
+                  preferences={**ALL_AUTO_LOAD, 'autoRestoreMissingAssetParts': True},
                   native={'fill': {'status': 'nothing_missing'}})
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -132,6 +132,8 @@ def test_auto_weight_rig_load_order_and_viewport_playback_lifecycle(viewer, kind
       const {getLoadedWeightRigFeature}=await import('./js/weight-rig/weight-rig-feature.js');
       window.__autoRig=getLoadedWeightRigFeature();
     }''')
+    # Enabled Auto load options expand their sections; the panel stays hidden.
+    assert page.locator('.weight-rig-section-toggle[aria-expanded="true"]').count() == 3
     # The default clip starts once the shared weights decode; the Rig finishing
     # its build afterwards rebinds that clip instead of stopping it.
     page.wait_for_function('window.__autoRig.getModelRigState().loaded && !window.__autoRig.isWeightRigActivating()')
@@ -231,9 +233,10 @@ def test_auto_weight_rig_load_order_and_viewport_playback_lifecycle(viewer, kind
     assert page.locator('#animation-tools').is_hidden()
     assert page.evaluate('!window.__autoRig.getRigAnimationState().playing')
     page.locator('#settings-btn').click()
-    checkbox = page.locator('#settings-auto-load-weight-rig')
-    assert checkbox.is_checked()
-    checkbox.uncheck()
+    checkboxes = [page.locator(f'#settings-auto-load-{name}') for name in ('weight', 'rig', 'animation')]
+    assert all(checkbox.is_checked() for checkbox in checkboxes)
+    for checkbox in checkboxes:
+        checkbox.uncheck()
     page.locator('#settings-done').click()
     previous_loads = len(bridge_calls(page, 'weights'))
     open_model(page, 'model01')
@@ -241,12 +244,44 @@ def test_auto_weight_rig_load_order_and_viewport_playback_lifecycle(viewer, kind
     assert len(bridge_calls(page, 'weights')) == previous_loads
     page.evaluate('window.__noClips=true')
     page.locator('#settings-btn').click()
-    checkbox.check()
+    for checkbox in checkboxes:
+        checkbox.check()
     page.locator('#settings-done').click()
     assert page.evaluate('window.modViewer.reloadCurrentMod()')
     page.wait_for_function('window.__autoRig.getModelRigState().loaded && !window.__autoRig.isWeightRigActivating()')
     assert page.locator('#animation-playback').is_hidden()
     assert bridge_calls(page, 'export') == []
+    assert errors == []
+
+
+def test_partial_auto_load_expands_only_enabled_sections_and_publishes_clips_on_demand(viewer):
+    payload, weights = weighted_payload()
+    bones = [dict(name='Root', parent=-1, translation=[0, 0, 0], rotation=[0, 0, 0, 1]),
+             dict(name='Joint01', parent=0, translation=[1, 0, 0], rotation=[0, 0, 0, 1])]
+    weights['game_rigs'] = {'rig01': dict(id='rig01', version=2, bones=bones, animation_session='session01',
+        animations=[dict(id=clip, name=clip, duration=1) for clip in ['clip01', 'clip02']])}
+    weights['meshes']['mesh-00'].update(game_rig_id='rig01', game_bone_map={'0': 0, '1': 1})
+    page = viewer({'model01': payload, 'model02': model_payload(), 'fixture-weights': weights},
+                  preferences={'autoLoadRig': True})
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    open_model(page, 'model01')
+    wait_loaded(page)
+    wait_activation_settled(page, rig='feature.getModelRigState().loaded')
+    states = "[...document.querySelectorAll('.weight-rig-section-toggle')].map(node => node.getAttribute('aria-expanded'))"
+    assert page.evaluate(states) == ['false', 'true', 'false']
+    # The library stays unpublished (and the dock hidden) until Animation is expanded.
+    assert page.evaluate('window.__weightFeatureModule.getLoadedWeightRigFeature().getRigAnimationState().clips.length') == 0
+    assert page.locator('#animation-playback').is_hidden()
+    page.locator('#weight-rig-tab').click()
+    page.locator('.weight-rig-section-toggle').nth(2).click()
+    page.wait_for_function("window.__weightFeatureModule.getLoadedWeightRigFeature().getRigAnimationState().clips.length === 2")
+    assert page.locator('.rig-animation-select').is_enabled()
+    assert page.evaluate(states) == ['false', 'true', 'true']
+    # A replaced model drops the manual expansion; only the enabled Auto load option reopens its section.
+    open_model(page, 'model02')
+    wait_loaded(page)
+    page.wait_for_function(f"({states}).join() === 'false,true,false'")
     assert errors == []
 
 
@@ -278,7 +313,7 @@ def test_asset_playback_keeps_proven_attachments_and_skips_unproven_ones(viewer)
         'data': {'indices': {'offset': offset, 'length': 48, 'type': 'u32'},
                  'weights': {'offset': offset + 48, 'length': 48, 'type': 'f32'}},
         'game_rig_id': 'rig01', 'game_bone_map': {'0': 0, '1': 1}}
-    page = viewer({'model01': payload, 'fixture-weights': weights}, preferences={'autoLoadWeightRig': True})
+    page = viewer({'model01': payload, 'fixture-weights': weights}, preferences=ALL_AUTO_LOAD)
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.evaluate('''() => {
@@ -817,6 +852,8 @@ def test_animation_panel_and_weight_rig_model_lifecycle(viewer, tmp_path, kind, 
     if restore_during_weights:
         page.evaluate("window.__bridge.blocked.weights=true")
     page.locator('#weight-rig-tab').click()
+    # Sections load independently: clips first, then the Rig the clips must not wait for.
+    expand_weight_rig_sections(page, order=(2,))
     if restore_during_weights:
         page.wait_for_function("window.__bridge.calls.some(call=>call.name==='weights')")
         page.evaluate('''async () => {
@@ -826,6 +863,7 @@ def test_animation_panel_and_weight_rig_model_lifecycle(viewer, tmp_path, kind, 
         }''')
     page.wait_for_function("document.querySelectorAll('.rig-animation-select option').length === 2")
     page.wait_for_function("!document.querySelector('.rig-animation-select').disabled")
+    expand_weight_rig_sections(page)
     wait_activation_settled(page, rig='feature.getModelRigState().loaded')
     assert page.locator('.rig-load').count() == 0
     # Clips need only the shared weights, so they stay selectable while the Rig builds.
@@ -1065,13 +1103,18 @@ def test_morph_compaction_interpolation_cpu_skinning_and_release(module_page):
       state.animationMorph=null;state.poseTransforms=null;state.poseRotations=null;state.poseActiveVertices=new Uint32Array();
       skin.applyDeformation(mesh,state,{invalidateShadow:false});skin.finalizeDeformationGeometry(mesh,state);
       const restored=[...geometry.attributes.position.array];skin.disposeMesh(mesh);geometry.dispose();mesh.material.dispose();
-      return {positions,normals,restored,weight:morphs.weights[0],wrong:wrong===null,mod:mod===null};
+      const weight=morphs.weights[0];
+      // Backend-named blink channels are lifted by the blink weight but never lowered.
+      morphs.blink=[0,9,-1];
+      const low=sampleMorphWeights(clip,values,.5,.25).weights[0],high=sampleMorphWeights(clip,values,.5,.8).weights[0];
+      return {positions,normals,restored,weight,low,high,wrong:wrong===null,mod:mod===null};
     }''')
     assert result['positions'] == pytest.approx([0,2,0,-1,0,0,-1,2,0], abs=1e-6)
     assert result['normals'] == pytest.approx([-.5 / 1.25 ** .5,0,1 / 1.25 ** .5,0,0,1,
                                              -.5 / 1.25 ** .5,0,1 / 1.25 ** .5], abs=1e-6)
     assert result['restored'] == [1,0,0,0,1,0,1,1,0]
     assert result['weight'] == .5 and result['wrong'] and result['mod']
+    assert result['low'] == .5 and result['high'] == pytest.approx(.8)
 
 
 def test_gpu_animation_bounds_enclose_posed_vertices_until_finalize(module_page):
@@ -1566,7 +1609,7 @@ def test_viewport_dock_marks_name_paired_sequences_and_toggles_every_prop(viewer
         animations=[dict(id=clip, name=clip, duration=1) for clip in ['clip01', 'clip02']],
         animation_sequences=sequences, animation_props=[dict(id='prop-01', name='Object01')])}
     weights['meshes']['mesh-00'].update(game_rig_id='rig01', game_bone_map={'0': 0, '1': 1})
-    page = viewer({'model01': payload, 'fixture-weights': weights}, preferences={'autoLoadWeightRig': True},
+    page = viewer({'model01': payload, 'fixture-weights': weights}, preferences=ALL_AUTO_LOAD,
                   native={'fill': {'status': 'nothing_missing'}})
     page.evaluate('''() => {
       const values=new Float32Array([0,0,0,0,0,0,1, 1,0,0,0,0,0,1, 1,0,0,0,0,0,1, 1,0,0,0,0,0,1]);
