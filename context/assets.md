@@ -45,6 +45,14 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
   There is no separate assignment JSON. Store metadata-relative image references
   and explicit role clears; keep captured native hashes for the same file, never
   copy a role's old hash to a new file and never fabricate hashes.
+- WWMI texture rows are `[slot_label, ext, hash, file(, role)]`: the permanent
+  slot label first (`TextureSlotNN`, `...VariantNNN` for other passes,
+  `TextureExtraNN` for a chosen file never captured), the optional role last.
+  Extraction sets a role only where it proves one; a save moves the role onto the
+  row holding the chosen file (a unique primary-pass row, else an extra row that
+  claims no slot) and never renames, reorders or drops a captured row. Authored
+  roles with no marker row are explicit clears. Read old role-first rows through
+  `texture_rows.canonical_rows`; GIMI/ZZMI rows keep role labels.
 - Only manual diffuse overrides and manually edited roles on independent
   texture-run owners are edits; inherited rendered changes, unavailable textures
   and rendered nulls never author metadata. Preserve unassigned images, geometry,

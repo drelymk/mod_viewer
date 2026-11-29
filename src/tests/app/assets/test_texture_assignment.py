@@ -179,7 +179,7 @@ drawindexed = 3,0,0
       "TextureSlot01Variant001"], {1: 1}),
 ])
 def test_labelled_slots_are_proven_only_between_gapless_named_neighbours(labels, expected):
-    from app.assets.enrichment import _labelled_slots
+    from app.assets.texture_rows import labelled_slots as _labelled_slots
 
     row = [[label, ".dds", f"{index:08x}", "x.dds"] for index, label in enumerate(labels)]
     assert _labelled_slots(row) == expected
@@ -1282,3 +1282,48 @@ def test_inventory_boundaries_and_matched_asset_scan_lifecycle(tmp_path):
     assert len(collect_texture_inventory(str(mod), [[invalid]])) == 1
     ambiguous = AssetComponentBinding(status="ambiguous", root=str(root), asset="Matched")
     assert len(collect_texture_inventory(str(mod), [[ambiguous]])) == 1
+
+
+def _rows(*labels):
+    return [[label, ".dds", f"{index:08x}", f"f{index}.dds"] for index, label in enumerate(labels)]
+
+
+@pytest.mark.parametrize(("name", "rows", "expected"), [
+    ("in-place role", _rows("TextureSlot00", "Diffuse", "TextureSlot02"),
+     [["TextureSlot00", ".dds", "00000000", "f0.dds"],
+      ["TextureSlot01", ".dds", "00000001", "f1.dds", "Diffuse"],
+      ["TextureSlot02", ".dds", "00000002", "f2.dds"]]),
+    ("renamed row and its later choice meet on one slot",
+     [*_rows("Diffuse")[:1], *[["NormalMap", "", "", None]] * 2,
+      ["TextureSlot00", ".dds", "00000010", "a.dds"], ["TextureSlot01", ".dds", "00000011", "b.dds"],
+      ["TextureCandidate", ".dds", "00000000", "f0.dds", "diffuse"], ["TextureSlot03", ".dds", "00000013", "c.dds"]],
+     [["TextureSlot00", ".dds", "00000010", "a.dds"], ["TextureSlot01", ".dds", "00000011", "b.dds"],
+          ["TextureSlot02", ".dds", "00000000", "f0.dds", "Diffuse"], ["TextureSlot03", ".dds", "00000013", "c.dds"]]),
+    ("later choice with the hash of one slot",
+     [*_rows("Diffuse"), ["TextureSlot00", ".dds", "00000001", "a.dds"], ["TextureSlot01", ".dds", "00000000", "f0.dds"]],
+     [["TextureSlot00", ".dds", "00000001", "a.dds"], ["TextureSlot01", ".dds", "00000000", "f0.dds", "Diffuse"]]),
+    ("later choice naming no captured slot is kept as an extra row",
+     [*_rows("Diffuse"), ["TextureSlot00", ".dds", "00000001", "a.dds"]],
+     [["TextureSlot00", ".dds", "00000001", "a.dds"], ["TextureExtra01", ".dds", "00000000", "f0.dds", "Diffuse"]]),
+    ("two slots with the same hash prove neither",
+     [*_rows("Diffuse"), ["TextureSlot00", ".dds", "00000000", "f0.dds"], ["TextureSlot01", ".dds", "00000000", "f0.dds"]],
+     [["TextureSlot00", ".dds", "00000000", "f0.dds"], ["TextureSlot01", ".dds", "00000000", "f0.dds"],
+      ["TextureExtra01", ".dds", "00000000", "f0.dds", "Diffuse"]]),
+])
+def test_canonical_rows_read_old_and_new_shapes_as_slot_first_rows(name, rows, expected):
+    from app.assets.texture_rows import canonical_rows
+
+    assert canonical_rows(rows) == expected
+    assert canonical_rows(expected) == expected  # the new shape is its own canonical form
+
+
+def test_extracted_wwmi_rows_start_with_the_captured_slot():
+    from app.assets.texture_rows import captured_row
+
+    base = {"slot": 2, "hash": "aaaaaaaa"}
+    assert captured_row({**base, "role": "Diffuse"}, ".dds", "x.dds") == [
+        "TextureSlot02", ".dds", "aaaaaaaa", "x.dds", "Diffuse"]
+    assert captured_row({**base, "role": "TextureSlot02"}, ".dds", "x.dds") == [
+        "TextureSlot02", ".dds", "aaaaaaaa", "x.dds"]
+    assert captured_row({**base, "role": "TextureSlot02Variant001"}, ".dds", "x.dds") == [
+        "TextureSlot02Variant001", ".dds", "aaaaaaaa", "x.dds"]

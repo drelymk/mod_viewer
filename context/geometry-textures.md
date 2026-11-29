@@ -93,10 +93,10 @@
   authored in the draw's own override applies even to a file named for another
   component, and that file also joins the pool. Asset-side default selection from
   the group-shared pool still filters by the draw's ordinal.
-- The slot-proven WWMI diffuse comes from the Asset Metadata row, which lists the
-  primary captured pass in slot order (`TextureSlotNN`, role labels between them);
-  a labelled slot counts only between gapless named neighbours. TextureUsage mixes
-  every pass and never decides a slot; it stays diagnostics and candidate hashes.
+- The slot-proven WWMI diffuse is the primary-pass row (`TextureSlotNN`) carrying
+  the Diffuse role in the Asset Metadata row; its slot is the row's permanent label.
+  Variant and extra rows never prove a slot. TextureUsage mixes every pass and
+  never decides a slot; it stays diagnostics and candidate hashes.
 - Filename associations give choices, never roles. Selection (semantic, slot,
   conditional) runs once per draw in authored order, keeping no-mod-diffuse Asset
   eligibility and game-specific normal transport. Asset defaults pick unique files

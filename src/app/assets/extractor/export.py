@@ -13,6 +13,7 @@ from .textures import digest
 from . import __version__
 from ..package_format import FORMAT, WWMI_METADATA
 from ..permissions import inherit_directory_permissions
+from ..texture_rows import captured_row
 
 
 def safe_name(name):
@@ -414,8 +415,9 @@ def export(package, output, context=None, *, options=None):
                     texname = texture_plan[key]
                     payloads.texture(source, texname, identity)
                     if _texture_candidate(texture):
-                        texmeta.append([texture["role"], source.suffix, texture["hash"],
-                                        os.path.relpath(stage / texname, mesh_directory).replace(os.sep, "/")])
+                        reference = os.path.relpath(stage / texname, mesh_directory).replace(os.sep, "/")
+                        texmeta.append(captured_row(texture, source.suffix, reference) if wwmi else
+                                       [texture["role"], source.suffix, texture["hash"], reference])
                     mappings.append(dict(output=texname, **texture))
                     associations += 1
                     textures.add(identity)

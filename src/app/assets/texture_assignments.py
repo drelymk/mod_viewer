@@ -7,6 +7,8 @@ import tempfile
 from . import index as asset_index
 from . import paths as asset_paths
 from .metadata import entries, texture_role, ROLE_LABELS, authored_roles
+from .texture_rows import (canonical_rows, is_extra, next_extra_label, role_label, row_role,
+                           row_slot, set_role)
 from core.textures import TEXTURE_ROLES
 
 
@@ -57,19 +59,66 @@ def _row(entry, position):
     return rows
 
 
+def _store_authored(entry, part, authored):
+    ranges = entry.get("texture_assignment_roles", {})
+    if not isinstance(ranges, dict):
+        raise ValueError("Invalid authored Asset texture ranges.")
+    entry["texture_assignment_roles"] = {**ranges, str(part.texture_range): sorted(authored)}
+
+
+def _rewrite_wwmi(part, entry, assignments, root, record):
+    """Move role markers between slot rows; slot labels and row order never change."""
+    rows = _row(entry, part.texture_range)
+    current = canonical_rows(rows[part.texture_range])
+    metadata_dir = os.path.dirname(_path(root, record, part.metadata_path))
+    directory = asset_paths.safe_asset_dir(root, record["path"])
+
+    def location(item):
+        if len(item) < 4 or not isinstance(item[3], str):
+            return None
+        path = asset_paths.safe_asset_path(root, os.path.relpath(os.path.join(metadata_dir, item[3]), root))
+        return os.path.normcase(path) if path else None
+
+    authored = set(authored_roles(entry, part.texture_range))
+    for role, relative in assignments.items():
+        key = texture_role(role_label(role))
+        authored.add(key)
+        target = None
+        if relative is not None:
+            path = asset_paths.safe_asset_path(directory, relative)
+            if not path:
+                raise ValueError("An assigned Asset texture is no longer available.")
+            held = [item for item in current if location(item) == os.path.normcase(path)]
+            captured = [item for item in held if row_slot(item) is not None]
+            extras = [item for item in held if is_extra(item) and row_role(item) in (None, key)]
+            if len(captured) == 1 and row_role(captured[0]) in (None, key):
+                target = captured[0]
+            elif extras:
+                target = extras[0]
+            else:
+                hashes = {asset_index.normalize_geometry_hash(item[2]) for item in held if item[2]}
+                target = [next_extra_label(current), os.path.splitext(path)[1],
+                          next(iter(hashes)) if len(hashes) == 1 else "",
+                          os.path.relpath(path, metadata_dir).replace(os.sep, "/")]
+                current.append(target)
+        set_role(current, target, role)
+    # An extra row exists only to carry a chosen role.
+    rows[part.texture_range] = [item for item in current if not is_extra(item) or len(item) > 4]
+    _store_authored(entry, part, authored)
+
+
 def _rewrite(part, entry, assignments, root, record):
+    if part.asset_type == "WWMI":
+        return _rewrite_wwmi(part, entry, assignments, root, record)
     rows = _row(entry, part.texture_range)
     original = rows[part.texture_range]
     metadata_dir = os.path.dirname(_path(root, record, part.metadata_path))
     directory = asset_paths.safe_asset_dir(root, record["path"])
     hashes_by_file, legacy_hashes = {}, {}
-    def wire_role(label):
-        role = texture_role(label)
-        return "normal_data" if role == "normal_map" and part.asset_type == "WWMI" else role
     for item in original:
         if not isinstance(item, list) or len(item) < 3:
             continue
-        role = wire_role(item[0])
+        role = texture_role(item[0])
         native_hash = asset_index.normalize_geometry_hash(item[2])
         if len(item) == 3 and role and native_hash:
             legacy_hashes.setdefault(role, set()).add(native_hash)
@@ -85,7 +134,7 @@ def _rewrite(part, entry, assignments, root, record):
     selected = []
     authored = set(authored_roles(entry, part.texture_range))
     for role, relative in assignments.items():
-        label = "NormalMap" if role == "normal_data" and part.asset_type == "WWMI" else ROLE_LABELS[role]
+        label = ROLE_LABELS[role]
         authored.add(texture_role(label))
         if relative is None:
             # Explicit clears prevent legacy filename fallback without claiming a hash.
@@ -104,7 +153,7 @@ def _rewrite(part, entry, assignments, root, record):
             selected.append(item)
             continue
         candidate = list(item)
-        role = wire_role(candidate[0])
+        role = texture_role(candidate[0])
         if role in assignments:
             if not candidate[2] and (len(candidate) < 4 or not candidate[3]):
                 continue
@@ -114,10 +163,7 @@ def _rewrite(part, entry, assignments, root, record):
         if candidate not in selected:
             selected.append(candidate)
     rows[part.texture_range] = selected
-    ranges = entry.get("texture_assignment_roles", {})
-    if not isinstance(ranges, dict):
-        raise ValueError("Invalid authored Asset texture ranges.")
-    entry["texture_assignment_roles"] = {**ranges, str(part.texture_range): sorted(authored)}
+    _store_authored(entry, part, authored)
 
 
 def _temporary(path, data):
