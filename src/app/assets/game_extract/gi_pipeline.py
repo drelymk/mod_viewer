@@ -203,7 +203,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
             raise ValueError("The extracted animation library exceeds its size limit.")
     if not imported:
         raise ValueError("No compatible Genshin Impact animation clips could be converted. Existing Asset files were preserved.")
-    sequences = animator_sequences.derive(controller, state_clips, animator_sequences.NORMALIZED_TIME)
+    sequences = animator_sequences.derive(controller, state_clips, animator_sequences.NORMALIZED_TIME, release=True)
     props, skipped_props, prop_error, object_error = _props(client, chosen, rig, index, library, cancel, captured,
                                                             root, record, body_clips, sequences, entries)
     manifest = dict(format="mod-viewer-animations", version=1, skeleton_id=rig["id"], clips=list(entries.values()),

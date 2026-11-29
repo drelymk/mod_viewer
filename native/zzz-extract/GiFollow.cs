@@ -7,7 +7,9 @@ namespace ModViewer.ZzzExtract;
 // field names the point. Scans report each such root with the Animators beneath it (their
 // Avatar and controller pointers), so skill objects can be placed where the game mounts them. Only explicit in-file pointers
 // and the script's own class name decide; a field that does not read as a point name is
-// reported as null rather than guessed.
+// reported as null rather than guessed. Each Animator also lists the static meshes (a MeshFilter with an
+// explicit mesh pointer beside a MeshRenderer) at or below its GameObject, with the node's path from the
+// Animator and its local transforms: effect props the character's clips never skin.
 internal static class GiFollow
 {
     private const string Namespace = "MoleMole";
@@ -15,6 +17,7 @@ internal static class GiFollow
     private const int MaxPointName = 256;
     private const int MaxAnimators = 64;
     private const int MaxDepth = 64;
+    private const int MaxMeshes = 64;
 
     internal static List<object> Rows(SerializedFile file, int ordinal, Game game)
     {
@@ -33,6 +36,8 @@ internal static class GiFollow
         var gameObjects = new Dictionary<long, GameObject>();
         var transforms = new Dictionary<long, Transform>();
         var animators = new List<Animator>();
+        var filters = new Dictionary<long, MeshFilter>();
+        var renderers = new Dictionary<long, (long PathId, MeshRenderer Renderer)>();
         var follows = new List<(long PathId, MonoBehaviour Behaviour, string? Point)>();
         foreach (var info in file.m_Objects)
         {
@@ -49,6 +54,14 @@ internal static class GiFollow
                 case ClassIDType.Animator:
                     if (Try(() => new Animator(new ObjectReader(file.reader, file, info, game))) is { } animator)
                         animators.Add(animator);
+                    break;
+                case ClassIDType.MeshFilter:
+                    if (Try(() => new MeshFilter(new ObjectReader(file.reader, file, info, game))) is { } filter && filter.m_GameObject.m_FileID == 0)
+                        filters[filter.m_GameObject.m_PathID] = filter;
+                    break;
+                case ClassIDType.MeshRenderer:
+                    if (Try(() => new MeshRenderer(new ObjectReader(file.reader, file, info, game))) is { } meshRenderer && meshRenderer.m_GameObject.m_FileID == 0)
+                        renderers[meshRenderer.m_GameObject.m_PathID] = (info.m_PathID, meshRenderer);
                     break;
                 case ClassIDType.MonoBehaviour:
                     var reader = new ObjectReader(file.reader, file, info, game);
@@ -77,18 +90,16 @@ internal static class GiFollow
                 if ((animator.m_Avatar.m_PathID == 0 && animator.m_Controller.m_PathID == 0) || animator.m_GameObject.m_FileID != 0) continue;
                 var chain = Chain(animator.m_GameObject.m_PathID, behaviour.m_GameObject.m_PathID, gameObjects, owned, transforms);
                 if (chain is null) continue;
+                var meshes = Meshes(animator.m_GameObject.m_PathID, file, ordinal, gameObjects, owned, transforms, filters, renderers);
+                if (meshes is null) continue;
                 if (held.Count == MaxAnimators) { held = null; break; }
                 held.Add(new
                 {
                     avatar = animator.m_Avatar.m_PathID == 0 ? null : Reference(file, ordinal, animator.m_Avatar),
                     controller = animator.m_Controller.m_PathID == 0 ? null : Reference(file, ordinal, animator.m_Controller),
                     path = string.Join("/", chain.Select(node => node.Name)),
-                    chain = chain.Select(node => new
-                    {
-                        translation = new[] { node.Transform.m_LocalPosition.X, node.Transform.m_LocalPosition.Y, node.Transform.m_LocalPosition.Z },
-                        rotation = new[] { node.Transform.m_LocalRotation.X, node.Transform.m_LocalRotation.Y, node.Transform.m_LocalRotation.Z, node.Transform.m_LocalRotation.W },
-                        scale = new[] { node.Transform.m_LocalScale.X, node.Transform.m_LocalScale.Y, node.Transform.m_LocalScale.Z }
-                    }).ToArray()
+                    chain = Transforms(chain),
+                    meshes
                 });
             }
             if (held is null || held.Count == 0) continue;
@@ -108,8 +119,41 @@ internal static class GiFollow
         return rows;
     }
 
-    // The nodes from the root's child down to the Animator's GameObject, or null when the
-    // Animator is not under that root or the hierarchy is not proven in this file.
+    private static object[] Transforms(List<(string Name, Transform Transform)> chain) => chain.Select(node => (object)new
+    {
+        translation = new[] { node.Transform.m_LocalPosition.X, node.Transform.m_LocalPosition.Y, node.Transform.m_LocalPosition.Z },
+        rotation = new[] { node.Transform.m_LocalRotation.X, node.Transform.m_LocalRotation.Y, node.Transform.m_LocalRotation.Z, node.Transform.m_LocalRotation.W },
+        scale = new[] { node.Transform.m_LocalScale.X, node.Transform.m_LocalScale.Y, node.Transform.m_LocalScale.Z }
+    }).ToArray();
+
+    // The static meshes at or below an Animator's GameObject: each node's path and transforms from the
+    // Animator's child down to it (empty for the Animator's own GameObject), its mesh pointer, its
+    // renderer's location and the files its materials live in. Null when there are too many.
+    private static List<object>? Meshes(long animator, SerializedFile file, int ordinal, Dictionary<long, GameObject> gameObjects,
+        Dictionary<long, Transform> owned, Dictionary<long, Transform> transforms, Dictionary<long, MeshFilter> filters,
+        Dictionary<long, (long PathId, MeshRenderer Renderer)> renderers)
+    {
+        var found = new List<object>();
+        foreach (var (node, filter) in filters)
+        {
+            if (!renderers.TryGetValue(node, out var drawn) || filter.m_Mesh.m_PathID == 0) continue;
+            var chain = Chain(node, animator, gameObjects, owned, transforms);
+            if (chain is null) continue;
+            if (found.Count == MaxMeshes) return null;
+            found.Add(new
+            {
+                path = string.Join("/", chain.Select(item => item.Name)),
+                chain = Transforms(chain),
+                mesh = Reference(file, ordinal, filter.m_Mesh),
+                renderer = new { cab = file.fileName, path_id = drawn.PathId, file_ordinal = ordinal, offset = file.offset },
+                materials = PropMaterials.MaterialFiles(drawn.Renderer)
+            });
+        }
+        return found;
+    }
+
+    // The nodes from the root's child down to ``node`` (empty when it is the root), or null when
+    // ``node`` is not under that root or the hierarchy is not proven in this file.
     private static List<(string Name, Transform Transform)>? Chain(long node, long root, Dictionary<long, GameObject> gameObjects,
         Dictionary<long, Transform> owned, Dictionary<long, Transform> transforms)
     {
@@ -120,7 +164,7 @@ internal static class GiFollow
             if (node == root)
             {
                 chain.Reverse();
-                return chain.Count > 0 ? chain : null;
+                return chain;
             }
             if (!seen.Add(node) || !gameObjects.TryGetValue(node, out var gameObject) || !owned.TryGetValue(node, out var transform)
                 || string.IsNullOrEmpty(gameObject.m_Name) || gameObject.m_Name.Contains('/') || transform.m_Father.m_FileID != 0

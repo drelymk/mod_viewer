@@ -1352,3 +1352,114 @@ def test_gi_skill_object_run_spans_the_character_sequence_it_plays_through(tmp_p
         return deltas[frame, 1, 0, 3]
     # Idle shows the run from its start, Combo from the 0.5 s handover on.
     np.testing.assert_allclose([x(idle, 0), x(idle, 29), x(combo, 0), x(combo, 30), x(combo, -1)], [1, 1, 2, 2.5, 3], atol=1e-5)
+
+
+def effect_prefab(name, path_id, controller_row, mesh_row, point="", scale=(0, 0, 0)):
+    """An effect prefab whose root Follow component names ``point`` and whose generic-rig Animator (on the
+    root, with no Avatar) plays ``controller_row`` over one static mesh node authored at ``scale``."""
+    def pointer(row):
+        return dict(cab=row["cab"].lower(), path_id=row["path_id"])
+    return dict(name=name, type="Follow", block=GI_OTHER_BLOCK, cab="CAB-FX", offset=900, file_ordinal=0, path_id=path_id,
+                follow=point, enabled=True, animators=[dict(
+                    avatar=None, controller=pointer(controller_row), path="", chain=[], meshes=[dict(
+                        path="Cup01_Node", chain=[dict(translation=[0, 1, 0], rotation=[0, 0, 0, 1], scale=list(scale))],
+                        mesh=pointer(mesh_row), renderer=dict(cab="CAB-FX", path_id=path_id + 1, file_ordinal=0, offset=900),
+                        materials=[])])])
+
+
+def add_effect_prop(rows, client, label, path_id, state, visible=True, clip_seconds=0.5):
+    """An effect prefab of the family (``Eff_<family>_<label>``) with a static mesh, its controller playing
+    one state, that state's clip (a scale curve growing the mesh in) and the renderer's native read."""
+    import zlib
+
+    cab = f"CAB-{label}"
+    rows += [{**gi_row(f"Eff_Ani_{label}", "AnimatorController", path_id, block=GI_OTHER_BLOCK), "cab": cab + "C"},
+             {**gi_row(f"Eff_Ani_{label}", "AnimationClip", path_id + 1, block=GI_OTHER_BLOCK), "cab": cab + "A"},
+             {**gi_row(f"{label}_Mesh", "Mesh", path_id + 2, block=GI_OTHER_BLOCK, shape=[[3, 3]]), "cab": cab + "M"}]
+    controller, animation, mesh = rows[-3:]
+    rows.append(effect_prefab(f"Eff_{FAMILY}_{label}", path_id + 4, controller, mesh))
+    client.documents.update({
+        path_id: dict(name=controller["name"], default_state=0, states=[object_state(state, animation["cab"], path_id + 1, [])]),
+        path_id + 1: clip(label, 0.0, clip_seconds, [("Transform", 0, zlib.crc32(b"Cup01_Node"), 3), *MOTION],
+                          [[0, 0, 0, *STILL], [1, 1, 1, *STILL]]),
+        # A static model: no skin, bind poses or bone names.
+        path_id + 2: dict(name=mesh["name"], vertices=[0, 0, 0, 1, 0, 0, 0, 1, 0], normals=[0, 0, 1] * 3, uv=[0, 0, 1, 0, 0, 1],
+                          indices=[0, 1, 2], weights=[], bone_indices=[], bone_hashes=[], bind_poses=[],
+                          sections=[dict(first=0, count=3, vertex_first=0, vertex_count=3)]),
+        path_id + 5: dict(materials=[], visible=visible, animator=None)})
+
+
+def test_gi_effect_props_follow_their_prefab_and_play_with_the_state_named_for_the_character_clip(tmp_path):
+    root, _asset, record, rows, client = animated_fixture(tmp_path)
+    character_clip = "Ani_Avatar_Type01_Name01_Idle01"
+    next(row for row in rows if row["path_id"] == 20)["name"] = character_clip
+    # A shown mesh whose clip ends before the character clip's; another prefab hides its mesh by default; a state not
+    # named for a character clip pairs with nothing and, like every other effect of the family, is not reported.
+    for label, path_id, state, visible in (("Cup", 800, character_clip, True), ("Hidden", 820, character_clip, False),
+                                           ("Burst", 840, "Unrelated01", True)):
+        add_effect_prop(rows, client, label, path_id, state, visible)
+    output = tmp_path / "output"
+    report, _ = gi_pipeline.build(client, root, record, output, None, lambda *_: None, threading.Event(), rows)
+    assert "skill_object_error" not in report and "prop_error" not in report
+    assert [item["name"] for item in report["props"]] == ["Cup_Mesh"]
+    assert report["skipped_props"] == [dict(
+        kind="effect_prefab", name=f"Eff_{FAMILY}_Hidden", source="Hidden_Mesh", reason="The effect prefab hides the mesh by default.")]
+    manifest = json.loads((output / "Animation/manifest.json").read_text())
+    [entry] = manifest["props"]
+    [idle] = [item["id"] for item in manifest["clips"] if item["name"] == "Idle"]
+    assert entry["socket"] is None and entry["bone_count"] == 2 and entry["track_layout"] == "prop-track-v2"
+    assert set(entry["tracks"]) == {idle}
+    track = entry["tracks"][idle]
+    assert track["duration"] == pytest.approx(1.0, abs=1e-3)
+    frames = track["frame_count"]
+    deltas = np.frombuffer((output / "Animation" / track["file"]).read_bytes(), "<f4").reshape(frames, 2, 3, 4)
+    # The node binds at scale 1 although the prefab authors it at 0: scaled to nothing at the start, full size from
+    # 0.5 s on (the last pose is held), and the Animator's own node never moves.
+    np.testing.assert_allclose(deltas[0, 1, :, :3], np.zeros((3, 3)), atol=1e-6)
+    np.testing.assert_allclose(deltas[frames // 2:, 1], np.broadcast_to(np.eye(4)[:3], (frames - frames // 2, 3, 4)), atol=1e-5)
+    np.testing.assert_allclose(deltas[:, 0], np.broadcast_to(np.eye(4)[:3], (frames, 3, 4)), atol=1e-6)
+    # The mesh keeps the node's own rest transform (one unit up) and is skinned rigidly to its node.
+    count = entry["vertex_count"]
+    data = (output / "Animation" / entry["file"]).read_bytes()
+    records = np.frombuffer(data[:count * 32], "<f4").reshape(count, 8)
+    np.testing.assert_allclose(records[:, :3], [[0, 1, 0], [1, 1, 0], [0, 2, 0]], atol=1e-6)
+    joints = np.frombuffer(data[count * 32:count * 40], "<u2").reshape(count, 4)
+    assert (joints[:, 0] == 1).all()
+
+
+def test_gi_effect_prefab_points_alias_only_the_hand_points_no_file_defines():
+    from app.assets.game_extract import gi_skill_objects
+
+    assert [gi_skill_objects._point(dict(follow=point)) for point in ("HandItemL", "HandItemR", "WeaponR", "")] == [
+        "WeaponL", "WeaponR", "WeaponR", ""]
+
+
+def test_gi_index_keeps_family_effect_prefabs_with_their_meshes_controllers_and_material_files():
+    def row(name, kind, cab, path_id, **extra):
+        return dict(name=name, type=kind, block=GI_BLOCK, cab=cab, offset=0, file_ordinal=0, path_id=path_id, **extra)
+
+    controller, mesh = row("Eff_Ani_Cup", "AnimatorController", "CAB-C", 3), row("Cup_Mesh", "Mesh", "CAB-M", 4, shape=[[3, 3]])
+    prefab = {**effect_prefab(f"Eff_{FAMILY}_Cup", 5, controller, mesh), "block": GI_BLOCK}
+    prefab["animators"][0]["meshes"][0]["materials"] = ["cab-mat"]
+    other = {**effect_prefab("Eff_Other01_Cup", 9, controller, mesh), "block": GI_BLOCK}
+    rows = [row(FAMILY + "_ModelAvatar", "Avatar", "CAB-A", 1), row(FAMILY, "AnimatorController", "CAB-F", 2), controller, mesh,
+            {**row("Rock", "Mesh", "CAB-R", 6, shape=[[3, 3]]), "offset": 64}, row("Eff_Ani_Rock", "AnimationClip", "CAB-K", 7), prefab, other]
+    assert gi_index.valid_rows([item for item in rows if item["type"] != "Follow"] + [prefab])
+
+    class Reader:
+        def read(self, locator):
+            assert locator["name"] in (FAMILY, "Eff_Ani_Cup")
+            return dict(states=[dict(motions=[dict(leaves=[dict(cab="cab-k", path_id=7)])])])
+
+    files = [(GI_BLOCK, 0, 0, "CAB-MAT"), (GI_BLOCK, 0, 0, "CAB-OTHER")]
+    kept = gi_index.limit(Reader(), rows, files, {}, threading.Event())
+    assert sorted((item["type"], item["name"]) for item in kept) == sorted([
+        ("Avatar", FAMILY + "_ModelAvatar"), ("AnimatorController", FAMILY), ("AnimatorController", "Eff_Ani_Cup"),
+        ("Mesh", "Cup_Mesh"), ("AnimationClip", "Eff_Ani_Rock"), ("Follow", f"Eff_{FAMILY}_Cup")])
+    assert list(kept.files) == ["cab-mat"]
+    # Shape errors in the new fields fail validation.
+    for change in (lambda item: item.update(meshes="x"), lambda item: item["meshes"][0].update(chain=[]),
+                   lambda item: item["meshes"][0]["renderer"].pop("offset")):
+        broken = deepcopy(prefab)
+        change(broken["animators"][0])
+        assert not gi_index.valid_rows([rows[0], broken])

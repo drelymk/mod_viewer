@@ -15,8 +15,12 @@ internal static class GiExport
 
     internal static object ExportMesh(Mesh mesh)
     {
-        // Skin data packed into UV2/UV3 or partial skins cannot prove captured weights.
-        if (mesh.m_Skin is null || mesh.m_Skin.Count != mesh.m_VertexCount || mesh.m_VertexCount <= 0)
+        if (mesh.m_VertexCount <= 0) throw new InvalidDataException();
+        // A mesh with no skin, bind poses or bone names is static (an effect prop's model) and exports
+        // without skin. Skin data packed into UV2/UV3 or partial skins cannot prove captured weights.
+        bool unskinned = (mesh.m_Skin is null || mesh.m_Skin.Count == 0) && (mesh.m_BindPose is null || mesh.m_BindPose.Length == 0)
+            && (mesh.m_BoneNameHashes is null || mesh.m_BoneNameHashes.Length == 0);
+        if (!unskinned && (mesh.m_Skin is null || mesh.m_Skin.Count != mesh.m_VertexCount))
             throw new InvalidDataException();
         return Program.ExportMesh(mesh);
     }
