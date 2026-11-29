@@ -448,12 +448,14 @@ def _game_bone_mapping(bone_map, bone_ids, offset=0):
     return mapping, sorted({int(bone) for bone in bone_ids if str(bone) not in mapping})
 
 
-def _merged_family_references(rig, family):
-    """Component palettes of a WWMI merged family in layout order, or None if any is not a list."""
+def _merged_family_bone_map(rig, family):
+    """A WWMI merged family's component palettes joined in layout order, or None if any is not a list."""
     references = [next(p for p in rig["components"] if
                        (p["geometry_hash"], p["component_ordinal"])
                        == (item["geometry_hash"], item["component_ordinal"])) for item in family]
-    return None if any(not isinstance(p["bone_map"], list) for p in references) else references
+    if any(not isinstance(p["bone_map"], list) for p in references):
+        return None
+    return [bone for p in references for bone in p["bone_map"]]
 
 
 def _wwmi_reference_dir(binding, directory, palette, cache):
@@ -550,9 +552,8 @@ def resolve_game_rig(binding, source, bone_ids, enabled_roots, cache, *,
                                   and entry(p) in declared for p in family))
             # A merged or remapped source indexes the Asset's merged palette whether or not
             # the INI's layout was proven; any other source indexes its component's own palette.
-            merged = _merged_family_references(rig, family) if family and (proven or merged_source) else None
-            bone_map = ([bone for p in merged for bone in p["bone_map"]] if merged is not None
-                        else palette["bone_map"])
+            merged = _merged_family_bone_map(rig, family) if family and (proven or merged_source) else None
+            bone_map = merged if merged is not None else palette["bone_map"]
         offset = 0 if merged_source else source.bone_id_offset
         mapping, unmapped = _game_bone_mapping(bone_map, bone_ids, offset)
         morph_binding = None
@@ -701,7 +702,7 @@ def _hash_asset_palette(binding, enabled_roots, cache, *, strict=True):
     return cache[key]
 
 
-def _verified_hash_asset_palette(binding, enabled_roots, cache, strict=True):
+def _verified_hash_asset_palette(binding, enabled_roots, cache, strict):
     admitted = _admitted_rig(binding, enabled_roots, cache)
     if not admitted:
         return None
@@ -741,7 +742,7 @@ def game_attachment(binding, enabled_roots, cache):
     if binding is None or binding.asset_type != "GIMI":
         return None
     try:
-        found = _hash_asset_palette(binding, enabled_roots, cache, strict=True)
+        found = _hash_asset_palette(binding, enabled_roots, cache)
         return found[2]["attachment"] if found is not None and "attachment" in found[2] else None
     except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError):
         return None

@@ -122,12 +122,12 @@ function initGameFolders(root) {
     .catch((failure) => apply({ error: failure.message }));
 }
 let autoRestoreMissingAssetParts = false;
-const AUTO_LOAD_SECTIONS = ['weight', 'rig', 'animation'];
-const autoLoad = Object.fromEntries(AUTO_LOAD_SECTIONS.map((name) => [name, false]));
-// Preference names are the section names capitalized: autoLoadWeight, autoLoadRig, ...
-const autoLoadPreferences = new Map(
-  AUTO_LOAD_SECTIONS.map((name) => [`autoLoad${name[0].toUpperCase()}${name.slice(1)}`, name]),
-);
+const autoLoad = { weight: false, rig: false, animation: false };
+const autoLoadPreferences = new Map([
+  ['autoLoadWeight', 'weight'],
+  ['autoLoadRig', 'rig'],
+  ['autoLoadAnimation', 'animation'],
+]);
 let persistence = null;
 
 export async function shouldAutoRestoreMissingAssetParts() {
@@ -145,7 +145,7 @@ export function initSettingsDialog() {
   const backdrop = $('settings-backdrop');
   const checkbox = $('settings-auto-restore');
   const autoLoadCheckboxes = Object.fromEntries(
-    AUTO_LOAD_SECTIONS.map((name) => [name, $(`settings-auto-load-${name}`)]),
+    Object.keys(autoLoad).map((name) => [name, $(`settings-auto-load-${name}`)]),
   );
   const applyAppearance = initAppearanceControls((...args) => persistence.change(...args));
   persistence = createPreferencePersistence({

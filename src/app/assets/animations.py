@@ -655,14 +655,12 @@ class AnimationSessions:
                 raw, data, morph_data = _read_clip(session["directory"], entry, session["rig"], full_validation=False)
             idle = _idle_face(session) if morph_data is None else None
             # A held facial expression gets the clip's own eye-closing shape as extra weight columns.
-            face_names, blink = raw["morphs"]["names"] if morph_data is not None else None, None
+            face_names = blink = None
             if morph_data is not None and not shared:
                 bone_bytes = raw["frame_count"] * raw["bone_count"] * (7 if raw["version"] == 1 else 10) * 4
                 found = static_face_blink(raw["morphs"], data, bone_bytes, raw["frame_count"])
                 if found:
-                    face_names, weights, blink = found
-                    old_end = bone_bytes + raw["frame_count"] * len(raw["morphs"]["names"]) * 4
-                    data = data[:bone_bytes] + weights + data[old_end:]
+                    face_names, data, blink = found
             with self._lock:
                 if self._sessions.get(token) is not session or not session["is_current"]():
                     raise ValueError("The animation preview is no longer active.")
@@ -693,7 +691,7 @@ class AnimationSessions:
             if raw.get("root_motion") is not None:
                 clip["root_motion"] = {"bone": raw["root_motion"]["bone"]}
             if morph_data is not None:
-                clip["morphs"] = {"names": face_names, "components": raw["morphs"]["components"],
+                clip["morphs"] = {"names": face_names or raw["morphs"]["names"], "components": raw["morphs"]["components"],
                                   "data": {"url": morph_url, "length": len(morph_data)}}
                 if blink:
                     clip["morphs"]["blink"] = blink

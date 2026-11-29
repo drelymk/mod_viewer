@@ -73,9 +73,9 @@ def static_face_blink(morphs, data, offset, frames):
 
     A clip with facial weights but no moving eye-closing shape (a held expression)
     would otherwise stay open-eyed forever. When its own sparse targets include an
-    eye-closing shape, return ``(names, weights, indices)``: the clip's names plus the
-    missing shapes, its frame-major weights with zero columns for them, and the
-    blink shapes' indices in those names. Clips with captured ``rest_weights``
+    eye-closing shape, return ``(names, data, indices)``: the clip's names plus the
+    missing shapes, ``data`` with its frame-major weights at ``offset`` widened by zero
+    columns for them, and the blink shapes' indices in those names. Clips with captured ``rest_weights``
     (renderer-specific closed poses) and clips that animate a blink are left alone.
     """
     names = morphs.get("names") if isinstance(morphs, dict) else None
@@ -93,9 +93,10 @@ def static_face_blink(morphs, data, offset, frames):
     added = [name for name in blink if name not in names]
     if len(names) + len(added) > 256:
         return None
-    columns = np.concatenate([weights, np.zeros((frames, len(added)), "<f4")], axis=1)
+    columns = np.concatenate([weights, np.zeros((frames, len(added)), "<f4")], axis=1).tobytes()
+    data = data[:offset] + columns + data[offset + weights.nbytes:]
     names = names + added
-    return names, columns.astype("<f4").tobytes(), [names.index(name) for name in blink]
+    return names, data, [names.index(name) for name in blink]
 
 
 # Genshin's closed-eye pose is the Eye_WinkB pair on one renderer; game clips blink with it.

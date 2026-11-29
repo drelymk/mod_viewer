@@ -1,7 +1,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { getLocale, t } from '../i18n/index.js';
 import { mergeClipMorphs, sampleMergedMorphWeights, sampleMorphWeights } from './animation-morphs.js';
-import { createIdleBlink, heldFaceBlink, sampleIdleBlink } from './idle-blink.js';
+import { createIdleBlink, idleBlinkWeight, sampleIdleBlink } from './idle-blink.js';
 import { createSecondaryMotion, intersectSecondaryMasks, secondaryBoneMask } from './secondary-motion.js';
 
 // The locale-aware natural name order every animation picker shares.
@@ -301,8 +301,9 @@ export function createRigAnimation({
     let playback = { clip: clip.id, time };
     const elapsed = elapsedForPose;
     elapsedForPose = 0;
-    // Clips whose facial weights hold the eyes open carry their own blink channels.
-    const blink = heldFaceBlink(idleTime, playing);
+    // Clips whose facial weights hold the eyes open carry their own blink channels;
+    // paused playback keeps the eyes open.
+    const blink = playing ? idleBlinkWeight(idleTime) : 0;
     if (outgoing && fadeDuration > 0) {
       const weight = Math.min(1, fadeElapsed / fadeDuration);
       const [from, to, blended] = bindPose(rig).locals;
