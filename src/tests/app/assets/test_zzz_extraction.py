@@ -339,6 +339,30 @@ def test_zzz_placement_tolerates_small_inverse_bind_drift_only_on_lightly_weight
         np.testing.assert_allclose(placed[1], np.eye(4), atol=1e-12)
 
 
+@pytest.mark.parametrize("case,accepted", [
+    ("posed_limb", [2, 3]), ("too_heavy", None), ("too_far", None), ("incoherent", None), ("separate_subtrees", None),
+])
+def test_zzz_placement_tolerates_one_posed_subtree_with_a_shared_rigid_offset(tmp_path, case, accepted):
+    _root, _asset, _record, avatar, mesh, _rows, _client = fixture(tmp_path)
+    angle = .2 if case == "too_far" else .05
+    for number, parent in ((2, 0), (3, 0 if case == "separate_subtrees" else 2)):
+        avatar["bones"].append(dict(path=f"Root/Joint0{number}", hash=100 * number, parent=parent,
+            translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1]))
+        turn = angle * (.8 if case == "incoherent" and number == 3 else 1)
+        bind = np.eye(4)
+        bind[:2, :2] = [[np.cos(turn), -np.sin(turn)], [np.sin(turn), np.cos(turn)]]
+        mesh["bone_hashes"].append(100 * number)
+        mesh["bind_poses"].append(bind.ravel(order="C").tolist())
+    mesh["weights"] = [[.6, .2, .12, .08] if case == "too_heavy" else [.72, .2, .05, .03]] * 3
+    mesh["bone_indices"] = [[0, 1, 2, 3]] * 3
+    placed = zzz_native.mesh_placement_drift(mesh, avatar)
+    assert (placed[2] if placed else None) == accepted
+    assert (zzz_native.mesh_placement(mesh, avatar) is not None) == (accepted is not None)
+    if accepted:
+        # The unposed bones, not the drifting subtree, define the placement.
+        np.testing.assert_allclose(placed[1], np.eye(4), atol=1e-12)
+
+
 def test_zzz_native_proof_rejects_wrong_rest_weights_topology_and_ambiguous_palettes(tmp_path):
     root, _asset, record, avatar, mesh, _rows, _client = fixture(tmp_path)
     part = zzz_native.capture(root, record)[0][0]

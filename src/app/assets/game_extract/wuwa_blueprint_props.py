@@ -31,6 +31,8 @@ to zero), and a prop shows only while its paired animation runs. A sequence auth
 the character's space, already on the socket's own clip world at every frame, carries the
 socket's motion itself: it is baked in that space and written as a second prop without a
 socket, since playing it on top of the socket would apply the motion twice.
+A one-bone component no animation pairs with is still shown, held at its rest pose, in the
+windows where a clip's slot and hide notifies attach it to its socket and show it.
 """
 
 import numpy as np
@@ -241,7 +243,7 @@ def convert(client, package, item, bones, cache):
     except ReferencePoseMismatch:
         skeleton = package_name(properties.get("Skeleton", {}).get("ObjectPath"))
         if skeleton not in cache:
-            cache[skeleton] = dict(bones=source_skeleton(client, skeleton, strict_tree=True))
+            cache[skeleton] = dict(bones=source_skeleton(client, skeleton))
         frames, binary = convert_clip(data, dict(bones=bones), properties["SequenceLength"], reference=cache[skeleton],
                                       authored_bones=[row["BoneTreeIndex"] for row in properties["TrackToSkeletonMapTable"]],
                                       scales=True)
@@ -503,13 +505,43 @@ def _carries_socket(poses_of, clip_id, sequence, bones, socket):
     return in_component_space(binary, frames, bones, worlds)
 
 
-def extract(client, own, names, worlds, clips, writer, cancel, claimed=frozenset(), shown=None, poses_of=None):
+def _placed_tracks(writer, placed, component, socket, taken):
+    """Window track sets of a one-bone prop held at its rest pose where clips place it.
+
+    ``placed`` maps clip ids to the (component, socket, start, end) windows in which their
+    notifies attach a component to a socket and show it; clips in ``taken`` already pair
+    with a prop animation. Returns ``[{clip id: track}]``: the n-th set holds each clip's
+    n-th window of ``component`` on ``socket``, as a still two-frame track that plays only
+    inside the window. A window on another socket would move the prop off its placement
+    and is reported instead.
+    """
+    sets, still = [], None
+    for clip_id, windows in sorted(placed.items()):
+        mine = sorted((start, end) for name, slot, start, end in windows if name == component and slot == socket)
+        if clip_id in taken:
+            continue
+        if any(name == component and slot != socket for name, slot, _start, _end in windows):
+            writer.skipped.append(dict(kind="blueprint", source=component, clips=[clip_id],
+                                       reason="The clip attaches the prop to a socket other than its own."))
+        for number, (start, end) in enumerate(mine):
+            if still is None:
+                still = writer.write(np.asarray([[0, 0, 0, 0, 0, 0, 1]] * 2, "<f4").tobytes(), track=True)
+            if number == len(sets):
+                sets.append({})
+            sets[number][clip_id] = dict(file=still[0], sha256=still[1], frame_count=2, duration=end - start, start=start, end=end)
+    return sets
+
+
+def extract(client, own, names, worlds, clips, writer, cancel, claimed=frozenset(), shown=None, poses_of=None, placed=None):
     """Add the blueprint props of the verified mesh's model rows (``own``) to ``writer``.
 
     ``claimed`` (clip id, sequence) pairs belong to the clips' effects and never pair.
     ``shown`` maps clip ids to the component names their submesh notifies show.
     ``poses_of`` gives the Asset's clip poses, which tell sequences authored in character
     space (written as a second, socketless prop) from socket-relative ones.
+    ``placed`` maps clip ids to the windows their slot and hide notifies attach and show a
+    component in; a one-bone component with no paired animation in such a clip shows at its
+    rest pose in those windows (see :func:`_placed_tracks`).
     """
     anims, abp_cache = {}, {}
     found = components(client, {row["blueprint"] for row in own.values() if row["blueprint"]}, cancel, anims)
@@ -540,7 +572,11 @@ def extract(client, own, names, worlds, clips, writer, cancel, claimed=frozenset
             tracks, extra, (loose, loose_extra) = _tracks(
                 client, mesh, skeleton_of(exports), prop_folder(package), clips, anchor, writer, cancel, claimed,
                 ownership(variable, folders, maps), variable, shown, poses_of, names.index(socket))
-            if not tracks and not loose:
+            # A one-bone mesh has no pose but its placement: where a clip's notifies place and
+            # show it with no animation paired, it is held at its rest pose.
+            held_sets = _placed_tracks(writer, placed or {}, variable, socket, {*tracks, *loose}) \
+                if len(mesh["bones"]) == 1 else []
+            if not tracks and not loose and not held_sets:
                 raise ValueError("No clip has a paired animation for the prop.")
         except ExtractionCancelled:
             raise
@@ -552,3 +588,5 @@ def extract(client, own, names, worlds, clips, writer, cancel, claimed=frozenset
             writer.add(package, parts, socket=names.index(socket), bone_count=len(mesh["bones"]), tracks=tracks, **extra)
         if loose:
             writer.add(package, parts, socket=None, bone_count=len(mesh["bones"]), tracks=loose, **loose_extra)
+        for held in held_sets:
+            writer.add(package, parts, socket=names.index(socket), bone_count=1, tracks=held)

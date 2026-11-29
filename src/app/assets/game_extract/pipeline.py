@@ -125,6 +125,48 @@ def shown_components(row, rows):
     return sorted(shown)
 
 
+SLOT_NOTIFY = "TsAnimNotifyStateChangeSlot_C"
+HIDE_NOTIFY = "TsAnimNotifyStateHideMesh_C"
+
+
+def _absolute_windows(row, rows, kind, length):
+    """(properties, start, end) of each notify state of class ``kind`` timed in clip seconds,
+    its end clamped to the clip's ``length``; others (and empty windows) are left out."""
+    found = []
+    for notify, target in notify_states(row, rows, kind):
+        properties = target.get("Properties") if isinstance(target, dict) else None
+        start, duration = notify.get("LinkValue"), notify.get("Duration")
+        if (isinstance(properties, dict) and notify.get("LinkMethod") == "EAnimLinkMethod::Absolute"
+                and type(start) in (int, float) and type(duration) in (int, float) and duration > 0):
+            end = min(start + duration, length)
+            if end - start > 1e-4:
+                found.append((properties, float(start), float(end)))
+    return found
+
+
+def placed_components(row, rows):
+    """``[(component, socket, start, end)]`` windows (clip seconds) in which the exported sequence
+    ``row`` attaches a blueprint component to a socket (``ChangeSlot``) while its ``HideMesh``
+    state says ``Hide`` off, explicitly: only the overlap of both counts, since the clip then
+    both places and shows the component. Nothing here is validated against the blueprint."""
+    length = (row.get("Properties") or {}).get("SequenceLength")
+    if type(length) not in (int, float):
+        return []
+    shown = [(properties.get("ChildMeshName"), start, end)
+             for properties, start, end in _absolute_windows(row, rows, HIDE_NOTIFY, length)
+             if properties.get("Hide") is False]
+    placed = set()
+    for properties, start, end in _absolute_windows(row, rows, SLOT_NOTIFY, length):
+        component, socket = properties.get("ComponentName"), properties.get("SwitchToSlotName")
+        if not (isinstance(component, str) and component and isinstance(socket, str) and socket):
+            continue
+        for name, shown_start, shown_end in shown:
+            low, high = max(start, shown_start), min(end, shown_end)
+            if name == component and high - low > 1e-4:
+                placed.add((component, socket, round(low, 6), round(high, 6)))
+    return sorted(placed)
+
+
 def sequence(file, morph_names=(), *, skeleton=None):
     # Long clips carry very large per-track curve data; keep only the fields extraction uses.
     rows = document(file, 256 * 1024 * 1024)
@@ -142,7 +184,7 @@ def sequence(file, morph_names=(), *, skeleton=None):
                                            if isinstance(row, dict) and "BoneTreeIndex" in row]
     return dict(Type="AnimSequence", Name=matches[0].get("Name"), Properties=slim,
                 MorphWeights=sample_curves(matches[0], morph_names), Effects=effect_notifies(matches[0], rows),
-                Shown=shown_components(matches[0], rows))
+                Shown=shown_components(matches[0], rows), Placed=placed_components(matches[0], rows))
 
 
 def animation_reference(client, skeleton, rig):
@@ -153,18 +195,19 @@ def animation_reference(client, skeleton, rig):
     absent trailing entries have the same absolute-local behavior as Animation.
     Explicit other modes require native mesh-targeted conversion first.
     """
-    bones = source_skeleton(client, skeleton, strict_tree=True)
+    bones = source_skeleton(client, skeleton)
     if len(bones) != len(rig["bones"]):
         raise ValueError("The animation source skeleton requires unsupported retargeting.")
     return validate_rig({**rig, "bones": bones})
 
 
-def source_skeleton(client, skeleton, *, strict_tree=False):
+def source_skeleton(client, skeleton):
     """Reference bones of a game Skeleton whose BoneTree uses only Animation retargeting.
 
-    ``strict_tree`` also refuses a BoneTree longer than the reference skeleton, as
-    mesh-reference playback requires; extra entries are otherwise inert because the
-    converter verifies every exported bone against this reference.
+    A BoneTree longer than the reference skeleton (stale entries left by removed bones)
+    is accepted: every entry must still use Animation retargeting, so no alignment of
+    the extra entries can change a bone's mode, and the converter verifies every
+    exported bone against this reference.
     """
     rows = document(client.export("json", skeleton, client.work / "source-skeleton")[0])
     sources = [row for row in rows if row.get("Type") == "Skeleton"]
@@ -175,7 +218,7 @@ def source_skeleton(client, skeleton, *, strict_tree=False):
     infos, poses = reference.get("FinalRefBoneInfo"), reference.get("FinalRefBonePose")
     modes = source.get("Properties", {}).get("BoneTree")
     if (not isinstance(infos, list) or not isinstance(poses, list) or not isinstance(modes, list)
-            or len(poses) != len(infos) or (strict_tree and len(modes) > len(infos))
+            or len(poses) != len(infos)
             or any(not isinstance(mode, dict) or mode.get("TranslationRetargetingMode") != "EBoneTranslationRetargetingMode::Animation"
                    for mode in modes)):
         raise ValueError("The animation source skeleton requires unsupported retargeting.")
@@ -734,6 +777,8 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                     for item in provenance}
     # The blueprint components each clip's own notifies show.
     clip_shown = {item["id"]: frozenset(bases[item["source"]].get("Shown") or []) for item in provenance}
+    # And the windows in which they are attached to a socket and shown.
+    clip_placed = {item["id"]: bases[item["source"]].get("Placed") or [] for item in provenance}
     sequences, skipped_sequences, sequence_error = [], [], None
     try:
         montages = sorted(list_packages(client, "AnimMontage", character_root, cancel))[:montage_sequences.MAX_MONTAGES]
@@ -779,7 +824,8 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     try:
         props, skipped_props = wuwa_props.extract(
             client, Path(root), record, captured, {index: palette_by_component[index] for index in proven if index not in companions},
-            mesh_package, mesh_document, rig, own_clips, clip_effects, library, cancel, shown=clip_shown)
+            mesh_package, mesh_document, rig, own_clips, clip_effects, library, cancel, shown=clip_shown,
+            placed=clip_placed)
     except ExtractionCancelled:
         raise
     except (ValueError, KeyError, TypeError, IndexError, OSError) as error:

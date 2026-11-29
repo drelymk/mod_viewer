@@ -217,7 +217,7 @@ def test_mesh_name_is_tried_first_then_captured_geometry(tmp_path):
     assert queries == ["Character01", ""]  # mesh by name, then the animation search
 
 
-@pytest.mark.parametrize("mode", ["Animation", "short", "empty", "AnimationRelative", "oversized", "malformed"])
+@pytest.mark.parametrize("mode", ["Animation", "short", "empty", "oversized", "AnimationRelative", "oversized_relative", "malformed"])
 def test_extraction_uses_verified_source_reference_with_mesh_specific_rest_rotations(tmp_path, mode):
     root, asset, record, client, _ = fixture(tmp_path)
     original_export, original_batch = client.export, client.batch
@@ -237,6 +237,8 @@ def test_extraction_uses_verified_source_reference_with_mesh_specific_rest_rotat
         source["Properties"]["BoneTree"] = []
     elif mode == "oversized":
         source["Properties"]["BoneTree"] = tree + tree
+    elif mode == "oversized_relative":
+        source["Properties"]["BoneTree"] = tree + [dict(TranslationRetargetingMode="EBoneTranslationRetargetingMode::AnimationRelative")]
     elif mode == "malformed":
         source["Properties"]["BoneTree"] = [None]
     exports = []
@@ -269,7 +271,7 @@ def test_extraction_uses_verified_source_reference_with_mesh_specific_rest_rotat
     client.export, client.batch = export, batch
     client.search = lambda query, kind, under: [MESH] if kind == "SkeletalMesh" else ([BASE] if kind == "AnimSequence" else [])
     output = tmp_path / "output"
-    if mode not in ("Animation", "short", "empty"):
+    if mode not in ("Animation", "short", "empty", "oversized"):
         with pytest.raises(ValueError, match="unsupported retargeting"):
             pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event())
         assert exports == [SKELETON] and not (asset / "Rig.json").exists()
@@ -2167,3 +2169,50 @@ def test_submesh_notifies_show_components_only_with_visible_flag():
     assert shown_components(dict(Properties={}), rows) == []
     # A name exported twice is never guessed between.
     assert shown_components(row, rows + [state("N_1", "OtherCase04", True)]) == []
+
+
+def test_slot_and_hide_notifies_place_and_show_a_component_only_where_both_overlap():
+    from types import SimpleNamespace
+    from app.assets.game_extract import wuwa_blueprint_props as props
+    from app.assets.game_extract.pipeline import HIDE_NOTIFY, SLOT_NOTIFY, placed_components
+
+    absolute = "EAnimLinkMethod::Absolute"
+
+    def notify(kind, name, start, duration, method=absolute):
+        return dict(NotifyStateClass=dict(ObjectName=f"{kind}'Clip01:{name}'"), LinkValue=start, Duration=duration, LinkMethod=method)
+
+    def slot(name, component, socket):
+        return dict(Type=SLOT_NOTIFY, Name=name, Properties=dict(ComponentName=component, SwitchToSlotName=socket))
+
+    def hide(name, component, **properties):
+        return dict(Type=HIDE_NOTIFY, Name=name, Properties=dict(ChildMeshName=component, **properties))
+
+    rows = [slot("S1", "Prop", "Hand"), slot("S2", "Prop", "Hand"), slot("S3", "Other", "Hand"), hide("H1", "Prop", Hide=False),
+            hide("H2", "Prop", Hide=True), hide("H3", "Other"), hide("H4", "Prop", Hide=False)]
+    row = dict(Properties=dict(SequenceLength=4.0, Notifies=[
+        # Attached 0-2 and 3-5 (clamped to the clip), shown 1-3.5: the overlaps are 1-2 and 3-3.5.
+        notify(SLOT_NOTIFY, "S1", 0, 2), notify(SLOT_NOTIFY, "S2", 3, 2), notify(HIDE_NOTIFY, "H1", 1, 2.5),
+        # Hidden, or not saying Hide off at all, shows nothing; so does a component placed but never shown.
+        notify(HIDE_NOTIFY, "H2", 0, 4), notify(HIDE_NOTIFY, "H3", 0, 4), notify(SLOT_NOTIFY, "S3", 0, 4),
+        # A notify not timed in clip seconds is not read.
+        notify(HIDE_NOTIFY, "H4", 0, 4, "EAnimLinkMethod::Proportional")]))
+    assert placed_components(row, rows) == [("Prop", "Hand", 1.0, 2.0), ("Prop", "Hand", 3.0, 3.5)]
+    assert placed_components(dict(Properties={}), rows) == []
+
+    # A one-bone prop is held still inside each window; a clip with a paired animation, or
+    # another socket, gets none, and a second window of one clip is a second prop.
+    class Writer:
+        skipped = []
+
+        @staticmethod
+        def write(data, track=False):
+            return "Props/still.bin", "0" * 64
+
+    placed = {"A": [("Prop", "Hand", 1.0, 2.0), ("Prop", "Hand", 3.0, 3.5), ("Other", "Hand", 0.0, 1.0)],
+              "B": [("Prop", "Hand", 0.0, 1.0)], "C": [("Prop", "Back", 0.0, 1.0)]}
+    sets = props._placed_tracks(Writer, placed, "Prop", "Hand", {"B"})
+    assert [{clip: (track["start"], track["end"], track["duration"]) for clip, track in held.items()} for held in sets] == [
+        {"A": (1.0, 2.0, 1.0)}, {"A": (3.0, 3.5, 0.5)}]
+    assert Writer.skipped == [dict(kind="blueprint", source="Prop", clips=["C"],
+                                   reason="The clip attaches the prop to a socket other than its own.")]
+    assert props._placed_tracks(SimpleNamespace(skipped=[]), {}, "Prop", "Hand", set()) == []

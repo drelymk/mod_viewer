@@ -38,8 +38,11 @@ Shared rules: [game-extract.md](game-extract.md). ZZMI mod palette proof is in
 - Prove captured positions, UV triangles and positive float weights before adopting
   a sparse palette. Path hashes and all used inverse binds establish one common
   mesh-to-Avatar basis: bones carrying at least 99% of positive weight agree within
-  tolerance (2e-4) and fix it; the rest may drift only within a small bound;
-  non-finite binds never agree. Keep the basis as an extra root rather than
+  tolerance (2e-4) and fix it; the rest may drift only within a small bound, or as
+  one posed limb: at least two bones forming one Avatar subtree that share one rigid
+  offset (up to 10% of weight, drift 0.1); the report lists them as `posed_bones`
+  (the viewer skins them against Avatar rest, so that limb is off by the offset
+  during playback); non-finite binds never agree. Keep the basis as an extra root rather than
   rewriting geometry. Resolve symmetric coordinate hypotheses model-wide. Bind-pose
   arrays keep ZZZ's serialized row-major order; never transpose by field names.
 - Equally supported incompatible placements stay ambiguous. A larger animation

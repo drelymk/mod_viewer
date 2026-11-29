@@ -89,11 +89,44 @@ DRIFT_WEIGHT_SHARE = .01
 DRIFT_LIMIT = .02
 
 
+# A character's Avatar may rest with one limb posed away from its mesh's bind. The posed
+# bones are then one Avatar subtree whose binds all disagree with the placement by the same
+# rigid offset (the top bone's rest rotation, inherited by its descendants). Such a subtree
+# may carry more weight and drift, but only within these larger bounds.
+CHAIN_WEIGHT_SHARE = .10
+CHAIN_LIMIT = .1
+
+
+def _posed_subtree(bones, matrices, parents, tolerance):
+    """True when at least two ``bones`` form one Avatar subtree whose binds share one rigid offset.
+
+    A lone drifting bone cannot be told from a wrong bind, so a posed limb needs a chain."""
+    if len(bones) < 2 or not np.all(np.abs(matrices - matrices[0]).max(axis=(1, 2)) <= tolerance):
+        return False
+    members, tops = set(bones), 0
+    for bone in bones:
+        parent = parents[bone]
+        while parent >= 0 and parent not in members:
+            parent = parents[parent]
+        tops += parent < 0
+    return tops == 1
+
+
 def mesh_placement(mesh, avatar, tolerance=2e-4):
     """Require the used inverse binds to prove one common mesh-to-Avatar placement.
 
     Bones carrying at least 99% of the positive skin weight must agree within
     ``tolerance``; the remaining used bones may drift from it by at most DRIFT_LIMIT.
+    """
+    placed = mesh_placement_drift(mesh, avatar, tolerance)
+    return None if placed is None else placed[:2]
+
+
+def mesh_placement_drift(mesh, avatar, tolerance=2e-4):
+    """:func:`mesh_placement` plus the Avatar bones of a posed subtree it had to tolerate.
+
+    Besides the light drift above, a single posed subtree (see CHAIN_*) may disagree; its
+    Avatar bone indices are returned as the third item, empty when no subtree drifted.
     """
     bones = avatar_bones(avatar)
     worlds = rest_worlds(bones, affine=True)
@@ -126,7 +159,19 @@ def mesh_placement(mesh, avatar, tolerance=2e-4):
         deviation = np.abs(matrices - matrices[anchor]).reshape(len(used), -1).max(axis=1)
         # Negated comparisons count a non-finite bind as disagreement.
         if shares[~(deviation <= tolerance)].sum() <= DRIFT_WEIGHT_SHARE and np.all(deviation <= DRIFT_LIMIT):
-            return mapping, matrices[anchor]
+            return mapping, matrices[anchor], []
+        rejected += share
+    rejected = 0.0
+    parents = [bone["parent"] for bone in avatar["bones"]]
+    for anchor, share in enumerate(shares):
+        if rejected > CHAIN_WEIGHT_SHARE:
+            break
+        deviation = np.abs(matrices - matrices[anchor]).reshape(len(used), -1).max(axis=1)
+        off = ~(deviation <= tolerance)
+        posed = [mapping[bone] for bone, flag in zip(used, off) if flag]
+        if (posed and shares[off].sum() <= CHAIN_WEIGHT_SHARE and np.all(deviation[off] <= CHAIN_LIMIT)
+                and _posed_subtree(posed, matrices[off], parents, tolerance)):
+            return mapping, matrices[anchor], sorted(posed)
         rejected += share
     return None
 
