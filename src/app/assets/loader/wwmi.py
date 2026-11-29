@@ -15,7 +15,8 @@ from app.assets import paths as asset_paths
 from app.assets import textures as asset_textures
 from app.assets.skinning import capture_skinning
 from ..package_format import FORMAT
-from ..metadata import texture_role, authored_range, authored_role
+from ..metadata import authored_range, authored_role
+from ..texture_rows import canonical_rows, row_role
 from .models import (AssetAdapterResult, AssetLoadError, AssetMeshPart,
                      AssetTexture, make_texture, part_filter_matches)
 
@@ -239,11 +240,11 @@ def _explicit_textures(root, metadata_relative, component, ordinal, files, textu
     directory = os.path.dirname(os.path.join(root, metadata_relative))
     rows = component.get("texture_hashes")
     for row in rows if isinstance(rows, list) else ():
-        for item in row if isinstance(row, list) else ():
-            if not isinstance(item, list) or len(item) < 4 or not isinstance(item[3], str):
+        for item in canonical_rows(row):
+            if len(item) < 4 or not isinstance(item[3], str):
                 continue
             path = asset_paths.safe_asset_path(root, os.path.join(os.path.dirname(metadata_relative), item[3]))
-            role = texture_role(item[0])
+            role = row_role(item)
             authored = authored_role(component, 0, role)
             if authored_only and not authored:
                 continue

@@ -295,10 +295,17 @@ def test_asset_assignments_export_reopen_clear_and_portable_copy(asset_case, tmp
     assert {p.relative_to(case.asset) for p in case.asset.rglob("*") if p.is_file()} == set(originals)
     assert all((case.asset / p).read_bytes() == data for p, data in originals.items() if p.suffix != ".json")
     native = json.loads(_metadata(case).read_bytes())["components"][0]
-    assert ["Diffuse", ".png", "", "chosen.png"] in native["texture_hashes"][0]
+    rows = native["texture_hashes"][0]
+    if case.kind == "WWMI":
+        # An uncaptured file takes an extra row per role; the role is the last element.
+        chosen_rows = [item for item in rows if item[3] == "chosen.png"]
+        assert {item[4] for item in chosen_rows} == {"Diffuse", "NormalMap", "EmissionMap"}
+        assert all(item[0].startswith("TextureExtra") and item[2] == "" for item in chosen_rows)
+    else:
+        assert ["Diffuse", ".png", "", "chosen.png"] in rows
+        assert all(item[2] == "" for item in rows
+                   if item[0] in ("NormalMap", "EmissionMap") and item[3] == "chosen.png")
     assert "diffuse" in native["texture_assignment_roles"]["0"]
-    assert all(item[2] == "" for item in native["texture_hashes"][0]
-               if item[0] in ("NormalMap", "EmissionMap") and item[3] == "chosen.png")
     assert str(case.root) not in _metadata(case).read_text()
     assert not (case.asset / "texture_assignments.json").exists()
     for relative, data in originals.items():
@@ -531,6 +538,14 @@ def test_editing_one_part_preserves_unavailable_and_unedited_roles(asset_case):
     filename = _metadata(case)
     value = json.loads(filename.read_bytes())
     missing = ["NormalMap", ".dds", "66666666", "missing-normal.dds"]
+
+    def kept(row, rows):
+        # A saved WWMI range holds an old role row as a slot-first row with the
+        # role last; an untouched range keeps it exactly.
+        label, *rest = row
+        return row in rows or (case.kind == "WWMI" and any(
+            item[1:4] == rest and item[4:] == [label] for item in rows))
+
     value["components"][0]["texture_hashes"][0].append(missing)
     filename.write_text(json.dumps(value))
     index.save_index(index.build_index(case.kind, str(case.root)))
@@ -544,9 +559,9 @@ def test_editing_one_part_preserves_unavailable_and_unedited_roles(asset_case):
     assert case.api.export_asset_textures(str(case.asset), payload["metadata"]["asset"]["texture_session"],
                                           _changes(payload, roles)) == {"saved": 1}
     assert filename.read_bytes() == original
-    assert missing in json.loads(filename.read_bytes())["components"][0]["texture_hashes"][0]
+    assert kept(missing, json.loads(filename.read_bytes())["components"][0]["texture_hashes"][0])
     updated = json.loads(second_file.read_bytes())["components"][0]
-    assert all(row in updated["texture_hashes"][0] for row in old_rows if row[0] != "Diffuse")
+    assert all(kept(row, updated["texture_hashes"][0]) for row in old_rows if row[0] != "Diffuse")
     assert updated["texture_assignment_roles"] == {"0": ["diffuse"]}
     reopened = case.api.load_asset(str(case.asset))
     assert _snapshot(reopened) == roles
@@ -555,7 +570,7 @@ def test_editing_one_part_preserves_unavailable_and_unedited_roles(asset_case):
     assert case.api.export_asset_textures(str(case.asset), reopened["metadata"]["asset"]["texture_session"],
                                           {first: {"diffuse": roles[second]["diffuse"]}}) == {"saved": 1}
     updated = json.loads(filename.read_bytes())["components"][0]
-    assert missing in updated["texture_hashes"][0]
+    assert kept(missing, updated["texture_hashes"][0])
     assert updated["texture_assignment_roles"] == {"0": ["diffuse"]}
 
 
@@ -576,3 +591,63 @@ def test_nested_picked_image_reopens_and_supplies_automatic_defaults(asset_case,
     assert _snapshot(case.api.load_asset(str(case.asset))) == roles
     geometry_hash = payload["meshes"][first]["asset_source"]["geometry_hash"]
     assert _automatic_bindings(case, tmp_path, monkeypatch)[geometry_hash] == roles[first]
+
+
+@pytest.mark.parametrize("asset_case", ["WWMI"], indirect=True)
+def test_a_saved_role_moves_between_slot_rows_without_changing_them(asset_case):
+    from app.assets.enrichment import _apply_slot_hashes, _hash_evidence
+    from app.assets.resolver import AssetComponentBinding
+    from core.geometry.draw_call import DrawCall, SlotTextureBinding
+
+    case = asset_case
+    folder = case.asset / "00000001"
+    metadata = _metadata(case)
+    value = json.loads(metadata.read_bytes())
+    slots = [["TextureSlot00", ".png", "11111111", "Components-0 t=light.png"],
+             ["TextureSlot01", ".png", "33333333", "Components-0 t=base.png", "Diffuse"],
+             ["TextureSlot02", ".png", "55555555", "chosen.png"]]
+    value["components"][0]["texture_hashes"] = [[list(row) for row in slots]]
+    metadata.write_text(json.dumps(value))
+    Image.new("RGB", (4, 4), (10, 20, 30)).save(folder / "second.png")
+    index.save_index(index.build_index(case.kind, str(case.root)))
+
+    def choose(filename):
+        payload = case.api.load_asset(str(case.asset))
+        case.api._window = SimpleNamespace(create_file_dialog=lambda *_a, **_k: [str(folder / filename)])
+        picked = case.api.pick_asset_texture_file(str(case.asset), None)
+        assert "error" not in picked
+        roles = _snapshot(payload)
+        roles[next(iter(roles))]["diffuse"] = picked["tex_key"]
+        assert case.api.export_asset_textures(
+            str(case.asset), payload["metadata"]["asset"]["texture_session"], roles) == {"saved": 2}
+        return json.loads(metadata.read_bytes())["components"][0]["texture_hashes"][0]
+
+    def diffuse_for_binding_at_slot(slot):
+        document = json.loads(metadata.read_bytes())
+        binding = AssetComponentBinding(
+            status="exact", component_status="exact", range_status="exact", asset_type="WWMI",
+            root=str(case.root), asset="Asset01", metadata="Asset01/00000001/Metadata.json",
+            geometry_hash=document["vb0_hash"], first_index=0,
+            component_name=document["components"][0]["name"], component_ordinal=0)
+        draw = DrawCall(slot_textures=[SlotTextureBinding(slot, "ResourceColor", "mod-color.png")])
+        _apply_slot_hashes(draw, _hash_evidence(binding, {}))
+        return draw.texture_default("diffuse")
+
+    # Extraction proved the diffuse at slot 1.
+    assert diffuse_for_binding_at_slot(1) == "mod-color.png"
+    assert diffuse_for_binding_at_slot(2) is None
+    # Choosing another captured file moves the role; the rows themselves stay put.
+    first = choose("chosen.png")
+    assert first == [*slots[:1], slots[1][:4], [*slots[2], "Diffuse"]]
+    assert diffuse_for_binding_at_slot(2) == "mod-color.png"
+    assert diffuse_for_binding_at_slot(1) is None
+
+    # A file that was never captured takes an extra row and claims no slot.
+    second = choose("second.png")
+    assert second[:3] == slots[:1] + [slots[1][:4], slots[2]]
+    assert [row[0] for row in second] == ["TextureSlot00", "TextureSlot01", "TextureSlot02", "TextureExtra01"]
+    assert second[3][3] == "second.png" and second[3][4:] == ["Diffuse"]
+    assert diffuse_for_binding_at_slot(2) is None
+
+    # Choosing a captured file again moves the role back and drops the extra row.
+    assert choose("chosen.png") == first

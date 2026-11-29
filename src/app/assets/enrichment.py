@@ -15,6 +15,7 @@ from . import paths as asset_paths
 from . import textures as asset_textures
 from .package_format import FORMAT, is_viewer_metadata
 from .metadata import entries as _entries, texture_role, authored_range, authored_role
+from .texture_rows import canonical_rows, row_role, row_slot
 
 
 _ROLE_SUFFIXES = {
@@ -43,32 +44,6 @@ class TextureSemanticEvidence:
     authored: bool = False
     # Shader slot of the primary captured pass, when the Metadata row proves it.
     slot: int | None = None
-
-
-_SLOT_LABEL = re.compile(r"TextureSlot(\d+)", re.I)
-
-
-def _labelled_slots(row):
-    """Map row index to shader slot for role-labelled entries of the primary pass.
-
-    Metadata rows list that pass in slot order, naming unlabelled entries
-    ``TextureSlotNN`` and labelled ones by role (other passes trail as
-    ``...VariantNNN``). A labelled entry's slot is proven only between named
-    neighbours with no hidden gap; otherwise it stays unknown.
-    """
-    labels = [item[0] if isinstance(item, list) and item else None for item in row]
-    named = {index: int(match[1]) for index, label in enumerate(labels)
-             if isinstance(label, str) and (match := _SLOT_LABEL.fullmatch(label))}
-    slots = {}
-    for index, label in enumerate(labels):
-        if index in named or not isinstance(label, str):
-            continue
-        before = max((i for i in named if i < index), default=None)
-        after = min((i for i in named if i > index), default=None)
-        if (before is not None and after is not None
-                and named[after] - named[before] == after - before):
-            slots[index] = named[before] + index - before
-    return slots
 
 
 # Preserve the AssetTextureEvidence import name for existing callers.
@@ -157,11 +132,13 @@ def _texture_records(binding, raw):
         if not isinstance(textures, list) or position >= len(textures):
             continue
         row = textures[position] or []
-        row_slots = _labelled_slots(row)
-        for row_index, item in enumerate(row):
+        wwmi = binding.asset_type == "WWMI"
+        if wwmi:
+            row = canonical_rows(row)
+        for item in row:
             if not isinstance(item, list) or len(item) < 3:
                 continue
-            native_role = texture_role(item[0])
+            native_role = row_role(item) if wwmi else texture_role(item[0])
             authored = authored_role(entry, position, native_role)
             if native_wwmi and not compact and not authored:
                 continue
@@ -184,7 +161,7 @@ def _texture_records(binding, raw):
                     role, texture_hash or "", extension,
                     component_name=component_name,
                     classification=classification, file_reference=file_reference, authored=authored,
-                    slot=row_slots.get(row_index) if native_wwmi else None))
+                    slot=row_slot(item) if native_wwmi else None))
         if records:
             return records
     return records

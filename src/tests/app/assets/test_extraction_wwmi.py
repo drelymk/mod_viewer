@@ -90,6 +90,7 @@ def test_attribute_skinning_round_trip_preserves_ranges_weights_and_texture_iden
     candidate, = first.texture_candidates
     assert candidate.role is None and digest(Path(candidate.path)) == digest(image)
     assert entry["texture_hashes"][0][0][2:] == ["66666666", "Components-0-1 t=66666666.png"]
+    assert entry["texture_hashes"][0][0][0] == "TextureSlot00"
     assert len(list((asset / "11111111").glob("*.png"))) == 1
     selected = loader.load_asset("WWMI", str(asset.parent), record, geometry=GeometryBlob(),
                                  part_filter=[ComponentCoverageKey("11111111", 3, 3)])
@@ -141,6 +142,9 @@ def test_native_texture_names_preserve_membership_collisions_roles_and_encoding(
     assert digest(asset / shared_name) == digest(shared)
     for ordinal, component in enumerate(metadata["components"]):
         own, common = component["texture_hashes"][0]
+        # The slot is the permanent first element; only a proven role follows the file.
+        assert (own[0], common[0]) == ("TextureSlot00", "TextureSlot09")
+        assert all(len(row) == 4 or row[4] in ("Diffuse", "NormalMap") for row in (own, common))
         source = dump / f"{ordinal + 1:06}-ps-t0=66666666{extension}"
         assert own[3] == f"Components-{ordinal} t=66666666-{digest(source)[:12]}{extension}"
         assert common[3] == shared_name
