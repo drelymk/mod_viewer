@@ -46,7 +46,8 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
 - Different mesh/source reference transforms are admitted only after reading the
   mesh's declared Skeleton and proving the same ordered names, parents and scales
   with Animation retargeting. A short or empty BoneTree means no retargeting for
-  trailing bones; other modes are unsupported. Validate PSA reference bones against
+  trailing bones; a BoneTree longer than the reference skeleton (stale entries) is
+  accepted while every entry is Animation; other modes are unsupported. Validate PSA reference bones against
   the source skeleton; keep authored absolute-local keys; omitted tracks use the
   mesh reference only when exported keys match the source reference.
 
@@ -113,7 +114,13 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   within 5 cm and 5 degrees of the socket's own clip world, which itself leaves the
   origin) already carries the socket's motion: it bakes as `pose * rest^-1 * anchor^-1`
   into a second prop with a null socket, never played on top of the socket (that
-  applied the hand's motion twice; Phoebe's staff in `Stand2`). Prop sequences keep their PSA scale keys (the game hides props by
+  applied the hand's motion twice; Phoebe's staff in `Stand2`).
+  A one-bone component with no paired animation in a clip still shows where that
+  clip's `TsAnimNotifyStateChangeSlot` (`ComponentName` onto its own socket) and
+  `TsAnimNotifyStateHideMesh` (`Hide` explicitly false) windows overlap (absolute notify
+  times, clamped to the clip): a still two-frame track held at rest, one prop per window
+  index. Its pose there is an assumption (the prop's ABP graph is unreadable).
+  Prop sequences keep their PSA scale keys (the game hides props by
   scaling a bone to 0 and resizes them); a key is relative to the bone's rest scale (a
   key of 1 draws the built size, as frame dumps show for a rest scale other than 1).
   A prop whose sequences scale any bone off its rest scale bakes every track as

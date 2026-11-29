@@ -14,7 +14,8 @@ from . import animator_sequences, zzz_animation, zzz_index, zzz_layers, zzz_morp
 from .native import humanoid_controls
 from .pipeline import manifest_props, report_props, clip_id, document, preserve_library, reusable_clip_key, sub_skeleton_map, write_document
 from .runtime import ExtractionCancelled, check_cancelled, clear_samples
-from .zzz_native import avatar_bones, capture, match_attachment_candidates, match_component_candidates, mesh_placement
+from .zzz_native import (avatar_bones, capture, match_attachment_candidates, match_component_candidates,
+                         mesh_placement_drift)
 
 
 def _search_name(value):
@@ -250,10 +251,10 @@ def verify_candidates(client, captured, rows, query, cancel, *,
             mesh = client.read(mesh_row)
             if not mesh.get("bone_hashes"):
                 continue
-            placed = mesh_placement(mesh, avatar, placement_tolerance)
+            placed = mesh_placement_drift(mesh, avatar, placement_tolerance)
             if placed is None:
                 continue
-            bone_map, placement = placed
+            bone_map, placement, posed = placed
             for number, part in enumerate(captured):
                 if part.get("weightless"):
                     found = match_attachment_candidates(part, mesh, attachment_offset)
@@ -265,8 +266,9 @@ def verify_candidates(client, captured, rows, query, cancel, *,
                     conversion = np.diag([*signs, 1]) @ np.linalg.inv(placement)
                     group = next((item for item in placements if np.allclose(item["basis"], conversion, rtol=0, atol=placement_tolerance)), None)
                     if group is None:
-                        group = dict(basis=conversion, matches={}, ambiguous=set(), sources=set(), native={})
+                        group = dict(basis=conversion, matches={}, ambiguous=set(), sources=set(), native={}, posed=set())
                         placements.append(group)
+                    group["posed"].update(avatar["bones"][bone]["path"].rsplit("/", 1)[-1] for bone in posed)
                     result = {key: value for key, value in part.items() if key not in
                               ("positions", "normals", "uv", "indices", "blends", "source_vertices", "source_vertex_count",
                                "blend_sha256", "weightless")}
@@ -287,7 +289,7 @@ def verify_candidates(client, captured, rows, query, cancel, *,
                 candidates.append(dict(rig=rig, avatar=avatar, family=family, score=score, matched=matches,
                                        model=avatar_row["name"].endswith("_ModelAvatar"),
                                        source=zzz_index.identity(avatar_row), meshes=sorted(group["sources"]),
-                                       avatar_copies=seen_avatars[avatar_key],
+                                       avatar_copies=seen_avatars[avatar_key], posed=sorted(group["posed"]),
                                        native={i: group["native"][i] for i in matches}))
     if not candidates:
         raise ValueError(f"No {label} mesh could be verified against the captured triangles, UVs, weights and Avatar inverse binds.")
@@ -649,6 +651,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                   bones=len(rig["bones"]), clips=len(entries), imported=imported, secondary=0, sequences=len(sequences), skipped=len(skipped),
                   skipped_details=skipped, animations=provenance,
                   props=report_props(props),
-                  skipped_props=skipped_props, **({"prop_error": prop_error} if prop_error else {}))
+                  skipped_props=skipped_props, **({"prop_error": prop_error} if prop_error else {}),
+                  **({"posed_bones": chosen["posed"]} if chosen["posed"] else {}))
     write_document(output / "RigExtraction.json", report, 4 * 1024 * 1024)
     return report, fingerprints

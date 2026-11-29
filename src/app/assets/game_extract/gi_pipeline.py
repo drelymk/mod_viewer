@@ -231,6 +231,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                   animations=provenance,
                   props=report_props(props),
                   skipped_props=skipped_props, **({"prop_error": prop_error} if prop_error else {}),
-                  **({"skill_object_error": object_error} if object_error else {}))
+                  **({"skill_object_error": object_error} if object_error else {}),
+                  **({"posed_bones": chosen["posed"]} if chosen["posed"] else {}))
     write_document(output / "RigExtraction.json", report, 4 * 1024 * 1024)
     return report, fingerprints
