@@ -205,6 +205,12 @@ def _held(cabs, item):
                  for key, kind in (("avatar", "Avatar"), ("controller", "AnimatorController")))
 
 
+def _mount(row, item):
+    """(point, transform chain from the prefab root's child down to the Animator ``item``)."""
+    return _point(row), tuple((tuple(node["translation"]), tuple(node["rotation"]), tuple(node["scale"]))
+                              for node in item["chain"])
+
+
 def _prefabs(follows, cabs, family, thing, avatar_row, controllers):
     """([(label, placement, controller)], files) of the effect prefabs holding the object's Animator,
     by its Avatar or, without one, by playing a controller of ``controllers`` (row identities). A
@@ -223,11 +229,7 @@ def _prefabs(follows, cabs, family, thing, avatar_row, controllers):
             continue
         if any(controller is not None for _item, controller in held):
             files.add((row["block"], row["offset"]))
-        placement = None
-        if len(held) == 1 and row["enabled"] and row["follow"] is not None:
-            chain = tuple((tuple(node["translation"]), tuple(node["rotation"]), tuple(node["scale"]))
-                          for node in held[0][0]["chain"])
-            placement = (_point(row), chain)
+        placement = _mount(row, held[0][0]) if len(held) == 1 and row["enabled"] and row["follow"] is not None else None
         found.append((_label(row["name"], family, thing), placement, held[0][1] if len(held) == 1 else None))
     return found, frozenset(files)
 
@@ -259,16 +261,8 @@ def _placement(prefabs, *names, controller=None):
 def _effect_objects(index, family, cabs):
     """[(Follow row, Animator item, controller row)] of the family's effect prefabs whose Animator (a
     generic rig without an Avatar) plays a controller over static meshes, in a stable order."""
-    found = []
-    for row in index:
-        if row["type"] != "Follow" or not row["name"].startswith(f"Eff_{family}_"):
-            continue
-        for item in row["animators"]:
-            if item["avatar"] is not None or not item.get("meshes"):
-                continue
-            controller = _held(cabs, item)[1]
-            if controller is not None:
-                found.append((row, item, controller))
+    found = [(row, item, controller) for row in index for item in gi_index.effect_animators(row, [family])
+             if (controller := _held(cabs, item)[1]) is not None]
     return sorted(found, key=lambda entry: (entry[0]["name"], entry[1]["path"], zzz_index.identity(entry[0])))
 
 
@@ -872,13 +866,14 @@ def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, 
         geometry = _geometry(client, index, thing, rows[0], avatar, anchor, reference, tolerance, cancel, skip) if tracks else []
         if not geometry:
             continue
-        publish(tracks, [(row, mesh, parts) for row, mesh, parts in geometry], len(bones))
+        publish(tracks, geometry, len(bones))
         routes.update(gi_props.routes(index, {zzz_index.identity(rows[0])}, avatar, files))
+
+    def skip_effect(name, reason, source=None):
+        skip(name, reason, source, "effect_prefab")
+
     for prefab, item, controller in effects:
         thing = prefab["name"] + (f"/{item['path']}" if item["path"] else "")
-
-        def skip_effect(name, reason, source=None):
-            skip(name, reason, source, "effect_prefab")
         try:
             bones, bind, nodes = _effect_skeleton(item)
         except ValueError as error:
@@ -886,10 +881,7 @@ def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, 
             continue
         rest = np.asarray(rest_worlds(bind, affine=True))
         own = zzz_index.identity(controller)
-        placement = None
-        if prefab["enabled"] and prefab["follow"] is not None:
-            placement = (_point(prefab), tuple((tuple(node["translation"]), tuple(node["rotation"]), tuple(node["scale"]))
-                                               for node in item["chain"]))
+        placement = _mount(prefab, item) if prefab["enabled"] and prefab["follow"] is not None else None
         # The prefab is the evidence for placement; its controller's states are the runs.
         runs_here = [([name], chain, own) for name, chain, _entered in _chains(client, cabs, controller, cancel)]
         tracks = _tracks(client, thing, {}, runs_here, suffixes, sequences, bones, rest, anchor, cancel, skip_effect,
@@ -898,7 +890,7 @@ def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, 
                                     thing) if tracks else []
         if not geometry:
             continue
-        publish(tracks, [(row, mesh, parts) for row, mesh, parts, _renderer in geometry], len(bones))
+        publish(tracks, [entry[:3] for entry in geometry], len(bones))
         for row, _mesh, _parts, renderer in geometry:
             routes[zzz_index.identity(row)] = [*routes.get(zzz_index.identity(row), ()), renderer]
     if entries:

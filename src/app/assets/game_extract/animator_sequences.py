@@ -107,6 +107,13 @@ def _route(selectors, destination, signature, window, count):
     return destination if type(destination) is int and 0 <= destination < count else None
 
 
+def _timed(transition):
+    """Whether a transition's offset, fade and (when it has one) exit time are usable."""
+    offset, fade, exit_time = transition.get("offset"), transition.get("duration"), transition.get("exit_time")
+    return (finite(offset) and 0 <= offset < 1 and finite(fade) and fade >= 0
+            and (transition.get("has_exit_time") is not True or (finite(exit_time) and 0 < exit_time <= 1)))
+
+
 def _fade(transition, duration):
     return float(transition["duration"]) * (1.0 if transition.get("fixed_duration") is True else duration)
 
@@ -124,12 +131,9 @@ def _continuation(controller, current, signature, clips, start, earliest, window
     for order, transition in enumerate(transitions if isinstance(transitions, list) else []):
         if not isinstance(transition, dict):
             continue
-        offset, fade, exit_time = transition.get("offset"), transition.get("duration"), transition.get("exit_time")
-        if not finite(offset) or not 0 <= offset < 1 or not finite(fade) or fade < 0:
+        if not _timed(transition):
             continue
-        has_exit = transition.get("has_exit_time") is True
-        if has_exit and (not finite(exit_time) or not 0 < exit_time <= 1):
-            continue
+        has_exit, exit_time = transition.get("has_exit_time") is True, transition.get("exit_time")
         parsed = _conditions(transition, window, strict=True)
         if parsed is None:
             continue
@@ -215,14 +219,13 @@ def _variants(controller, current, signature, clips, start, earliest, window):
         return None
     found = set()
     for transition, mode, threshold in group:
-        offset, fade, exit_time = transition.get("offset"), transition.get("duration"), transition.get("exit_time")
-        if not finite(offset) or not 0 <= offset < 1 or not finite(fade) or fade < 0 or not finite(exit_time)                 or not 0 < exit_time <= 1:
+        if not _timed(transition):
             return None
         destination = _route(controller["selectors"], transition.get("dest"), signature | {(param, mode, threshold)},
                              window, len(states))
         if destination not in clips:
             return None
-        found.add((clips[destination][0], float(exit_time), float(offset), float(fade),
+        found.add((clips[destination][0], *(float(transition[key]) for key in ("exit_time", "offset", "duration")),
                    transition.get("fixed_duration") is True, destination))
     if len({item[:5] for item in found}) != 1:
         return None
@@ -267,10 +270,7 @@ def _release(controller, current, signature, clips, chain, start, earliest, wind
         parsed = _conditions(transition, window, strict=True)
         if parsed is None or not parsed[0] or not _named(parsed[0]) or parsed[1] or parsed[2]:
             continue
-        offset, fade, exit_time = transition.get("offset"), transition.get("duration"), transition.get("exit_time")
-        has_exit = transition.get("has_exit_time") is True
-        if (not finite(offset) or not 0 <= offset < 1 or not finite(fade) or fade < 0
-                or (has_exit and (not finite(exit_time) or not 0 < exit_time <= 1))):
+        if not _timed(transition):
             continue
         if (destination in clips and destination not in chain and destination != current and machine is not None
                 and _machine(states[destination]) == machine):
