@@ -150,29 +150,27 @@ def mesh_placement_drift(mesh, avatar, tolerance=2e-4):
     matrices = np.stack([worlds[mapping[bone]] @ np.asarray(poses[bone]).reshape(4, 4) for bone in used])
     shares = np.array([load[bone] for bone in used], dtype=float)
     shares /= shares.sum()
-    rejected = 0.0
-    # Try anchors from the heaviest bone down; rejected anchors are drifting bones,
-    # so the search stops once they exceed the share drift may carry.
-    for anchor, share in enumerate(shares):
-        if rejected > DRIFT_WEIGHT_SHARE:
-            break
-        deviation = np.abs(matrices - matrices[anchor]).reshape(len(used), -1).max(axis=1)
-        # Negated comparisons count a non-finite bind as disagreement.
-        if shares[~(deviation <= tolerance)].sum() <= DRIFT_WEIGHT_SHARE and np.all(deviation <= DRIFT_LIMIT):
+    def anchors(share_limit):
+        # Try anchors from the heaviest bone down; rejected anchors are drifting bones,
+        # so the search stops once they exceed the share drift may carry.
+        rejected = 0.0
+        for anchor, share in enumerate(shares):
+            if rejected > share_limit:
+                return
+            deviation = np.abs(matrices - matrices[anchor]).reshape(len(used), -1).max(axis=1)
+            # Negated comparisons count a non-finite bind as disagreement.
+            yield anchor, deviation, ~(deviation <= tolerance)
+            rejected += share
+
+    for anchor, deviation, off in anchors(DRIFT_WEIGHT_SHARE):
+        if shares[off].sum() <= DRIFT_WEIGHT_SHARE and np.all(deviation <= DRIFT_LIMIT):
             return mapping, matrices[anchor], []
-        rejected += share
-    rejected = 0.0
     parents = [bone["parent"] for bone in avatar["bones"]]
-    for anchor, share in enumerate(shares):
-        if rejected > CHAIN_WEIGHT_SHARE:
-            break
-        deviation = np.abs(matrices - matrices[anchor]).reshape(len(used), -1).max(axis=1)
-        off = ~(deviation <= tolerance)
+    for anchor, deviation, off in anchors(CHAIN_WEIGHT_SHARE):
         posed = [mapping[bone] for bone, flag in zip(used, off) if flag]
-        if (posed and shares[off].sum() <= CHAIN_WEIGHT_SHARE and np.all(deviation[off] <= CHAIN_LIMIT)
+        if (shares[off].sum() <= CHAIN_WEIGHT_SHARE and np.all(deviation[off] <= CHAIN_LIMIT)
                 and _posed_subtree(posed, matrices[off], parents, tolerance)):
             return mapping, matrices[anchor], sorted(posed)
-        rejected += share
     return None
 
 

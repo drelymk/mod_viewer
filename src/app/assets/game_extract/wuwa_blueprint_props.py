@@ -517,9 +517,9 @@ def _placed_tracks(writer, placed, component, socket, taken):
     """
     sets, still = [], None
     for clip_id, windows in sorted(placed.items()):
-        mine = sorted((start, end) for name, slot, start, end in windows if name == component and slot == socket)
         if clip_id in taken:
             continue
+        mine = sorted((start, end) for name, slot, start, end in windows if name == component and slot == socket)
         if any(name == component and slot != socket for name, slot, _start, _end in windows):
             writer.skipped.append(dict(kind="blueprint", source=component, clips=[clip_id],
                                        reason="The clip attaches the prop to a socket other than its own."))
