@@ -50,6 +50,12 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   accepted while every entry is Animation; other modes are unsupported. Validate PSA reference bones against
   the source skeleton; keep authored absolute-local keys; omitted tracks use the
   mesh reference only when exported keys match the source reference.
+- A mesh may list its bones in a different order than its Skeleton, whose order clip
+  files and authored track maps (`BoneTreeIndex`) follow. Map them by name only when
+  both lists hold the same unique names under the same parent names
+  (`pipeline.skeleton_order`); the clip's own rows must still match that Skeleton, and
+  track maps, keyed bones, layer masks and output rows are all in rig order. Any other
+  difference stays incompatible.
 
 ## Secondary layers
 
@@ -98,7 +104,7 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   own skin (at most 256 bones) at the socket's rest world. Name exception (the game
   pairs these in animation blueprints): the prop sequence in the prop mesh's folder
   on its skeleton named after the clip exactly or with `_<suffix>` (longest clip name
-  wins), same frame interval, no longer than the clip; it pairs with every same-named
+  wins), same frame interval (it may outlast the clip: the clip ends before its extra frames); it pairs with every same-named
   clip it fits, and a clip paired twice is not guessed, except through the component's
   own animation blueprint: the template's `AnimClass` ABP lists its sequences in keyed
   `{"Key", "Value": AnimSequence}` maps, and exactly one candidate among them is the
@@ -120,6 +126,22 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   `TsAnimNotifyStateHideMesh` (`Hide` explicitly false) windows overlap (absolute notify
   times, clamped to the clip): a still two-frame track held at rest, one prop per window
   index. Its pose there is an assumption (the prop's ABP graph is unreadable).
+  Show windows: `OtherCaseN` components are `bVisible: false` by default; the game shows
+  them in `TsAnimNotifyStateSubMeshControl_C` windows (`MeshName`, visible-at-start,
+  absolute times) on the clip itself and on its `AM_*` montages (`pipeline.submesh_windows`,
+  `montage_windows`, `merge_windows`). A montage counts only when it plays exactly one
+  converted clip from its start (notify times are montage seconds, scaled by the play
+  rate); montages of one clip that disagree (count or a bound > 0.05 s) give no window and
+  a montage without windows for a component says nothing; clip and montage windows add up.
+  A blueprint prop with windows for a clip shows only inside them: its track is cut to
+  the window's frames (snapped, a track ending inside its window holds its last frame)
+  and a clip's later windows are further props with the same geometry; a clip with no
+  window for the component keeps the whole track (no data, no change). Any component,
+  whatever its bone count, with windows in a clip but no prop sequence named for the clip
+  (exactly or `<clip>_<suffix>`, timing ignored) and no ABP key for the clip name is held
+  at rest inside each window (still two-frame identity tracks): Hiyuki's scabbard
+  (`DaoQiao`, only a `Burst01` sequence, ABP plays none). The end dissolve effects of the
+  notify are not reproduced (prop hides at the window end). Needs re-extract.
   Prop sequences keep their PSA scale keys (the game hides props by
   scaling a bone to 0 and resizes them); a key is relative to the bone's rest scale (a
   key of 1 draws the built size, as frame dumps show for a rest scale other than 1).
@@ -149,6 +171,10 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   and group/model transforms (`Constant`, or axis curves only with `bUseCurve`; Rotation
   axes are Roll, Pitch, Yaw; curve time counts from that level's start) compose socket
   x notify x group x model; offsets after the mesh animation's last frame hold its value.
+  An attached effect whose animation is authored in character space on the socket
+  (`in_component_space` against the socket's clip world from the spawn, no offsets, in
+  every clip that plays it) already carries the socket's motion: it bakes without the
+  socket as a null-socket prop, like a blueprint prop (the Team_Stand2 bow on `WeaponProp01`).
 - Effect timing: spawn at the notify's absolute start; the mesh plays after its
   group delay; each level has a `StartTime`/`LoopTime`/`EndTime` lifetime that ends
   after their sum without a loop, or with one lives until the notify ends and then

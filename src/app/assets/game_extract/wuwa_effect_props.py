@@ -45,7 +45,7 @@ from . import wuwa_effect_settings as policy
 from .native import read_limited
 from .pipeline import MAX_ANIMATION_BYTES, document, exported_file, package_name, rest_worlds
 from .runtime import ExtractionCancelled, check_cancelled
-from .wuwa_blueprint_props import poses, prepare, sequence_items, write_tracks
+from .wuwa_blueprint_props import in_component_space, poses, prepare, sequence_items, write_tracks
 from .wuwa_props import CHARACTER_ROOT, mesh_parts
 
 GROUP = "EffectModelGroup_C"
@@ -317,6 +317,11 @@ class ClipPoses:
                 return False
         return True
 
+    def socket_from(self, clip, index, start):
+        """The socket's world on every frame of the clip from ``start`` seconds."""
+        data, frames = self.frames(clip, start, 3600.0)
+        return poses(data[frames], self.bones)[:, index]
+
     def socket(self, clip, index, start, end):
         """The socket's world at ``start`` and whether it stays there until ``end``."""
         data, frames = self.frames(clip, start, end)
@@ -430,17 +435,40 @@ def extract(client, resolved, rig, library, writer, cancel):
                 skip(animation, clip, failed[animation])
             else:
                 wanted[clip] = (animation, play, hide, labels)
-        entries, failures, extra = write_tracks(writer, prepared, native["bones"], anchor)
-        tracks, unverified = {}, set()
-        for clip, (animation, play, hide, labels) in sorted(wanted.items()):
-            if animation in failures:
-                skip(animation, clip, failures[animation])
-            else:
-                tracks[clip] = dict(entries[animation], start=play, end=hide)
-                unverified.update(labels)
-        if tracks:
-            writer.add(mesh, parts, socket=prop["where"] if kind == "socket" else None,
-                       bone_count=len(native["bones"]), tracks=tracks, **extra,
-                       **({"unverified_settings": sorted(unverified)} if unverified else {}))
+        def carries(animation):
+            """Whether the animation is authored in the character's space on the socket (see
+            ``in_component_space``) in every clip that plays it, so the socket must not move it again."""
+            frames, binary, _duration, offsets = prepared[animation]
+            if kind != "socket" or offsets is not None:
+                return False
+            for clip, (used, play, _hide, _labels) in wanted.items():
+                try:
+                    if used == animation and not in_component_space(
+                            binary, frames, native["bones"], poses.socket_from(clip, prop["where"], play)):
+                        return False
+                except (ValueError, KeyError, TypeError, IndexError):
+                    return False
+            return True
+
+        in_space = {animation for animation in prepared if carries(animation)}
+        for loose in (False, True):
+            group = {animation: item for animation, item in prepared.items() if (animation in in_space) == loose}
+            if not group:
+                continue
+            entries, failures, extra = write_tracks(writer, group, native["bones"], anchor, loose)
+            tracks, unverified = {}, set()
+            for clip, (animation, play, hide, labels) in sorted(wanted.items()):
+                if animation not in group:
+                    continue
+                if animation in failures:
+                    skip(animation, clip, failures[animation])
+                else:
+                    tracks[clip] = dict(entries[animation], start=play, end=hide)
+                    unverified.update(labels)
+            if tracks:
+                # An animation that carries the socket's motion plays at the character's origin instead.
+                writer.add(mesh, parts, socket=prop["where"] if kind == "socket" and not loose else None,
+                           bone_count=len(native["bones"]), tracks=tracks, **extra,
+                           **({"unverified_settings": sorted(unverified)} if unverified else {}))
     for (source, reason), clips in sorted(skipped.items()):
         writer.skipped.append(dict(kind="effect", source=source, clips=sorted(clips), reason=reason))

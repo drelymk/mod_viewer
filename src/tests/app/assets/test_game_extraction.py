@@ -117,7 +117,9 @@ def fixture(tmp_path, scale=(1, 1, 1)):
                 file.write_bytes(json.dumps(metadata.get(package, metadata[MESH])).encode() if kind == "json" else psa(bones, base_rows if package == BASE else extra_rows))
                 result[package] = dict(state="completed", rootFiles=[str(file)], failures=[])
             return result
-    return root, asset, record, Client(), base_rows
+    client = Client()
+    client.rows = {BASE: base_rows, LAYER: extra_rows}
+    return root, asset, record, client, base_rows
 
 
 @pytest.mark.parametrize("kind", ["metadata", "fmt", "vb", "ib", "mesh", "base", "layer"])
@@ -289,6 +291,120 @@ def test_extraction_uses_verified_source_reference_with_mesh_specific_rest_rotat
     assert not (asset / "Rig.json").exists()
 
 
+def _bone(name, parent, translation=(0, 0, 0)):
+    return dict(name=name, parent=parent, translation=list(translation), rotation=[0, 0, 0, 1], scale=[1, 1, 1])
+
+
+@pytest.mark.parametrize("source, expected", [
+    (["Root", "A", "B"], None),                        # same order
+    (["B", "Root", "A"], [1, 2, 0]),                    # each rig bone's row in the source
+    (["Root", "A"], None),                             # a bone missing
+    (["Root", "A", "C"], None),                        # a different bone
+    (["Root", "A", "A"], None),                        # duplicate names
+    (["B", "Root", "A", "A"], None),
+])
+def test_skeleton_order_is_proven_by_unique_names_and_parent_names(source, expected):
+    rig = [_bone("Root", -1), _bone("A", 0), _bone("B", 1)]
+    parents = {"Root": None, "A": "Root", "B": "A", "C": "Root"}
+    listed = [_bone(name, -1 if parents[name] is None else source.index(parents[name])) for name in source]
+    assert pipeline.skeleton_order(listed, rig) == expected
+    if expected:
+        listed[source.index("B")]["parent"] = source.index("Root")  # same names, another hierarchy
+        assert pipeline.skeleton_order(listed, rig) is None
+        listed[source.index("B")]["parent"] = 99
+        assert pipeline.skeleton_order(listed, rig) is None
+
+
+@pytest.mark.parametrize("scales", [False, True])
+def test_clip_rows_follow_the_rig_order_through_the_proven_bone_order(scales):
+    from app.assets.animation_conversion import convert_clip
+
+    rig = dict(bones=[_bone("Root", -1), _bone("A", 0, (1, 0, 0)), _bone("B", 1, (2, 0, 0))])
+    listed = [dict(rig["bones"][2], parent=2), dict(rig["bones"][0]), dict(rig["bones"][1], parent=1)]  # B, Root, A
+    keys = [[(x, y, 3, 0, 0, 0, 1) for x, y in ((10, 20), (11, 21), (12, 22))] for _ in range(2)]
+    rows = [row for frame in keys for row in frame]
+    data = psa(listed, [rows[0], rows[1], rows[2], rows[3], rows[4], rows[5]], scales=[(2, 2, 2)] * 6 if scales else None)
+    order = pipeline.skeleton_order(listed, rig["bones"])
+    assert order == [1, 2, 0]
+    frames, binary = convert_clip(data, rig, 1, order=order, scales=scales)
+    width = 10 if scales else 7
+    values = list(struct.iter_unpack("<%df" % width, binary))
+    # The file's rows 0, 1, 2 (B, Root, A) land on rig bones 2, 0, 1 of every frame.
+    assert frames == 2 and [row[0] for row in values] == [11, 12, 10, 11, 12, 10]
+    assert [row[1] for row in values[:3]] == [21, 22, 20]
+    if scales:
+        assert [row[7:] for row in values] == [(2, 2, 2)] * 6
+    for bad in ([0, 1], [0, 0, 1], [0, 1, 3]):
+        with pytest.raises(ValueError, match="bone order is invalid"):
+            convert_clip(data, rig, 1, order=bad)
+    with pytest.raises(ValueError, match="reference skeleton"):
+        convert_clip(data, rig, 1, order=[0, 1, 2])  # rows really are in another order
+
+
+def _reordered_skeleton_client(client, bones, *, rename=None):
+    """Serve the mesh's Skeleton with its bones listed in reverse and clips stored in that order."""
+    listed = [dict(bones[1], parent=1), dict(bones[0])]
+    if rename:
+        listed[0]["name"] = rename
+    source = dict(Type="Skeleton",
+                  Properties=dict(BoneTree=[dict(TranslationRetargetingMode="EBoneTranslationRetargetingMode::Animation")] * 2),
+                  ReferenceSkeleton=dict(
+                      FinalRefBoneInfo=[dict(Name=bone["name"], ParentIndex=bone["parent"]) for bone in listed],
+                      FinalRefBonePose=[dict(Translation=dict(zip(("X", "Y", "Z"), bone["translation"])),
+                                             Rotation=dict(zip(("X", "Y", "Z", "W"), bone["rotation"])),
+                                             Scale3D=dict(zip(("X", "Y", "Z"), bone["scale"]))) for bone in listed]))
+    original_export, original_batch = client.export, client.batch
+    tables = {BASE: 1, LAYER: 0}  # the same two bones, indexed in Skeleton order
+
+    def export(kind, package, destination, format=None):
+        if package == SKELETON:
+            destination.mkdir(parents=True, exist_ok=True)
+            file = destination / "Skeleton01.json"
+            file.write_text(json.dumps([source]))
+            return [file]
+        return original_export(kind, package, destination, format)
+
+    def batch(kind, packages, destination, format=None):
+        result = original_batch(kind, packages, destination, format)
+        for package in packages:
+            file = Path(result[package]["rootFiles"][0])
+            if kind == "json":
+                rows = json.loads(file.read_text())
+                rows[0]["Properties"]["TrackToSkeletonMapTable"] = [dict(BoneTreeIndex=tables[package])]
+                file.write_text(json.dumps(rows))
+            else:
+                rows = client.rows[package]
+                file.write_bytes(psa(listed, [rows[number ^ 1] for number in range(len(rows))]))
+        return result
+
+    client.export, client.batch = export, batch
+
+
+def test_clips_on_a_reordered_skeleton_are_mapped_to_rig_bones_by_name(tmp_path):
+    root, _asset, record, client, _ = fixture(tmp_path)
+    baseline, _ = pipeline.build(client, str(root), record, tmp_path / "baseline", "Character01", lambda *_: None, threading.Event())
+    bones = read_mesh(client.export("mesh", MESH, client.work / "original")[0])["bones"]
+    _reordered_skeleton_client(client, bones)
+    result, _ = pipeline.build(client, str(root), record, tmp_path / "reordered", "Character01", lambda *_: None, threading.Event())
+    assert result["imported"] == baseline["imported"] and result["secondary"] == baseline["secondary"] == 1
+    assert (tmp_path / "reordered/Animation/Clip01.bin").read_bytes() == (tmp_path / "baseline/Animation/Clip01.bin").read_bytes()
+    clips = [json.loads((tmp_path / name / "Animation/Clip01.json").read_text()) for name in ("reordered", "baseline")]
+    for clip in clips:
+        clip["reference_layer"].pop("sha256")  # hashes the layer file, which stores the bones in its own order
+    assert clips[0] == clips[1]
+    assert clips[0]["keyed_bones"] == [0, 1] and clips[0]["reference_layer"]["bone_ids"] == [1]
+
+
+@pytest.mark.parametrize("rename", ["Other01", "Root"])
+def test_reordered_skeleton_with_other_names_is_not_mapped(tmp_path, rename):
+    root, asset, record, client, _ = fixture(tmp_path)
+    bones = read_mesh(client.export("mesh", MESH, client.work / "original")[0])["bones"]
+    _reordered_skeleton_client(client, bones, rename=rename)
+    with pytest.raises(ValueError, match="No usable animation library"):
+        pipeline.build(client, str(root), record, tmp_path / "output", "Character01", lambda *_: None, threading.Event())
+    assert not (asset / "Rig.json").exists()
+
+
 def test_prop_geometry_in_another_mesh_does_not_block_the_body(tmp_path):
     root, _, record, client, _ = fixture(tmp_path)
     prop = root / "Character01/22222222"
@@ -307,6 +423,7 @@ def test_prop_geometry_in_another_mesh_does_not_block_the_body(tmp_path):
 
 @pytest.mark.parametrize("change, expected", [
     ("unchanged", [0, 2, 3]), ("quaternion_sign", [0, 2, 3]),
+    ("translation_noise", [0, 2, 3]), ("rotation_noise", [0, 2, 3]), ("rotation_edit", None),
     ("translation", None), ("rotation", None), ("scale", None),
     ("wrong_parent", None), ("missing_name", None), ("duplicate_name", None),
     ("cycle", None), ("invalid_parent", None), ("nonfinite", None),
@@ -327,6 +444,12 @@ def test_companion_sub_skeleton_proves_collapsed_ancestors_in_world_space(change
     joint = mesh["bones"][1]
     if change == "quaternion_sign":
         joint["rotation"] = [-value for value in rotation]
+    elif change == "translation_noise":
+        joint["translation"][0] += 5e-5  # float rounding noise stays proven
+    elif change == "rotation_noise":
+        joint["rotation"] = [1e-5, 0, rotation[2], rotation[3]]
+    elif change == "rotation_edit":
+        joint["rotation"] = [.01, 0, rotation[2], rotation[3]]  # about one degree
     elif change == "translation":
         joint["translation"][0] += .01
     elif change == "rotation":
@@ -755,6 +878,46 @@ def test_section_matching_preserves_captured_ranges_and_native_morph_corresponde
     assert not (tmp_path / "ambiguous-sections").exists()
 
 
+@pytest.mark.parametrize("shift, proven", [(1e-5, True), (1e-3, False)])
+def test_geometry_proof_tolerates_float_noise_in_positions_only(tmp_path, shift, proven):
+    root, _asset, record, client, _ = fixture(tmp_path)
+    captured, _ = capture(str(root), record)
+    mesh = read_mesh(client.export("mesh", MESH, client.work / "reference")[0])
+    mesh["positions"][1] = (1 + shift, 0, 0)
+    if proven:
+        assert match_components(captured, mesh)[0]["bone_map"] == [0, 1]
+    else:
+        with pytest.raises(ValueError, match="one unique native mesh section"):
+            match_components(captured, mesh)
+
+
+@pytest.mark.parametrize("uv0, uv1, native_channels, proven", [
+    (0, 0, 2, True),
+    (0, .25, 2, True),   # a re-encoded packed channel does not block an exactly proven one
+    (.25, 0, 2, True),
+    (.25, .25, 2, False),  # no channel proven exactly
+    (0, 0, 1, False),    # the capture declares a channel the native mesh lacks
+])
+def test_geometry_proof_needs_one_exactly_proven_texture_channel(tmp_path, uv0, uv1, native_channels, proven):
+    root, _asset, record, client, _ = fixture(tmp_path)
+    geometry = root / "Character01/11111111"
+    _fmt(geometry / "Component 0.fmt", 36, "R16_UINT", [
+        ("POSITION", 0, "R32G32B32_FLOAT", 0), ("TEXCOORD", 0, "R32G32_FLOAT", 12),
+        ("BLENDINDICES", 0, "R8G8B8A8_UINT", 20), ("BLENDWEIGHTS", 0, "R8G8B8A8_UNORM", 24),
+        ("TEXCOORD", 1, "R32G32_FLOAT", 28)])
+    old = (geometry / "Component 0.vb").read_bytes()
+    (geometry / "Component 0.vb").write_bytes(b"".join(
+        old[number * 28:(number + 1) * 28] + struct.pack("<2f", .5, .5) for number in range(3)))
+    captured, _ = capture(str(root), record)
+    mesh = read_mesh(client.export("mesh", MESH, client.work / "reference")[0])
+    mesh["uv"] = [[(uv0, 0)] * 3, [(.5 + uv1, .5)] * 3][:native_channels]
+    if proven:
+        assert match_components(captured, mesh)[0]["bone_map"] == [0, 1]
+    else:
+        with pytest.raises(ValueError, match="one unique native mesh section"):
+            match_components(captured, mesh)
+
+
 @pytest.mark.parametrize("attribute", ["positions", "uv", "weights"])
 def test_shifted_section_matching_requires_exact_vertex_evidence(tmp_path, attribute):
     root, _asset, record, client, _ = fixture(tmp_path)
@@ -763,7 +926,7 @@ def test_shifted_section_matching_requires_exact_vertex_evidence(tmp_path, attri
     mesh["indices"] = [0, 0, 0, 0, 1, 2]
     mesh["sections"] = [(3, 3)]
     if attribute == "positions":
-        mesh["positions"][0] = (0.00001, 0, 0)
+        mesh["positions"][0] = (0.001, 0, 0)
     elif attribute == "uv":
         mesh["uv"][0][0] = (0.00001, 0)
     else:
@@ -1962,6 +2125,9 @@ def test_prop_sequences_authored_in_character_space_play_without_the_socket(tmp_
     # A root pose on the socket's own world at every frame carries its motion; a rest-pose one,
     # one far from the socket, or a socket that stays at the origin does not.
     hands = props.poses(poses.frames("Clip01", 0, 1)[0][[0, 1]], rig["bones"])[:, 1]
+    # An effect that spawns later sees the socket's frames from its spawn on.
+    np.testing.assert_allclose(poses.socket_from("Clip01", 1, 0), hands)
+    np.testing.assert_allclose(poses.socket_from("Clip01", 1, 1), hands[1:])
     assert props.in_component_space(on_hand, 2, prop_bones, hands)
     assert not props.in_component_space(sequence([[0, 0, 0]] * 2), 2, prop_bones, hands)
     assert not props.in_component_space(sequence(hand_world + [0, 30, 0]), 2, prop_bones, hands)
@@ -2014,6 +2180,97 @@ def test_prop_sequences_authored_in_character_space_play_without_the_socket(tmp_
     assert set(tracks) == {"Clip01"} and loose == {}
 
 
+def test_prop_tracks_show_only_inside_the_games_windows(monkeypatch):
+    from types import SimpleNamespace
+    from app.assets.game_extract import wuwa_blueprint_props as props
+
+    identity = [0, 0, 0, 1]
+    prop_bones = [dict(name="Prop", parent=-1, translation=[0, 0, 0], rotation=identity, scale=[1, 1, 1])]
+    # Five frames over two seconds, the prop's x equal to the frame index.
+    sequence = struct.pack("<50f", *[value for frame in range(5) for value in (frame, 0, 0, 0, 0, 0, 1, 1, 1, 1)])
+
+    class Writer:
+        def __init__(self):
+            self.skipped, self.data = [], {}
+
+        def write(self, data, track=False):
+            digest = hashlib.sha256(data).hexdigest()
+            self.data[digest] = np.frombuffer(data, "<f4").reshape(-1, 7)[:, 0].tolist()
+            return f"Props/{digest[:32]}.bin", digest
+
+    package = "Client/Content/Aki/Character/Prop/Clip01"
+    monkeypatch.setattr(props, "list_packages", lambda *_: [package])
+    monkeypatch.setattr(props, "sequence_items", lambda *_: {package: dict(Properties=dict(
+        Skeleton=dict(ObjectPath="Client/Content/Aki/Character/Prop/Skeleton01.0"), NumFrames=5, SequenceLength=2.0))})
+    monkeypatch.setattr(props, "prepare", lambda *_: (5, sequence, 2.0))
+    clips = {"Clip01": [("Clip01", 5, 2.0), ("Clip01_b", 5, 2.0)]}
+
+    def run(windows):
+        writer, spill = Writer(), []
+        tracks, _extra, _loose = props._tracks(
+            SimpleNamespace(), dict(bones=prop_bones), "Client/Content/Aki/Character/Prop/Skeleton01", "Folder", clips, np.eye(4),
+            writer, threading.Event(), component="Prop", windows=windows, spill=spill)
+        return writer, tracks, spill
+
+    def shape(writer, track):
+        return writer.data[track["sha256"]], track["frame_count"], round(track["start"], 3), round(track["end"], 3), round(track["duration"], 3)
+
+    # Frames snap to the window: x is the frame index, so a window 0.5-1.0 s (2 frames a second)
+    # plays frames 1-2 from its start, and a clip's later window goes to a further prop.
+    writer, tracks, spill = run({"Clip01": {"Prop": [(0.5, 1.0), (1.5, 2.0)]}})
+    assert shape(writer, tracks["Clip01"]) == ([1.0, 2.0], 2, 0.5, 1.0, 0.5)
+    assert [(in_space, set(later)) for in_space, _extra, later in spill] == [(False, {"Clip01"})]
+    assert shape(writer, spill[0][2]["Clip01"]) == ([3.0, 4.0], 2, 1.5, 2.0, 0.5)
+    # Without windows the whole track plays: another component's windows change nothing.
+    writer, tracks, spill = run({"Clip01": {"Other": [(0.0, 0.5)]}})
+    assert shape(writer, tracks["Clip01"]) == ([0.0, 1.0, 2.0, 3.0, 4.0], 5, 0.0, 2.0, 2.0) and not spill
+    # A window shorter than a frame shows nothing, and a track that ends inside its window holds its
+    # last frame until the window ends.
+    writer, tracks, spill = run({"Clip01": {"Prop": [(0.6, 0.7)]}, "Clip01_b": {"Prop": [(0.0, 3.0)]}})
+    assert "Clip01" not in tracks and shape(writer, tracks["Clip01_b"]) == ([0.0, 1.0, 2.0, 3.0, 4.0], 5, 0.0, 3.0, 2.0)
+
+
+def test_show_windows_come_from_clip_and_montage_notifies():
+    from app.assets.game_extract.pipeline import SUBMESH_NOTIFY, merge_windows, montage_windows, submesh_windows
+
+    def state(name, mesh, visible=True):
+        return dict(Type=SUBMESH_NOTIFY, Name=name, Properties={"MeshName": mesh, "开始是否可见": visible})
+
+    def notify(name, start, duration, method="EAnimLinkMethod::Absolute"):
+        return dict(NotifyStateClass=dict(ObjectName=f"{SUBMESH_NOTIFY}'Clip:{name}'"), LinkValue=start, Duration=duration, LinkMethod=method)
+
+    rows = [state("A", "Case1"), state("B", "Case2"), state("C", "Case3", visible=False), state("D", "Case4")]
+    notifies = [notify("A", 0.5, 2.0), notify("B", 0, 1), notify("C", 0, 1), notify("D", 0, 1, "EAnimLinkMethod::Proportional")]
+
+    def montage(segments, tracks=1):
+        return dict(Type="AnimMontage", Properties=dict(
+            Notifies=notifies, SlotAnimTracks=[dict(AnimTrack=dict(AnimSegments=segments))] * tracks))
+
+    def segment(**fields):
+        return {"AnimReference": dict(ObjectPath="Pkg/Clip.2"), "AnimStartTime": 0.0, "AnimEndTime": 3.0, **fields}
+
+    clips = {"Pkg/Clip": ("clip", 3.0)}
+    # Only absolute, visible-at-start notifies count, clamped to the length.
+    assert submesh_windows(montage([]), rows, 2.0) == [("Case1", 0.5, 2.0), ("Case2", 0.0, 1.0)]
+    # A montage that plays one clip from its start at rate 1 maps notify time to clip time.
+    assert montage_windows(montage([segment()]), rows, clips) == ("clip", [("Case1", 0.5, 2.5), ("Case2", 0.0, 1.0)])
+    # Notify times are montage seconds: at rate 1.25 the 2.4 s montage's windows scale to the 3 s clip.
+    assert montage_windows(montage([segment(AnimPlayRate=1.25)]), rows, clips) == ("clip", [("Case1", 0.625, 3.0), ("Case2", 0.0, 1.25)])
+    for other in (dict(AnimPlayRate=0), dict(StartPos=0.5), dict(LoopingCount=2), dict(AnimStartTime=0.5)):
+        assert montage_windows(montage([{**segment(), **other}]), rows, clips) is None
+    assert montage_windows(montage([segment(), segment()]), rows, clips) is None
+    assert montage_windows(montage([segment()], tracks=2), rows, clips) is None
+    assert montage_windows(montage([segment(AnimReference=dict(ObjectPath="Other.2"))]), rows, clips) is None
+
+    # Overlapping windows merge and the clip's own add to its montages'; agreeing montages count once,
+    # disagreeing ones show nothing, and a montage that lists nothing for a component says nothing.
+    assert merge_windows(([("A", 0.0, 1.0), ("A", 0.9, 1.5)], []), 3.0) == {"A": [(0.0, 1.5)]}
+    assert merge_windows(([], [[("A", 0.0, 2.0)], [("A", 0.02, 2.04)], [("B", 0, 1)]]), 3.0) == {"A": [(0.0, 2.0)], "B": [(0.0, 1.0)]}
+    assert merge_windows(([("A", 2.5, 3.5)], [[("A", 0.0, 1.0)], [("A", 0.0, 1.5)]]), 3.0) == {"A": [(2.5, 3.0)]}
+    assert merge_windows(([], [[("A", 0.0, 5.0)]]), 2.0) == {"A": [(0.0, 2.0)]}
+    assert merge_windows(([("A", 3.0, 4.0)], []), 2.0) == {}
+
+
 @pytest.mark.parametrize("socket,attached,start,settings,expected", [
     # Without a socket: the mesh's origin, while the root rests at spawn.
     (None, True, 0, {}, ("fixed", "origin")),
@@ -2061,10 +2318,10 @@ def test_effect_placement_reproduces_the_notify_attachment(tmp_path, socket, att
     # Exact name, or the longest clip name followed by a suffix.
     ({"A": ("Attack01", 3, 2)}, {"Attack01": "A"}),
     ({"A": ("Attack01_End_Prop", 3, 2)}, {"Attack01_End": "A"}),
-    # Same frame interval and no longer than the clip: the prop plays from the clip's start.
+    # Same frame interval, shorter or longer than the clip: the prop plays from the clip's start.
     ({"A": ("Attack01_Prop", 2, 1)}, {"Attack01": "A"}),
+    ({"A": ("Attack01_Prop", 4, 3)}, {"Attack01": "A"}),
     ({"A": ("Attack01_Prop", 3, 1)}, {}),
-    ({"A": ("Attack01_Prop", 4, 3)}, {}),
     # Two sequences for one clip are never guessed between.
     ({"A": ("Attack01_Prop", 3, 2), "B": ("Attack01_Other", 3, 2)}, {}),
     ({"A": ("Unrelated01", 3, 2)}, {}),
@@ -2239,3 +2496,25 @@ def test_slot_and_hide_notifies_place_and_show_a_component_only_where_both_overl
     assert Writer.skipped == [dict(kind="blueprint", source="Prop", clips=["C"],
                                    reason="The clip attaches the prop to a socket other than its own.")]
     assert props._placed_tracks(SimpleNamespace(skipped=[]), {}, "Prop", "Hand", set()) == []
+
+    # A multi-bone component the game shows in a clip (its windows), with no prop sequence named
+    # for the clip (whatever its timing) and no animation-blueprint key for it, is held at rest
+    # inside each window, a clip's second window in a second set; a taken clip, an unshown
+    # component or a named sequence gets nothing.
+    written = []
+
+    class Rest:
+        @staticmethod
+        def write(data, track=False):
+            written.append(data)
+            return "Props/rest.bin", "1" * 64
+
+    clips = {"Stand": [("Stand", 5, 2.0)], "Walk": [("Walk", 3, 1.0)], "Run": [("Run", 3, 1.0)], "Idle": [("Idle", 3, 1.0)],
+             "Jump": [("Jump", 3, 1.0)], "Sit": [("Sit", 3, 1.0)]}
+    windows = {"Stand": {"Prop": [(0.0, 0.5), (1.0, 2.0)]}, "Walk": {"Prop": [(0.0, 1.0)]}, "Run": {"Prop": [(0.0, 1.0)]},
+               "Jump": {"Prop": [(0.0, 1.0)]}, "Sit": {"Prop": [(0.0, 1.0)]}, "Idle": {"Other": [(0.0, 1.0)]}}
+    held = props._rest_tracks(Rest, 3, clips, "Prop", windows, {"Run", "Sit_Alt"}, {"Walk"}, plays=("Jump",))
+    track = dict(file="Props/rest.bin", sha256="1" * 64, frame_count=2)
+    assert held == [{"Stand": dict(track, duration=0.5, start=0.0, end=0.5)}, {"Stand": dict(track, duration=1.0, start=1.0, end=2.0)}]
+    still = np.frombuffer(written[0], "<f4").reshape(2, 3, 7)
+    assert (still[..., :6] == 0).all() and (still[..., 6] == 1).all() and len(written) == 1

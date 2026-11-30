@@ -44,6 +44,14 @@ Rules every game backend follows. Per-game proof lives in
   weights, inverse binds, hierarchies and reference transforms. Ambiguity is
   reported, never guessed. The few intentional name-based exceptions are called
   out in each game's file and are preview-only.
+- Captured and native values computed separately may differ by float rounding
+  noise, never by bit-exact equality: compare positions and reference-pose
+  translations within `native.float_noise_bound` (256 float32 steps at the
+  compared magnitude, wide enough for measured noise yet far below a real edit)
+  and rotation/scale blocks within a small fixed bound. Texture coordinates stay
+  exact per channel, but a capture may re-encode packed per-vertex channels, so
+  identity needs one exactly matching channel (a channel the native mesh lacks
+  still fails). Weights, topology, hierarchy, names and uniqueness stay strict.
 - Prove whole native submesh triangle multisets (repeated triangles included).
   Equal positive weights may leave single bones ambiguous: propagate uniquely
   proven targets through the full one-to-one palette, require every mapping forced

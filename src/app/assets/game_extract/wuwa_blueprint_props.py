@@ -10,8 +10,8 @@ regular weapon, which is not exported. Only components without their own relativ
 
 The prop's animation for a clip is the prop sequence in the prop mesh's folder, on the
 prop's own skeleton, named after the clip exactly or with a ``_<suffix>`` (the longest
-matching clip name wins), sampled at the same frame interval and no longer than the
-clip, since the prop plays from the clip's start. A clip paired with two sequences is
+matching clip name wins), sampled at the same frame interval (it may outlast the
+clip), since the prop plays from the clip's start. A clip paired with two sequences is
 never guessed between, except by the component's own animation blueprint: the
 template's ``AnimClass`` lists the sequences it plays in keyed maps (clip name ->
 sequence). When exactly one of the clip's candidates is among them it is the pair,
@@ -32,7 +32,16 @@ the character's space, already on the socket's own clip world at every frame, ca
 socket's motion itself: it is baked in that space and written as a second prop without a
 socket, since playing it on top of the socket would apply the motion twice.
 A one-bone component no animation pairs with is still shown, held at its rest pose, in the
-windows where a clip's slot and hide notifies attach it to its socket and show it.
+windows where a clip's slot and hide notifies attach it to its socket and show it. Any
+component (whatever its bone count) that the game shows in a clip, with no prop sequence named
+for the clip and no key for it in the component's animation blueprint, is likewise held at its
+rest pose inside each show window (a scabbard that only moves in one clip is still drawn in the
+others).
+
+Visibility follows the game's show windows: a component is hidden by default and shown by the
+clip's (and its montages') ``TsAnimNotifyStateSubMeshControl`` notifies. A prop with windows for
+a clip shows only inside them (its track cut to the window's frames, a later window of the same
+clip a further prop); a prop with none for that clip shows for its whole track.
 """
 
 import numpy as np
@@ -173,9 +182,9 @@ def animation_map(client, package, cache, cancel):
 
 
 def _fits(frames, length, clip_frames, clip_length):
-    """Whether a prop sequence plays from a clip's start on its frame interval: no more
-    frames and no longer than the clip."""
-    return (1 < frames <= clip_frames and 0 < length <= clip_length + 1e-4 and clip_frames > 1
+    """Whether a prop sequence plays from a clip's start on its frame interval. A longer
+    sequence fits: the clip ends before its extra frames."""
+    return (frames > 1 and length > 0 and clip_frames > 1
             and abs(length / (frames - 1) - clip_length / (clip_frames - 1)) <= 1e-4)
 
 
@@ -184,8 +193,8 @@ def pairs(sequences, clips, preferred=None):
 
     ``sequences`` maps packages to (name, frame count, length); ``clips`` maps the
     Asset's clip names to every converted (id, frame count, length) of that name. A
-    sequence pairs with each same-named clip it fits: the same frame interval, no
-    more frames and no longer. A clip several sequences fit pairs only when exactly one
+    sequence pairs with each same-named clip it fits: the same frame interval,
+    whatever its length. A clip several sequences fit pairs only when exactly one
     of them is in ``preferred`` (the sequences the component's own animation blueprint
     plays, so the name rule still decides everything it decided without it).
     """
@@ -366,11 +375,17 @@ def prepare(client, package, item, bones, references):
     return frames, binary, float(item["Properties"]["SequenceLength"])
 
 
-def write_tracks(writer, prepared, bones, anchor, component=False):
-    """(package -> track entry, package -> reason it failed, extra prop manifest fields) of one
-    prop's prepared sequences, each (frames, local transforms, duration, offsets or None). A prop any of whose tracks scales (bone scale keys or offsets)
-    bakes every track as ``prop-track-v2`` affine rows (the viewer reads one layout per prop);
-    others stay rigid. ``component`` bakes character-space sequences (see :func:`_deltas`)."""
+def write_tracks(writer, prepared, bones, anchor, component=False, spans=None):
+    """(track entry, package -> reason it failed, extra prop manifest fields) of one prop's
+    prepared sequences, each (frames, local transforms, duration, offsets or None). A prop any
+    of whose tracks scales (bone scale keys or offsets) bakes every track as ``prop-track-v2``
+    affine rows (the viewer reads one layout per prop); others stay rigid. ``component`` bakes
+    character-space sequences (see :func:`_deltas`).
+
+    Entries are keyed by package, one whole-sequence track each. ``spans`` maps a package to
+    the spans it is wanted in instead: None for the whole sequence, or ``(first, last)``
+    frame indexes (``last`` after ``first``) for the frames in between, keyed
+    ``(package, first, last)``."""
     deltas, failures = {}, {}
     for package, (frames, binary, _duration, offsets) in sorted(prepared.items()):
         try:
@@ -381,12 +396,16 @@ def write_tracks(writer, prepared, bones, anchor, component=False):
     entries = {}
     for package, delta in deltas.items():
         frames, _binary, duration, _offsets = prepared[package]
-        try:
-            path, digest = writer.write(_pack(delta, affine), track=True)
-        except ValueError as error:
-            failures[package] = str(error)
-            continue
-        entries[package] = dict(file=path, sha256=digest, frame_count=frames, duration=duration)
+        for span in (spans or {}).get(package, (None,)):
+            part = delta if span is None else delta[span[0]:span[1] + 1]
+            try:
+                path, digest = writer.write(_pack(part, affine), track=True)
+            except ValueError as error:
+                failures[package] = str(error)
+                continue
+            entries[package if span is None else (package, *span)] = dict(
+                file=path, sha256=digest, frame_count=len(part),
+                duration=duration if span is None else (span[1] - span[0]) * duration / (frames - 1))
     return entries, failures, (dict(track_layout=PROP_AFFINE_TRACK_LAYOUT) if affine else {})
 
 
@@ -422,8 +441,25 @@ def ownership(variable, folders, maps):
                 rivals=frozenset().union(*(frozenset(sibling) for sibling in siblings)))
 
 
+def _spans(windows, frames, duration):
+    """Frame spans of a track (``frames`` frames over ``duration`` seconds, played from clip time
+    0) that show the clip windows ``windows`` ([(start, end)] clip seconds): [None] (the whole
+    track) without windows, else ``(first, last, end)`` for each window: the frame indexes
+    snapped to frames and clamped to the track, and the window's end in seconds (a track that
+    ends inside its window holds its last frame); a window shorter than a frame shows nothing."""
+    if windows is None:
+        return [None]
+    rate = (frames - 1) / duration
+    spans = []
+    for start, end in windows:
+        first, last = round(start * rate), min(round(end * rate), frames - 1)
+        if last > first:
+            spans.append((first, last, end))
+    return spans
+
+
 def _tracks(client, mesh, skeleton, folder, clips, anchor, writer, cancel, claimed=frozenset(), owner=None,
-            component=None, shown=None, poses_of=None, socket=None):
+            component=None, shown=None, poses_of=None, socket=None, windows=None, spill=None):
     """(clip id -> written track entry, manifest fields, the same for clips played without
     the socket) for every paired prop sequence of one prop mesh. Sequences are prepared once
     each, then written together with one layout.
@@ -433,6 +469,11 @@ def _tracks(client, mesh, skeleton, folder, clips, anchor, writer, cancel, claim
     show) apply the animation blueprint rules of the module docstring to ``component``.
     With the Asset's clip poses ``poses_of`` and the ``socket`` bone index, a pair whose
     sequence is authored in character space on the socket moves to the socketless result.
+    ``windows`` (clip id -> {component: [(start, end)]}) are the clip seconds the game shows
+    ``component`` in: its track shows only there (its frames in that window), a clip without
+    windows for it keeps the whole track. A clip's later windows cannot share the track of its
+    first, so they are appended to the ``spill`` list as ``(character space, manifest fields,
+    {clip id: track})``.
     """
     items = {package: item for package, item in sequence_items(
         client, list_packages(client, "AnimSequence", folder, cancel)[:MAX_SEQUENCES], cancel).items()
@@ -479,17 +520,40 @@ def _tracks(client, mesh, skeleton, folder, clips, anchor, writer, cancel, claim
              if package in prepared and poses_of is not None and socket is not None
              and _carries_socket(poses_of, clip_id, prepared[package], mesh["bones"], socket)}
 
-    def written(pairs_, component):
+    def written(pairs_, in_space):
         wanted = {package: prepared[package] for package in set(pairs_.values()) if package in prepared}
-        entries, failures, extra = write_tracks(writer, wanted, mesh["bones"], anchor, component)
+        plan = {clip_id: _spans((windows or {}).get(clip_id, {}).get(component), wanted[package][0], wanted[package][2])
+                for clip_id, package in pairs_.items() if package in wanted}
+        spans = {}
+        for clip_id, package in pairs_.items():
+            if package in wanted:
+                spans.setdefault(package, set()).update(None if span is None else span[:2] for span in plan[clip_id])
+        entries, failures, extra = write_tracks(writer, wanted, mesh["bones"], anchor, in_space, {
+            package: sorted(found, key=lambda span: (span is not None, span or ())) for package, found in spans.items()})
         for package, reason in sorted(failures.items()):
             writer.skipped.append(dict(source=package, reason=reason))
-        # The prop shows while its animation plays from the clip's start.
-        return {clip_id: dict(entries[package], start=0.0, end=entries[package]["duration"])
-                for clip_id, package in sorted(pairs_.items()) if package in entries}, extra
+        # The prop shows while its animation plays: from the clip's start, or inside a game window.
+        sets = []
+        for clip_id, package in sorted(pairs_.items()):
+            if package not in wanted:
+                continue
+            frames, _binary, duration, _offsets = wanted[package]
+            for number, span in enumerate(plan[clip_id]):
+                entry = entries.get(package if span is None else (package, *span[:2]))
+                if entry is None:
+                    continue
+                while len(sets) <= number:
+                    sets.append({})
+                start, end = (0.0, entry["duration"]) if span is None else (span[0] * duration / (frames - 1), span[2])
+                sets[number][clip_id] = dict(entry, start=start, end=end)
+        return (sets[0] if sets else {}), extra, sets[1:]
 
-    tracks, extra = written({clip_id: package for clip_id, package in paired.items() if clip_id not in fixed}, False)
-    return tracks, extra, written(fixed, True)
+    tracks, extra, more = written({clip_id: package for clip_id, package in paired.items() if clip_id not in fixed}, False)
+    loose, loose_extra, loose_more = written(fixed, True)
+    if spill is not None:
+        spill.extend((False, extra, entry) for entry in more)
+        spill.extend((True, loose_extra, entry) for entry in loose_more)
+    return tracks, extra, (loose, loose_extra)
 
 
 def _carries_socket(poses_of, clip_id, sequence, bones, socket):
@@ -532,11 +596,41 @@ def _placed_tracks(writer, placed, component, socket, taken):
     return sets
 
 
-def extract(client, own, names, worlds, clips, writer, cancel, claimed=frozenset(), shown=None, poses_of=None, placed=None):
+def _rest_tracks(writer, bone_count, clips, component, windows, sequence_names, taken, plays=()):
+    """Still track sets of a component the game shows in a clip with nothing to play.
+
+    A clip qualifies when ``windows`` (clip id -> {component: [(start, end)]}, from the clip's
+    own and its montages' submesh control notifies) show ``component``, the prop folder holds
+    no sequence named for the clip (exactly or ``<clip>_<suffix>``, whatever its timing) and
+    the component's animation blueprint lists no key for the clip name (``plays``), so the game
+    has no prop animation for it: the prop is held at its rest pose inside each window. Clips
+    in ``taken`` already have a prop animation. Returns ``[{clip id: track}]``: the n-th set
+    holds each clip's n-th window."""
+    sets, still = [], None
+    for name, entries in sorted(clips.items()):
+        if name in plays or any(other == name or other.startswith(name + "_") for other in sequence_names):
+            continue
+        for clip_id, _frames, _length in entries:
+            for number, (start, end) in enumerate(() if clip_id in taken else windows.get(clip_id, {}).get(component, ())):
+                if still is None:
+                    identity = np.zeros((2, bone_count, 7), "<f4")
+                    identity[..., 6] = 1
+                    still = writer.write(identity.tobytes(), track=True)
+                while len(sets) <= number:
+                    sets.append({})
+                sets[number][clip_id] = dict(file=still[0], sha256=still[1], frame_count=2, duration=end - start, start=start, end=end)
+    return sets
+
+
+def extract(client, own, names, worlds, clips, writer, cancel, claimed=frozenset(), shown=None, poses_of=None, placed=None,
+            windows=None):
     """Add the blueprint props of the verified mesh's model rows (``own``) to ``writer``.
 
     ``claimed`` (clip id, sequence) pairs belong to the clips' effects and never pair.
-    ``shown`` maps clip ids to the component names their submesh notifies show.
+    ``shown`` maps clip ids to the component names their submesh notifies show, and ``windows``
+    to {component: [(start, end)]} for the clip seconds the game shows each in (the clip's own
+    notifies and its montages'): props show only there, whole clips only where there is no
+    such data.
     ``poses_of`` gives the Asset's clip poses, which tell sequences authored in character
     space (written as a second, socketless prop) from socket-relative ones.
     ``placed`` maps clip ids to the windows their slot and hide notifies attach and show a
@@ -569,14 +663,21 @@ def extract(client, own, names, worlds, clips, writer, cancel, claimed=frozenset
             mesh, exports, parts = mesh_parts(client, package, anchor)
             if not 0 < len(mesh["bones"]) <= MAX_PROP_BONES:
                 raise ValueError("The prop skeleton is unsupported.")
+            spill = []
             tracks, extra, (loose, loose_extra) = _tracks(
                 client, mesh, skeleton_of(exports), prop_folder(package), clips, anchor, writer, cancel, claimed,
-                ownership(variable, folders, maps), variable, shown, poses_of, names.index(socket))
+                ownership(variable, folders, maps), variable, shown, poses_of, names.index(socket), windows, spill)
             # A one-bone mesh has no pose but its placement: where a clip's notifies place and
             # show it with no animation paired, it is held at its rest pose.
             held_sets = _placed_tracks(writer, placed or {}, variable, socket, {*tracks, *loose}) \
                 if len(mesh["bones"]) == 1 else []
-            if not tracks and not loose and not held_sets:
+            # Any component the game shows in a clip with no prop animation of that name stays at rest.
+            windowed = {clip_id for held in held_sets for clip_id in held}
+            rest = _rest_tracks(
+                writer, len(mesh["bones"]), clips, variable, windows or {},
+                {path.rsplit("/", 1)[-1] for path in list_packages(client, "AnimSequence", prop_folder(package), cancel)[:MAX_SEQUENCES]},
+                {*tracks, *loose, *windowed}, (ownership(variable, folders, maps) or {}).get("plays", ()))
+            if not tracks and not loose and not held_sets and not rest:
                 raise ValueError("No clip has a paired animation for the prop.")
         except ExtractionCancelled:
             raise
@@ -588,5 +689,10 @@ def extract(client, own, names, worlds, clips, writer, cancel, claimed=frozenset
             writer.add(package, parts, socket=names.index(socket), bone_count=len(mesh["bones"]), tracks=tracks, **extra)
         if loose:
             writer.add(package, parts, socket=None, bone_count=len(mesh["bones"]), tracks=loose, **loose_extra)
+        for in_space, spill_extra, later in spill:
+            writer.add(package, parts, socket=None if in_space else names.index(socket), bone_count=len(mesh["bones"]),
+                       tracks=later, **spill_extra)
         for held in held_sets:
             writer.add(package, parts, socket=names.index(socket), bone_count=1, tracks=held)
+        for still in rest:
+            writer.add(package, parts, socket=names.index(socket), bone_count=len(mesh["bones"]), tracks=still)
