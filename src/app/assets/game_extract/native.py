@@ -19,6 +19,16 @@ MAX_VERTICES = 250000
 MAX_INDICES = 1500000
 MAX_UV_VALUES = 1000000
 MAX_INFLUENCES = 8
+# Float32 rounding noise tolerated when comparing values the game and a capture computed
+# separately. Measured real noise stays within ~30 steps at the character's extent, so this
+# leaves a wide margin yet is still ~0.004 units at a 140-unit extent: real edits fail.
+FLOAT_NOISE_STEPS = 256
+
+
+def float_noise_bound(extent, floor=0.0):
+    """Largest rounding difference expected between two float32 values computed at magnitude ``extent``."""
+    step = math.ldexp(1.0, math.frexp(max(abs(extent), 1.0))[1] - 24)
+    return max(floor, FLOAT_NOISE_STEPS * step)
 
 
 def read_limited(file, limit, label):
@@ -248,17 +258,32 @@ def _match_component_section(component, mesh, first):
         raise ValueError("Captured component has no skin weights.")
     candidates = {}
     captured_weights = []
+    # A capture may carry positions that differ from the game's by float rounding noise at the
+    # character's extent, so positions are proven within a bound scaled to this section.
+    position_bound = float_noise_bound(max((abs(value) for native in correspondence.values()
+                                            for value in mesh["positions"][native]), default=0))
+    uv_elements = []
+    for channel in range(16):
+        element = layout.semantic("TEXCOORD", channel)
+        if element is None:
+            break
+        uv_format = {"R16G16_FLOAT": "<2e", "R32G32_FLOAT": "<2f"}.get(element.format.removeprefix("DXGI_FORMAT_"))
+        if not uv_format or channel >= len(mesh["uv"]):
+            raise ValueError("Native texture coordinates differ from the Asset.")
+        uv_elements.append((channel, element.offset, uv_format))
+    # Channels that match on every vertex; other channels may hold per-vertex data a capture
+    # re-encodes (packed directions), so identity needs only one exactly proven channel.
+    exact_uv = {channel for channel, _, _ in uv_elements}
     for local in range(vertex_count):
         native, offset = correspondence[local], local * layout.stride
-        if struct.unpack_from("<3f", vertices, offset + position.offset) != mesh["positions"][native]:
+        stored = struct.unpack_from("<3f", vertices, offset + position.offset)
+        if any(abs(a - b) > position_bound for a, b in zip(stored, mesh["positions"][native])):
             raise ValueError("Native mesh positions differ from the Asset.")
-        for channel in range(16):
-            element = layout.semantic("TEXCOORD", channel)
-            if element is None:
-                break
-            uv_format = {"R16G16_FLOAT": "<2e", "R32G32_FLOAT": "<2f"}.get(element.format.removeprefix("DXGI_FORMAT_"))
-            if not uv_format or channel >= len(mesh["uv"]) or struct.unpack_from(uv_format, vertices, offset + element.offset) != mesh["uv"][channel][native]:
-                raise ValueError("Native texture coordinates differ from the Asset.")
+        for channel, uv_offset, uv_format in uv_elements:
+            if channel in exact_uv and struct.unpack_from(uv_format, vertices, offset + uv_offset) != mesh["uv"][channel][native]:
+                exact_uv.discard(channel)
+        if uv_elements and not exact_uv:
+            raise ValueError("Native texture coordinates differ from the Asset.")
         influences = [(bone, weight) for ids, amounts in channels
                       for bone, weight in zip(vertices[offset + ids:offset + ids + 4], vertices[offset + amounts:offset + amounts + 4]) if weight]
         expected = mesh["weights"][native]

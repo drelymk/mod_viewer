@@ -7,12 +7,12 @@ from pathlib import Path
 import re
 import shutil
 
-from app.assets.animation_conversion import ReferencePoseMismatch, convert_clip, merge_reference_layer, reference_layer_timing
+from app.assets.animation_conversion import ReferencePoseMismatch, convert_clip, inverse_order, merge_reference_layer, reference_layer_timing
 from app.assets import animation_keys
 from app.assets.animations import read_clip
 from app.assets.rig import validate_rig
 from . import montage_sequences, shared_layers
-from .native import capture, make_rig, match_components, read_mesh, read_limited
+from .native import capture, float_noise_bound, make_rig, match_components, read_mesh, read_limited
 from .runtime import ExtractionCancelled, check_cancelled, list_packages
 from .morphs import export_morphs, sample_curves
 
@@ -167,6 +167,80 @@ def placed_components(row, rows):
     return sorted(placed)
 
 
+def submesh_windows(row, rows, length):
+    """``[(component, start, end)]`` (clip seconds, end clamped to ``length``) in which the
+    exported sequence or montage ``row``'s submesh control notifies make a blueprint component
+    visible: only a notify timed in seconds, with its visible-at-start flag on, counts."""
+    found = []
+    for properties, start, end in _absolute_windows(row, rows, SUBMESH_NOTIFY, length):
+        mesh = properties.get("MeshName")
+        if isinstance(mesh, str) and mesh and properties.get(SUBMESH_VISIBLE) is True:
+            found.append((mesh, round(start, 6), round(end, 6)))
+    return sorted(found)
+
+
+def montage_windows(row, rows, clips):
+    """(clip id, ``submesh_windows`` in clip seconds) of an exported montage ``row`` that plays
+    exactly one converted clip from its start (notify times are montage seconds, so a play rate
+    scales them to clip seconds), or None for any other montage. ``clips`` maps an
+    AnimSequence package to (clip id, duration)."""
+    properties = row.get("Properties") if isinstance(row.get("Properties"), dict) else {}
+    tracks = properties.get("SlotAnimTracks")
+    track = tracks[0].get("AnimTrack") if isinstance(tracks, list) and len(tracks) == 1 and isinstance(tracks[0], dict) else None
+    segments = track.get("AnimSegments") if isinstance(track, dict) else None
+    if not isinstance(segments, list) or len(segments) != 1 or not isinstance(segments[0], dict):
+        return None
+    segment = segments[0]
+    reference = segment.get("AnimReference")
+    path = reference.get("ObjectPath") if isinstance(reference, dict) else None
+    source = path.rsplit(".", 1)[0] if isinstance(path, str) and "." in path else None
+    numbers = [segment.get(key, default) for key, default in (("StartPos", 0.0), ("AnimStartTime", 0.0), ("AnimPlayRate", 1.0))]
+    if (source not in clips or any(type(number) not in (int, float) for number in numbers)
+            or numbers[0] != 0 or numbers[1] != 0 or not 0.1 <= numbers[2] <= 10 or segment.get("LoopingCount", 1) != 1):
+        return None
+    clip_id, duration = clips[source]
+    rate = float(numbers[2])
+    return clip_id, [(name, round(start * rate, 6), round(end * rate, 6))
+                     for name, start, end in submesh_windows(row, rows, duration / rate)]
+
+
+# Montages of one clip that show a component at different times are not guessed between.
+WINDOW_AGREEMENT = 0.05
+
+
+def merge_windows(own, montages, length):
+    """{component: [(start, end)]} visible windows of one clip from several independent
+    ``submesh_windows`` lists (``own``: the clip's notifies; ``montages``: each montage's). A component's lists
+    are each merged where they overlap; the clip's own list and the montages' lists add up,
+    but montages that disagree (another count or a bound more than WINDOW_AGREEMENT off) give
+    none for that component. A list without the component says nothing. Times clamp to
+    ``length``."""
+    def merged(windows):
+        found = []
+        for start, end in sorted((max(0.0, a), min(b, length)) for a, b in windows):
+            if end - start <= 1e-4:
+                continue
+            if found and start <= found[-1][1] + 1e-4:
+                found[-1][1] = max(found[-1][1], end)
+            else:
+                found.append([start, end])
+        return [tuple(window) for window in found]
+
+    result = {}
+    for component in {name for source in (own, *montages) for name, _start, _end in source}:
+        def of(source):
+            return merged([(a, b) for name, a, b in source if name == component])
+        lists = [windows for windows in (of(source) for source in montages) if windows]
+        if lists and any(len(other) != len(lists[0]) or any(
+                abs(a - c) > WINDOW_AGREEMENT or abs(b - d) > WINDOW_AGREEMENT
+                for (a, b), (c, d) in zip(lists[0], other)) for other in lists[1:]):
+            lists = []
+        combined = merged(of(own) + (lists[0] if lists else []))
+        if combined:
+            result[component] = combined
+    return result
+
+
 def sequence(file, morph_names=(), *, skeleton=None):
     # Long clips carry very large per-track curve data; keep only the fields extraction uses.
     rows = document(file, 256 * 1024 * 1024)
@@ -184,20 +258,42 @@ def sequence(file, morph_names=(), *, skeleton=None):
                                            if isinstance(row, dict) and "BoneTreeIndex" in row]
     return dict(Type="AnimSequence", Name=matches[0].get("Name"), Properties=slim,
                 MorphWeights=sample_curves(matches[0], morph_names), Effects=effect_notifies(matches[0], rows),
-                Shown=shown_components(matches[0], rows), Placed=placed_components(matches[0], rows))
+                Shown=shown_components(matches[0], rows), Placed=placed_components(matches[0], rows),
+                Windows=submesh_windows(matches[0], rows, properties.get("SequenceLength")) if type(properties.get("SequenceLength")) in (int, float) else [])
 
 
-def animation_reference(client, skeleton, rig):
-    """Read the mesh's declared skeleton for conservative absolute-local playback.
+def skeleton_order(source, bones):
+    """Each rig bone's row in ``source`` when it lists exactly the rig's bones, each name once and
+    under the same parent name, in a different order (Unreal links animation tracks to mesh bones
+    by name through the Skeleton); None for the same order or any other difference."""
+    names, target = [bone["name"] for bone in source], [bone["name"] for bone in bones]
+    if names == target or len(set(names)) != len(names) or len(set(target)) != len(target) or set(names) != set(target):
+        return None
+    row = {name: index for index, name in enumerate(names)}
+    order = [row[name] for name in target]
+    for bone, file_row in zip(bones, order):
+        parent, expected = source[file_row]["parent"], bone["parent"]
+        if (type(parent) is not int or not -1 <= parent < len(names)
+                or (names[parent] if parent >= 0 else None) != (target[expected] if expected >= 0 else None)):
+            return None
+    return order
 
-    This fallback is only for Animation mode with an identical ordered hierarchy.
-    The native converter does no retargeting beyond a short BoneTree table, so
-    absent trailing entries have the same absolute-local behavior as Animation.
-    Explicit other modes require native mesh-targeted conversion first.
+
+def animation_reference(bones, rig):
+    """Check the mesh's declared skeleton (``source_skeleton`` bones) for conservative absolute-local playback.
+
+    This fallback is only for Animation mode with the rig's own hierarchy, in the rig's
+    order or, proven by name (``skeleton_order``), a different one: the reference is then
+    returned in rig order together with that order. The native converter does no
+    retargeting beyond a short BoneTree table, so absent trailing entries have the same
+    absolute-local behavior as Animation. Explicit other modes require native
+    mesh-targeted conversion first.
     """
-    bones = source_skeleton(client, skeleton)
     if len(bones) != len(rig["bones"]):
         raise ValueError("The animation source skeleton requires unsupported retargeting.")
+    order = skeleton_order(bones, rig["bones"])
+    if order is not None:
+        bones = [{**bones[row], "parent": bone["parent"]} for bone, row in zip(rig["bones"], order)]
     return validate_rig({**rig, "bones": bones})
 
 
@@ -469,6 +565,10 @@ def sub_skeleton_map(primary, mesh, *, affine=False, worlds_for=None):
         primary_worlds, mesh_worlds = rest_worlds(primary["bones"], affine=affine), rest_worlds(mesh["bones"], affine=affine)
     except (ValueError, TypeError, KeyError):
         return None
+    # Two meshes of one skeleton may store reference poses that differ by float rounding noise,
+    # which grows with the skeleton's extent: translations tolerate that noise, the rotation/scale
+    # block (unit-sized entries) a small fixed bound.
+    translation_bound = float_noise_bound(max((float(np.abs(world[:3, 3]).max()) for world in mesh_worlds), default=0), floor=1e-4)
     result = []
     for ordinal, bone in enumerate(mesh["bones"]):
         target = index.get(bone["name"])
@@ -479,9 +579,13 @@ def sub_skeleton_map(primary, mesh, *, affine=False, worlds_for=None):
         while ancestor >= 0 and primary["bones"][ancestor]["name"] not in names:
             ancestor = primary["bones"][ancestor]["parent"]
         expected = primary["bones"][ancestor]["name"] if ancestor >= 0 else None
-        if parent != expected or ((worlds_for is None or ordinal in worlds_for)
-                                  and not np.allclose(primary_worlds[target], mesh_worlds[ordinal], rtol=0, atol=1e-4)):
+        if parent != expected:
             return None
+        if worlds_for is None or ordinal in worlds_for:
+            ours, theirs = primary_worlds[target], mesh_worlds[ordinal]
+            if (np.abs(ours[:3, 3] - theirs[:3, 3]).max() > translation_bound
+                    or not np.allclose(ours[:3, :3], theirs[:3, :3], rtol=1e-5, atol=5e-4)):
+                return None
         result.append(target)
     return result
 
@@ -585,6 +689,18 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     sequences, skipped_items, reasons = {}, {}, collections.Counter()
     other_skeletons = set()
 
+    # The declared Skeleton is read once: its order decides how authored track maps are read, and
+    # an unusable one is reported only when a clip needs it.
+    order = source_bones = reference_failure = None
+    try:
+        source_bones = source_skeleton(client, skeleton)
+        order = skeleton_order(source_bones, rig["bones"])
+    except ExtractionCancelled:
+        raise
+    except (ValueError, KeyError, TypeError) as error:
+        reference_failure = str(error) if isinstance(error, ValueError) else "Animation source skeleton metadata is incomplete."
+    inverse = None if order is None else inverse_order(order, len(rig["bones"]))
+
     def reject(kind, source, reason, base=None):
         item = dict(kind=kind, source=source, reason=reason)
         if base is not None:
@@ -605,6 +721,12 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         if package_name(properties.get("Skeleton", {}).get("ObjectPath")) != skeleton:
             other_skeletons.add(package)
             continue
+        if inverse is not None and isinstance(properties.get("TrackToSkeletonMapTable"), list):
+            # Authored track maps index the Skeleton; every later stage works in rig order.
+            properties["TrackToSkeletonMapTable"] = [
+                dict(BoneTreeIndex=inverse[row["BoneTreeIndex"]]
+                     if type(row["BoneTreeIndex"]) is int and 0 <= row["BoneTreeIndex"] < len(inverse) else row["BoneTreeIndex"])
+                for row in properties["TrackToSkeletonMapTable"]]
         sequences[package] = item
     bases = {path: item for path, item in sequences.items() if is_base_clip(item)}
     if not bases:
@@ -660,23 +782,24 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     existing = {key: document(library / entry["file"]) for key, entry in entries.items()}
     used, imported, secondary = set(entries), 0, 0
     reference = None
-    reference_failure = None
 
     def convert(data, item, duration):
         nonlocal reference, reference_failure
         if reference is None:
-            try:
-                return convert_clip(data, rig, duration)
-            except ReferencePoseMismatch:
-                if reference_failure is not None:
-                    raise ValueError(reference_failure)
+            if order is None:
                 try:
-                    reference = animation_reference(client, skeleton, rig)
-                except (ValueError, KeyError, TypeError) as error:
-                    reference_failure = str(error) if isinstance(error, ValueError) else "Animation source skeleton metadata is incomplete."
-                    raise ValueError(reference_failure) from error
+                    return convert_clip(data, rig, duration)
+                except ReferencePoseMismatch:
+                    pass
+            if reference_failure is not None:
+                raise ValueError(reference_failure)
+            try:
+                reference = animation_reference(source_bones, rig)
+            except (ValueError, KeyError, TypeError) as error:
+                reference_failure = str(error) if isinstance(error, ValueError) else "Animation source skeleton metadata is incomplete."
+                raise ValueError(reference_failure) from error
         tracks = item["Properties"]["TrackToSkeletonMapTable"]
-        return convert_clip(data, rig, duration, reference=reference, authored_bones=[row["BoneTreeIndex"] for row in tracks])
+        return convert_clip(data, rig, duration, reference=reference, authored_bones=[row["BoneTreeIndex"] for row in tracks], order=order)
 
     provenance = []
     ordered = sorted(bases, key=lambda package: (not package.startswith(character_root + "/CommonAnim/"), package))
@@ -780,6 +903,8 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     # And the windows in which they are attached to a socket and shown.
     clip_placed = {item["id"]: bases[item["source"]].get("Placed") or [] for item in provenance}
     sequences, skipped_sequences, sequence_error = [], [], None
+    # Component show windows of the montages that play one clip as it is, per clip id.
+    montage_lists = collections.defaultdict(list)
     try:
         montages = sorted(list_packages(client, "AnimMontage", character_root, cancel))[:montage_sequences.MAX_MONTAGES]
         montage_dir = client.work / "montage-metadata"
@@ -795,6 +920,9 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                 skipped_sequences.append(dict(source=package, reason="The montage metadata is unavailable or uses another skeleton."))
                 continue
             loaded.append((package, properties))
+            mapped = montage_windows(found[0], exports, converted)
+            if mapped and mapped[1]:
+                montage_lists[mapped[0]].append(mapped[1])
         sequences, rejected = montage_sequences.sequences(loaded, converted, character_root)
         skipped_sequences += rejected
     except ExtractionCancelled:
@@ -812,6 +940,13 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         sequences.append(item)
         total += len(item["steps"])
         name_sequences += 1
+    # When each clip shows each blueprint component: its own notifies plus its montages'.
+    clip_windows = {}
+    for item in provenance:
+        merged = merge_windows(bases[item["source"]].get("Windows") or [], montage_lists.get(item["id"], []),
+                               entries[item["id"]]["duration"])
+        if merged:
+            clip_windows[item["id"]] = merged
     # Props the capture never drew, shown only while the clips that attach and time them play.
     from . import wuwa_props
     props, skipped_props, prop_error = [], [], None
@@ -825,7 +960,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         props, skipped_props = wuwa_props.extract(
             client, Path(root), record, captured, {index: palette_by_component[index] for index in proven if index not in companions},
             mesh_package, mesh_document, rig, own_clips, clip_effects, library, cancel, shown=clip_shown,
-            placed=clip_placed)
+            placed=clip_placed, windows=clip_windows)
     except ExtractionCancelled:
         raise
     except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
