@@ -2154,7 +2154,6 @@ def test_prop_sequences_authored_in_character_space_play_without_the_socket(tmp_
 
     package = "Client/Content/Aki/Character/Prop/Clip01"
     sequences = {package: sequence(hand_world + [0, 1, 0])}
-    monkeypatch.setattr(props, "list_packages", lambda *_: list(sequences))
     monkeypatch.setattr(props, "sequence_items", lambda *_: {name: dict(Properties=dict(
         Skeleton=dict(ObjectPath="Client/Content/Aki/Character/Prop/Skeleton01.0"), NumFrames=2, SequenceLength=1.0)) for name in sequences})
     monkeypatch.setattr(props, "prepare", lambda _client, name, *_: (2, sequences[name], 1.0))
@@ -2162,21 +2161,21 @@ def test_prop_sequences_authored_in_character_space_play_without_the_socket(tmp_
 
     def run(**extra):
         writer = Writer()
-        found = props._tracks(SimpleNamespace(), dict(bones=prop_bones), "Client/Content/Aki/Character/Prop/Skeleton01", "Folder", clips, anchor, writer,
+        found = props._tracks(SimpleNamespace(), dict(bones=prop_bones), "Client/Content/Aki/Character/Prop/Skeleton01", list(sequences), clips, anchor, writer,
                               threading.Event(), **extra)
         return writer, found
 
     # Without clip poses nothing changes: every pair plays on the socket.
-    writer, (tracks, _extra, (loose, _loose_extra)) = run()
+    writer, (tracks, _extra, (loose, _loose_extra), _more) = run()
     assert set(tracks) == {"Clip01"} and loose == {}
     # A character-space sequence moves to the socketless result, baked without the socket.
-    writer, (tracks, _extra, (loose, _loose_extra)) = run(poses_of=poses, socket=1)
+    writer, (tracks, _extra, (loose, _loose_extra), _more) = run(poses_of=poses, socket=1)
     assert tracks == {} and set(loose) == {"Clip01"}
     assert writer.kinds[loose["Clip01"]["sha256"]] == [[0, 1, 5], [0, 1, 6]]
     assert (loose["Clip01"]["start"], loose["Clip01"]["end"]) == (0.0, 1.0)
     # A socket-relative sequence stays with the socket.
     sequences[package] = sequence([[0, 0, 0]] * 2)
-    _writer, (tracks, _extra, (loose, _loose_extra)) = run(poses_of=poses, socket=1)
+    _writer, (tracks, _extra, (loose, _loose_extra), _more) = run(poses_of=poses, socket=1)
     assert set(tracks) == {"Clip01"} and loose == {}
 
 
@@ -2199,17 +2198,16 @@ def test_prop_tracks_show_only_inside_the_games_windows(monkeypatch):
             return f"Props/{digest[:32]}.bin", digest
 
     package = "Client/Content/Aki/Character/Prop/Clip01"
-    monkeypatch.setattr(props, "list_packages", lambda *_: [package])
     monkeypatch.setattr(props, "sequence_items", lambda *_: {package: dict(Properties=dict(
         Skeleton=dict(ObjectPath="Client/Content/Aki/Character/Prop/Skeleton01.0"), NumFrames=5, SequenceLength=2.0))})
     monkeypatch.setattr(props, "prepare", lambda *_: (5, sequence, 2.0))
     clips = {"Clip01": [("Clip01", 5, 2.0), ("Clip01_b", 5, 2.0)]}
 
     def run(windows):
-        writer, spill = Writer(), []
-        tracks, _extra, _loose = props._tracks(
-            SimpleNamespace(), dict(bones=prop_bones), "Client/Content/Aki/Character/Prop/Skeleton01", "Folder", clips, np.eye(4),
-            writer, threading.Event(), component="Prop", windows=windows, spill=spill)
+        writer = Writer()
+        tracks, _extra, _loose, spill = props._tracks(
+            SimpleNamespace(), dict(bones=prop_bones), "Client/Content/Aki/Character/Prop/Skeleton01", [package], clips, np.eye(4),
+            writer, threading.Event(), component="Prop", windows=windows)
         return writer, tracks, spill
 
     def shape(writer, track):
@@ -2264,11 +2262,11 @@ def test_show_windows_come_from_clip_and_montage_notifies():
 
     # Overlapping windows merge and the clip's own add to its montages'; agreeing montages count once,
     # disagreeing ones show nothing, and a montage that lists nothing for a component says nothing.
-    assert merge_windows(([("A", 0.0, 1.0), ("A", 0.9, 1.5)], []), 3.0) == {"A": [(0.0, 1.5)]}
-    assert merge_windows(([], [[("A", 0.0, 2.0)], [("A", 0.02, 2.04)], [("B", 0, 1)]]), 3.0) == {"A": [(0.0, 2.0)], "B": [(0.0, 1.0)]}
-    assert merge_windows(([("A", 2.5, 3.5)], [[("A", 0.0, 1.0)], [("A", 0.0, 1.5)]]), 3.0) == {"A": [(2.5, 3.0)]}
-    assert merge_windows(([], [[("A", 0.0, 5.0)]]), 2.0) == {"A": [(0.0, 2.0)]}
-    assert merge_windows(([("A", 3.0, 4.0)], []), 2.0) == {}
+    assert merge_windows([("A", 0.0, 1.0), ("A", 0.9, 1.5)], [], 3.0) == {"A": [(0.0, 1.5)]}
+    assert merge_windows([], [[("A", 0.0, 2.0)], [("A", 0.02, 2.04)], [("B", 0, 1)]], 3.0) == {"A": [(0.0, 2.0)], "B": [(0.0, 1.0)]}
+    assert merge_windows([("A", 2.5, 3.5)], [[("A", 0.0, 1.0)], [("A", 0.0, 1.5)]], 3.0) == {"A": [(2.5, 3.0)]}
+    assert merge_windows([], [[("A", 0.0, 5.0)]], 2.0) == {"A": [(0.0, 2.0)]}
+    assert merge_windows([("A", 3.0, 4.0)], [], 2.0) == {}
 
 
 @pytest.mark.parametrize("socket,attached,start,settings,expected", [
@@ -2401,7 +2399,6 @@ def test_prop_components_choose_their_own_side_through_animation_blueprint_and_n
 
     sequences = {sequence("L"): ("Clip01", 3, 2), sequence("R"): ("Clip01", 3, 2),
                  sequence("R", "Dodge"): ("Dodge", 3, 2), sequence("R", "Dodge2"): ("Dodge2", 3, 2)}
-    monkeypatch.setattr(props, "list_packages", lambda *_: list(sequences))
     monkeypatch.setattr(props, "sequence_items", lambda *_: {package: dict(Properties=dict(
         Skeleton=dict(ObjectPath=root + "Prop/Hand/Model/Skeleton01.0"), NumFrames=3, SequenceLength=2)) for package in sequences})
     monkeypatch.setattr(props, "prepare", lambda *args: (3, b"", 2.0))
@@ -2411,7 +2408,7 @@ def test_prop_components_choose_their_own_side_through_animation_blueprint_and_n
     clips = {name: [(name, 3, 2)] for name in ("Clip01", "Dodge", "Dodge_2")}
 
     def tracks(component, shown, siblings=maps):
-        found, *_ = props._tracks(client, dict(bones=[]), root + "Prop/Hand/Model/Skeleton01", "Folder", clips, None, writer, cancel,
+        found, *_ = props._tracks(client, dict(bones=[]), root + "Prop/Hand/Model/Skeleton01", list(sequences), clips, None, writer, cancel,
                                  owner=props.ownership(component, folders, siblings), component=component, shown=shown)
         return {clip: track["file"] for clip, track in found.items()}
 

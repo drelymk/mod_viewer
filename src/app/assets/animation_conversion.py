@@ -53,6 +53,16 @@ def _animation_reference(rig, reference, authored_bones):
     return source, fallback
 
 
+def inverse_order(order, count):
+    """Each file row's rig bone for ``order`` (each rig bone's file row), a permutation of ``count``."""
+    if sorted(order) != list(range(count)):
+        raise ValueError("Animation bone order is invalid.")
+    inverse = [0] * count
+    for rig_index, file_index in enumerate(order):
+        inverse[file_index] = rig_index
+    return inverse
+
+
 def convert_clip(data, rig, duration, *, reference=None, authored_bones=None, scales=False, order=None):
     """Convert a PSA to frame-major local transforms; ``scales`` adds each bone's xyz scale (10 floats):
     its SCALEKEYS key times the rig's rest scale, or the rest scale when the chunk is absent.
@@ -61,13 +71,10 @@ def convert_clip(data, rig, duration, *, reference=None, authored_bones=None, sc
     the clip's skeleton stores the same bones in another order; ``reference`` and ``authored_bones``
     are then in rig order, and the output is always in rig order."""
     expected, fallback = rig["bones"], set()
-    inverse = None
-    if order is not None:
-        if sorted(order) != list(range(len(rig["bones"]))):
-            raise ValueError("Animation bone order is invalid.")
-        inverse = [0] * len(order)
-        for rig_index, file_index in enumerate(order):
-            inverse[file_index] = rig_index
+    bone_count = len(rig["bones"])
+    # Each rig bone's file row, and each file row's rig bone.
+    file_rows = range(bone_count) if order is None else order
+    rig_rows = range(bone_count) if order is None else inverse_order(order, bone_count)
     if reference is not None:
         expected, fallback = _animation_reference(rig, reference, authored_bones)
     chunks = {}
@@ -84,8 +91,7 @@ def convert_clip(data, rig, duration, *, reference=None, authored_bones=None, sc
         raise ValueError("Animation skeleton size differs from the Asset.")
     mismatches = []
     for index, bone in enumerate(expected):
-        file_index = index if order is None else order[index]
-        row = bones[file_index * size : (file_index + 1) * size]
+        row = bones[file_rows[index] * size : (file_rows[index] + 1) * size]
         parent = struct.unpack_from("<i", row, 72)[0]
         name = row[:64].split(b"\0")[0].decode("utf-8")
         rotation = struct.unpack_from("<4f", row, 76)
@@ -93,7 +99,7 @@ def convert_clip(data, rig, duration, *, reference=None, authored_bones=None, sc
         # Some ActorX writers use parent zero for the root. Poses are unconverted.
         if name != bone["name"]:
             field = "name"
-        elif parent not in ({-1, 0} if bone["parent"] < 0 else {bone["parent"] if order is None else order[bone["parent"]]}):
+        elif parent not in ({-1, 0} if bone["parent"] < 0 else {file_rows[bone["parent"]]}):
             field = "parent"
         elif not _near(translation, bone["translation"]):
             field = "translation"
@@ -132,8 +138,8 @@ def convert_clip(data, rig, duration, *, reference=None, authored_bones=None, sc
         if size != 16 or count != frames * len(rig["bones"]):
             raise ValueError("Animation scale keys are incomplete.")
         scale_rows = struct.iter_unpack("<4f", scale_keys)
-    width = 40 if scales else 28
-    output = bytearray(count * width) if inverse else bytearray()
+    layout = struct.Struct("<10f" if scales else "<7f")
+    output = bytearray(frames * bone_count * layout.size)
     for index, row in enumerate(struct.iter_unpack("<8f", keys)):
         x, y, z, qx, qy, qz, qw, _ = row
         if not all(math.isfinite(v) and abs(v) <= 1e6 for v in row):
@@ -142,9 +148,7 @@ def convert_clip(data, rig, duration, *, reference=None, authored_bones=None, sc
         if abs(length - 1) > 0.01:
             raise ValueError("Animation rotation is invalid.")
         # Undo the CUE4Parse ActorX key conversion, including the root W flip.
-        bone_index = index % len(rig["bones"])
-        if inverse:
-            bone_index = inverse[bone_index]
+        bone_index = rig_rows[index % bone_count]
         root = rig["bones"][bone_index]["parent"] < 0
         translation = (x, -y, z)
         rotation = (qx / length, -qy / length, qz / length, (-qw if root else qw) / length)
@@ -165,10 +169,7 @@ def convert_clip(data, rig, duration, *, reference=None, authored_bones=None, sc
             translation = rig["bones"][bone_index]["translation"]
             rotation = rig["bones"][bone_index]["rotation"]
         values = (*translation, *rotation, *scale) if scales else (*translation, *rotation)
-        if inverse:
-            struct.pack_into("<%df" % len(values), output, (index // len(rig["bones"]) * len(rig["bones"]) + bone_index) * width, *values)
-        else:
-            output.extend(struct.pack("<%df" % len(values), *values))
+        layout.pack_into(output, (index - index % bone_count + bone_index) * layout.size, *values)
     return frames, bytes(output)
 
 

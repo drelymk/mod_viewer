@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import shutil
 
-from app.assets.animation_conversion import ReferencePoseMismatch, convert_clip, merge_reference_layer, reference_layer_timing
+from app.assets.animation_conversion import ReferencePoseMismatch, convert_clip, inverse_order, merge_reference_layer, reference_layer_timing
 from app.assets import animation_keys
 from app.assets.animations import read_clip
 from app.assets.rig import validate_rig
@@ -186,7 +186,8 @@ def montage_windows(row, rows, clips):
     AnimSequence package to (clip id, duration)."""
     properties = row.get("Properties") if isinstance(row.get("Properties"), dict) else {}
     tracks = properties.get("SlotAnimTracks")
-    segments = tracks[0].get("AnimTrack", {}).get("AnimSegments") if isinstance(tracks, list) and len(tracks) == 1         and isinstance(tracks[0], dict) and isinstance(tracks[0].get("AnimTrack"), dict) else None
+    track = tracks[0].get("AnimTrack") if isinstance(tracks, list) and len(tracks) == 1 and isinstance(tracks[0], dict) else None
+    segments = track.get("AnimSegments") if isinstance(track, dict) else None
     if not isinstance(segments, list) or len(segments) != 1 or not isinstance(segments[0], dict):
         return None
     segment = segments[0]
@@ -207,9 +208,9 @@ def montage_windows(row, rows, clips):
 WINDOW_AGREEMENT = 0.05
 
 
-def merge_windows(sources, length):
+def merge_windows(own, montages, length):
     """{component: [(start, end)]} visible windows of one clip from several independent
-    ``submesh_windows`` lists (the clip's own notifies, each montage's). A component's lists
+    ``submesh_windows`` lists (``own``: the clip's notifies; ``montages``: each montage's). A component's lists
     are each merged where they overlap; the clip's own list and the montages' lists add up,
     but montages that disagree (another count or a bound more than WINDOW_AGREEMENT off) give
     none for that component. A list without the component says nothing. Times clamp to
@@ -225,7 +226,6 @@ def merge_windows(sources, length):
                 found.append([start, end])
         return [tuple(window) for window in found]
 
-    own, montages = sources
     result = {}
     for component in {name for source in (own, *montages) for name, _start, _end in source}:
         def of(source):
@@ -691,17 +691,15 @@ def build(client, root, record, output, query, progress, cancel, index=None):
 
     # The declared Skeleton is read once: its order decides how authored track maps are read, and
     # an unusable one is reported only when a clip needs it.
-    order = source_bones = source_error = None
+    order = source_bones = reference_failure = None
     try:
         source_bones = source_skeleton(client, skeleton)
         order = skeleton_order(source_bones, rig["bones"])
     except ExtractionCancelled:
         raise
     except (ValueError, KeyError, TypeError) as error:
-        source_error = error
-    inverse = [0] * len(rig["bones"])
-    for rig_index, file_row in enumerate(order or ()):
-        inverse[file_row] = rig_index
+        reference_failure = str(error) if isinstance(error, ValueError) else "Animation source skeleton metadata is incomplete."
+    inverse = None if order is None else inverse_order(order, len(rig["bones"]))
 
     def reject(kind, source, reason, base=None):
         item = dict(kind=kind, source=source, reason=reason)
@@ -723,7 +721,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         if package_name(properties.get("Skeleton", {}).get("ObjectPath")) != skeleton:
             other_skeletons.add(package)
             continue
-        if order is not None and isinstance(properties.get("TrackToSkeletonMapTable"), list):
+        if inverse is not None and isinstance(properties.get("TrackToSkeletonMapTable"), list):
             # Authored track maps index the Skeleton; every later stage works in rig order.
             properties["TrackToSkeletonMapTable"] = [
                 dict(BoneTreeIndex=inverse[row["BoneTreeIndex"]]
@@ -784,7 +782,6 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     existing = {key: document(library / entry["file"]) for key, entry in entries.items()}
     used, imported, secondary = set(entries), 0, 0
     reference = None
-    reference_failure = None
 
     def convert(data, item, duration):
         nonlocal reference, reference_failure
@@ -797,8 +794,6 @@ def build(client, root, record, output, query, progress, cancel, index=None):
             if reference_failure is not None:
                 raise ValueError(reference_failure)
             try:
-                if source_error is not None:
-                    raise source_error
                 reference = animation_reference(source_bones, rig)
             except (ValueError, KeyError, TypeError) as error:
                 reference_failure = str(error) if isinstance(error, ValueError) else "Animation source skeleton metadata is incomplete."
@@ -948,7 +943,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     # When each clip shows each blueprint component: its own notifies plus its montages'.
     clip_windows = {}
     for item in provenance:
-        merged = merge_windows((bases[item["source"]].get("Windows") or [], montage_lists.get(item["id"], [])),
+        merged = merge_windows(bases[item["source"]].get("Windows") or [], montage_lists.get(item["id"], []),
                                entries[item["id"]]["duration"])
         if merged:
             clip_windows[item["id"]] = merged
