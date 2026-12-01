@@ -16,13 +16,13 @@ proof is in [weight-rig.md](weight-rig.md).
   Avatar, meshes in `Avatar_...` family bundles, their renderers, family controllers with their clip CABs, and
   a file table of the material and texture CABs those renderers reach. Kept rows keep every CAB copy.
 - Skill objects (`SkillObj_<token>_...` Avatars, token = the family name's last part) keep their bundle's
-  meshes, renderers and `Ani_SkillObj_<token>_` clip CABs, plus `Follow` rows (index `gi-9`): prefab roots
+  meshes, renderers and `Ani_SkillObj_<token>_` clip CABs, plus `Follow` rows (index `gi-10`): prefab roots
   with a `MoleMole.MonoEffectPluginFollow` component (by in-file MonoScript class), its point (first
   serialized field; null unless a length-prefixed printable name), enabled flag, and each Animator or legacy
   Animation below (Avatar/controller or clip pointers, local transforms from the root's child, the static
-  meshes at or below it). Kept: rows with a kept skill object's Avatar or controller, and `Eff_<family>_...`
-  or `Eff_Avatar_<token>_...` prefabs over static meshes or with legacy Animations, with meshes,
-  controllers, clips and material files. Pointers resolve only by case-insensitive CAB + PathID; a CAB in
+  meshes at or below it). Kept: rows with a kept skill object's Avatar or controller, and every
+  `Eff_<family>_...` or `Eff_Avatar_<token>_...` prefab with the controllers, clips, static meshes and
+  material files it points to. Pointers resolve only by case-insensitive CAB + PathID; a CAB in
   several blocks is ambiguous.
 
 ## Mesh proof
@@ -120,29 +120,25 @@ proof is in [weight-rig.md](weight-rig.md).
   object's renderers (a generic-rig object's null-Avatar renderers count only inside a prefab whose
   Animator plays its controller). Report `skipped_props` (`kind`
   `skill_object`) and `skill_object_error`.
-- Clip pairing: `Ani_SkillObj_<token>_<object>_<suffix>` pairs with the only body
-  clip named `…_<token>_<suffix>` of the same length (within 1 ms); never choose
-  between shared names. Otherwise names compare ignoring case, underscores and a
-  `Bone` marker with its number, still needing one body clip, equal length and no
-  other clip of the object claiming it.
-- Controller runs: the object's own controllers (`Ani_SkillObj_<token>_<object>[_…]`,
-  kept by the index) chain states the game plays without input. From any plain
-  speed-1 state, each state's only unconditioned
-  exit-time transition leads on until none remains. A run is named by its first
-  state, controller-name-after-object plus that state, its first clip's name after
-  the object's, the label of each effect prefab whose Animator plays the controller, and
-  (from the entry state) the controller name after the object's alone. It pairs only with the one character clip whose length it fills and whose
-  words a name has exactly (ignoring case, separators, `Bone` marker) or, failing
-  that, whose first word a name starts with and whose other words it keeps in order;
-  its clips then pair only through it. Length alone never pairs. A run no single
-  clip fits may play through the leading steps of one derived character sequence
-  when each step ends (within one 60 Hz frame) where a run state hands over or ends,
-  the run fills the last step, and a name relates to the first step's clip;
-  self-pairing clips keep their own track and multi-fit runs stay unpaired. Runs
-  play states from exit time and offset, crossfade for the transition duration and
-  hold a non-looping last state's end (up to one frame early, or any time early for a run
-  named exactly for the character clip); a looping last state
-  must start within the clip.
+- Name pairing (`_partner`, shared by every pair kind): words (ignoring case, separators, `Bone` marker) vs the
+  suffix (after `_<token>_`) of a character clip no other shares. The first rule any name meets decides and
+  must find one clip: same words; the clip's words then a part (`Show02_Doll`; most words wins); action word
+  first, name's words in order; ending with them, numbers aside (shared-object effect clips). Length alone
+  never pairs.
+- Object clips `Ani_SkillObj_<token>_<object>_<suffix>` pair by the first two rules and equal length (1 ms).
+  Claims on a clip compete by rule; the closest wins, ties (bar an exact own name) pair nothing. A clip or
+  controller named for no object belongs to the one object whose skeleton holds all it animates.
+- Controller runs: the object's own controllers (`Ani_SkillObj_<token>_<object>[_…]`) chain states played
+  without input: from any plain speed-1 state, each state's only unconditioned exit-time edge leads on. A run
+  is named by its first state, controller-name-after-object plus it, its first clip's name after the object's,
+  labels of prefabs playing the controller, and (entry state) the controller name alone. It pairs by
+  the first three rules with a clip it fills, or the first two with one it ends before (last pose holds); a
+  run starting where another hands over on its own (`Idle01_02`) skips the part rule. Its clips then pair only
+  through it. A run no clip fits may play through one derived character sequence's leading steps when each
+  step ends (within a 60 Hz frame) where a run state hands over or ends, the run fills the last step and a
+  name relates to the first step's clip; self-pairing clips keep their track, multi-fit runs stay unpaired.
+  States play from exit time and offset, crossfade for the transition and hold a non-looping last state's
+  end; a looping last state must start within the clip.
 - Placement from Follow prefabs holding the object's Animator (by Avatar, or by
   playing one of its controllers): the Follow point (empty = character) plus the
   prefab's transforms below its root, the Animator transform replacing the Avatar
@@ -161,9 +157,9 @@ proof is in [weight-rig.md](weight-rig.md).
 - Effect props (static models, `_effect_objects`): the prefab is the evidence. Its nodes are the
   skeleton (prefab rest; a node authored at scale 0 binds at 1, its clip grows it), each mesh
   must read unskinned and be proven drawn by default through its `MeshRenderer`, and is rigid
-  to its node. Runs come from the Animator's controller; a run pairs only with the one
-  character clip a state is named exactly after, may end before it (the last pose holds) and
-  never spans sequences. Curves of nodes without meshes are ignored. Follow points no file
+  to its node. Runs come from the Animator's controller or legacy Animation; a run pairs by the first two
+  rules through its state or clip name, or the prefab's label when the prefab plays one run
+  (`Show01_WeaponL`), may end before the clip (the last pose holds) and never spans sequences. Curves of nodes without meshes are ignored. Follow points no file
   defines (`HandItemL`/`R`, `ShowR`/`L`) alias the hand's weapon bone or catalyst point
   (an assumption). Skips are `kind` `effect_prefab`; unpaired effects are not reported.
 - Plain effect clips of shared objects (`legacy_clip.py`): a clip with no muscle clip is a legacy clip,
@@ -171,8 +167,8 @@ proof is in [weight-rig.md](weight-rig.md).
   a node below the skeleton or one that stays still is ignored, any other unlisted moving node rejects
   unless lenient). `SkillObj_<name>_ModelAvatar` is shared by characters; a character's only through a
   clip `Eff_Ani_<family>_...` moving nodes only that skeleton holds (which also owns its
-  `Eff_Ani_SkillObj_<name>_...` clips). A clip pairs with the one character clip whose name ends with its
-  words (numbers aside) and whose length it has, or any length if it loops. With no prefab,
+  `Eff_Ani_SkillObj_<name>_...` clips). A clip pairs by all four name rules with a clip whose length it has,
+  or any length if it loops. With no prefab,
   the object must stay within 0.5 of the `WeaponL`/`WeaponR` midpoint for most of the clip (character
   space), else it is skipped.
 - A controller named for no object (`Ani_SkillObj_<token>_Camera_Show_02`) drives the one object whose
@@ -184,10 +180,9 @@ proof is in [weight-rig.md](weight-rig.md).
   holds; others' ignored) mounts that object on its follow point: it exists only while the
   curve is on (once), from the start of the character clip it pairs with. The track keeps just those frames
   (`start`/`end` say when).
-- Legacy effect props: a prefab whose root has a legacy `Animation` is an effect prop like an Animator one. Each clip is a run named by its part after
-  `Eff_Ani_<family>_`, pairing by words with a character clip (may end early). Node curves pose the meshes;
-  `m_IsActive` collapses a node's scale while off (an inactive mesh counts as shown). A follow point
-  that is neither a bone nor animated by the character clip skips the prop.
+- Legacy effect props: a root legacy `Animation` acts like an Animator; each clip is a run named after
+  `Eff_Ani_<family>_`. `m_IsActive` collapses a node's scale while off (an inactive mesh counts as shown). A
+  follow point neither a bone nor animated by the character clip skips the prop.
 - Prefab-played objects (`_played`): a prefab whose legacy Animation on a node named like one skeleton's root
   plays exactly one clip animating only that skeleton places the object on its follow point; that clip is a
   run named by the prefab's label (`Show02`), and a legacy clip of an Animation above the node that animates

@@ -14,7 +14,7 @@ def key(time, value, incoming=None, outgoing=None):
 
 
 def curve(kind, path, keys):
-    return dict(kind=kind, path=path, attribute="", class_id=0, keys=keys)
+    return dict(kind=kind, path=path, attribute="", keys=keys)
 
 
 def clip(*curves):
@@ -86,7 +86,7 @@ def test_activation_curves_collapse_a_nodes_scale_while_it_is_off_and_a_prefab_c
         return output, reason
 
     def active(path, *values):
-        return dict(kind="float", path=path, attribute="m_IsActive", class_id=1, keys=[key(0.0, [values[0]]), key(0.2, [values[1]])])
+        return dict(kind="float", path=path, attribute="m_IsActive", keys=[key(0.0, [values[0]]), key(0.2, [values[1]])])
     # The curve crosses one half at 0.1 s: off at 0 and 0.05, on from 0.15; a material curve decides nothing.
     output, reason = run(active("Root/Cup", 0.0, 1.0), curve("float", "Root/Cup", [key(0.0, [3.0])]))
     assert reason is None and output[:, 1, 7:].tolist() == [[0, 0, 0], [0, 0, 0], [1, 1, 1], [1, 1, 1]]

@@ -10,7 +10,7 @@ from app.assets import animation_keys
 from app.assets.animation_morphs import idle_blink
 from app.assets.animations import read_clip
 from . import (animator_sequences, gi_animation, gi_index, gi_props, gi_skill_objects, twin_parts, zzz_index, zzz_morphs,
-               zzz_native, zzz_pipeline)
+               zzz_native, zzz_pipeline, zzz_props)
 from .mecanim import HumanSolver
 from .pipeline import (clip_id, document, manifest_props, preserve_library, report_props, rest_worlds, reusable_clip_key,
                        write_document)
@@ -128,23 +128,13 @@ def _props(client, chosen, rig, index, library, cancel, captured, root, record, 
 TWIN_KNOWN = "The mod already contains this model, "
 
 
-def _skin(prop, library):
-    """(positions, joints, weights) of a written prop's vertices, in asset space."""
-    count = prop["vertex_count"]
-    data = (Path(library) / prop["file"]).read_bytes()
-    records = np.frombuffer(data, "<f4", count=count * 8).reshape(count, 8)
-    joints = np.frombuffer(data, "<u2", count=count * 4, offset=count * 32).reshape(count, 4)
-    weights = np.frombuffer(data, "<f4", count=count * 4, offset=count * 40).reshape(count, 4)
-    return records[:, :3], joints, weights
-
-
 def _twin(prop, part, match, palettes, number, rig, library):
     """``dict(matrix=registration, pairs={rig bone of the part: bone of the prop} or None, ...)`` when the prop is
     the very model of the captured ``part``, else None: the two register as one rigid body (see
     :mod:`twin_parts`). The bones can be paired, and so the part driven, only when it is skinned solely to bones
     that no other component uses, nothing of another component hangs below them, and each has one clear partner
     among the prop's by weight."""
-    positions, joints, weights = _skin(prop, library)
+    positions, joints, weights = zzz_props.decode((Path(library) / prop["file"]).read_bytes(), prop["vertex_count"])
     if len(positions) != len(part["positions"]):
         return None
     matrix = twin_parts.register(part["positions"], positions)

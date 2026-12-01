@@ -47,8 +47,7 @@ Geometry, path hashes and inverse binds establish identity. Equivalent Avatar
 copies in one animation family use the existing reference-world tolerance;
 differences in the skeleton or animation ownership remain rejected. Generated
 clip paths are unique with Windows case-insensitive semantics.
-Genshin prefab scans also report effect prefabs driven by a legacy `Animation` component (its clip pointers and static meshes), and a renderer's default visibility stops at an `Animation` root too. Genshin controller reads also list the states' clips of every extra state machine (`extra_machines`). Genshin clip reads also list the authored animation events (time, function name, data, float and int
-arguments), which are data only and never run. Genshin clips without a muscle clip are legacy clips: the helper exports their position, rotation, Euler,
+Genshin prefab scans also report effect prefabs driven by a legacy `Animation` component (its clip pointers and static meshes), and a renderer's default visibility stops at an `Animation` root too. Genshin controller reads also list the states' clips of every extra state machine (`extra_machines`). Genshin clips without a muscle clip are legacy clips: the helper exports their position, rotation, Euler,
 scale and float curves by path string with Hermite keys (`legacy: true`, infinite tangents as the largest float).
 ZZZ also indexes and reads AnimatorControllers with the same exported graph as Genshin (used only for authored sequences).
 Locators include game-relative block path, bundle offset, internal file ordinal,

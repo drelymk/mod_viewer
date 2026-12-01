@@ -5,12 +5,19 @@ part of the character family's name) are separate models with their own skeleton
 clips; gameplay configuration the viewer cannot read spawns and times them. Nothing in
 the game data the viewer reads ties them to the character, so they are paired by name:
 
-- An object clip ``Ani_SkillObj_<token>_<object>_<suffix>`` pairs with the character's
-  converted clips whose body clip is the only one named ``…_<token>_<suffix>``, when both
-  last the same time. A name several clips share is never chosen between. Failing that,
-  names compare ignoring case, separators and a ``Bone`` marker (``Show01`` and
-  ``Show_01_Bone_01_BS`` against ``Show_01``/``Show_01_BS``), still needing one clip, one
-  length and no other object clip of the same object claiming that clip.
+- Every name pairs through one rule (:func:`_partner`), comparing words (letter and number runs,
+  ignoring case, separators and a ``Bone`` marker) with the suffix of a character clip no other clip
+  shares (the name after ``_<token>_``). The first of these that any name meets decides, and it must
+  find one clip: the same words; the clip's words and then more naming a part of it (``Show02_Doll``,
+  ``Show01_Weapon``; the clip with the most words wins); the clip's action word first with the name's
+  words in order inside the clip's; and, for plain effect clips of shared objects only, a clip ending
+  with the name's words, numbers aside. Each kind of pair below adds its own length rule.
+- An object clip ``Ani_SkillObj_<token>_<object>_<suffix>`` pairs by the first two words rules and then
+  needs its clip's length. A clip named for no object (``Ani_SkillObj_<token>_Show02_Doll``) belongs to
+  the one object whose skeleton holds every Transform it animates, its whole name after the token being
+  its suffix, as a controller named for no object does. An object's clips and runs claiming one
+  character clip compete by rule: the closest name wins, and claims tied at a rule pair with nothing
+  unless an object clip is named exactly for it.
 - An object's own controller plays runs: from each plain state, the states it reaches without
   gameplay input (each state's only exit-time transition without conditions). A run is named
   by its first state, by the controller's name after the object's plus that state, by its
@@ -18,8 +25,9 @@ the game data the viewer reads ties them to the character, so they are paired by
   the controller (``Eff_<family>_Show02``) and, from the controller's entry state, by the
   controller's name alone (``…_Chess_Show_01`` plays ``Take 001``). It pairs with the one
   character clip whose length it fills (ending up to one 60 Hz frame early and holding its
-  last pose) and whose words a name has exactly, or else whose action word a name starts
-  with and whose other words it keeps in order. It plays with the controller's timing and
+  last pose) by the first three words rules, or one it ends before when the name is the clip's or a
+  part of it. A run starting at a state another state hands over to on its own is a later step of
+  that run and is never the part a qualifying name describes. It plays with the controller's timing and
   crossfades; its clips then pair only through it. Short generic states (``BS``, ``Loop``)
   or unrelated names pair through nothing else, as length alone is often coincidental.
 - A run no single clip fits may play through a character sequence's leading steps (one state
@@ -45,9 +53,10 @@ the game data the viewer reads ties them to the character, so they are paired by
   whose Follow component names a character point and whose generic-rig Animator (on the prefab root or
   below it) plays a controller over meshes with no skin. The prefab itself is the evidence: its nodes
   are the object's skeleton (rest from the prefab's transforms, a node authored at scale 0 binds at
-  scale 1, as clips grow it), each mesh is rigid to its node, the Animator's controller gives the
-  runs, and a run pairs with the character clip a state is named after exactly (no length fill: an
-  effect may end before the clip, holding its last pose). Meshes must be proven visible by default.
+  scale 1, as clips grow it), each mesh is rigid to its node, the Animator's controller (or legacy
+  Animation) gives the runs, and a run pairs by the first two words rules through a state's or clip's
+  name, or the prefab's label when it plays one run (``Show01_WeaponL``), and may end before the clip,
+  holding its last pose. Meshes must be proven visible by default or switched on by the prefab's clip.
 
 Geometry keeps the object's own skin (its Avatar's bones, at most 256), placed in asset
 space through the rig root; each pair is baked per converted clip into a ``prop-track-v2``
@@ -57,6 +66,7 @@ object's own renderers.
 """
 
 from collections import Counter
+from functools import partial
 import re
 from typing import NamedTuple
 import zlib
@@ -121,36 +131,78 @@ def _tokens(name):
     return re.findall(r"[a-z]+|\d+", BONE_MARKER.sub("", name.casefold()))
 
 
-def _normalized(suffix):
-    """A clip suffix without case, separators or a ``Bone`` marker."""
-    return "".join(_tokens(suffix))
-
-
 def _owner(rest, things):
     """The object whose name begins ``rest`` (the longest), or None."""
     owners = [thing for thing in things if rest == thing or rest.startswith(thing + "_")]
     return max(owners, key=len) if owners else None
 
 
-def _suffixes(token, body_clips):
-    """(exact, loose, characters) character clip lookups for suffixes nothing else shares.
+def _skeleton_owner(paths, skeletons):
+    """The one object whose skeleton (bone path hashes or paths) holds every one of ``paths``, or None."""
+    owners = [thing for thing, held in skeletons.items() if paths and set(paths) <= held]
+    return owners[0] if len(owners) == 1 else None
 
-    ``exact`` maps a case-folded suffix to its converted clips and ``loose`` a normalized
-    suffix; a normalized name that two different suffixes reach is left out. ``characters``
-    maps each uniquely named clip's ``id`` to (its suffix, the suffix's tokens).
-    """
+
+def _suffixes(token, body_clips):
+    """(partners, characters) of the character clips whose suffix (the name after ``_<token>_``) no
+    other clip shares: ``characters`` maps each one's ``id`` to (its suffix, the suffix's tokens)."""
     marker = f"_{token}_"
     names = {}
     for identity, item in body_clips.items():
         name = item["name"]
         if name.startswith("Ani_Avatar_") and name.count(marker) == 1:
             names.setdefault(name.split(marker, 1)[1].casefold(), set()).add(identity)
-    exact = {suffix: body_clips[next(iter(found))] for suffix, found in names.items() if len(found) == 1}
-    loose = {}
-    for suffix, found in names.items():
-        loose.setdefault(_normalized(suffix), set()).update(found)
-    characters = {id(partner): (suffix, _tokens(suffix)) for suffix, partner in exact.items()}
-    return exact, {key: body_clips[next(iter(found))] for key, found in loose.items() if len(found) == 1}, characters
+    partners = {suffix: body_clips[next(iter(found))] for suffix, found in names.items() if len(found) == 1}
+    return list(partners.values()), {id(partner): (suffix, _tokens(suffix)) for suffix, partner in partners.items()}
+
+
+# How a name relates to a character clip's words, strongest first (see :func:`_partner`).
+SAME, QUALIFIED, CONTAINED, ENDING = "same", "qualified", "contained", "ending"
+# Claims on one character clip compete by rule (see :func:`_emit`); 0 is an object clip named exactly for it.
+RANKS = {SAME: 1, QUALIFIED: 2, CONTAINED: 3, ENDING: 4}
+
+
+def _related(rule, name, words, partner, clip):
+    """Whether ``name`` (its ``words``) relates to the character clip ``partner`` (its suffix's ``clip`` words)
+    by ``rule``."""
+    if rule == SAME:
+        return words == clip or name.casefold() == partner["name"].casefold()
+    if rule == QUALIFIED:
+        # The clip's words and then more, which say what of the clip the name is (``Show02_Doll``).
+        return len(words) > len(clip) and words[:len(clip)] == clip
+    if rule == CONTAINED:
+        return _contains(words, clip)
+    plain, own = [word for word in words if not word.isdigit()], [word for word in clip if not word.isdigit()]
+    return bool(plain) and own[-len(plain):] == plain
+
+
+def _partner(names, partners, characters, rules=(SAME, QUALIFIED), admits=None):
+    """(character clip, rule) a name pairs with, or (None, None).
+
+    Rules are tried in order and the first that any name meets decides; it must find one clip (among a
+    ``QUALIFIED`` rule's, the one with the most words), or nothing pairs. ``admits(partner, rule)`` filters
+    clips first, such as by length.
+
+    - ``SAME``: the clip's words or its full name (``Show01`` is ``Show_01``).
+    - ``QUALIFIED``: the clip's words, then words naming the part (``Show02_Doll``, ``Show01_Weapon`` and
+      ``Show_02_AttachCamera`` are parts of ``Show_02``, ``Show_01`` and ``Show_02``).
+    - ``CONTAINED``: the clip's action word first and the name's words in order inside the clip's.
+    - ``ENDING``: the clip's words end with the name's, numbers aside (``Show_00`` with ``Show_01``)."""
+    for rule in rules:
+        found = {}
+        for name in names:
+            words = _tokens(name)
+            for partner in partners:
+                clip = characters[id(partner)][1]
+                if (admits is None or admits(partner, rule)) and _related(rule, name, words, partner, clip):
+                    found[id(partner)] = (len(clip), partner)
+        if not found:
+            continue
+        if rule == QUALIFIED:
+            most = max(count for count, _partner_ in found.values())
+            found = {key: value for key, value in found.items() if value[0] == most}
+        return (next(iter(found.values()))[1], rule) if len(found) == 1 else (None, None)
+    return None, None
 
 
 def _read(client, row):
@@ -194,10 +246,11 @@ def _legacy_objects(client, family, avatars, rows, suffixes, cancel, skip):
     clips) that animate a skill object shared by name, each paired with one character clip.
 
     A clip belongs to the object it is named for or, named for the family only, to the one object
-    whose skeleton holds every node the clip moves (or has it below one of its bones) and the most of them. It pairs with the one character clip whose name
-    ends with its name's words (numbers aside: ``Show_00`` with ``Show_01``, ``HoldupStandby`` with
-    ``ElementalArt_HoldupStandby``) and whose length it has, or any length when the clip loops."""
-    exact = suffixes[0]
+    whose skeleton holds every node the clip moves (or has it below one of its bones) and the most of them. It pairs by
+    :func:`_partner` with a character clip whose length it has (any length when the clip loops), down to a name
+    ending with its words (numbers aside: ``Show_00`` with ``Show_01``, ``HoldupStandby`` with
+    ``ElementalArt_HoldupStandby``)."""
+    partners, characters = suffixes
     skeletons = {}
     for name, found in avatars.items():
         if len(found) == 1 and (bones := client.read(found[0]).get("bones")):
@@ -237,15 +290,13 @@ def _legacy_objects(client, family, avatars, rows, suffixes, cancel, skip):
             continue
         if owner not in mine:
             continue
-        words = [word for word in _tokens(rest) if not word.isdigit()]
         looped = _loops(document)
-        matches = [key for key, partner in exact.items()
-                   if words and (own := [word for word in _tokens(key) if not word.isdigit()])[-len(words):] == words
-                   and len(own) >= len(words) and (looped or abs(partner["duration"] - document["stop"]) <= DURATION_TOLERANCE)]
-        if len(matches) != 1:
+        partner, _rule = _partner([rest], partners, characters, (SAME, QUALIFIED, ENDING), lambda candidate, _rule: (
+            looped or abs(candidate["duration"] - document["stop"]) <= DURATION_TOLERANCE))
+        if partner is None:
             skip(owner, "No single character clip has this clip's name and length.", row["name"])
             continue
-        claims.setdefault((owner, matches[0]), []).append(row)
+        claims.setdefault((owner, characters[id(partner)][0]), []).append(row)
     found = {}
     for (owner, key), claimed in sorted(claims.items()):
         if len(claimed) != 1:
@@ -266,17 +317,36 @@ def _objects(index, token):
     return sorted(found.items())
 
 
-def _object_clips(index, token, things):
-    """Object name -> {suffix (case-folded): [clip rows]}; the longest object name prefix wins."""
+def _transform_paths(client, row):
+    """The path hashes of the Transforms a clip animates."""
+    return {binding["path"] for binding in client.read(row)["bindings"] if binding["type"] == "Transform"}
+
+
+def _object_clips(client, index, token, things, skeletons, cancel):
+    """Object name -> {suffix (case-folded): [clip rows]}; the longest object name prefix wins. A clip named
+    for no object (``Ani_SkillObj_<token>_Show02_Doll``) belongs to the one object whose skeleton holds every
+    Transform it animates, and its whole name after the token is its suffix."""
     prefix = f"Ani_SkillObj_{token}_"
     result = {thing: {} for thing in things}
-    for row in index:
+    for row in sorted(index, key=zzz_index.identity):
         if row["type"] != "AnimationClip" or not row["name"].startswith(prefix):
             continue
         rest = row["name"][len(prefix):]
         thing = _owner(rest, [thing for thing in things if len(rest) > len(thing) + 1])
         if thing is not None:
             result[thing].setdefault(rest[len(thing) + 1:].casefold(), []).append(row)
+            continue
+        if _owner(rest, things) is not None or not skeletons:
+            continue
+        check_cancelled(cancel)
+        try:
+            thing = _skeleton_owner(_transform_paths(client, row), skeletons)
+        except ExtractionCancelled:
+            raise
+        except (ValueError, KeyError, TypeError):
+            continue
+        if thing is not None:
+            result[thing].setdefault(rest.casefold(), []).append(row)
     return result
 
 
@@ -301,11 +371,22 @@ def _point(row):
     return POINT_ALIASES.get(row["follow"], row["follow"])
 
 
+def _prefixes(family):
+    """The name prefixes of the family's effect prefabs: ``Eff_<family>_`` and ``Eff_Avatar_<token>_``."""
+    return f"Eff_{family}_", f"Eff_Avatar_{_token(family)}_"
+
+
+def _mounting_prefabs(follows, family):
+    """The family's effect prefabs (see :func:`_prefixes`) that are enabled and follow a known point."""
+    return [row for row in follows if row["type"] == "Follow" and row["name"].startswith(_prefixes(family))
+            and row["enabled"] and row["follow"] is not None]
+
+
 def _label(name, family, thing):
     """The clip part of an effect prefab's name, ``Eff_<family>_<label>[_<thing>][_SkillObj]``
     (``Eff_Avatar_<token>_…`` also names the family; "" for the generic ``Eff_<family>_<thing>``),
     or None for prefabs named otherwise."""
-    for prefix in (f"Eff_{family}_", f"Eff_Avatar_{_token(family)}_"):
+    for prefix in _prefixes(family):
         if name.startswith(prefix):
             break
     else:
@@ -411,8 +492,7 @@ def point_hashes(index, chosen):
         for item in row["animators"] for target in _held(cabs, item))}
     names |= {_point(row) for row, _item, _controller in _effect_objects(index, family, cabs) if row["follow"]}
     # Prefabs that switch an object on (see :func:`_activations`) follow a point too.
-    names |= {_point(row) for row in index if row["type"] == "Follow" and row["follow"] and row["enabled"]
-              and row["name"].startswith((f"Eff_{family}_", f"Eff_Avatar_{token}_"))}
+    names |= {_point(row) for row in _mounting_prefabs(index, family) if row["follow"]}
     return frozenset({_hash(f"{POINT_ROOT}/{name}") for name in names} | ({_hash(POINT_ROOT)} if names else set()))
 
 
@@ -427,8 +507,10 @@ def _rigid(worlds, frame):
     return frame @ local
 
 
-def _bone_worlds(library, rig, key, duration, bone):
-    """Frame-major asset-space worlds of one rig bone in a converted clip."""
+def _bone_worlds(library, rig, key, duration, bone, cache):
+    """Frame-major asset-space worlds of one rig bone in a converted clip, kept in ``cache`` by (clip key, bone)."""
+    if (key, bone) in cache:
+        return cache[key, bone]
     raw, data = read_clip(str(library), dict(id=key, name=key, file=key + ".json", duration=duration), rig)
     frames, count = raw["frame_count"], raw["bone_count"]
     chain = []
@@ -437,7 +519,8 @@ def _bone_worlds(library, rig, key, duration, bone):
         bone = rig["bones"][bone]["parent"]
     chain.reverse()
     table = np.frombuffer(data, "<f4", count=frames * count * 10).reshape(frames, count, 10)[:, chain].astype(float)
-    return poses(table, [dict(parent=number - 1) for number in range(len(chain))])[:, -1]
+    cache[key, chain[-1]] = poses(table, [dict(parent=number - 1) for number in range(len(chain))])[:, -1]
+    return cache[key, chain[-1]]
 
 
 def _local(track):
@@ -458,9 +541,7 @@ def _mounts(placement, keys, library, rig, avatar, anchor, partner, cancel, worl
         return {key: (None, "Several character bones share the point the effect prefab follows.") for key in keys}
 
     def bone_worlds(key, bone):
-        if (key, bone) not in worlds_of:
-            worlds_of[key, bone] = _bone_worlds(library, rig, key, partner["duration"], bone)
-        return worlds_of[key, bone]
+        return _bone_worlds(library, rig, key, partner["duration"], bone, worlds_of)
     result = {}
     for key in keys:
         check_cancelled(cancel)
@@ -531,19 +612,20 @@ def _chains(client, cabs, row, cancel):
 def _driven(client, chains, skeletons, cancel):
     """The one object whose skeleton (bone path hashes) every transform the controller's clips animate
     belongs to, or None: names a controller after something other than an object (``Camera_Show_02``)."""
-    owners = None
+    paths = set()
     for _name, chain, _entered in chains:
         for row, _state, _edge in chain:
             check_cancelled(cancel)
             try:
-                paths = {binding["path"] for binding in client.read(row)["bindings"] if binding["type"] == "Transform"}
+                found = _transform_paths(client, row)
             except ExtractionCancelled:
                 raise
             except (ValueError, KeyError, TypeError):
                 return None
-            found = {thing for thing, hashes in skeletons.items() if paths and paths <= hashes}
-            owners = found if owners is None else owners & found
-    return next(iter(owners)) if owners and len(owners) == 1 else None
+            if not found:
+                return None
+            paths |= found
+    return _skeleton_owner(paths, skeletons)
 
 
 def _runs(client, index, cabs, token, things, cancel, skeletons=None):
@@ -589,26 +671,18 @@ def _fits(end, timeline, duration):
     return duration - RUN_FRAME - DURATION_TOLERANCE <= end <= duration + DURATION_TOLERANCE
 
 
-def _run_partner(names, timeline, end, characters, partners, effect=False):
-    """The one character clip of ``partners`` a run fills whose words a name has exactly, or
-    else whose action word and other words in order a name has; None otherwise. An effect run
-    (static models) pairs only with the clip whose full name, or whose name's words, a state has, even when it
-    ends early."""
-    fitting = [partner for partner in partners if _fits(end, timeline, partner["duration"])
-               or (effect and end is not None and end <= partner["duration"] + DURATION_TOLERANCE)]
-    if effect:
-        found = {id(partner): partner for partner in fitting
-                 if any(name.casefold() == partner["name"].casefold() or _tokens(name) == characters[id(partner)][1]
-                        for name in names)}
-        return next(iter(found.values())) if len(found) == 1 else None
-    # A run whose words are exactly a character clip's may end before it (its last pose holds).
-    early = [partner for partner in partners if end is not None and end < partner["duration"] and partner not in fitting]
-    for match, pool in ((lambda words, within: words == within, fitting + early), (_contains, fitting)):
-        found = {id(partner): partner for name in names for partner in pool
-                 if match(_tokens(name), characters[id(partner)][1])}
-        if found:
-            return next(iter(found.values())) if len(found) == 1 else None
-    return None
+def _run_partner(names, timeline, end, characters, partners, effect=False, continued=False):
+    """(character clip, rule) of ``partners`` a run pairs with by :func:`_partner`, or (None, None). A run named
+    for a clip (``SAME`` or ``QUALIFIED``) may end before it, holding its last pose; a ``CONTAINED`` name
+    needs the run to fill the clip. An effect run (static models) pairs only by the first two rules. A
+    ``continued`` run starts at a state another state hands over to on its own (``Idle01`` to ``Idle01_02``):
+    it is a later step of that run, so a name qualifying a clip's (``Idle01_02``) does not make it the clip's."""
+    def admits(partner, rule):
+        early = end is not None and end <= partner["duration"] + DURATION_TOLERANCE
+        return _fits(end, timeline, partner["duration"]) or (early and rule != CONTAINED)
+    rules = (SAME, QUALIFIED) if effect else (SAME, QUALIFIED, CONTAINED)
+    return _partner(names, partners, characters, tuple(rule for rule in rules if not (continued and rule == QUALIFIED)),
+                    admits)
 
 
 def _timeline(chain, lengths):
@@ -761,8 +835,7 @@ def _tracks(client, thing, clips, runs, suffixes, sequences, bones, rest, anchor
     controller runs that pair by name, and of runs that play through a character sequence's
     leading steps; ``mounting(placement, partner, keys)`` gives the mounts (:func:`_mounts`). An ``effect``
     object (static models, see the module docstring) pairs only through its controller's state names."""
-    exact, loose, characters = suffixes
-    partners = list(exact.values())
+    partners, characters = suffixes
     keyed = {key: partner for partner in partners for key in partner["clips"]}
     documents = {}
 
@@ -773,7 +846,7 @@ def _tracks(client, thing, clips, runs, suffixes, sequences, bones, rest, anchor
             documents[key] = _read(client, row)
         return documents[key]
 
-    # Jobs: (chain, steps [(character clip, converted clip keys, run seconds at its start)], loosely,
+    # Jobs: (chain, steps [(character clip, converted clip keys, run seconds at its start)], rank (see ``RANKS``),
     # placement names, controller, timeline or None for a clip paired on its own).
     jobs, spans, chained = [], [], set()
     try:
@@ -782,6 +855,8 @@ def _tracks(client, thing, clips, runs, suffixes, sequences, bones, rest, anchor
         for _names, chain, controller in runs:
             for row, _state, _edge in chain:
                 playing.setdefault(zzz_index.identity(row), set()).add(controller)
+        # States another state of the same controller hands over to on its own.
+        continued = {(controller, id(state)) for _names, chain, controller in runs for _row, state, _edge in chain[1:]}
         # A controller run pairs by its names and its length, or else spans a character sequence;
         # its clips then pair only through it.
         for names, chain, controller in runs[:MAX_OBJECT_CLIPS]:
@@ -792,11 +867,13 @@ def _tracks(client, thing, clips, runs, suffixes, sequences, bones, rest, anchor
                 raise
             except (ValueError, KeyError, TypeError):
                 continue
-            if (partner := _run_partner(names, timeline, end, characters, partners, effect)) is not None:
-                jobs.append((chain, [(partner, partner["clips"], 0.0)], True, names[:1], controller, timeline))
+            following = chain[0][1] is not None and (controller, id(chain[0][1])) in continued
+            partner, rule = _run_partner(names, timeline, end, characters, partners, effect, following)
+            if partner is not None:
+                jobs.append((chain, [(partner, partner["clips"], 0.0)], RANKS[rule], names[:1], controller, timeline))
             elif not effect and len(found := _spans(names, timeline, end, sequences, keyed, characters)) == 1:
                 steps = [(partner, [key], offset) for partner, key, offset in found[0]]
-                spans.append((chain, steps, False, names[:1], controller, timeline))
+                spans.append((chain, steps, 0, names[:1], controller, timeline))
             else:
                 continue
             chained.update(zzz_index.identity(row) for row, _state, _edge in chain)
@@ -806,14 +883,19 @@ def _tracks(client, thing, clips, runs, suffixes, sequences, bones, rest, anchor
                 continue
             if len(rows) != 1:
                 skip(thing, "Several object clips share one name.", name)
-            elif (partner := exact.get(suffix) or loose.get(_normalized(suffix))) is not None:
+            elif (found := _partner([suffix], partners, characters))[0] is not None:
                 # A clip one controller plays is placed like that controller's runs.
-                owners = playing.get(zzz_index.identity(rows[0]), set())
-                jobs.append(([(rows[0], None, None)], [(partner, partner["clips"], 0.0)], exact.get(suffix) is None,
+                partner, owners = found[0], playing.get(zzz_index.identity(rows[0]), set())
+                jobs.append(([(rows[0], None, None)], [(partner, partner["clips"], 0.0)],
+                             0 if characters[id(partner)][0] == suffix else RANKS[found[1]],
                              [suffix], next(iter(owners)) if len(owners) == 1 else None, None))
             else:
                 skip(thing, "No single character clip has this clip's name.", name)
-        claims = Counter(id(steps[0][0]) for _chain, steps, *_rest in jobs)
+        # Per character clip, the strongest rank claiming it and how many claims have that rank.
+        best = {}
+        for _chain, steps, rank, *_rest in jobs:
+            best[id(steps[0][0])] = min(best.get(id(steps[0][0]), rank), rank)
+        claims = (best, Counter(id(steps[0][0]) for _chain, steps, rank, *_rest in jobs if rank == best[id(steps[0][0])]))
         # Clips that pair on their own keep their tracks over sequence spans.
         return _emit(jobs + spans, claims, document, client.work, thing, bones, rest, anchor, cancel, skip, prefabs,
                      characters, mounting, effect, held, windows, overlays)
@@ -823,16 +905,22 @@ def _tracks(client, thing, clips, runs, suffixes, sequences, bones, rest, anchor
 
 def _emit(jobs, claims, document, work, thing, bones, rest, anchor, cancel, skip, prefabs, characters, mounting,
           effect=False, held=None, windows=None, overlays=None):
-    """The tracks of paired jobs (see :func:`_tracks`), first claim of each converted clip winning. An ``overlays``
+    """The tracks of paired jobs (see :func:`_tracks`), first claim of each converted clip winning. ``claims`` are
+    (strongest rank per character clip, how many claims have it): a claim by a weaker rule than another gives way,
+    and claims tied at a rank other than an exact own name pair with nothing. An ``overlays``
     entry named for a job (``overlay(times, locals)``) poses its object's root over its clip, in the character clip's seconds.
 
     ``held(partner, key, positions)`` proves that a plain effect clip no prefab places is authored in
     character space: ``positions`` are the object bones' asset-space positions per frame."""
     found, taken = [], set()
-    for chain, steps, loosely, names, controller, timeline in jobs:
+    best, counts = claims
+    for chain, steps, rank, names, controller, timeline in jobs:
         check_cancelled(cancel)
-        name = chain[0][0]["name"]
-        if loosely and claims[id(steps[0][0])] > 1:
+        name, head = chain[0][0]["name"], id(steps[0][0])
+        if rank > best.get(head, rank):
+            skip(thing, "An object clip with a closer name pairs with the character clip.", name)
+            continue
+        if rank and counts[head] > 1:
             skip(thing, "Several object clips pair with one character clip.", name)
             continue
         try:
@@ -990,9 +1078,13 @@ ACTIVE_RATE = 240
 
 
 def _window(clip, work, binding_index):
-    """(start, end) seconds the clip's one activation curve is on, or None unless it is on exactly once."""
+    """(start, end) seconds the clip's one activation curve is on, or None unless it is on exactly once (a clip
+    that cannot be sampled proves no window)."""
     times = np.linspace(clip["start"], clip["stop"], 2 + int((clip["stop"] - clip["start"]) * ACTIVE_RATE))
-    sampled = sample_channels(clip, work, times, 0)
+    try:
+        sampled = sample_channels(clip, work, times, 0)
+    except (ValueError, KeyError, TypeError):
+        return None
     cursor = sum(dimension(binding) for binding in clip["bindings"][:binding_index])
     on = sampled[:, cursor] >= 0.5
     edges = np.flatnonzero(np.diff(on.astype(int)))
@@ -1027,7 +1119,7 @@ def _controller_clips(client, cabs, row, cancel):
     return sorted(found.values(), key=zzz_index.identity)[:MAX_OBJECT_CLIPS]
 
 
-def _activations(client, cabs, follows, family, token, skeletons, cancel):
+def _activations(client, cabs, follows, family, skeletons, cancel):
     """{object: [(label, placement, (start, end), controller identity, prefab file)]} of the effect prefabs
     (``Eff_<family>_...`` or ``Eff_Avatar_<token>_...``) that mount an object on a character point and time it.
 
@@ -1036,9 +1128,7 @@ def _activations(client, cabs, follows, family, token, skeletons, cancel):
     other things' and ignored): that node is the object and the curve's on-time is when it exists, once. The
     clip starts with the prefab, taken to be with the character clip the object's own clip pairs with."""
     found = {}
-    for row in follows:
-        if not row["name"].startswith((f"Eff_{family}_", f"Eff_Avatar_{token}_")) or not row["enabled"] or row["follow"] is None:
-            continue
+    for row in _mounting_prefabs(follows, family):
         for item in row["animators"]:
             controller = _held(cabs, item)[1]
             if item["avatar"] is not None or controller is None:
@@ -1064,7 +1154,7 @@ def _activations(client, cabs, follows, family, token, skeletons, cancel):
     return found
 
 
-def _played(client, cabs, follows, family, token, skeletons, renderers, cancel):
+def _played(client, cabs, follows, family, skeletons, renderers, cancel):
     """{object: [(label, placement, object clip row, [(envelope clip row, node path)], files)]}.
 
     A prefab (``Eff_<family>_...`` or ``Eff_Avatar_<token>_...``) mounts an object on its follow point when a
@@ -1075,9 +1165,7 @@ def _played(client, cabs, follows, family, token, skeletons, renderers, cancel):
     character clip the prefab's name (``Show02``) names. The files that draw the object are the prefab's and, in its
     block, those of renderers with no Avatar whose path begins at the node (the model prefab it instantiates)."""
     found = {}
-    for row in follows:
-        if not row["name"].startswith((f"Eff_{family}_", f"Eff_Avatar_{token}_")) or not row["enabled"] or row["follow"] is None:
-            continue
+    for row in _mounting_prefabs(follows, family):
         for item in row["animators"]:
             node = item["path"]
             owners = {thing for thing, hashes in skeletons.items() if zlib.crc32(node.encode("utf-8")) in hashes}
@@ -1145,17 +1233,17 @@ def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, 
         skipped.append(dict(kind=kind, name=thing, **({"source": source} if source else {}), reason=reason))
 
     suffixes = _suffixes(token, body_clips)
-    clips = _object_clips(index, token, [thing for thing, _rows in objects])
     follows = [row for row in index if row["type"] == "Follow"]
     skeletons = {}
     for thing, rows in objects:
         if len(rows) == 1 and isinstance(bones := client.read(rows[0]).get("bones"), list):
             skeletons[thing] = {bone["hash"] for bone in bones}
+    clips = _object_clips(client, index, token, [thing for thing, _rows in objects], skeletons, cancel)
     runs = _runs(client, index, cabs, token, [thing for thing, _rows in objects], cancel, skeletons)
-    activations = _activations(client, cabs, follows, family, token, skeletons, cancel)
+    activations = _activations(client, cabs, follows, family, skeletons, cancel)
     renderers = [row for row in index if row["type"] == "SkinnedMeshRenderer" and isinstance(row.get("renderer"), dict)
                  and isinstance(row["renderer"].get("path"), str)]
-    played = _played(client, cabs, follows, family, token, skeletons, renderers, cancel)
+    played = _played(client, cabs, follows, family, skeletons, renderers, cancel)
 
     def overlay(envelopes):
         def apply(times, locals_):
@@ -1172,11 +1260,8 @@ def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, 
     reference = np.sign(np.prod(next(iter(next(iter(chosen["native"].values()))))["signs"]))
     entries, meshes, routes, worlds_of = [], [], dict(routed), {}
 
-    def mounting(placement, partner, keys):
-        return _mounts(placement, keys, library, rig, chosen["avatar"], anchor, partner, cancel, worlds_of)
-
-    def strict_mounting(placement, partner, keys):
-        return _mounts(placement, keys, library, rig, chosen["avatar"], anchor, partner, cancel, worlds_of, strict=True)
+    def mounting(placement, partner, keys, strict=False):
+        return _mounts(placement, keys, library, rig, chosen["avatar"], anchor, partner, cancel, worlds_of, strict)
 
     def held(partner, key, positions):
         """Whether the object sits within :data:`HELD_RANGE` of the midpoint of the character's hand points for
@@ -1185,10 +1270,8 @@ def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, 
                   if number and bone["path"].rsplit("/", 1)[-1] in HAND_POINTS]
         if len(points) != 2:
             return True
-        for number in points:
-            if (key, number + 1) not in worlds_of:
-                worlds_of[key, number + 1] = _bone_worlds(library, rig, key, partner["duration"], number + 1)
-        hands = sum(worlds_of[key, number + 1][:, :3, 3] for number in points) / 2
+        hands = sum(_bone_worlds(library, rig, key, partner["duration"], number + 1, worlds_of)[:, :3, 3]
+                    for number in points) / 2
         return float(np.median(np.linalg.norm(positions.mean(axis=1) - hands, axis=1))) <= HELD_RANGE
 
     def publish(tracks, geometry, count):
@@ -1284,7 +1367,8 @@ def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, 
             mount = mounting
         else:
             # A legacy Animation plays each clip once from the prefab's start: a run named by the clip's part after
-            # the family (``Eff_Ani_<family>_Show01`` is ``Show01``), the same words as the character's ``Show_01``.
+            # the family (``Eff_Ani_<family>_Show01`` is ``Show01``, the character's ``Show_01``) and by the prefab's
+            # label (``Show01_WeaponL``, a part of it).
             own = None
             prefix = f"{gi_index.EFFECT_CLIP}{family}_"
             runs_here = [([row["name"][len(prefix):] if row["name"].startswith(prefix) else row["name"]], [(row, None, None)],
@@ -1298,7 +1382,10 @@ def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, 
                 raise
             except (ValueError, KeyError, TypeError):
                 continue  # A clip that cannot be timed makes the prefab an ordinary effect.
-            mount = strict_mounting
+            mount = partial(mounting, strict=True)
+        # A prefab playing one run also names it by its label (``Show01_WeaponL``).
+        if len(runs_here) == 1 and (label := _label(prefab["name"], family, "")):
+            runs_here[0][0].append(label)
         tracks = _tracks(client, thing, {}, runs_here, suffixes, sequences, bones, rest, anchor, cancel, skip_effect,
                          [(None, placement, own)], mount, effect=True)
         geometry = _effect_geometry(client, prefab, item, cabs, nodes, rest, anchor, reference, cancel, skip_effect,

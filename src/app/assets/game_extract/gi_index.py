@@ -220,11 +220,12 @@ def effect_animators(row, families):
             if item["avatar"] is None and (item["controller"] is not None or item.get("animations")) and item.get("meshes")]
 
 
-def token_prefab(row, tokens):
-    """Whether a Follow row is an effect prefab named for a character's last name token
-    (``Eff_Avatar_<token>_<label>``) rather than for its whole family."""
+def family_prefab(row, families, tokens):
+    """Whether a Follow row is an effect prefab named for a character family (``Eff_<family>_<label>``) or for
+    its last name token alone (``Eff_Avatar_<token>_<label>``)."""
     parts = row["name"].split("_", 3)
-    return row["type"] == "Follow" and len(parts) > 3 and parts[:2] == ["Eff", "Avatar"] and parts[2] in tokens
+    return row["type"] == "Follow" and (any(row["name"].startswith(f"Eff_{family}_") for family in families) or (
+        len(parts) > 3 and parts[:2] == ["Eff", "Avatar"] and parts[2] in tokens))
 
 
 def _effect_clip(name, families, bare):
@@ -244,14 +245,11 @@ def limit(client, rows, entries, material_textures, cancel):
     # A family's last name token also names its skill objects (paired by name only).
     tokens = {family.rsplit("_", 1)[-1] for family in families}
     objects = [row for row in avatars if (match := SKILL_OBJECT.fullmatch(row["name"])) and match["token"] in tokens]
-    effects = {id(row): items for row in rows if (items := effect_animators(row, families))}
-    # Prefabs named for the token alone mount skill objects too; their controllers play the clips that time them.
-    token_prefabs = {id(row): row for row in rows if token_prefab(row, tokens) and id(row) not in effects}
-    # Prefabs whose legacy Animation components play a skill object's own clip (no static meshes of their own).
-    played_prefabs = {id(row): row for row in rows if row["type"] == "Follow" and id(row) not in effects
-                      and id(row) not in token_prefabs and any(row["name"].startswith(f"Eff_{family}_") for family in families)
-                      and any(item.get("animations") for item in row["animators"])}
-    effect_meshes = [node for items in effects.values() for item in items for node in item["meshes"]]
+    # The family's effect prefabs mount, time and draw its props: keep each with the controllers and clips its
+    # Animators and legacy Animations play, and the static meshes of its generic-rig ones.
+    prefabs = [row for row in rows if family_prefab(row, families, tokens)]
+    animators = [item for row in prefabs for item in row["animators"]]
+    effect_meshes = [node for row in prefabs for item in effect_animators(row, families) for node in item["meshes"]]
     bare = {match["name"]: row for row in avatars if (match := BARE_OBJECT.fullmatch(row["name"]))}
     bundles = {(row["block"], row["offset"]) for row in (*characters, *objects, *bare.values())}
     mesh_files = {row["cab"].casefold() for row in rows
@@ -279,18 +277,12 @@ def limit(client, rows, entries, material_textures, cancel):
     object_controllers = [row for row in rows if row["type"] == "AnimatorController"
                           and (match := SKILL_CLIP.fullmatch(row["name"])) and match["token"] in tokens]
     controllers += object_controllers
-    # The controllers of effect prefabs play the clips that time their meshes.
-    played = {(item["controller"]["cab"].casefold(), item["controller"]["path_id"])
-              for items in effects.values() for item in items if item["controller"] is not None}
-    played |= {(item["controller"]["cab"].casefold(), item["controller"]["path_id"])
-               for row in token_prefabs.values() for item in row["animators"] if item["controller"] is not None}
+    played = {(item["controller"]["cab"].casefold(), item["controller"]["path_id"]) for item in animators if item["controller"]}
     controllers += [row for row in rows if row["type"] == "AnimatorController"
                     and (row["cab"].casefold(), row["path_id"]) in played and row not in controllers]
     clip_files = _clip_files(client, controllers, cancel)
     # A legacy Animation plays its clips directly.
-    clip_files |= {clip["cab"].casefold() for items in effects.values() for item in items for clip in item.get("animations", [])}
-    clip_files |= {clip["cab"].casefold() for row in played_prefabs.values() for item in row["animators"]
-                   for clip in item.get("animations", [])}
+    clip_files |= {clip["cab"].casefold() for item in animators for clip in item.get("animations", [])}
     clip_files |= {row["cab"].casefold() for row in rows if row["type"] == "AnimationClip"
                    and (match := SKILL_CLIP.fullmatch(row["name"])) and match["token"] in tokens}
     clips = [row for row in rows if row["type"] == "AnimationClip" and (row["cab"].casefold() in clip_files
@@ -298,7 +290,8 @@ def limit(client, rows, entries, material_textures, cancel):
     # Effect prefabs whose Animators have a kept skill object's Avatar or play one of their
     # controllers (resolved again, unambiguously, on use).
     held = {(row["cab"].casefold(), row["path_id"]) for row in (*objects, *object_controllers)}
-    follows = [row for row in rows if row["type"] == "Follow" and (id(row) in effects or id(row) in token_prefabs or id(row) in played_prefabs or any(
+    prefab_ids = {id(row) for row in prefabs}
+    follows = [row for row in rows if row["type"] == "Follow" and (id(row) in prefab_ids or any(
         (item[key]["cab"].casefold(), item[key]["path_id"]) in held
         for item in row["animators"] for key in ("avatar", "controller") if item[key] is not None))]
     wanted = set(material_files)

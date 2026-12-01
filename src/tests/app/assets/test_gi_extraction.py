@@ -1122,7 +1122,7 @@ def test_gi_skill_objects_pair_loosely_by_name_only_when_unambiguous(tmp_path):
     assert sorted(item["name"] for item in report["props"]) == ["Pole01_Model", "Rope01_Model"]
     assert {(item["name"], item["source"]): item["reason"] for item in report["skipped_props"]} == {
         ("Pole01", "Ani_SkillObj_Name01_Pole01_Idle_Bone"): "No single character clip has this clip's name.",
-        ("Pole01", "Ani_SkillObj_Name01_Pole01_idle_01"): "Several object clips pair with one character clip.",
+        ("Pole01", "Ani_SkillObj_Name01_Pole01_idle_01"): "An object clip with a closer name pairs with the character clip.",
         ("Cup01", "Ani_SkillObj_Name01_Cup01_Idle_01"): "The paired character clip lasts a different time."}
 
 
@@ -1133,13 +1133,13 @@ NOT_PAIRED = "No single character clip has this clip's name and length."
 def legacy_document(name, length, wrap, path="Bone01"):
     slope = [0, 0, 3 / length]
     return dict(name=name, legacy=True, sample_rate=60.0, wrap_mode=wrap, curves=[
-        dict(kind="position", path=path, attribute="", class_id=0, keys=[
+        dict(kind="position", path=path, attribute="", keys=[
             dict(time=0.0, value=[0, 1, 0], incoming=slope, outgoing=slope),
             dict(time=length, value=[0, 1, 3], incoming=slope, outgoing=slope)]),
         # The mesh's own node stays still; an activation flag is no pose.
-        dict(kind="position", path="Shared01_Model", attribute="", class_id=0, keys=[
+        dict(kind="position", path="Shared01_Model", attribute="", keys=[
             dict(time=0.0, value=[1, 1, 1], incoming=[0, 0, 0], outgoing=[0, 0, 0])]),
-        dict(kind="float", path="Die", attribute="m_IsActive", class_id=1, keys=[
+        dict(kind="float", path="Die", attribute="m_IsActive", keys=[
             dict(time=0.0, value=[0.0], incoming=[0.0], outgoing=[0.0])])])
 
 
@@ -1243,6 +1243,55 @@ def test_gi_controller_named_for_no_object_drives_the_object_whose_skeleton_its_
     assert [item["name"] for item in report["props"]] == (["Cam01_Model"] if paired else [])
 
 
+@pytest.mark.parametrize("path, length, skipped", [
+    (501, 1.0, None), (501, 1.2, "The paired character clip lasts a different time."), (999, 1.0, None)])
+def test_gi_clip_named_for_no_object_belongs_to_the_object_whose_skeleton_it_animates(tmp_path, path, length, skipped):
+    root, _asset, record, rows, client = animated_fixture(tmp_path)
+    next(row for row in rows if row["path_id"] == 20)["name"] = "Ani_Avatar_Type01_Name01_Idle01"
+    add_skill_object(rows, client, "Cam01", 700, {})
+    # The clip's name is a part of the character clip ("Doll" of Idle01), not an object's.
+    rows.append({**gi_row("Ani_SkillObj_Name01_Idle01_Doll", "AnimationClip", 710, block=GI_OTHER_BLOCK), "cab": "CAB-DollClip"})
+    client.documents[710] = clip("Idle01_Doll", 0.0, length, [("Transform", 0, path, 1), *MOTION], [[0, 1, 0, *STILL]] * 2)
+    report, _ = gi_pipeline.build(client, root, record, tmp_path / "output", None, lambda *_: None, threading.Event(), rows)
+    assert "skill_object_error" not in report and "prop_error" not in report
+    # A clip animating bones no skeleton holds belongs to nothing and is not reported.
+    assert [item["name"] for item in report["props"]] == (["Cam01_Model"] if path == 501 and not skipped else [])
+    assert [(item["name"], item["reason"]) for item in report["skipped_props"]] == ([("Cam01", skipped)] if skipped else [])
+
+
+@pytest.mark.parametrize("names, rules, admitted, expected", [
+    # The same words, or the character clip's full name.
+    (["Show01"], "default", None, "show_01"),
+    (["Ani_Avatar_Type01_Name01_Show_02"], "default", None, "show_02"),
+    # A part of a clip: its words, then more; the clip with the most words wins.
+    (["Show02_Doll"], "default", None, "show_02"),
+    (["Show_02_AS_Camera"], "default", None, "show_02_as"),
+    # The first rule any name meets decides, and it must find one clip.
+    (["Show01_Weapon", "Show02_Doll"], "default", None, None),
+    (["Show01", "Show02_Doll"], "default", None, "show_01"),
+    # The action word first, with the name's words inside the clip's, only when asked for.
+    (["ElementalArt"], "default", None, None),
+    (["ElementalArt"], "all", None, "elementalart_holdupstandby"),
+    # A clip ending with the name's words, numbers aside; a length filter settles several.
+    (["Show_00"], "all", None, None),
+    (["Show_00"], "all", 9.5, "show_01"),
+    (["HoldupStandby"], "all", None, "elementalart_holdupstandby"),
+    (["Kite"], "all", None, None),
+])
+def test_gi_names_pair_with_one_character_clip_by_the_first_rule_they_meet(names, rules, admitted, expected):
+    from app.assets.game_extract import gi_skill_objects as objects
+
+    durations = {"Show_01": 9.5, "Show_02": 13.0, "Show_02_AS": 1.0, "ElementalArt_HoldupStandby": 2.0}
+    body_clips = {number: dict(name=f"Ani_Avatar_Type01_Name01_{suffix}", duration=duration)
+                  for number, (suffix, duration) in enumerate(durations.items())}
+    partners, characters = objects._suffixes("Name01", body_clips)
+    chosen = (objects.SAME, objects.QUALIFIED) if rules == "default" else (
+        objects.SAME, objects.QUALIFIED, objects.CONTAINED, objects.ENDING)
+    partner, _rule = objects._partner(names, partners, characters, chosen, None if admitted is None else (
+        lambda candidate, _rule: candidate["duration"] == admitted))
+    assert (characters[id(partner)][0] if partner else None) == expected
+
+
 def test_gi_second_right_hand_point_is_the_right_hand_weapon_bone():
     from app.assets.game_extract import gi_skill_objects
 
@@ -1250,8 +1299,10 @@ def test_gi_second_right_hand_point_is_the_right_hand_weapon_bone():
     assert gi_skill_objects._point(dict(follow="WeaponL")) == "WeaponL"
 
 
-@pytest.mark.parametrize("path, machine, switched", [(501, 0, True), (501, 1, True), (999, 0, False)])
-def test_gi_prefab_that_switches_an_object_on_places_it_and_limits_its_track_to_that_window(tmp_path, path, machine, switched):
+@pytest.mark.parametrize("path, machine, switched, readable", [
+    (501, 0, True, True), (501, 1, True, True), (999, 0, False, True), (501, 0, False, False)])
+def test_gi_prefab_that_switches_an_object_on_places_it_and_limits_its_track_to_that_window(tmp_path, path, machine, switched,
+                                                                                            readable):
     import zlib
 
     root, _asset, record, rows, client = animated_fixture(tmp_path)
@@ -1265,13 +1316,14 @@ def test_gi_prefab_that_switches_an_object_on_places_it_and_limits_its_track_to_
     active = zlib.crc32(b"m_IsActive")
     activation = clip("Switch", 0.0, 1.0, [("GameObject", 0, path, active), ("GameObject", 0, 777, active)],
                       [[0, 1], [0, 1], [1, 1], [1, 1]])
-    activation["times"] = [0.0, 0.4, 0.6, 1.0]
+    # An unreadable clip: its sample file does not hold the times it lists.
+    activation["times"] = [0.0, 0.4, 0.6, 1.0] if readable else [0.0, 1.0]
     client.documents[811] = activation
     # The clip plays in the controller's first state machine, or in a second one (a layer of its own).
     state = object_state("Born", "cab-actclip", 811, [])
     client.documents[810] = (dict(name="Eff_Ani_Name01_Idle_Cap", default_state=0, states=[state]) if machine == 0 else
                              dict(name="Eff_Ani_Name01_Idle_Cap", default_state=0, states=[],
-                                  extra_machines=[dict(index=1, states=[dict(name="Born", motions=state["motions"])])]))
+                                  extra_machines=[dict(states=[dict(name="Born", motions=state["motions"])])]))
     control = {**gi_row("Eff_Ani_Name01_Idle_Cap", "AnimatorController", 810, block=GI_OTHER_BLOCK), "cab": "CAB-ActControl"}
     rows += [control, {**gi_row("Eff_Ani_Name01_Idle_Cap", "AnimationClip", 811, block=GI_OTHER_BLOCK), "cab": "CAB-ActClip"},
              follow_row("Eff_Avatar_Name01_Idle_Cap", "Point01", None, 920, controller_row=control)]
@@ -1289,7 +1341,8 @@ def test_gi_prefab_that_switches_an_object_on_places_it_and_limits_its_track_to_
         assert track["duration"] == pytest.approx(track["end"] - track["start"])
         assert 2 <= track["frame_count"] < 0.6 * (round(full * 60) + 1)
     else:
-        # A curve on a node no skeleton holds names no object: the clip keeps its whole length.
+        # A curve on a node no skeleton holds names no object, and a clip that cannot be sampled proves no
+        # window: the clip keeps its whole length.
         assert track["start"] == 0 and track["end"] == pytest.approx(full)
 
 
@@ -1316,8 +1369,8 @@ def test_gi_prefab_whose_animation_plays_an_objects_own_clip_places_and_times_it
     def key(time, value):
         return dict(time=time, value=value, incoming=[0.0] * len(value), outgoing=[0.0] * len(value))
     client.documents[911] = dict(name=envelope["name"], legacy=True, sample_rate=60.0, wrap_mode=1, curves=[
-        dict(kind="scale", path="Pack01_Node", attribute="", class_id=0, keys=[key(0.0, [0, 0, 0]), key(0.5, [1, 1, 1])]),
-        dict(kind="float", path="Pack01_Node", attribute="m_IsActive", class_id=1, keys=[key(0.0, [0.0]), key(0.2, [1.0])])])
+        dict(kind="scale", path="Pack01_Node", attribute="", keys=[key(0.0, [0, 0, 0]), key(0.5, [1, 1, 1])]),
+        dict(kind="float", path="Pack01_Node", attribute="m_IsActive", keys=[key(0.0, [0.0]), key(0.2, [1.0])])])
     zero = dict(translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[0, 0, 0])
     rows.append(dict(name="Eff_Avatar_Type01_Name01_Idle01", type="Follow", block=GI_OTHER_BLOCK, cab="CAB-FX", offset=900,
                      file_ordinal=0, path_id=930, follow="Point01", enabled=True, animators=[
@@ -1742,24 +1795,28 @@ def add_legacy_effect_prop(rows, client, label, path_id, clip_name, point=""):
         return dict(time=time, value=value, incoming=[0.0] * len(value), outgoing=[0.0] * len(value))
     client.documents.update({
         path_id: dict(name=clip_name, legacy=True, sample_rate=60.0, wrap_mode=1, curves=[
-            dict(kind="scale", path="Cup01_Node", attribute="", class_id=0, keys=[key(0.0, [0, 0, 0]), key(0.5, [1, 1, 1])]),
-            dict(kind="float", path="Cup01_Node", attribute="m_IsActive", class_id=1, keys=[key(0.0, [0.0]), key(0.2, [1.0])]),
+            dict(kind="scale", path="Cup01_Node", attribute="", keys=[key(0.0, [0, 0, 0]), key(0.5, [1, 1, 1])]),
+            dict(kind="float", path="Cup01_Node", attribute="m_IsActive", keys=[key(0.0, [0.0]), key(0.2, [1.0])]),
             # Another node of the same clip belongs to another prefab and is ignored here.
-            dict(kind="position", path="Elsewhere", attribute="", class_id=0, keys=[key(0.0, [0, 0, 0]), key(0.5, [9, 9, 9])])]),
+            dict(kind="position", path="Elsewhere", attribute="", keys=[key(0.0, [0, 0, 0]), key(0.5, [9, 9, 9])])]),
         path_id + 1: dict(name=mesh["name"], vertices=[0, 0, 0, 1, 0, 0, 0, 1, 0], normals=[0, 0, 1] * 3, uv=[0, 0, 1, 0, 0, 1],
                           indices=[0, 1, 2], weights=[], bone_indices=[], bone_hashes=[], bind_poses=[],
                           sections=[dict(first=0, count=3, vertex_first=0, vertex_count=3)]),
         path_id + 4: dict(materials=[], visible=False, animator=None)})
 
 
-@pytest.mark.parametrize("clip_name, point, made", [
-    ("Eff_Ani_Avatar_Type01_Name01_Idle01", "", True),
-    ("Eff_Ani_Avatar_Type01_Name01_Idle01", "Nowhere", False),
-    ("Eff_Ani_Avatar_Type01_Name01_Burst", "", False)])
-def test_gi_legacy_clip_effect_props_pair_by_the_clips_words_and_hide_with_their_activation_curve(tmp_path, clip_name, point, made):
+@pytest.mark.parametrize("clip_name, label, point, made", [
+    ("Eff_Ani_Avatar_Type01_Name01_Idle01", "Cup", "", True),
+    ("Eff_Ani_Avatar_Type01_Name01_Idle01", "Cup", "Nowhere", False),
+    ("Eff_Ani_Avatar_Type01_Name01_Burst", "Cup", "", False),
+    # A clip or prefab named for a part of the character clip (``Show01_Weapon``) pairs with it too.
+    ("Eff_Ani_Avatar_Type01_Name01_Idle01_Weapon", "Cup", "", True),
+    ("Eff_Ani_Avatar_Type01_Name01_Burst", "Idle01_CupL", "", True)])
+def test_gi_legacy_clip_effect_props_pair_by_the_clips_words_and_hide_with_their_activation_curve(tmp_path, clip_name, label, point,
+                                                                                                   made):
     root, _asset, record, rows, client = animated_fixture(tmp_path)
     next(row for row in rows if row["path_id"] == 20)["name"] = "Ani_Avatar_Type01_Name01_Idle01"
-    add_legacy_effect_prop(rows, client, "Cup", 800, clip_name, point)
+    add_legacy_effect_prop(rows, client, label, 800, clip_name, point)
     output = tmp_path / "output"
     report, _ = gi_pipeline.build(client, root, record, output, None, lambda *_: None, threading.Event(), rows)
     assert "skill_object_error" not in report and "prop_error" not in report
@@ -1770,7 +1827,7 @@ def test_gi_legacy_clip_effect_props_pair_by_the_clips_words_and_hide_with_their
             ["The prefab follows a point nothing on the character defines."] if point else [])
         return
     # The mesh is hidden by default in the prefab, yet the clip switches it on, so it is a prop.
-    assert [item["name"] for item in report["props"]] == ["Cup_Mesh"] and report["skipped_props"] == []
+    assert [item["name"] for item in report["props"]] == [f"{label}_Mesh"] and report["skipped_props"] == []
     manifest = json.loads((output / "Animation/manifest.json").read_text())
     [entry] = manifest["props"]
     [idle] = [item["id"] for item in manifest["clips"] if item["name"] == "Idle"]

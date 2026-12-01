@@ -163,7 +163,7 @@ def filter_contexts(windows_by_prop, drawn, played):
     return [{clip: windows for clip, windows in item.items() if clip not in hidden} for item in windows_by_prop]
 
 
-def _decode(payload, count):
+def decode(payload, count):
     """Positions (V,3), rig joints (V,4) and weights (V,4) of an encoded ``PROP_LAYOUT`` payload."""
     records = np.frombuffer(payload, "<f4", count=count * 8).reshape(count, 8)
     joints = np.frombuffer(payload, "<u2", count=count * 4, offset=count * 32).reshape(count, 4)
@@ -313,7 +313,7 @@ def _part_windows(reader, chosen, rig, clips, pending, captured_bones, controlle
     contexts drawing no props play (when ``controller_clips`` is given)."""
     parts = {}
     for _name, row, _parts, mesh, _number, payload, vertices, _indices, digest in pending:
-        parts.setdefault(digest, (_decode(payload, vertices), mesh, zzz_index.identity(row)))
+        parts.setdefault(digest, (decode(payload, vertices), mesh, zzz_index.identity(row)))
     digests = list(parts)
     windows = clip_windows(rig, clips, [parts[digest][0] for digest in digests], captured_bones)
     if controller_clips is not None:
