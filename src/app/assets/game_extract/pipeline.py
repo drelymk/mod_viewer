@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import shutil
 
-from app.assets.animation_conversion import ReferencePoseMismatch, convert_clip, inverse_order, merge_reference_layer, reference_layer_timing
+from app.assets.animation_conversion import ReferencePoseMismatch, convert_clip, inverse_order, merge_reference_layer, reference_layer_timing, reference_pose_bones
 from app.assets import animation_keys
 from app.assets.animations import read_clip
 from app.assets.rig import validate_rig
@@ -764,10 +764,13 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                 if not ids or any(type(i) is not int or not 0 <= i < len(rig["bones"]) for i in ids) or len(set(ids)) != len(ids):
                     raise ValueError("Secondary clip authored bone mask is invalid.")
             body_ids = {row["BoneTreeIndex"] for row in base["TrackToSkeletonMapTable"]}
-            mask = sorted({row["BoneTreeIndex"] for row in extra["TrackToSkeletonMapTable"]} - body_ids)
-            if not mask:
+            layer_ids = {row["BoneTreeIndex"] for row in extra["TrackToSkeletonMapTable"]}
+            # Layer tracks the body also lists are only candidates: they join the mask later,
+            # when the converted body proves them unmoved at the reference pose.
+            mask, shared = sorted(layer_ids - body_ids), sorted(layer_ids & body_ids)
+            if not layer_ids:
                 raise ValueError("Secondary clip has no body-omitted authored tracks.")
-            pairs[package] = layer_path, mask, timing
+            pairs[package] = layer_path, mask, shared, timing
         except (ValueError, KeyError, TypeError) as error:
             reject("layer", layer_path, str(error) if isinstance(error, ValueError) else "Secondary clip metadata is incomplete.", package)
     animation_dir = client.work / "animations"
@@ -833,11 +836,14 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                 keyed = set(ids)
         layer_info = None
         if package in pairs:
-            layer_path, mask, timing = pairs[package]
+            layer_path, mask, shared, timing = pairs[package]
             layer_file = exported_file(tracks.get(layer_path), animation_dir, ".psa")
             try:
                 if layer_file is None:
                     raise ValueError("Secondary clip is unavailable.")
+                mask = sorted({*mask, *reference_pose_bones(binary, rig, shared)})
+                if not mask:
+                    raise ValueError("Secondary clip has no body-omitted authored tracks.")
                 layer_duration = timing["layer_duration"]
                 layer_data = read_limited(layer_file, MAX_ANIMATION_BYTES, "Native animation")
                 layer_frames, layer_binary = convert(layer_data, sequences[layer_path], layer_duration)

@@ -193,9 +193,13 @@ def validate_rig(raw):
         if count % 3:
             raise ValueError("Invalid rig triangle range.")
         # Alternate draw passes of one hash Asset share an index range; only
-        # their captured metadata entry tells them apart.
+        # their captured metadata entry tells them apart. Components captured in
+        # separate hash.json files (distinct vertex streams on one shared index
+        # buffer) are told apart by that file.
         entry = component.get("metadata_entry")
-        identity = geometry_hash, ordinal, first, count, None if entry is None else _integer(entry)
+        metadata_file = component.get("metadata_file")
+        identity = (geometry_hash, ordinal, first, count, None if entry is None else _integer(entry),
+                    metadata_file if isinstance(metadata_file, str) else None)
         if identity in identities:
             raise ValueError("Duplicate rig palette.")
         identities.add(identity)
@@ -720,6 +724,13 @@ def _verified_hash_asset_palette(binding, enabled_roots, cache, strict):
                and (binding.index_count is None or p["index_count"] == binding.index_count)
                and (binding.component_ordinal is None or p["component_ordinal"] == binding.component_ordinal)
                and (binding.metadata_entry is None or p.get("metadata_entry") == binding.metadata_entry)]
+    if len(matches) > 1 and binding.metadata:
+        # Captures of one shared index buffer in separate hash.json files: the
+        # binding's own metadata file picks its capture.
+        own = paths.safe_asset_path(binding.root, binding.metadata)
+        same_file = [p for p in matches if own and p.get("metadata_file") and os.path.normcase(
+            paths.safe_asset_path(directory, p["metadata_file"]) or "") == os.path.normcase(own)]
+        matches = same_file or matches
     if not matches or (strict and len(matches) != 1 and not (
             wildcard and len({(p["metadata_file"], p["metadata_entry"]) for p in matches}) == 1)):
         return None

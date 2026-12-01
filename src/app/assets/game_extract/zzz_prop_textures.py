@@ -8,6 +8,7 @@ and no other slot or role competes. Prop textures then come from those slots of 
 prop's own routed materials, which must agree on each texture's content.
 """
 
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -18,7 +19,7 @@ from .runtime import ExtractionCancelled, check_cancelled
 
 # Captured hash.json role names -> viewer texture roles extraction can prove byte-exactly.
 CAPTURED_ROLES = {"Diffuse": "diffuse", "LightMap": "light_map", "MaterialMap": "material_map"}
-MAX_TEXTURE_READS = 96
+MAX_TEXTURE_READS = 192
 MAX_RENDERERS = 8
 MAX_COPIES = 4
 MAX_CONTEXT_READS = 256
@@ -138,15 +139,29 @@ def renderers(reader, chosen, mesh):
         return []
     routes, avatars = _routing(reader)
     paths = {bone["hash"] for bone in chosen["avatar"]["bones"]}
-    found = []
+    found, by_identity = [], None
     for row in routes.get(tuple(hashes), ()):
         renderer = row["renderer"]
         if zlib.crc32(renderer["path"].encode("utf-8")) not in paths:
             continue
         sources = zzz_index.references(avatars, row, renderer.get("avatar"), "Avatar")
+        if sources and not sources <= chosen["avatar_sources"]:
+            by_identity = by_identity or {zzz_index.identity(item): item for items in avatars.values() for item in items}
+            sources = _current_copy(getattr(reader.client, "root", None), [by_identity[source] for source in sources])
         if sources and sources <= chosen["avatar_sources"]:
             found.append(row)
     return sorted(found, key=zzz_index.identity)
+
+
+def _current_copy(root, rows):
+    """The one copy of a referenced Avatar object in the most recently written block, else nothing.
+
+    An install can keep outdated versions of one Avatar object beside the current one; the
+    newest block's version is the one the game uses (as in the Avatar proof itself)."""
+    times = [zzz_index.block_time(root, row) for row in rows]
+    if None in times or times.count(max(times)) != 1:
+        return set()
+    return {zzz_index.identity(rows[times.index(max(times))])}
 
 
 def _named_segments(name, rows):
@@ -218,11 +233,23 @@ def contexts(reader, chosen, meshes):
     return result
 
 
-def _materials(reader, chosen, mesh, source):
-    """Per routed renderer, the (locator, description) of each of ``mesh``'s section materials."""
+def _context(reader, row):
+    """A routed renderer's prefab identity: its Animator's name and controller."""
+    animator = (reader.renderer(row) or {}).get("animator")
+    controller = animator.get("controller") if isinstance(animator, dict) else None
+    if not isinstance(animator, dict) or not isinstance(controller, dict) or not isinstance(controller.get("cab"), str):
+        return None
+    return animator.get("name"), controller["cab"].casefold(), controller.get("path_id")
+
+
+def _materials(reader, chosen, mesh, source, skip=frozenset()):
+    """Per routed renderer, the (locator, description) of each of ``mesh``'s section materials.
+
+    Renderers of a ``skip`` prefab context are ignored before the renderer limit applies."""
     sections = len(mesh.get("sections") or [])
     result = []
-    for row in reader.routed(chosen, mesh, source)[:MAX_RENDERERS]:
+    rows = [row for row in reader.routed(chosen, mesh, source) if not skip or _context(reader, row) not in skip]
+    for row in rows[:MAX_RENDERERS]:
         entries = (reader.renderer(row) or {}).get("materials")
         if not isinstance(entries, list) or len(entries) < sections or not all(isinstance(entry, dict) for entry in entries):
             continue
@@ -256,16 +283,20 @@ def _captured_payloads(asset, part):
     return result
 
 
+def _proven_parts(chosen, captured, asset, payloads):
+    """(captured texture roles, native mesh, source identity) per matched body part with captured textures."""
+    for number, palette in sorted(chosen["matched"].items()):
+        proven = {} if "attachment" in palette else payloads(asset, captured[number])
+        if proven:
+            native = chosen["native"][number][0]
+            yield proven, native["mesh"], zzz_index.identity(native["row"])
+
+
 def _learn_slots(reader, chosen, captured, asset, payloads=_captured_payloads):
     """Material slot -> viewer role, proven byte-exactly on captured body parts."""
     votes = {}
-    for number, palette in sorted(chosen["matched"].items()):
-        proven = {} if "attachment" in palette else payloads(asset, captured[number])
-        if not proven:
-            continue
-        native = chosen["native"][number][0]
-        for locator, material in (item for described in _materials(reader, chosen, native["mesh"],
-                                                                     zzz_index.identity(native["row"])) for item in described):
+    for proven, mesh, source in _proven_parts(chosen, captured, asset, payloads):
+        for locator, material in (item for described in _materials(reader, chosen, mesh, source) for item in described):
             for slot in material["textures"]:
                 texture = reader.texture(locator, slot.get("texture")) if isinstance(slot, dict) else None
                 role = proven.get(hashlib.sha256(texture["data"]).hexdigest()) if texture else None
@@ -277,7 +308,33 @@ def _learn_slots(reader, chosen, captured, asset, payloads=_captured_payloads):
     return {slot: role for slot, role in slots.items() if claimed.count(role) == 1}
 
 
-def _prop_textures(reader, chosen, mesh, source, slots, library, section):
+def _other_outfits(reader, chosen, captured, asset, slots, payloads=_captured_payloads):
+    """Prefab contexts whose body renderers mostly wear no captured texture of some learned role.
+
+    One prefab (a transformed form, a skin variant) may re-skin the shared meshes. A context is
+    another outfit's when, for a role, fewer than half of the slot textures its proven body parts'
+    renderers read are captured textures of that role; a prop it also draws is not the captured
+    outfit's. A renderer may be another mesh sharing the bone paths (or a re-skinned part may share
+    one texture), so a minority of misses or hits decides nothing.
+    """
+    seen, worn = Counter(), Counter()
+    for proven, mesh, source in _proven_parts(chosen, captured, asset, payloads):
+        for row in reader.routed(chosen, mesh, source):
+            context = _context(reader, row)
+            if context is None:
+                continue
+            entries = ((reader.renderer(row) or {}).get("materials") or [])[:len(mesh.get("sections") or [])]
+            for locator, material in (reader.material(row, entry) for entry in entries if isinstance(entry, dict)):
+                for slot in (material or {}).get("textures") or []:
+                    role = slots.get(slot.get("name")) if isinstance(slot, dict) else None
+                    texture = reader.texture(locator, slot.get("texture")) if role else None
+                    if texture:
+                        seen[context, role] += 1
+                        worn[context, role] += proven.get(hashlib.sha256(texture["data"]).hexdigest()) == role
+    return frozenset(context for (context, role), count in seen.items() if 2 * worn[context, role] < count)
+
+
+def _prop_textures(reader, chosen, mesh, source, slots, library, section, skip=frozenset()):
     """Write the prop's learned-role textures as DDS files; returns ({role: entry}, reason).
 
     A prop split from one ``section`` of a multi-material mesh uses that section's material.
@@ -287,7 +344,7 @@ def _prop_textures(reader, chosen, mesh, source, slots, library, section):
     # The viewer draws a prop with one material; an unsplit multi-material mesh has several.
     if section is None and len(mesh.get("sections") or []) != 1:
         return {}, "The prop uses several materials."
-    materials = [described[section or 0] for described in _materials(reader, chosen, mesh, source)]
+    materials = [described[section or 0] for described in _materials(reader, chosen, mesh, source, skip)]
     if not materials:
         return {}, "No renderer material could be proven for the prop."
     result = {}
@@ -327,9 +384,15 @@ def attach(entries, meshes, client, chosen, index, library, cancel, captured, as
         slots = _learn_slots(reader, chosen, captured, asset, payloads)
     except ValueError as error:
         slots, failure = None, str(error)
+    skip = frozenset()
+    if slots:
+        try:
+            skip = _other_outfits(reader, chosen, captured, asset, slots, payloads)
+        except ValueError as error:
+            slots, failure = None, str(error)
     for entry, mesh in zip(entries, meshes):
         try:
-            textures, reason = (_prop_textures(reader, chosen, mesh, entry["source"], slots, library, entry.get("section"))
+            textures, reason = (_prop_textures(reader, chosen, mesh, entry["source"], slots, library, entry.get("section"), skip)
                                 if slots is not None else ({}, failure))
         except ValueError as error:
             textures, reason = {}, str(error)

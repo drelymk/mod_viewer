@@ -45,6 +45,9 @@ Shared rules: [game-extract.md](game-extract.md). ZZMI mod palette proof is in
   during playback); non-finite binds never agree. Keep the basis as an extra root rather than
   rewriting geometry. Resolve symmetric coordinate hypotheses model-wide. Bind-pose
   arrays keep ZZZ's serialized row-major order; never transpose by field names.
+- Palette slots no captured weight tells apart (bones always weighted equally together)
+  skin the capture identically under every assignment: they keep their own slot only when
+  every slot the weights do prove is the mesh's own slot; otherwise the component stays unmatched.
 - Equally supported incompatible placements stay ambiguous. A larger animation
   Avatar may replace the model Avatar only with identical names, ancestry and
   remapped palettes and identical reference worlds for proven palette bones and
@@ -57,6 +60,9 @@ Shared rules: [game-extract.md](game-extract.md). ZZMI mod palette proof is in
   copies in one family are chosen deterministically by hierarchy/world/palette proof
   (float noise included); different families or skeletons stay ambiguous. Reuse a
   reference pose only when the proof keeps every bone index.
+- Captured Blend fingerprints become reusable skin profiles only when every component
+  of identical Blend bytes agrees on one palette (rigid streams can share bytes while
+  skinning different joints); disagreeing digests get no profile, never an error.
 - Decode ACL, dense, streamed Hermite and constant tracks into endpoint-inclusive
   TQS samples.
 
@@ -131,6 +137,13 @@ Shared rules: [game-extract.md](game-extract.md). ZZMI mod palette proof is in
   only for diffuse) under the prop's `textures`. Normal maps stay unproven, so props
   keep mesh normals. Multi-material meshes become one prop per section
   (`<mesh> <n>`, keeping only that section's vertices), each textured from its own material.
+  Renderers of a prefab (Animator name and controller) are skipped, before the renderer
+  limit, when fewer than half of the learned-slot textures its proven body renderers read
+  are captured textures of the slot's role (another outfit's or form's re-skin); a few
+  stray misses (other meshes sharing the bone paths) decide nothing. A renderer's Avatar
+  pointer naming several versions of one Avatar object accepts the verified copy in the
+  uniquely most recently written block. Distinct texture reads stay bounded (192 per
+  extraction), enough for a character of many parts.
   Untextured props report `texture_error`.
 - Visibility windows (clips have no visibility curves): manifest `visible` maps clip
   id to ordered disjoint `[start, end]` seconds (at most 64 per clip). A frame shows

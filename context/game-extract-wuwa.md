@@ -67,7 +67,9 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   Companion paths match case-insensitively like Unreal packages (`Rib_X_loop` for
   `X_Loop`); paths differing only in case are rejected as ambiguous.
   Never stretch time or pair by timing alone; copy only into unchanged
-  reference-pose tracks and refuse existing base motion. Character names and numeric
+  reference-pose tracks and refuse existing base motion. A track the body table lists
+  still counts as unchanged when its converted rows hold the rig's reference pose in
+  every frame; the table alone never excludes a layer bone. Character names and numeric
   bone thresholds are never proof. Record timing, held/trimmed counts and rejected
   companions with reasons (each counted once in the skipped total).
 

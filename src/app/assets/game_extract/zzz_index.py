@@ -41,6 +41,17 @@ def identity(row):
     return hashlib.sha256(json.dumps([row[key] for key in LOCATOR_KEYS], separators=(",", ":")).encode()).hexdigest()
 
 
+def block_time(root, row):
+    """Modification time (ns) of ``row``'s block under ``root``; None when unknown or unsafe."""
+    block = Path(row["block"])
+    if root is None or block.is_absolute() or ".." in block.parts:
+        return None
+    try:
+        return (Path(root) / block).stat().st_mtime_ns
+    except OSError:
+        return None
+
+
 def references(lookup, owner, reference, kind):
     """Identities of the `kind` rows an external Unity pointer from `owner` names."""
     if not isinstance(reference, dict) or not isinstance(reference.get("cab"), str):

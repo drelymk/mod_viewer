@@ -172,20 +172,14 @@ def _newest_block_version(root, candidates, avatar_rows):
 
     Returns None unless every copy is the same Avatar object (CAB and path id), each block time is
     readable, and exactly one candidate holds the newest block."""
-    if root is None:
-        return None
     objects, newest = set(), []
     for item in candidates:
         times = []
         for identity in item["avatar_copies"]:
             row = avatar_rows[identity]
-            block = Path(row["block"])
-            if block.is_absolute() or ".." in block.parts:
-                return None
             objects.add((row["cab"], row["path_id"]))
-            try:
-                times.append((Path(root) / block).stat().st_mtime_ns)
-            except OSError:
+            times.append(zzz_index.block_time(root, row))
+            if times[-1] is None:
                 return None
         newest.append(max(times))
     best = max(newest, default=None)
@@ -309,7 +303,7 @@ def verify_candidates(client, captured, rows, query, cancel, *,
     return largest
 
 
-def adopt_rig(asset, chosen, captured, label="ZZZ"):
+def adopt_rig(asset, chosen, captured):
     """Adopt the proven rig against the saved Asset Rig.json without changing its identity."""
     rig = chosen["rig"]
     previous = None
@@ -327,7 +321,7 @@ def adopt_rig(asset, chosen, captured, label="ZZZ"):
             rig = validate_rig({**rig, "bones": previous["bones"]})
     # Exact captured float Blend fingerprints allow unchanged mod weight streams
     # to reuse the proven palette. Preserve compatible explicitly authored profiles.
-    profiles = {}
+    profiles, ambiguous = {}, set()
     for number, palette in chosen["matched"].items():
         if "attachment" in palette:
             continue  # A weightless attachment has no Blend stream for mods to reuse.
@@ -335,8 +329,13 @@ def adopt_rig(asset, chosen, captured, label="ZZZ"):
         mapping = profiles.setdefault(digest, {})
         for key, bone in palette["bone_map"].items():
             if key in mapping and mapping[key] != bone:
-                raise ValueError(f"Captured {label} palettes disagree about the same Blend stream.")
-            mapping[key] = bone
+                # Identical Blend bytes (typically rigid single-joint streams) skin different
+                # parts to different bones, so the stream cannot identify one palette: no
+                # reusable profile. Each component keeps its own proven palette.
+                ambiguous.add(digest)
+            mapping.setdefault(key, bone)
+    for digest in ambiguous:
+        del profiles[digest]
     raw = {**rig, "skin_bindings": [dict(sha256=digest, encoding="gimi_f32_u32_4", bone_map=mapping)
                                   for digest, mapping in profiles.items()]}
     if previous and previous["bones"] == rig["bones"]:

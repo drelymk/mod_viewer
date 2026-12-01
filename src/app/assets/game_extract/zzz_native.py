@@ -485,6 +485,13 @@ def _weight_palette(part, mesh, mapping):
     palette = {}
     while domains:
         singles = {a: next(iter(values)) for a, values in domains.items() if len(values) == 1}
+        if not singles and palette and all(a == b for a, b in palette.items()):
+            # Slots no captured weight tells apart (bones always weighted equally together) skin the
+            # captured mesh identically under every assignment. When every slot the weights do prove
+            # is the mesh's own slot, the rest keep theirs, if that is a valid one-to-one mapping.
+            singles = {a: a for a, values in domains.items() if a in values}
+            if len(singles) != len(domains):
+                return None
         if not singles or len(set(singles.values())) != len(singles):
             return None
         palette.update(singles)

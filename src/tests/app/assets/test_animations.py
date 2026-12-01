@@ -9,7 +9,7 @@ import pytest
 
 from app.assets import animation_keys, animations
 from app.assets.animations import AnimationSessions
-from app.assets.animation_conversion import reference_layer_timing
+from app.assets.animation_conversion import reference_layer_timing, reference_pose_bones
 from app.assets import skinning
 from app.assets.skinning import CapturedDumpSkinning, capture_skinning, decode_captured_skinning
 from core.geometry.migoto_dump import parse_vertex_dump
@@ -142,6 +142,26 @@ def test_reference_layer_preserves_body_and_refuses_existing_motion():
     struct.pack_into("<f", subtle_motion, 3 * 28, 1.00001)
     with pytest.raises(ValueError, match="already has base motion"):
         merge(subtle_motion, layer, rig, [1])
+
+
+def test_reference_pose_bones_accept_only_tracks_that_never_leave_the_reference_pose():
+    rig, _ = sample()
+    rest = [tuple(bone["translation"]) + tuple(bone["rotation"]) for bone in rig["bones"]]
+    rows = [rest[0], rest[1], rest[0], (1.5, 2, 3, 0, 0, 0, 1)]
+    base = b"".join(struct.pack("<7f", *row) for row in rows)
+    helper = reference_pose_bones
+    # Bone 0 holds its reference in both frames; bone 1 moves in the second one.
+    assert helper(base, rig, [0, 1]) == [0]
+    # A constant track away from the reference pose is base motion, not an unmoved track.
+    offset = b"".join(struct.pack("<7f", *row) for row in [(5, 0, 0, 0, 0, 0, 1)] * 2 + [rows[1]] * 2)
+    assert helper(offset, rig, [0]) == []
+    # Float noise between frames is still an unmoved track; a 1e-5 step is motion.
+    noisy = b"".join(struct.pack("<7f", *row) for row in [rest[0], rest[1], (1e-9, 0, 0, 0, 0, 0, 1), rest[1]])
+    assert helper(noisy, rig, [0, 1]) == [0, 1]
+    stepped = b"".join(struct.pack("<7f", *row) for row in [rest[0], rest[1], (1e-5, 0, 0, 0, 0, 0, 1), rest[1]])
+    assert helper(stepped, rig, [0, 1]) == [1]
+    with pytest.raises(ValueError, match="tracks"):
+        helper(base[:-1], rig, [0])
 
 
 @pytest.mark.parametrize("layer_frames, mode", [(7, "exact"), (6, "hold-last"), (13, "trim-end")])

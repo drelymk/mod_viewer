@@ -52,7 +52,7 @@ def prove_rig(client, root, record, query, progress, cancel, index):
         # back to geometry, which still requires the complete native proof.
         chosen = _verify(client, captured, index, None, cancel)
     progress("rig", 1, 1)
-    rig, previous = zzz_pipeline.adopt_rig(Path(root) / record["path"], chosen, captured, label=LABEL)
+    rig, previous = zzz_pipeline.adopt_rig(Path(root) / record["path"], chosen, captured)
     return chosen, rig, previous, captured, fingerprints
 
 

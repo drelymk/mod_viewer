@@ -650,6 +650,9 @@ def test_alternate_passes_sharing_an_index_range_are_told_apart_by_metadata_entr
     model = validate_rig(raw)
     with pytest.raises(ValueError, match="Duplicate rig palette"):
         validate_rig({**raw, "components": [first, {**second, "metadata_entry": 0}]})
+    # The same range captured in a separate hash.json file is a distinct palette.
+    twin = {**second, "metadata_entry": 0, "metadata_file": "other/hash.json"}
+    assert len(validate_rig({**raw, "components": [first, twin]})["components"]) == 2
     monkeypatch.setattr(rig, "_admitted_rig", lambda *_: (str(tmp_path), model))
     monkeypatch.setattr(rig, "_zzz_metadata", lambda *_: {})
 
@@ -662,6 +665,17 @@ def test_alternate_passes_sharing_an_index_range_are_told_apart_by_metadata_entr
     assert rig.game_attachment(binding(1), set(), {}) == alternate
     # A mod draw cannot name the pass, so the shared range stays unbound.
     assert rig.game_attachment(binding(None), set(), {}) is None
+    # Captures of one shared range in separate files are chosen by the binding's own file.
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "hash.json").write_text("{}")
+    twin = {**twin, "attachment": alternate}
+    twins = validate_rig({**raw, "components": [first, twin]})
+    monkeypatch.setattr(rig, "_admitted_rig", lambda *_: (str(tmp_path), twins))
+    other = AssetComponentBinding(status="exact", asset_type="GIMI", root=str(tmp_path), metadata="other/hash.json",
+                                  geometry_hash="cccccccc", first_index=0, index_count=6, component_ordinal=0,
+                                  metadata_entry=0)
+    assert rig.game_attachment(binding(0), set(), {}) == ATTACHMENT
+    assert rig.game_attachment(other, set(), {}) == alternate
 
 
 @pytest.mark.parametrize("change", [
