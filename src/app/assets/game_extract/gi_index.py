@@ -30,12 +30,17 @@ FORMAT = 2
 MAX_CONTROLLERS = 4096
 SKILL_OBJECT = re.compile(r"SkillObj_(?P<token>[^_]+)_(?P<thing>.+)_ModelAvatar")
 SKILL_CLIP = re.compile(r"Ani_SkillObj_(?P<token>[^_]+)_.+")
+# A skill object shared by name rather than owned by one character (``SkillObj_Dummy_ModelAvatar``),
+# and the plain effect clips that animate it (``Eff_Ani_SkillObj_<name>_…`` or ``Eff_Ani_<family>_…``).
+BARE_OBJECT = re.compile(r"SkillObj_(?P<name>[^_]+)_ModelAvatar")
+EFFECT_CLIP = "Eff_Ani_"
 # The scan sees every material/texture file in the game before limiting it to MAX_FILES.
 SCAN_FILES = 8 * MAX_FILES
 TYPES = ("Mesh", "Avatar", "AnimationClip", "AnimatorController", "SkinnedMeshRenderer", "Follow")
 MAX_FOLLOW_ANIMATORS = 64
 MAX_FOLLOW_DEPTH = 64
 MAX_FOLLOW_MESHES = 64
+MAX_FOLLOW_CLIPS = 16
 
 
 def _pointer(value):
@@ -78,13 +83,16 @@ def _mesh_node(value):
 
 def _follow(row):
     """An effect prefab root's Follow point (None when unreadable) and the Animators at or beneath it,
-    each with its Avatar and controller pointers (either may be null, not both), the local transforms
-    from the root's child down to it (empty for the root itself) and the static meshes at or below it."""
+    each with its Avatar and controller pointers (either may be null, not both unless a legacy Animation
+    lists clips), the local transforms from the root's child down to it (empty for the root itself) and
+    the static meshes at or below it."""
     point, animators = row.get("follow"), row.get("animators")
     return ((point is None or (isinstance(point, str) and len(point) <= 256)) and type(row.get("enabled")) is bool
             and isinstance(animators, list) and 0 < len(animators) <= MAX_FOLLOW_ANIMATORS and all(
-                isinstance(item, dict) and set(item) - {"meshes"} == {"avatar", "controller", "path", "chain"}
-                and (item["avatar"] is not None or item["controller"] is not None)
+                isinstance(item, dict) and set(item) - {"meshes", "animations"} == {"avatar", "controller", "path", "chain"}
+                and (item["avatar"] is not None or item["controller"] is not None or bool(item.get("animations")))
+                and (isinstance(clips := item.get("animations", []), list) and len(clips) <= MAX_FOLLOW_CLIPS
+                     and all(_pointer(clip) for clip in clips))
                 and all(item[key] is None or _pointer(item[key]) for key in ("avatar", "controller"))
                 and _chain(item["path"], item["chain"])
                 and isinstance(meshes := item.get("meshes", []), list) and len(meshes) <= MAX_FOLLOW_MESHES
@@ -204,11 +212,28 @@ def _clip_files(client, controllers, cancel):
 
 def effect_animators(row, families):
     """The Animators of a Follow row that is an effect prefab (``Eff_<family>_<label>``) of one of the
-    character ``families``, each a generic rig (no Avatar) playing a controller over static meshes."""
+    character ``families``, each a generic rig (no Avatar) playing a controller, or a legacy Animation
+    playing clips, over static meshes."""
     if row["type"] != "Follow" or not any(row["name"].startswith(f"Eff_{family}_") for family in families):
         return []
     return [item for item in row["animators"]
-            if item["avatar"] is None and item["controller"] is not None and item.get("meshes")]
+            if item["avatar"] is None and (item["controller"] is not None or item.get("animations")) and item.get("meshes")]
+
+
+def token_prefab(row, tokens):
+    """Whether a Follow row is an effect prefab named for a character's last name token
+    (``Eff_Avatar_<token>_<label>``) rather than for its whole family."""
+    parts = row["name"].split("_", 3)
+    return row["type"] == "Follow" and len(parts) > 3 and parts[:2] == ["Eff", "Avatar"] and parts[2] in tokens
+
+
+def _effect_clip(name, families, bare):
+    """Whether a plain effect clip is named for a character family or a shared skill object."""
+    if not name.startswith(EFFECT_CLIP):
+        return False
+    parts = name[len(EFFECT_CLIP):].split("_")
+    return (any("_".join(parts[:count]) in families for count in range(1, len(parts)))
+            or (parts[0] == "SkillObj" and len(parts) > 2 and parts[1] in bare))
 
 
 def limit(client, rows, entries, material_textures, cancel):
@@ -220,8 +245,15 @@ def limit(client, rows, entries, material_textures, cancel):
     tokens = {family.rsplit("_", 1)[-1] for family in families}
     objects = [row for row in avatars if (match := SKILL_OBJECT.fullmatch(row["name"])) and match["token"] in tokens]
     effects = {id(row): items for row in rows if (items := effect_animators(row, families))}
+    # Prefabs named for the token alone mount skill objects too; their controllers play the clips that time them.
+    token_prefabs = {id(row): row for row in rows if token_prefab(row, tokens) and id(row) not in effects}
+    # Prefabs whose legacy Animation components play a skill object's own clip (no static meshes of their own).
+    played_prefabs = {id(row): row for row in rows if row["type"] == "Follow" and id(row) not in effects
+                      and id(row) not in token_prefabs and any(row["name"].startswith(f"Eff_{family}_") for family in families)
+                      and any(item.get("animations") for item in row["animators"])}
     effect_meshes = [node for items in effects.values() for item in items for node in item["meshes"]]
-    bundles = {(row["block"], row["offset"]) for row in (*characters, *objects)}
+    bare = {match["name"]: row for row in avatars if (match := BARE_OBJECT.fullmatch(row["name"]))}
+    bundles = {(row["block"], row["offset"]) for row in (*characters, *objects, *bare.values())}
     mesh_files = {row["cab"].casefold() for row in rows
                   if row["type"] == "Mesh" and (row["block"], row["offset"]) in bundles}
     # Static effect meshes live in files of their own; their pointers name them.
@@ -249,17 +281,24 @@ def limit(client, rows, entries, material_textures, cancel):
     controllers += object_controllers
     # The controllers of effect prefabs play the clips that time their meshes.
     played = {(item["controller"]["cab"].casefold(), item["controller"]["path_id"])
-              for items in effects.values() for item in items}
+              for items in effects.values() for item in items if item["controller"] is not None}
+    played |= {(item["controller"]["cab"].casefold(), item["controller"]["path_id"])
+               for row in token_prefabs.values() for item in row["animators"] if item["controller"] is not None}
     controllers += [row for row in rows if row["type"] == "AnimatorController"
                     and (row["cab"].casefold(), row["path_id"]) in played and row not in controllers]
     clip_files = _clip_files(client, controllers, cancel)
+    # A legacy Animation plays its clips directly.
+    clip_files |= {clip["cab"].casefold() for items in effects.values() for item in items for clip in item.get("animations", [])}
+    clip_files |= {clip["cab"].casefold() for row in played_prefabs.values() for item in row["animators"]
+                   for clip in item.get("animations", [])}
     clip_files |= {row["cab"].casefold() for row in rows if row["type"] == "AnimationClip"
                    and (match := SKILL_CLIP.fullmatch(row["name"])) and match["token"] in tokens}
-    clips = [row for row in rows if row["type"] == "AnimationClip" and row["cab"].casefold() in clip_files]
+    clips = [row for row in rows if row["type"] == "AnimationClip" and (row["cab"].casefold() in clip_files
+                                                                       or _effect_clip(row["name"], families, bare))]
     # Effect prefabs whose Animators have a kept skill object's Avatar or play one of their
     # controllers (resolved again, unambiguously, on use).
     held = {(row["cab"].casefold(), row["path_id"]) for row in (*objects, *object_controllers)}
-    follows = [row for row in rows if row["type"] == "Follow" and (id(row) in effects or any(
+    follows = [row for row in rows if row["type"] == "Follow" and (id(row) in effects or id(row) in token_prefabs or id(row) in played_prefabs or any(
         (item[key]["cab"].casefold(), item[key]["path_id"]) in held
         for item in row["animators"] for key in ("avatar", "controller") if item[key] is not None))]
     wanted = set(material_files)

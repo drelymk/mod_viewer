@@ -11,8 +11,9 @@ BLOCK_DIRS = (DATA + "/StreamingAssets/AssetBundles/blocks", DATA + "/Persistent
 # data plus the material and texture files their renderers lead to; gi-4 also keeps
 # each family's skill objects for the name-paired preview; gi-5 adds the effect prefabs
 # whose Follow component mounts those skill objects on a character point; gi-6 adds the
-# static meshes under each such Animator and keeps the family's effect prefabs with them.
-INDEX_VERSION = "gi-6-" + zzz_runtime.PARSER_COMMIT[:12]
+# static meshes under each such Animator and keeps the family's effect prefabs with them;
+# gi-7 adds the meshes and plain effect clips of skill objects shared by name; gi-8 the prefabs named for a character token; gi-9 the legacy Animation prefabs.
+INDEX_VERSION = "gi-9-" + zzz_runtime.PARSER_COMMIT[:12]
 ensure_runtime = zzz_runtime.ensure_runtime
 
 

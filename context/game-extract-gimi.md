@@ -10,27 +10,20 @@ proof is in [weight-rig.md](weight-rig.md).
   the same unmodified source. Accept only the global `GenshinImpact_Data` layout:
   blocks are `StreamingAssets` plus `Persistent` one directory below
   `AssetBundles/blocks`, a `Persistent` copy replacing the same relative path.
-- Index Mesh, Avatar, AnimationClip, AnimatorController, SkinnedMeshRenderer and
-  Follow rows as `game-gimi-<hash>.json` with ZZZ reuse/staleness rules. Renderer
-  rows keep only path and explicit mesh/Avatar pointers (null-mesh renderers stay
-  unrouted). The scan covers every block (unknown row types fail the build) but
-  `gi_index.limit` keeps: every Avatar, meshes in `Avatar_…` family bundles' CABs,
-  renderers drawing them, family controllers and their clip CABs, and a file table
-  limited to the material CABs those renderers name and texture CABs those
-  materials name. Kept rows keep every CAB copy.
-- Skill objects (`SkillObj_<token>_…` Avatars, token = the family name's last part)
-  keep their bundle's meshes, renderers and `Ani_SkillObj_<token>_` clip CABs, plus
-  `Follow` rows (index `gi-6`): effect prefab roots with a
-  `MoleMole.MonoEffectPluginFollow` component (by in-file MonoScript class), the
-  point name in its first serialized field (null unless a length-prefixed printable
-  name), its enabled flag, and each Animator below with explicit Avatar/controller
-  pointers (either may be null, not both) and local transforms from the root's child
-  to the Animator (empty when it is on the root) and the static meshes (`MeshFilter` pointer
-  beside a `MeshRenderer`) at or below it. Keep rows whose Animators have a kept skill-object
-  Avatar or controller, and family effect prefabs (`Eff_<family>_<label>`, Avatar-less Animator
-  playing a controller over static meshes) with their meshes, controller, clips and material
-  files. Resolve pointers only by case-insensitive CAB + PathID; a CAB in several blocks is
-  ambiguous.
+- Index Mesh, Avatar, AnimationClip, AnimatorController, SkinnedMeshRenderer and Follow rows
+  (`game-gimi-<hash>.json`, ZZZ reuse/staleness rules); renderer rows keep only path and explicit mesh/Avatar
+  pointers. The scan covers every block (unknown row types fail the build) but `gi_index.limit` keeps every
+  Avatar, meshes in `Avatar_...` family bundles, their renderers, family controllers with their clip CABs, and
+  a file table of the material and texture CABs those renderers reach. Kept rows keep every CAB copy.
+- Skill objects (`SkillObj_<token>_...` Avatars, token = the family name's last part) keep their bundle's
+  meshes, renderers and `Ani_SkillObj_<token>_` clip CABs, plus `Follow` rows (index `gi-9`): prefab roots
+  with a `MoleMole.MonoEffectPluginFollow` component (by in-file MonoScript class), its point (first
+  serialized field; null unless a length-prefixed printable name), enabled flag, and each Animator or legacy
+  Animation below (Avatar/controller or clip pointers, local transforms from the root's child, the static
+  meshes at or below it). Kept: rows with a kept skill object's Avatar or controller, and `Eff_<family>_...`
+  or `Eff_Avatar_<token>_...` prefabs over static meshes or with legacy Animations, with meshes,
+  controllers, clips and material files. Pointers resolve only by case-insensitive CAB + PathID; a CAB in
+  several blocks is ambiguous.
 
 ## Mesh proof
 
@@ -71,6 +64,9 @@ proof is in [weight-rig.md](weight-rig.md).
   a blend-tree leaf sharing its clips. Skip mirrored states, mismatched blend trees
   and empty body clips with reasons; report additive synced layers as unapplied;
   count unbound, Humanoid-owned, masked, translation-DoF and non-transform channels.
+- A costume outfit's Avatar family (`<base>Costume<Name>`) has no controller of its own;
+  it plays the base character's, used only when the outfit's own name matches nothing
+  and still required to be unique.
 
 ## Controller sequences (Genshin and ZZZ)
 
@@ -109,20 +105,20 @@ proof is in [weight-rig.md](weight-rig.md).
   and every routed prefab must prove the prop's default visibility. A prop every prefab
   draws shows in every clip; one any prefab hides (spirits, burst forms) is timed by the
   ZZZ clip windows, shown only while a clip moves its own bones, and skipped when none does.
-  Unproven visibility is skipped. Weapons live outside the bundle and are
-  not exported. Names never decide. Textures follow ZZZ's byte-exact slot learning
-  against the Asset's resolved role textures (a payload two roles share proves
-  neither); a routed renderer whose material lacks a learned slot decides nothing, the others must agree; off-bundle pointers resolve through the limited file table.
+  Unproven visibility is skipped. Weapons live outside the bundle and are not exported. Names never
+  decide. Textures follow ZZZ's byte-exact slot learning against the Asset's resolved role textures (a
+  payload two roles share proves neither); a routed renderer whose material lacks a learned slot decides
+  nothing, the others must agree; off-bundle pointers resolve through the limited file table.
 
 ## Skill objects (`gi_skill_objects.py`, preview-only name exception)
 
 - Separate models with their own skeleton and clips, spawned and timed by encrypted
   gameplay configuration that is never read. Objects moving by root motion are
   skipped. Geometry keeps its own skin (at most 256 bones, LODs skipped); tracks are
-  `prop-track-v2` (per frame and bone, f32 3x4 asset-space affine delta for the whole
-  clip) with `socket` null and `track_layout`. Textures use the character's learned
-  slots through the object's renderers (a generic-rig object's null-Avatar renderers count only inside a
-  prefab whose Animator plays its controller). Report `skipped_props` (`kind`
+  `prop-track-v2` (per frame and bone, f32 3x4 asset-space affine delta for the clip)
+  with `socket` null and `track_layout`. Textures use the character's learned slots through the
+  object's renderers (a generic-rig object's null-Avatar renderers count only inside a prefab whose
+  Animator plays its controller). Report `skipped_props` (`kind`
   `skill_object`) and `skill_object_error`.
 - Clip pairing: `Ani_SkillObj_<token>_<object>_<suffix>` pairs with the only body
   clip named `…_<token>_<suffix>` of the same length (within 1 ms); never choose
@@ -144,7 +140,8 @@ proof is in [weight-rig.md](weight-rig.md).
   the run fills the last step, and a name relates to the first step's clip;
   self-pairing clips keep their own track and multi-fit runs stay unpaired. Runs
   play states from exit time and offset, crossfade for the transition duration and
-  hold a non-looping last state's end (up to one frame early); a looping last state
+  hold a non-looping last state's end (up to one frame early, or any time early for a run
+  named exactly for the character clip); a looping last state
   must start within the clip.
 - Placement from Follow prefabs holding the object's Animator (by Avatar, or by
   playing one of its controllers): the Follow point (empty = character) plus the
@@ -157,7 +154,8 @@ proof is in [weight-rig.md](weight-rig.md).
   only character Avatar bone with that last name, or outside the Avatar the paired
   body/streamer clip's own `Root/<point>` track (streamer only inside its mask);
   the mount follows position and rotation only (collapsed scale skips). The undefined
-  `ShowR`/`ShowL` points use `CatalystR`/`CatalystL` (an assumption). Tracks are
+  `ShowR`/`ShowL` points use `CatalystR`/`CatalystL` and `WeaponR2` uses `WeaponR` (assumptions;
+  the newspaper held there stays within 0.1 of the hands, 1.1 away at the origin). Tracks are
   baked per converted clip. Objects no Follow prefab holds sit at the character
   origin facing the same way, placed and timed by their own curves (scale included).
 - Effect props (static models, `_effect_objects`): the prefab is the evidence. Its nodes are the
@@ -168,3 +166,40 @@ proof is in [weight-rig.md](weight-rig.md).
   never spans sequences. Curves of nodes without meshes are ignored. Follow points no file
   defines (`HandItemL`/`R`, `ShowR`/`L`) alias the hand's weapon bone or catalyst point
   (an assumption). Skips are `kind` `effect_prefab`; unpaired effects are not reported.
+- Plain effect clips of shared objects (`legacy_clip.py`): a clip with no muscle clip is a legacy clip,
+  exported by path string with Hermite keys (`legacy: true`; infinite tangents hold, rotations normalize,
+  a node below the skeleton or one that stays still is ignored, any other unlisted moving node rejects
+  unless lenient). `SkillObj_<name>_ModelAvatar` is shared by characters; a character's only through a
+  clip `Eff_Ani_<family>_...` moving nodes only that skeleton holds (which also owns its
+  `Eff_Ani_SkillObj_<name>_...` clips). A clip pairs with the one character clip whose name ends with its
+  words (numbers aside) and whose length it has, or any length if it loops. With no prefab,
+  the object must stay within 0.5 of the `WeaponL`/`WeaponR` midpoint for most of the clip (character
+  space), else it is skipped.
+- A controller named for no object (`Ani_SkillObj_<token>_Camera_Show_02`) drives the one object whose
+  skeleton holds every transform its clips animate; the rest of its name is its label. A run whose words are
+  exactly a character clip's may end before it (the last pose holds). Family-named effect clips no shared
+  skeleton alone holds are plain effects.
+- Activation prefabs (`_activations`): a prefab `Eff_<family>_...` or `Eff_Avatar_<token>_...` whose Avatar-less Animator plays a controller (any state, any machine)
+  with a clip switching a node of one object's skeleton on (a GameObject `m_IsActive` curve on a path hash it
+  holds; others' ignored) mounts that object on its follow point: it exists only while the
+  curve is on (once), from the start of the character clip it pairs with. The track keeps just those frames
+  (`start`/`end` say when).
+- Legacy effect props: a prefab whose root has a legacy `Animation` is an effect prop like an Animator one. Each clip is a run named by its part after
+  `Eff_Ani_<family>_`, pairing by words with a character clip (may end early). Node curves pose the meshes;
+  `m_IsActive` collapses a node's scale while off (an inactive mesh counts as shown). A follow point
+  that is neither a bone nor animated by the character clip skips the prop.
+- Prefab-played objects (`_played`): a prefab whose legacy Animation on a node named like one skeleton's root
+  plays exactly one clip animating only that skeleton places the object on its follow point; that clip is a
+  run named by the prefab's label (`Show02`), and a legacy clip of an Animation above the node that animates
+  its path (scale, activation) is an envelope posed over the object's root. Avatar-less renderers in the
+  prefab's block whose path begins at the node draw it.
+- Twin props (`gi_pipeline.drive_twins`, `twin_parts.py`): a prop shaped like a captured component's
+  native mesh that registers onto it as one rigid body (RMS 0.2%, worst 1.5% of the diagonal) is the model the
+  mod already shows, never drawn twice. Where a prefab placed its clip (`placed`) or the registration leaves
+  the part within 0.05 and 5 degrees, the part's bones follow the prop's paired bones in the track's frames;
+  that needs skin only on bones no other component uses, 70% of each bone's weight on one prop bone, and a
+  seamless swap (at window edges inside the clip the driven part lands within 0.1 of its own pose, which also
+  proves the timing). Otherwise the part stays as captured. The prop is dropped either way (report:
+  `driven_parts`, `skipped_props`).
+- A costume outfit (`<base>Costume<Name>`) shows its own objects, effects and `Eff_Ani_` clips when the
+  game names any, else its base's.

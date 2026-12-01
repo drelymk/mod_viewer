@@ -132,8 +132,69 @@ internal static class GiExport
         };
     }
 
+    private const int MaxEvents = 4096;
+
+    // Animation events as authored: when, which function and its arguments (names only, never run).
+    private static object[] Events(AnimationClip animation)
+    {
+        var events = animation.m_Events ?? [];
+        if (events.Count > MaxEvents) throw new InvalidDataException();
+        return events.Select(e => (object)new { time = e.time, function_name = e.functionName, data = e.data, float_value = e.floatParameter, int_value = e.intParameter }).ToArray();
+    }
+
+    private const int MaxLegacyCurves = 4096;
+    private const int MaxLegacyKeys = 1 << 20;
+
+    // Unity writes an infinite tangent (a stepped key) as +/-Infinity, which JSON cannot hold.
+    private static float Finite(float value) => float.IsFinite(value) ? value : float.IsNaN(value) ? 0f : float.MaxValue * Math.Sign(value);
+
+    private static object LegacyCurve<T>(string kind, string path, string attribute, int classId, AnimationCurve<T> curve,
+        Func<T, float[]> parts) where T : IYAMLExportable
+    {
+        float[] Part(T value) => parts(value).Select(Finite).ToArray();
+        return new
+        {
+            kind,
+            path,
+            attribute,
+            class_id = classId,
+            pre_infinity = curve.m_PreInfinity,
+            post_infinity = curve.m_PostInfinity,
+            keys = curve.m_Curve.Select(k => new { time = k.time, value = Part(k.value), incoming = Part(k.inSlope), outgoing = Part(k.outSlope) }).ToArray()
+        };
+    }
+
+    // A legacy clip (no muscle clip) keeps its curves by transform path string: position, rotation,
+    // Euler, scale and float curves with Hermite keys. They are exported as written, one entry per curve.
+    private static object ExportLegacyClip(AnimationClip animation)
+    {
+        if (!animation.m_Legacy || animation.m_CompressedRotationCurves.Count != 0) throw new InvalidDataException();
+        var curves = new List<object>();
+        float[] Vec(Vector3 v) => [v.X, v.Y, v.Z];
+        float[] Quat4(Quaternion q) => [q.X, q.Y, q.Z, q.W];
+        foreach (var c in animation.m_PositionCurves) curves.Add(LegacyCurve("position", c.path, "", 0, c.curve, Vec));
+        foreach (var c in animation.m_RotationCurves) curves.Add(LegacyCurve("rotation", c.path, "", 0, c.curve, Quat4));
+        foreach (var c in animation.m_EulerCurves ?? []) curves.Add(LegacyCurve("euler", c.path, "", 0, c.curve, Vec));
+        foreach (var c in animation.m_ScaleCurves) curves.Add(LegacyCurve("scale", c.path, "", 0, c.curve, Vec));
+        foreach (var c in animation.m_FloatCurves) curves.Add(LegacyCurve("float", c.path, c.attribute, (int)c.classID, c.curve, v => [v.Value]));
+        long keys = animation.m_PositionCurves.Sum(c => (long)c.curve.m_Curve.Count) + animation.m_RotationCurves.Sum(c => (long)c.curve.m_Curve.Count)
+            + (animation.m_EulerCurves?.Sum(c => (long)c.curve.m_Curve.Count) ?? 0) + animation.m_ScaleCurves.Sum(c => (long)c.curve.m_Curve.Count)
+            + animation.m_FloatCurves.Sum(c => (long)c.curve.m_Curve.Count);
+        if (curves.Count > MaxLegacyCurves || keys > MaxLegacyKeys) throw new InvalidDataException();
+        return new
+        {
+            name = animation.m_Name,
+            legacy = true,
+            sample_rate = animation.m_SampleRate,
+            wrap_mode = animation.m_WrapMode,
+            events = Events(animation),
+            curves
+        };
+    }
+
     internal static object ExportClip(AnimationClip animation, string work, int id, bool? blendShapeClamp)
     {
+        if (animation.m_MuscleClip is null) return ExportLegacyClip(animation);
         var clip = animation.m_MuscleClip.m_Clip;
         if (clip.m_ACLClip is not GIACLClip acl) throw new InvalidDataException();
         var (values, times) = acl.IsSet ? NativeAclDb.Decode(acl) : (Array.Empty<float>(), Array.Empty<float>());
@@ -148,6 +209,7 @@ internal static class GiExport
             sample_rate = animation.m_SampleRate,
             mirror = animation.m_MuscleClip.m_Mirror,
             blend_shape_clamp = blendShapeClamp,
+            events = Events(animation),
             file,
             times,
             acl_count = acl.IsSet ? acl.CurveCount : 0,
@@ -261,6 +323,21 @@ internal static class GiExport
                 path = Name(state.m_FullPathID),
                 transitions = state.m_TransitionConstantArray.Select(Transition).ToArray(),
                 motions = Enumerable.Range(0, layers.Length == 0 ? 0 : (int)layers.Max(l => l.motion_set) + 1).Select(set => Motion(state, set)).ToArray()
+            }).ToArray(),
+            // Other state machines (a layer such as "Eff Layer" plays its own) list their states' clips only.
+            extra_machines = Enumerable.Range(1, constant.m_StateMachineArray.Count - 1).Select(number =>
+            {
+                var other = constant.m_StateMachineArray[number].m_StateConstantArray;
+                if (other.Count > MaxStates) throw new InvalidDataException();
+                return new
+                {
+                    index = number,
+                    states = other.Select(state => new
+                    {
+                        name = Name(state.m_NameID),
+                        motions = Enumerable.Range(0, layers.Length == 0 ? 0 : (int)layers.Max(l => l.motion_set) + 1).Select(set => Motion(state, set)).ToArray()
+                    }).ToArray()
+                };
             }).ToArray(),
             default_state = machine.m_DefaultState,
             any_state = machine.m_AnyStateTransitionConstantArray.Select(Transition).ToArray(),

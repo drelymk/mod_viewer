@@ -490,10 +490,10 @@ def verify_candidates(client, captured, candidates, cancel):
 
 
 def manifest_props(props):
-    """Manifest prop entries: everything but the report-only ``source``, ``section``, ``texture_error``
-    and ``unverified_settings``."""
+    """Manifest prop entries: everything but the report-only ``source``, ``section``, ``placed``,
+    ``texture_error`` and ``unverified_settings``."""
     return [{key: value for key, value in prop.items()
-             if key not in ("source", "section", "texture_error", "unverified_settings")} for prop in props]
+             if key not in ("source", "section", "placed", "texture_error", "unverified_settings")} for prop in props]
 
 
 def report_props(props):

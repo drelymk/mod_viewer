@@ -64,6 +64,36 @@ def rows_for(block):
         row("SkillObj_Other01_Cup01_ModelAvatar", "Avatar", "CAB-12", 104, number * 10 + 18),
         row("Cup01_Model", "Mesh", "CAB-12", 104, number * 10 + 19, shape=[[3, 3]]),
         row("Ani_SkillObj_Other01_Cup01_Idle01", "AnimationClip", "CAB-13", 112, number * 10 + 20),
+        # A skill object shared by name keeps its bundle's meshes and the plain effect clips named for it
+        # or for the family; effect clips of other families are dropped.
+        row("SkillObj_Shared01_ModelAvatar", "Avatar", "CAB-17", 144, number * 10 + 26),
+        row("Shared01_Model", "Mesh", "CAB-17", 144, number * 10 + 27, shape=[[3, 3]]),
+        row("Eff_Ani_SkillObj_Shared01_Idle", "AnimationClip", "CAB-18", 152, number * 10 + 28),
+        row("Eff_Ani_Avatar_Type01_Name01_Idle_00", "AnimationClip", "CAB-18", 152, number * 10 + 29),
+        row("Eff_Ani_Avatar_Type02_Name02_Idle_00", "AnimationClip", "CAB-18", 152, number * 10 + 30),
+        # A prefab named for the character token alone mounts an object too: it, the controller its Animator
+        # plays and that controller's clip stay; another token's prefab does not.
+        row("Eff_Ani_Name01_Show_Cap", "AnimatorController", "CAB-19", 160, number * 10 + 31),
+        row("Eff_Ani_Name01_Show_Cap", "AnimationClip", "CAB-20", 168, number * 10 + 32),
+        *(row(name, "Follow", "CAB-14", 120, number * 10 + 33 + offset, follow="CatalystL", enabled=True, animators=[dict(
+            avatar=None, controller=dict(cab="cab-19", path_id=number * 10 + 31), path="Object01",
+            chain=[dict(translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1])], meshes=[])])
+          for offset, name in enumerate(("Eff_Avatar_Name01_Show_Cap", "Eff_Avatar_Other01_Show_Cap"))),
+        # An effect prefab whose legacy Animation plays a clip directly over a static mesh keeps the clip and the mesh.
+        row("Eff_Ani_Name01_Show01", "AnimationClip", "CAB-21", 176, number * 10 + 34),
+        row("Show01_Mesh", "Mesh", "CAB-22", 184, number * 10 + 35, shape=[[3, 3]]),
+        row("Eff_Avatar_Type01_Name01_Show01", "Follow", "CAB-14", 120, number * 10 + 36, follow="WeaponR", enabled=True,
+            animators=[dict(avatar=None, controller=None, animations=[dict(cab="cab-21", path_id=number * 10 + 34)], path="",
+                            chain=[], meshes=[dict(path="Node01", chain=[dict(translation=[0, 0, 0], rotation=[0, 0, 0, 1],
+                                                                              scale=[1, 1, 1])],
+                                                   mesh=dict(cab="cab-22", path_id=number * 10 + 35),
+                                                   renderer=dict(cab="CAB-14", path_id=number * 10 + 37, file_ordinal=0, offset=120),
+                                                   materials=[])])]),
+        # A prefab with legacy Animations but no meshes of its own plays a skill object's clip: it and the clip stay.
+        row("Eff_Ani_Name01_Show02", "AnimationClip", "CAB-23", 192, number * 10 + 38),
+        row("Eff_Avatar_Type01_Name01_Show02", "Follow", "CAB-14", 120, number * 10 + 39, follow="CatalystL", enabled=True,
+            animators=[dict(avatar=None, controller=None, animations=[dict(cab="cab-23", path_id=number * 10 + 38)], path="Node01",
+                            chain=[dict(translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[0, 0, 0])], meshes=[])]),
         # Skill objects' own controllers chain their clips; other families' are dropped.
         row("Ani_SkillObj_Name01_Chair01_Show01", "AnimatorController", "CAB-15", 128, number * 10 + 24),
         row("Ani_SkillObj_Other01_Cup01_Show01", "AnimatorController", "CAB-16", 136, number * 10 + 25),
@@ -87,10 +117,12 @@ class Client:
         return [self.mutate(row) for file in files for row in rows_for(file.relative_to(self.root).as_posix())]
 
     def read(self, row):
-        assert row["type"] == "AnimatorController" and row["name"] in ("Avatar_Type01_Name01", "Ani_SkillObj_Name01_Chair01_Show01")
+        assert row["type"] == "AnimatorController" and row["name"] in (
+            "Avatar_Type01_Name01", "Ani_SkillObj_Name01_Chair01_Show01", "Eff_Ani_Name01_Show_Cap")
         # The object's controller keeps a clip whose name does not carry the object's.
         leaf = (dict(cab="cab-02", path_id=12, node_index=0, threshold=None) if row["name"] == "Avatar_Type01_Name01"
-                else dict(cab="cab-03", path_id=14, node_index=0, threshold=None))
+                else dict(cab="cab-20", path_id=row["path_id"] + 1, node_index=0, threshold=None)
+                if row["name"] == "Eff_Ani_Name01_Show_Cap" else dict(cab="cab-03", path_id=14, node_index=0, threshold=None))
         return dict(states=[dict(name="Idle", motions=[dict(blend_type=0, leaves=[leaf]), None])])
 
 
@@ -157,15 +189,23 @@ def test_gi_index_lifecycle_identity_and_staleness(tmp_path, monkeypatch):
     client = Client(folder)
     assert gi_index.status(folder)["state"] == "missing"
     rows, count = gi_index.build(client, folder, lambda *_: None, cancel)
-    assert count == 2 and gi_index.status(folder)["state"] == "ready"
+    assert count == 4 and gi_index.status(folder)["state"] == "ready"
     # Only character data stays: every Avatar, the character bundle's mesh, its renderer,
     # the family controller and the clip it points to.
     assert sorted((row["type"], row["name"]) for row in rows) == [
         ("AnimationClip", "Ani_SkillObj_Name01_Chair01_Idle01"), ("AnimationClip", "Clip01"), ("AnimationClip", "Clip02"),
+        ("AnimationClip", "Eff_Ani_Avatar_Type01_Name01_Idle_00"), ("AnimationClip", "Eff_Ani_Name01_Show01"),
+        ("AnimationClip", "Eff_Ani_Name01_Show02"), ("AnimationClip", "Eff_Ani_Name01_Show_Cap"),
+        ("AnimationClip", "Eff_Ani_SkillObj_Shared01_Idle"),
         ("AnimatorController", "Ani_SkillObj_Name01_Chair01_Show01"), ("AnimatorController", "Avatar_Type01_Name01"),
+        ("AnimatorController", "Eff_Ani_Name01_Show_Cap"),
         ("Avatar", "Avatar_Type01_Name01_ModelAvatar"), ("Avatar", "Monster01_ModelAvatar"),
         ("Avatar", "SkillObj_Name01_Chair01_ModelAvatar"), ("Avatar", "SkillObj_Other01_Cup01_ModelAvatar"),
-        ("Follow", "Eff_Chair01"), ("Follow", "Eff_Chair01_Generic"), ("Mesh", "Chair01_Model"), ("Mesh", "Mesh01"), ("SkinnedMeshRenderer", "")]
+        ("Avatar", "SkillObj_Shared01_ModelAvatar"),
+        ("Follow", "Eff_Avatar_Name01_Show_Cap"), ("Follow", "Eff_Avatar_Type01_Name01_Show01"),
+        ("Follow", "Eff_Avatar_Type01_Name01_Show02"), ("Follow", "Eff_Chair01"),
+        ("Follow", "Eff_Chair01_Generic"), ("Mesh", "Chair01_Model"), ("Mesh", "Mesh01"), ("Mesh", "Shared01_Model"),
+        ("Mesh", "Show01_Mesh"), ("SkinnedMeshRenderer", "")]
     (renderer,) = [row for row in rows if row["type"] == "SkinnedMeshRenderer"]
     assert "materials" not in renderer
     assert renderer["renderer"] == dict(path="Part01", mesh=dict(cab="cab-01", path_id=13),
@@ -567,7 +607,7 @@ def animated_fixture(tmp_path):
 
     def read_with_samples(row):
         document = read(row)
-        if row["type"] == "AnimationClip":
+        if row["type"] == "AnimationClip" and "values" in document:
             values = np.asarray(document.pop("values"), dtype="<f4")
             document["file"] = "samples-%d.bin" % row["path_id"]
             (client.work / document["file"]).write_bytes(values.tobytes())
@@ -839,6 +879,24 @@ def test_gi_build_requires_one_controller_and_a_consistent_humanoid(tmp_path, ch
         gi_pipeline.build(client, root, record, tmp_path / "output", None, lambda *_: None, threading.Event(), rows)
 
 
+@pytest.mark.parametrize("family, names, expected", [
+    ("Avatar_Type01_Name01CostumeSkin", ["Avatar_Type01_Name01"], "Avatar_Type01_Name01"),
+    ("Avatar_Type01_Name01CostumeSkin", ["Avatar_Type01_Name01", "Avatar_Type01_Name01CostumeSkin"],
+     "Avatar_Type01_Name01CostumeSkin"),
+    ("Avatar_Type01_Name01CostumeSkin", ["Avatar_Type01_Name01", "Avatar_Type01_Name01"], None),
+    ("Avatar_Type01_Name01CostumeSkin", ["Avatar_Type01_Name02"], None),
+    ("Avatar_Type01_Name01", ["Avatar_Type01_Name01CostumeSkin"], None),
+])
+def test_gi_costume_outfit_plays_its_base_characters_controller(family, names, expected):
+    from app.assets.game_extract import gi_animation
+    rows = [dict(type="AnimatorController", name=name, block=f"b{number}") for number, name in enumerate(names)]
+    if expected is None:
+        with pytest.raises(ValueError, match="controller is missing or ambiguous"):
+            gi_animation.controller_row(rows, family)
+    else:
+        assert gi_animation.controller_row(rows, family)["name"] == expected
+
+
 def test_gi_streamer_layer_follows_its_own_motion_set_after_an_additive_layer(tmp_path):
     root, asset, record, rows, client = animated_fixture(tmp_path)
     controller = client.documents[30]
@@ -1066,6 +1124,247 @@ def test_gi_skill_objects_pair_loosely_by_name_only_when_unambiguous(tmp_path):
         ("Pole01", "Ani_SkillObj_Name01_Pole01_Idle_Bone"): "No single character clip has this clip's name.",
         ("Pole01", "Ani_SkillObj_Name01_Pole01_idle_01"): "Several object clips pair with one character clip.",
         ("Cup01", "Ani_SkillObj_Name01_Cup01_Idle_01"): "The paired character clip lasts a different time."}
+
+
+ANCHOR = "Eff_Ani_Avatar_Type01_Name01_Anchor_00"
+NOT_PAIRED = "No single character clip has this clip's name and length."
+
+
+def legacy_document(name, length, wrap, path="Bone01"):
+    slope = [0, 0, 3 / length]
+    return dict(name=name, legacy=True, sample_rate=60.0, wrap_mode=wrap, curves=[
+        dict(kind="position", path=path, attribute="", class_id=0, keys=[
+            dict(time=0.0, value=[0, 1, 0], incoming=slope, outgoing=slope),
+            dict(time=length, value=[0, 1, 3], incoming=slope, outgoing=slope)]),
+        # The mesh's own node stays still; an activation flag is no pose.
+        dict(kind="position", path="Shared01_Model", attribute="", class_id=0, keys=[
+            dict(time=0.0, value=[1, 1, 1], incoming=[0, 0, 0], outgoing=[0, 0, 0])]),
+        dict(kind="float", path="Die", attribute="m_IsActive", class_id=1, keys=[
+            dict(time=0.0, value=[0.0], incoming=[0.0], outgoing=[0.0])])])
+
+
+@pytest.mark.parametrize("name, length, wrap, anchored, paired, skipped", [
+    # Named for the family, its object found by the nodes it moves, and as long as the character clip.
+    ("Eff_Ani_Avatar_Type01_Name01_Idle_00", 1.0, 1, False, True, {}),
+    # Named for the object; a looping clip fills the character clip whatever its own period.
+    ("Eff_Ani_SkillObj_Shared01_Idle", 2.0, 2, True, True, {ANCHOR: NOT_PAIRED}),
+    ("Eff_Ani_SkillObj_Shared01_Idle", 2.0, 1, True, False,
+     {ANCHOR: NOT_PAIRED, "Eff_Ani_SkillObj_Shared01_Idle": NOT_PAIRED}),
+    ("Eff_Ani_SkillObj_Shared01_Walk", 1.0, 1, True, False,
+     {ANCHOR: NOT_PAIRED, "Eff_Ani_SkillObj_Shared01_Walk": NOT_PAIRED}),
+    # An object no clip named for the family moves belongs to some other character.
+    ("Eff_Ani_SkillObj_Shared01_Idle", 1.0, 1, False, False, {})])
+def test_gi_plain_effect_clips_animate_skill_objects_shared_by_name(tmp_path, name, length, wrap, anchored, paired, skipped):
+    from app.assets.game_extract.pipeline import rest_worlds
+
+    root, _asset, record, rows, client = animated_fixture(tmp_path)
+    next(row for row in rows if row["path_id"] == 20)["name"] = "Ani_Avatar_Type01_Name01_Idle01"
+    add_skill_object(rows, client, "Shared01", 200, {})
+    next(row for row in rows if row["path_id"] == 200)["name"] = client.documents[200]["name"] = "SkillObj_Shared01_ModelAvatar"
+    rows.append(gi_row(name, "AnimationClip", 210, block=GI_OTHER_BLOCK))
+    client.documents[210] = legacy_document(name, length, wrap)
+    if anchored:
+        # A clip named for the family that nothing pairs still shows whose object this is.
+        rows.append(gi_row(ANCHOR, "AnimationClip", 211, block=GI_OTHER_BLOCK))
+        client.documents[211] = legacy_document(ANCHOR, 1.0, 1)
+    output = tmp_path / "output"
+    report, _ = gi_pipeline.build(client, root, record, output, None, lambda *_: None, threading.Event(), rows)
+    assert "skill_object_error" not in report and "prop_error" not in report
+    assert {item["source"]: item["reason"] for item in report["skipped_props"]} == skipped
+    if not paired:
+        assert report["props"] == []
+        return
+    assert [item["name"] for item in report["props"]] == ["Shared01_Model"]
+    manifest = json.loads((output / "Animation/manifest.json").read_text())
+    rig = json.loads((output / "Rig.json").read_text())
+    anchor = rest_worlds(rig["bones"], affine=True)[0]
+    [idle] = [entry["id"] for entry in manifest["clips"] if entry["name"] == "Idle"]
+    [entry] = [prop for prop in manifest["props"] if prop["name"] == "Shared01_Model"]
+    track = entry["tracks"][idle]
+    deltas = np.frombuffer((output / "Animation" / track["file"]).read_bytes(), "<f4").reshape(track["frame_count"], 2, 4 * 3)
+    # The object slides three units along z over the character clip, wherever its own clip ends.
+    for frame, offset in ((0, 0), (-1, 3)):
+        moved = np.eye(4)
+        moved[:3, 3] = (0, 0, offset)
+        expected = anchor @ moved @ np.linalg.inv(anchor)
+        np.testing.assert_allclose(deltas[frame, 1].reshape(3, 4), expected[:3], atol=1e-5)
+
+
+@pytest.mark.parametrize("hands, paired", [(None, True), ((0.2, 0.5, 0.75), True), ((0.2, 5.0, 0.0), False)])
+def test_gi_plain_effect_objects_must_sit_near_the_hands_when_no_prefab_places_them(tmp_path, hands, paired):
+    root, _asset, record, rows, client = animated_fixture(tmp_path)
+    next(row for row in rows if row["path_id"] == 20)["name"] = "Ani_Avatar_Type01_Name01_Idle01"
+    if hands:
+        for side, sign in (("L", -1), ("R", 1)):
+            client.documents[1]["bones"].append(dict(path=f"Root/Weapon{side}", hash=2000 + sign, parent=0,
+                                                     translation=[sign * hands[0], hands[1], hands[2]],
+                                                     rotation=[0, 0, 0, 1], scale=[1, 1, 1]))
+    add_skill_object(rows, client, "Shared01", 200, {})
+    next(row for row in rows if row["path_id"] == 200)["name"] = client.documents[200]["name"] = "SkillObj_Shared01_ModelAvatar"
+    rows.append(gi_row("Eff_Ani_Avatar_Type01_Name01_Idle_00", "AnimationClip", 210, block=GI_OTHER_BLOCK))
+    client.documents[210] = legacy_document("Eff_Ani_Avatar_Type01_Name01_Idle_00", 1.0, 1)
+    report, _ = gi_pipeline.build(client, root, record, tmp_path / "output", None, lambda *_: None, threading.Event(), rows)
+    assert "skill_object_error" not in report and "prop_error" not in report
+    assert [item["name"] for item in report["props"]] == (["Shared01_Model"] if paired else [])
+    assert [item["reason"] for item in report["skipped_props"]] == ([] if paired else [
+        "The object clip is authored relative to a mount point nothing defines."])
+
+
+@pytest.mark.parametrize("path, extra_bones", [("Elsewhere", 0), ("Bone01", 3)])
+def test_gi_family_effect_clips_that_move_no_shared_skeleton_are_ordinary_effects(tmp_path, path, extra_bones):
+    root, _asset, record, rows, client = animated_fixture(tmp_path)
+    next(row for row in rows if row["path_id"] == 20)["name"] = "Ani_Avatar_Type01_Name01_Idle01"
+    add_skill_object(rows, client, "Shared01", 200, {})
+    next(row for row in rows if row["path_id"] == 200)["name"] = client.documents[200]["name"] = "SkillObj_Shared01_ModelAvatar"
+    # A clip touching one node of a larger skeleton (common names) proves nothing about the object.
+    client.documents[200]["bones"] += [dict(path=f"Extra{number}", hash=900 + number, parent=0, translation=[0, 0, 0],
+                                            rotation=[0, 0, 0, 1], scale=[1, 1, 1]) for number in range(extra_bones)]
+    rows.append(gi_row("Eff_Ani_Avatar_Type01_Name01_Burst", "AnimationClip", 210, block=GI_OTHER_BLOCK))
+    client.documents[210] = legacy_document("Eff_Ani_Avatar_Type01_Name01_Burst", 1.0, 1, path=path)
+    report, _ = gi_pipeline.build(client, root, record, tmp_path / "output", None, lambda *_: None, threading.Event(), rows)
+    assert report["props"] == [] and report["skipped_props"] == []
+
+
+@pytest.mark.parametrize("path, length, paired", [(501, 0.8, True), (501, 1.0, True), (501, 1.2, False), (999, 0.8, False)])
+def test_gi_controller_named_for_no_object_drives_the_object_whose_skeleton_its_clips_animate(tmp_path, path, length, paired):
+    root, _asset, record, rows, client = animated_fixture(tmp_path)
+    next(row for row in rows if row["path_id"] == 20)["name"] = "Ani_Avatar_Type01_Name01_Idle01"
+    add_skill_object(rows, client, "Cam01", 700, {})
+    next(row for row in rows if row["path_id"] == 700)["cab"] = "CAB-Cam01"
+    # The controller's name begins with a word that is no object ("Lens"); its label is the clip's action.
+    rows += [{**gi_row("Ani_SkillObj_Name01_Idle01", "AnimationClip", 710, block=GI_OTHER_BLOCK), "cab": "CAB-LensClips"},
+             {**gi_row("Ani_SkillObj_Name01_Lens_Idle01", "AnimatorController", 711, block=GI_OTHER_BLOCK), "cab": "CAB-LensControl"}]
+    client.documents[710] = clip("Idle01", 0.0, length, [("Transform", 0, path, 1), *MOTION], [[0, 1, 0, *STILL]] * 2)
+    client.documents[711] = dict(name="Ani_SkillObj_Name01_Lens_Idle01", default_state=0,
+                                 states=[object_state("Take 001", "cab-lensclips", 710, [])])
+    report, _ = gi_pipeline.build(client, root, record, tmp_path / "output", None, lambda *_: None, threading.Event(), rows)
+    assert "skill_object_error" not in report and "prop_error" not in report
+    # A run named exactly for a character clip may end before it (its last pose holds), never after.
+    assert [item["name"] for item in report["props"]] == (["Cam01_Model"] if paired else [])
+
+
+def test_gi_second_right_hand_point_is_the_right_hand_weapon_bone():
+    from app.assets.game_extract import gi_skill_objects
+
+    assert gi_skill_objects._point(dict(follow="WeaponR2")) == "WeaponR"
+    assert gi_skill_objects._point(dict(follow="WeaponL")) == "WeaponL"
+
+
+@pytest.mark.parametrize("path, machine, switched", [(501, 0, True), (501, 1, True), (999, 0, False)])
+def test_gi_prefab_that_switches_an_object_on_places_it_and_limits_its_track_to_that_window(tmp_path, path, machine, switched):
+    import zlib
+
+    root, _asset, record, rows, client = animated_fixture(tmp_path)
+    next(row for row in rows if row["path_id"] == 20)["name"] = "Ani_Avatar_Type01_Name01_Idle01"
+    moving = [("Transform", 0, 501, 1), *MOTION]
+    add_skill_object(rows, client, "Cap01", 800, {"Idle01": clip("Cap01", 0.0, 1.0, moving, [[0, 1, 0, *STILL], [0, 1, 3, *STILL]])})
+    next(row for row in rows if row["path_id"] == 800)["cab"] = "CAB-Cap01"
+    # A prefab named for the character token follows a point; its one-state controller plays a clip that
+    # switches a node of the object on at half a second (the curve crosses 0.5 there) until the end.
+    # A second curve switches a node that is nobody's object on for the whole clip; it is ignored.
+    active = zlib.crc32(b"m_IsActive")
+    activation = clip("Switch", 0.0, 1.0, [("GameObject", 0, path, active), ("GameObject", 0, 777, active)],
+                      [[0, 1], [0, 1], [1, 1], [1, 1]])
+    activation["times"] = [0.0, 0.4, 0.6, 1.0]
+    client.documents[811] = activation
+    # The clip plays in the controller's first state machine, or in a second one (a layer of its own).
+    state = object_state("Born", "cab-actclip", 811, [])
+    client.documents[810] = (dict(name="Eff_Ani_Name01_Idle_Cap", default_state=0, states=[state]) if machine == 0 else
+                             dict(name="Eff_Ani_Name01_Idle_Cap", default_state=0, states=[],
+                                  extra_machines=[dict(index=1, states=[dict(name="Born", motions=state["motions"])])]))
+    control = {**gi_row("Eff_Ani_Name01_Idle_Cap", "AnimatorController", 810, block=GI_OTHER_BLOCK), "cab": "CAB-ActControl"}
+    rows += [control, {**gi_row("Eff_Ani_Name01_Idle_Cap", "AnimationClip", 811, block=GI_OTHER_BLOCK), "cab": "CAB-ActClip"},
+             follow_row("Eff_Avatar_Name01_Idle_Cap", "Point01", None, 920, controller_row=control)]
+    output = tmp_path / "output"
+    report, _ = gi_pipeline.build(client, root, record, output, None, lambda *_: None, threading.Event(), rows)
+    assert "skill_object_error" not in report and "prop_error" not in report
+    manifest = json.loads((output / "Animation/manifest.json").read_text())
+    [idle] = [entry["id"] for entry in manifest["clips"] if entry["name"] == "Idle"]
+    [entry] = [prop for prop in manifest["props"] if prop["name"] == "Cap01_Model"]
+    track = entry["tracks"][idle]
+    full = next(item for item in manifest["clips"] if item["id"] == idle)["duration"]
+    if switched:
+        # Only the frames of the window stay, and the track says when they play.
+        assert 0.45 < track["start"] < 0.55 and track["end"] == pytest.approx(full)
+        assert track["duration"] == pytest.approx(track["end"] - track["start"])
+        assert 2 <= track["frame_count"] < 0.6 * (round(full * 60) + 1)
+    else:
+        # A curve on a node no skeleton holds names no object: the clip keeps its whole length.
+        assert track["start"] == 0 and track["end"] == pytest.approx(full)
+
+
+@pytest.mark.parametrize("node, made", [("Pack01_Node", True), ("Other_Node", False)])
+def test_gi_prefab_whose_animation_plays_an_objects_own_clip_places_and_times_it(tmp_path, node, made):
+    import zlib
+
+    root, _asset, record, rows, client = animated_fixture(tmp_path)
+    next(row for row in rows if row["path_id"] == 20)["name"] = "Ani_Avatar_Type01_Name01_Idle01"
+    add_skill_object(rows, client, "Pack01", 900, {})
+    next(row for row in rows if row["path_id"] == 900)["cab"] = "CAB-Pack01"
+    # The object's root node is named like the prefab node that holds the Animation.
+    client.documents[900]["bones"].append(dict(path="Pack01_Node", hash=zlib.crc32(b"Pack01_Node"), parent=0, translation=[0, 0, 0],
+                                               rotation=[0, 0, 0, 1], scale=[1, 1, 1]))
+    # Its own clip (named for no character clip) moves its bone up 3 units in 0.8 s; the prefab root's legacy clip is the
+    # envelope: the node is off and collapsed, switching on at 0.1 s and growing in until 0.5 s.
+    def pointer(row):
+        return dict(cab=row["cab"].lower(), path_id=row["path_id"])
+    own = {**gi_row("Ani_SkillObj_Name01_Pack01_Show_04", "AnimationClip", 910, block=GI_OTHER_BLOCK), "cab": "CAB-OwnClip"}
+    envelope = {**gi_row("Eff_Ani_Avatar_Type01_Name01_Idle01", "AnimationClip", 911, block=GI_OTHER_BLOCK), "cab": "CAB-EnvClip"}
+    rows += [own, envelope]
+    client.documents[910] = clip("Own", 0.0, 0.8, [("Transform", 0, 501, 1), *MOTION], [[0, 1, 0, *STILL], [0, 1, 3, *STILL]])
+
+    def key(time, value):
+        return dict(time=time, value=value, incoming=[0.0] * len(value), outgoing=[0.0] * len(value))
+    client.documents[911] = dict(name=envelope["name"], legacy=True, sample_rate=60.0, wrap_mode=1, curves=[
+        dict(kind="scale", path="Pack01_Node", attribute="", class_id=0, keys=[key(0.0, [0, 0, 0]), key(0.5, [1, 1, 1])]),
+        dict(kind="float", path="Pack01_Node", attribute="m_IsActive", class_id=1, keys=[key(0.0, [0.0]), key(0.2, [1.0])])])
+    zero = dict(translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[0, 0, 0])
+    rows.append(dict(name="Eff_Avatar_Type01_Name01_Idle01", type="Follow", block=GI_OTHER_BLOCK, cab="CAB-FX", offset=900,
+                     file_ordinal=0, path_id=930, follow="Point01", enabled=True, animators=[
+                         dict(avatar=None, controller=None, animations=[pointer(envelope)], path="", chain=[], meshes=[]),
+                         dict(avatar=None, controller=None, animations=[pointer(own)], path=node, chain=[zero], meshes=[])]))
+    output = tmp_path / "output"
+    report, _ = gi_pipeline.build(client, root, record, output, None, lambda *_: None, threading.Event(), rows)
+    assert "skill_object_error" not in report and "prop_error" not in report
+    if not made:
+        assert report["props"] == []
+        return
+    assert [item["name"] for item in report["props"]] == ["Pack01_Model"]
+    manifest = json.loads((output / "Animation/manifest.json").read_text())
+    [idle] = [entry["id"] for entry in manifest["clips"] if entry["name"] == "Idle"]
+    [entry] = manifest["props"]
+    track = entry["tracks"][idle]
+    frames = track["frame_count"]
+    deltas = np.frombuffer((output / "Animation" / track["file"]).read_bytes(), "<f4").reshape(frames, 3, 3, 4)
+
+    def at(seconds):
+        return deltas[round(seconds / track["duration"] * (frames - 1))]
+    # Off while the envelope is off (the whole object collapses); on and full size later, its own clip played to the
+    # end (up 3 units) and held there while the character clip goes on.
+    np.testing.assert_allclose(at(0.0)[:, :, :3], np.zeros((3, 3, 3)), atol=1e-6)
+    np.testing.assert_allclose(at(0.05)[1, :, :3], np.zeros((3, 3)), atol=1e-6)
+    np.testing.assert_allclose(at(0.9)[1, :, :3], np.eye(3), atol=1e-5)
+    from app.assets.game_extract.pipeline import rest_worlds
+    rig = json.loads((output / "Rig.json").read_text())
+    anchor = rest_worlds(rig["bones"], affine=True)[0]
+    moved = np.eye(4)
+    moved[:3, 3] = (0, 0, 3)
+    np.testing.assert_allclose(at(0.95)[1], (anchor @ moved @ np.linalg.inv(anchor))[:3], atol=1e-5)
+
+
+def test_gi_costume_outfits_show_their_base_characters_objects_unless_the_game_names_their_own():
+    from app.assets.game_extract import gi_skill_objects
+
+    def avatar(name):
+        return dict(type="Avatar", name=name, block="b", cab="CAB", offset=0, file_ordinal=0, path_id=hash(name) % 1000)
+
+    base, costume = "Avatar_Type01_Name01", "Avatar_Type01_Name01CostumeSkin"
+    chosen = dict(family=costume)
+    assert gi_skill_objects._owning_family([], {}, chosen) == base
+    assert gi_skill_objects._owning_family([avatar("SkillObj_Name01CostumeSkin_Cup01_ModelAvatar")], {}, chosen) == costume
+    own = [dict(type="AnimationClip", name=f"Eff_Ani_{costume}_Show_00", block="b")]
+    assert gi_skill_objects._owning_family(own, {}, chosen) == costume
+    assert gi_skill_objects._owning_family([], {}, dict(family=base)) == base
 
 
 def test_gi_skill_objects_pair_by_name_and_keep_their_own_scale_and_placement(tmp_path, monkeypatch):
@@ -1427,6 +1726,66 @@ def test_gi_effect_props_follow_their_prefab_and_play_with_the_state_named_for_t
     assert (joints[:, 0] == 1).all()
 
 
+def add_legacy_effect_prop(rows, client, label, path_id, clip_name, point=""):
+    """An effect prefab of the family whose legacy Animation (on the root) plays one plain clip over a static mesh node
+    that the prefab leaves inactive: the clip grows the node in and switches it on 0.1 s in."""
+    cab = f"CAB-{label}"
+    rows += [{**gi_row(clip_name, "AnimationClip", path_id, block=GI_OTHER_BLOCK), "cab": cab + "A"},
+             {**gi_row(f"{label}_Mesh", "Mesh", path_id + 1, block=GI_OTHER_BLOCK, shape=[[3, 3]]), "cab": cab + "M"}]
+    animation, mesh = rows[-2:]
+    prefab = effect_prefab(f"Eff_{FAMILY}_{label}", path_id + 3, animation, mesh, point=point)
+    item = prefab["animators"][0]
+    item["animations"], item["controller"] = [item["controller"]], None
+    rows.append(prefab)
+
+    def key(time, value):
+        return dict(time=time, value=value, incoming=[0.0] * len(value), outgoing=[0.0] * len(value))
+    client.documents.update({
+        path_id: dict(name=clip_name, legacy=True, sample_rate=60.0, wrap_mode=1, curves=[
+            dict(kind="scale", path="Cup01_Node", attribute="", class_id=0, keys=[key(0.0, [0, 0, 0]), key(0.5, [1, 1, 1])]),
+            dict(kind="float", path="Cup01_Node", attribute="m_IsActive", class_id=1, keys=[key(0.0, [0.0]), key(0.2, [1.0])]),
+            # Another node of the same clip belongs to another prefab and is ignored here.
+            dict(kind="position", path="Elsewhere", attribute="", class_id=0, keys=[key(0.0, [0, 0, 0]), key(0.5, [9, 9, 9])])]),
+        path_id + 1: dict(name=mesh["name"], vertices=[0, 0, 0, 1, 0, 0, 0, 1, 0], normals=[0, 0, 1] * 3, uv=[0, 0, 1, 0, 0, 1],
+                          indices=[0, 1, 2], weights=[], bone_indices=[], bone_hashes=[], bind_poses=[],
+                          sections=[dict(first=0, count=3, vertex_first=0, vertex_count=3)]),
+        path_id + 4: dict(materials=[], visible=False, animator=None)})
+
+
+@pytest.mark.parametrize("clip_name, point, made", [
+    ("Eff_Ani_Avatar_Type01_Name01_Idle01", "", True),
+    ("Eff_Ani_Avatar_Type01_Name01_Idle01", "Nowhere", False),
+    ("Eff_Ani_Avatar_Type01_Name01_Burst", "", False)])
+def test_gi_legacy_clip_effect_props_pair_by_the_clips_words_and_hide_with_their_activation_curve(tmp_path, clip_name, point, made):
+    root, _asset, record, rows, client = animated_fixture(tmp_path)
+    next(row for row in rows if row["path_id"] == 20)["name"] = "Ani_Avatar_Type01_Name01_Idle01"
+    add_legacy_effect_prop(rows, client, "Cup", 800, clip_name, point)
+    output = tmp_path / "output"
+    report, _ = gi_pipeline.build(client, root, record, output, None, lambda *_: None, threading.Event(), rows)
+    assert "skill_object_error" not in report and "prop_error" not in report
+    if not made:
+        assert report["props"] == []
+        # A point nothing defines is reported; a clip named for no character clip is an ordinary effect.
+        assert [item["reason"] for item in report["skipped_props"]] == (
+            ["The prefab follows a point nothing on the character defines."] if point else [])
+        return
+    # The mesh is hidden by default in the prefab, yet the clip switches it on, so it is a prop.
+    assert [item["name"] for item in report["props"]] == ["Cup_Mesh"] and report["skipped_props"] == []
+    manifest = json.loads((output / "Animation/manifest.json").read_text())
+    [entry] = manifest["props"]
+    [idle] = [item["id"] for item in manifest["clips"] if item["name"] == "Idle"]
+    track = entry["tracks"][idle]
+    frames = track["frame_count"]
+    deltas = np.frombuffer((output / "Animation" / track["file"]).read_bytes(), "<f4").reshape(frames, 2, 3, 4)
+    def at(seconds):
+        return deltas[round(seconds / track["duration"] * (frames - 1)), 1, :, :3]
+    # Off (scale collapsed) until the activation curve passes one half, then the scale curve's value, full from 0.5 s.
+    np.testing.assert_allclose(at(0.0), np.zeros((3, 3)), atol=1e-6)
+    np.testing.assert_allclose(at(0.05), np.zeros((3, 3)), atol=1e-6)
+    assert np.linalg.norm(at(0.3)) > 0.5
+    np.testing.assert_allclose(at(0.75), np.eye(3), atol=1e-5)
+
+
 def test_gi_effect_prefab_points_alias_only_the_hand_points_no_file_defines():
     from app.assets.game_extract import gi_skill_objects
 
@@ -1463,3 +1822,15 @@ def test_gi_index_keeps_family_effect_prefabs_with_their_meshes_controllers_and_
         broken = deepcopy(prefab)
         change(broken["animators"][0])
         assert not gi_index.valid_rows([rows[0], broken])
+
+
+def test_gi_legacy_effect_prefab_with_an_untimed_clip_is_an_ordinary_effect_not_an_error(tmp_path):
+    root, _asset, record, rows, client = animated_fixture(tmp_path)
+    next(row for row in rows if row["path_id"] == 20)["name"] = "Ani_Avatar_Type01_Name01_Idle01"
+    add_legacy_effect_prop(rows, client, "Cup", 800, "Eff_Ani_Avatar_Type01_Name01_Idle01")
+    # A clip whose keys all sit at one instant has no duration to play.
+    for curve in client.documents[800]["curves"]:
+        curve["keys"] = curve["keys"][:1]
+    report, _ = gi_pipeline.build(client, root, record, tmp_path / "output", None, lambda *_: None, threading.Event(), rows)
+    assert "skill_object_error" not in report and "prop_error" not in report
+    assert report["props"] == [] and report["skipped_props"] == []

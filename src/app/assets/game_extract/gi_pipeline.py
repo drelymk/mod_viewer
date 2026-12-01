@@ -1,5 +1,6 @@
 """Genshin Impact Avatar discovery and rig proof, sharing the ZZZ native proof."""
 
+from collections import Counter
 import hashlib
 from pathlib import Path
 
@@ -8,9 +9,10 @@ import numpy as np
 from app.assets import animation_keys
 from app.assets.animation_morphs import idle_blink
 from app.assets.animations import read_clip
-from . import animator_sequences, gi_animation, gi_index, gi_props, gi_skill_objects, zzz_index, zzz_morphs, zzz_native, zzz_pipeline
+from . import (animator_sequences, gi_animation, gi_index, gi_props, gi_skill_objects, twin_parts, zzz_index, zzz_morphs,
+               zzz_native, zzz_pipeline)
 from .mecanim import HumanSolver
-from .pipeline import (clip_id, document, manifest_props, preserve_library, report_props, reusable_clip_key,
+from .pipeline import (clip_id, document, manifest_props, preserve_library, report_props, rest_worlds, reusable_clip_key,
                        write_document)
 from .runtime import ExtractionCancelled, check_cancelled, clear_samples
 
@@ -123,6 +125,153 @@ def _props(client, chosen, rig, index, library, cancel, captured, root, record, 
     return props, skipped, prop_error, object_error
 
 
+TWIN_KNOWN = "The mod already contains this model, "
+
+
+def _skin(prop, library):
+    """(positions, joints, weights) of a written prop's vertices, in asset space."""
+    count = prop["vertex_count"]
+    data = (Path(library) / prop["file"]).read_bytes()
+    records = np.frombuffer(data, "<f4", count=count * 8).reshape(count, 8)
+    joints = np.frombuffer(data, "<u2", count=count * 4, offset=count * 32).reshape(count, 4)
+    weights = np.frombuffer(data, "<f4", count=count * 4, offset=count * 40).reshape(count, 4)
+    return records[:, :3], joints, weights
+
+
+def _twin(prop, part, match, palettes, number, rig, library):
+    """``dict(matrix=registration, pairs={rig bone of the part: bone of the prop} or None, ...)`` when the prop is
+    the very model of the captured ``part``, else None: the two register as one rigid body (see
+    :mod:`twin_parts`). The bones can be paired, and so the part driven, only when it is skinned solely to bones
+    that no other component uses, nothing of another component hangs below them, and each has one clear partner
+    among the prop's by weight."""
+    positions, joints, weights = _skin(prop, library)
+    if len(positions) != len(part["positions"]):
+        return None
+    matrix = twin_parts.register(part["positions"], positions)
+    if matrix is None:
+        return None
+    others = set().union(*(bones for other, bones in palettes.items() if other != number))
+    exclusive = palettes[number] - others
+    children = {}
+    for bone, entry in enumerate(rig["bones"]):
+        children.setdefault(entry["parent"], []).append(bone)
+    below, pending = set(), list(exclusive)
+    while pending:
+        for child in children.get(pending.pop(), ()):
+            if child not in below:
+                below.add(child)
+                pending.append(child)
+    blends = np.asarray(part["blends"], float)
+    slots = blends[:, 4:].astype(int)
+    bones = np.vectorize(lambda slot: match["bone_map"].get(str(slot), -1))(slots)
+    skinned = blends[:, :4] > 0
+    if not exclusive or (below - exclusive) & others or not set(bones[skinned].tolist()) <= exclusive:
+        return dict(matrix=matrix, pairs=None)
+    return dict(matrix=matrix, positions=part["positions"], bones=bones, weights=blends[:, :4],
+                pairs=twin_parts.pair_bones(part["positions"], matrix, positions, joints, weights, bones, blends[:, :4]))
+
+
+def _drive_clip(prop, key, twin, rig, rest, library, entries, existing, validated_morphs):
+    """Pose the part's bones in the converted clip ``key`` to where the prop's paired bones put its vertices.
+
+    A track may cover only a window of the clip (a prefab switches the prop on and off); the part follows
+    the prop there and keeps the clip's own pose elsewhere, and where the two meet they must agree."""
+    track, matrix, pairs = prop["tracks"][key], twin["matrix"], twin["pairs"]
+    metadata = existing[key]
+    frames, count = metadata["frame_count"], metadata["bone_count"]
+    length, step = track["frame_count"], metadata["duration"] / (frames - 1)
+    first = int(round(track["start"] / step))
+    if first < 0 or first + length > frames or abs(first * step - track["start"]) > step * 1e-3:
+        raise ValueError("The prop's frames do not match the clip's.")
+    deltas = np.frombuffer((Path(library) / track["file"]).read_bytes(), "<f4").reshape(length, prop["bone_count"], 3, 4)
+    bottom = np.broadcast_to([0.0, 0.0, 0.0, 1.0], (length, prop["bone_count"], 1, 4))
+    deltas = np.concatenate([deltas.astype(float), bottom], axis=2)
+    _raw, data = read_clip(str(library), entries[key], rig, validated_morphs=validated_morphs, full_validation=False)
+    size = frames * count * 10 * 4
+    table = np.frombuffer(data, "<f4", count=frames * count * 10).reshape(frames, count, 10).astype(float)
+    parents = [bone["parent"] for bone in rig["bones"]]
+    window = slice(first, first + length)
+    posed = table.copy()
+    posed[window] = twin_parts.drive(table[window], parents, rest, {bone: deltas[:, joint] @ matrix for bone, joint in pairs.items()})
+    # Where the window starts or ends inside the clip, the part's own pose gives way to the prop's.
+    for edge in [*([first] if first > 0 else []), *([first + length - 1] if first + length < frames else [])]:
+        args = parents, rest, twin["positions"], twin["bones"], twin["weights"]
+        gap = twin_parts.centroid(table[edge:edge + 1], *args)[0] - twin_parts.centroid(posed[edge:edge + 1], *args)[0]
+        if np.linalg.norm(gap) > twin_parts.MAX_SEAM:
+            raise ValueError("The prop and the part do not meet where the prop appears.")
+    binary = posed.astype("<f4").tobytes() + data[size:]
+    metadata = {**metadata, "sha256": hashlib.sha256(binary).hexdigest(),
+                "keyed_bones": sorted(set(metadata.get("keyed_bones", [])) | set(pairs))}
+    (Path(library) / metadata["data_file"]).write_bytes(binary)
+    write_document(Path(library) / entries[key]["file"], metadata, 1024 * 1024)
+    read_clip(str(library), entries[key], rig, validated_morphs=validated_morphs)
+    existing[key] = metadata
+
+
+def _files(prop):
+    """The library files a prop is written as: geometry, textures and tracks."""
+    return {prop["file"], *(texture["file"] for texture in prop.get("textures", {}).values()),
+            *(track["file"] for track in prop.get("tracks", {}).values())}
+
+
+def _discard(prop, remaining, library):
+    """Delete a dropped prop's files unless another prop still uses them."""
+    kept = set().union(*(_files(other) for other in remaining))
+    root = Path(library).resolve()
+    for file in _files(prop) - kept:
+        target = (root / file).resolve()
+        if target.is_relative_to(root) and target.is_file():
+            target.unlink()
+
+
+def drive_twins(chosen, captured, rig, index, props, library, entries, existing, validated_morphs):
+    """Replace each prop that is the very model of a captured part with that part's own motion.
+
+    A prop whose mesh has exactly the shape of one captured component's native mesh is checked by
+    :func:`_twin`. Once proven it is redundant: where the game places it (a prefab's mount, or a registration
+    that leaves the part in the character's own space) the part's bones are posed in the prop's clips to
+    follow it; elsewhere the mod's part stays as captured. Either way the prop is dropped from ``props``.
+    Returns ``(driven part reports, skipped prop reports)``."""
+    palettes = {number: set(match["bone_map"].values()) for number, match in chosen["matched"].items()}
+    rows = {zzz_index.identity(row): row for row in index if row["type"] == "Mesh"}
+    shared = Counter(prop.get("source") for prop in props)
+    driven, skipped, rest = [], [], None
+    for prop in list(props):
+        shape = rows.get(prop.get("source"), {}).get("shape")
+        twins = [number for number, natives in chosen["native"].items()
+                 if shape and natives and natives[0]["row"].get("shape") == shape]
+        if "tracks" not in prop or len(twins) != 1 or shared[prop.get("source")] != 1:
+            continue
+        number = twins[0]
+        twin = _twin(prop, captured[number], chosen["matched"][number], palettes, number, rig, library)
+        if twin is None:
+            continue
+        pairs = twin["pairs"]
+        clips = sorted(prop["tracks"]) if twin_parts.same_space(twin["matrix"]) else sorted(prop.get("placed", ()))
+        reason = None
+        if not clips:
+            reason = TWIN_KNOWN + "and the game data does not place it."
+        elif pairs is None:
+            reason = TWIN_KNOWN + "but its bones cannot be matched to the prop's."
+        else:
+            rest = rest if rest is not None else rest_worlds(rig["bones"], affine=True)
+            try:
+                for key in clips:
+                    _drive_clip(prop, key, twin, rig, rest, library, entries, existing, validated_morphs)
+            except ValueError:
+                reason = TWIN_KNOWN + "but the prop's pose cannot be applied to it."
+        props.remove(prop)
+        _discard(prop, props, library)
+        if reason:
+            skipped.append(dict(kind="skill_object", name=prop["name"], source=prop["source"], reason=reason))
+        else:
+            match = chosen["matched"][number]
+            driven.append(dict(prop=prop["name"], geometry_hash=match["geometry_hash"],
+                               component_ordinal=match["component_ordinal"], clips=clips,
+                               bones=[rig["bones"][bone]["name"] for bone in sorted(pairs)]))
+    return driven, skipped
+
+
 def build(client, root, record, output, query, progress, cancel, index=None):
     if index is None:
         index = gi_index.scan(client, client.root, progress, cancel)
@@ -206,6 +355,8 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     sequences = animator_sequences.derive(controller, state_clips, animator_sequences.NORMALIZED_TIME, release=True)
     props, skipped_props, prop_error, object_error = _props(client, chosen, rig, index, library, cancel, captured,
                                                             root, record, body_clips, sequences, entries)
+    driven_parts, twin_skipped = drive_twins(chosen, captured, rig, index, props, library, entries, existing, validated_morphs)
+    skipped_props += twin_skipped
     manifest = dict(format="mod-viewer-animations", version=1, skeleton_id=rig["id"], clips=list(entries.values()),
                     sequences=sequences, runtime_bones=animation_keys.runtime_bones(rig, existing.values()))
     if props:
@@ -229,7 +380,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                   facial_targets=len(facial["bindings"]) if facial else 0, facial_error=facial_error,
                   idle_face=bool(idle_face),
                   animations=provenance,
-                  props=report_props(props),
+                  props=report_props(props), driven_parts=driven_parts,
                   skipped_props=skipped_props, **({"prop_error": prop_error} if prop_error else {}),
                   **({"skill_object_error": object_error} if object_error else {}),
                   **({"posed_bones": chosen["posed"]} if chosen["posed"] else {}))

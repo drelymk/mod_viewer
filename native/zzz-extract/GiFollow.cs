@@ -18,12 +18,13 @@ internal static class GiFollow
     private const int MaxAnimators = 64;
     private const int MaxDepth = 64;
     private const int MaxMeshes = 64;
+    private const int MaxClips = 16;
 
     internal static List<object> Rows(SerializedFile file, int ordinal, Game game)
     {
         var rows = new List<object>();
-        // A row needs a Follow behaviour and an Animator; the object table tells without reading either.
-        if (!file.m_Objects.Any(o => (ClassIDType)o.classID == ClassIDType.Animator)
+        // A row needs a Follow behaviour and an Animator or Animation; the object table tells without reading them.
+        if (!file.m_Objects.Any(o => (ClassIDType)o.classID is ClassIDType.Animator or ClassIDType.Animation)
             || !file.m_Objects.Any(o => (ClassIDType)o.classID == ClassIDType.MonoBehaviour))
             return rows;
         var scripts = new HashSet<long>();
@@ -36,6 +37,7 @@ internal static class GiFollow
         var gameObjects = new Dictionary<long, GameObject>();
         var transforms = new Dictionary<long, Transform>();
         var animators = new List<Animator>();
+        var legacy = new List<(AnimeStudio.Animation Component, long PathId)>();
         var filters = new Dictionary<long, MeshFilter>();
         var renderers = new Dictionary<long, (long PathId, MeshRenderer Renderer)>();
         var follows = new List<(long PathId, MonoBehaviour Behaviour, string? Point)>();
@@ -54,6 +56,10 @@ internal static class GiFollow
                 case ClassIDType.Animator:
                     if (Try(() => new Animator(new ObjectReader(file.reader, file, info, game))) is { } animator)
                         animators.Add(animator);
+                    break;
+                case ClassIDType.Animation:
+                    if (Try(() => new AnimeStudio.Animation(new ObjectReader(file.reader, file, info, game))) is { } animation && animation.m_GameObject.m_FileID == 0)
+                        legacy.Add((animation, info.m_PathID));
                     break;
                 case ClassIDType.MeshFilter:
                     if (Try(() => new MeshFilter(new ObjectReader(file.reader, file, info, game))) is { } filter && filter.m_GameObject.m_FileID == 0)
@@ -97,6 +103,25 @@ internal static class GiFollow
                 {
                     avatar = animator.m_Avatar.m_PathID == 0 ? null : Reference(file, ordinal, animator.m_Avatar),
                     controller = animator.m_Controller.m_PathID == 0 ? null : Reference(file, ordinal, animator.m_Controller),
+                    path = string.Join("/", chain.Select(node => node.Name)),
+                    chain = Transforms(chain),
+                    meshes
+                });
+            }
+            // Legacy Animation components play their clips over the nodes beneath them by path.
+            foreach (var (animation, _) in legacy)
+            {
+                if (held is null) break;
+                var chain = Chain(animation.m_GameObject.m_PathID, behaviour.m_GameObject.m_PathID, gameObjects, owned, transforms);
+                if (chain is null || animation.m_Animations.Count == 0 || animation.m_Animations.Count > MaxClips) continue;
+                var meshes = Meshes(animation.m_GameObject.m_PathID, file, ordinal, gameObjects, owned, transforms, filters, renderers);
+                if (meshes is null) continue;
+                if (held.Count == MaxAnimators) { held = null; break; }
+                held.Add(new
+                {
+                    avatar = (object?)null,
+                    controller = (object?)null,
+                    animations = animation.m_Animations.Select(clip => Reference(file, ordinal, clip)).ToArray(),
                     path = string.Join("/", chain.Select(node => node.Name)),
                     chain = Transforms(chain),
                     meshes

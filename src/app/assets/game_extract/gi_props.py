@@ -42,7 +42,9 @@ def routes(index, sources, avatar, prefabs=frozenset()):
         renderer = row.get("renderer") if row["type"] == "SkinnedMeshRenderer" else None
         if not isinstance(renderer, dict) or not isinstance(renderer.get("path"), str):
             continue
-        if zlib.crc32(renderer["path"].encode("utf-8")) not in paths:
+        # The path may start with the model prefab's own root, which the Avatar's skeleton leaves out.
+        names = [renderer["path"], *([renderer["path"].split("/", 1)[1]] if "/" in renderer["path"] else [])]
+        if not any(zlib.crc32(name.encode("utf-8")) in paths for name in names):
             continue
         avatars = zzz_index.references(lookup, row, renderer.get("avatar"), "Avatar")
         meshes = zzz_index.references(lookup, row, renderer.get("mesh"), "Mesh")

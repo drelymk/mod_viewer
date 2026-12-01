@@ -80,12 +80,13 @@ internal static class PropMaterials
             var components = gameObject.m_Components.Where(p => p.m_FileID == 0)
                 .Select(p => file.m_Objects.FirstOrDefault(o => o.m_PathID == p.m_PathID)).ToArray();
             if (components.Length != gameObject.m_Components.Count || components.Any(o => o is null)) return null;
-            var animators = components.Where(o => (ClassIDType)o!.classID == ClassIDType.Animator).ToArray();
+            // A legacy Animation component roots a prefab like an Animator does.
+            var animators = components.Where(o => (ClassIDType)o!.classID is ClassIDType.Animator or ClassIDType.Animation).ToArray();
             if (animators.Length > 0)
             {
                 // ZZZ props learn which controller plays each prefab; an Animator layout the
                 // reader does not prove leaves it unknown and the visibility answer unchanged.
-                if (animators.Length == 1 && game.Type != GameType.GI)
+                if (animators.Length == 1 && game.Type != GameType.GI && (ClassIDType)animators[0]!.classID == ClassIDType.Animator)
                 {
                     try
                     {

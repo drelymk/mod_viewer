@@ -9,6 +9,7 @@ controller's states, never from clip names.
 
 import hashlib
 import json
+import re
 
 import numpy as np
 
@@ -23,10 +24,18 @@ MAX_HAND_GOAL_ERROR = 0.1
 # Dense Genshin rotation keys are stored about 0.1% off unit length; Unity normalizes
 # them when sampling. Anything further from a rotation is still rejected.
 QUATERNION_TOLERANCE = 0.01
+# A costume outfit's Avatar family: the base character's family plus ``Costume<Name>``.
+COSTUME = re.compile(r"(?<=[A-Za-z0-9])Costume[A-Z][A-Za-z0-9]*$")
 
 
 def controller_row(rows, family):
-    matches = [row for row in rows if row["type"] == "AnimatorController" and row["name"] == family]
+    """The family's one controller; a costume outfit (``<base>Costume<Name>``) has none of its
+    own and plays its base character's, used only when the outfit's own name matches nothing."""
+    controllers = [row for row in rows if row["type"] == "AnimatorController"]
+    matches = [row for row in controllers if row["name"] == family]
+    if not matches:
+        base = COSTUME.sub("", family)
+        matches = [row for row in controllers if row["name"] == base]
     if len(matches) != 1:
         raise ValueError("The Genshin Impact animation controller is missing or ambiguous.")
     return matches[0]
