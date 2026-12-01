@@ -132,8 +132,58 @@ internal static class GiExport
         };
     }
 
+    private const int MaxLegacyCurves = 4096;
+    private const int MaxLegacyKeys = 1 << 20;
+
+    // Unity writes an infinite tangent (a stepped key) as +/-Infinity, which JSON cannot hold.
+    private static float Finite(float value) => float.IsFinite(value) ? value : float.IsNaN(value) ? 0f : float.MaxValue * Math.Sign(value);
+
+    private static object LegacyCurve<T>(string kind, string path, string attribute, AnimationCurve<T> curve,
+        Func<T, float[]> parts) where T : IYAMLExportable
+    {
+        float[] Part(T value) => parts(value).Select(Finite).ToArray();
+        return new
+        {
+            kind,
+            path,
+            attribute,
+            keys = curve.m_Curve.Select(k => new { time = k.time, value = Part(k.value), incoming = Part(k.inSlope), outgoing = Part(k.outSlope) }).ToArray()
+        };
+    }
+
+    // A legacy clip (no muscle clip) keeps its curves by transform path string: position, rotation,
+    // Euler, scale and float curves with Hermite keys. They are exported as written, one entry per curve.
+    private static object ExportLegacyClip(AnimationClip animation)
+    {
+        if (!animation.m_Legacy || animation.m_CompressedRotationCurves.Count != 0) throw new InvalidDataException();
+        var curves = new List<object>();
+        long keys = 0;
+        void Add<T>(string kind, string path, string attribute, AnimationCurve<T> curve, Func<T, float[]> parts) where T : IYAMLExportable
+        {
+            keys += curve.m_Curve.Count;
+            if (curves.Count >= MaxLegacyCurves || keys > MaxLegacyKeys) throw new InvalidDataException();
+            curves.Add(LegacyCurve(kind, path, attribute, curve, parts));
+        }
+        float[] Vec(Vector3 v) => [v.X, v.Y, v.Z];
+        float[] Quat4(Quaternion q) => [q.X, q.Y, q.Z, q.W];
+        foreach (var c in animation.m_PositionCurves) Add("position", c.path, "", c.curve, Vec);
+        foreach (var c in animation.m_RotationCurves) Add("rotation", c.path, "", c.curve, Quat4);
+        foreach (var c in animation.m_EulerCurves ?? []) Add("euler", c.path, "", c.curve, Vec);
+        foreach (var c in animation.m_ScaleCurves) Add("scale", c.path, "", c.curve, Vec);
+        foreach (var c in animation.m_FloatCurves) Add("float", c.path, c.attribute, c.curve, v => [v.Value]);
+        return new
+        {
+            name = animation.m_Name,
+            legacy = true,
+            sample_rate = animation.m_SampleRate,
+            wrap_mode = animation.m_WrapMode,
+            curves
+        };
+    }
+
     internal static object ExportClip(AnimationClip animation, string work, int id, bool? blendShapeClamp)
     {
+        if (animation.m_MuscleClip is null) return ExportLegacyClip(animation);
         var clip = animation.m_MuscleClip.m_Clip;
         if (clip.m_ACLClip is not GIACLClip acl) throw new InvalidDataException();
         var (values, times) = acl.IsSet ? NativeAclDb.Decode(acl) : (Array.Empty<float>(), Array.Empty<float>());
@@ -245,6 +295,8 @@ internal static class GiExport
             }
             return new { blend_type = nodes[0].m_BlendType, leaves };
         }
+        object?[] Motions(StateConstant state) =>
+            Enumerable.Range(0, layers.Length == 0 ? 0 : (int)layers.Max(l => l.motion_set) + 1).Select(set => Motion(state, set)).ToArray();
         return new
         {
             name = controller.m_Name,
@@ -260,7 +312,14 @@ internal static class GiExport
                 tag = Name(state.m_TagID),
                 path = Name(state.m_FullPathID),
                 transitions = state.m_TransitionConstantArray.Select(Transition).ToArray(),
-                motions = Enumerable.Range(0, layers.Length == 0 ? 0 : (int)layers.Max(l => l.motion_set) + 1).Select(set => Motion(state, set)).ToArray()
+                motions = Motions(state)
+            }).ToArray(),
+            // Other state machines (a layer such as "Eff Layer" plays its own) list their states' clips only.
+            extra_machines = Enumerable.Range(1, constant.m_StateMachineArray.Count - 1).Select(number =>
+            {
+                var other = constant.m_StateMachineArray[number].m_StateConstantArray;
+                if (other.Count > MaxStates) throw new InvalidDataException();
+                return new { states = other.Select(state => new { name = Name(state.m_NameID), motions = Motions(state) }).ToArray() };
             }).ToArray(),
             default_state = machine.m_DefaultState,
             any_state = machine.m_AnyStateTransitionConstantArray.Select(Transition).ToArray(),
