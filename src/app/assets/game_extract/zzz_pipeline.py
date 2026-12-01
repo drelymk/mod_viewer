@@ -172,20 +172,14 @@ def _newest_block_version(root, candidates, avatar_rows):
 
     Returns None unless every copy is the same Avatar object (CAB and path id), each block time is
     readable, and exactly one candidate holds the newest block."""
-    if root is None:
-        return None
     objects, newest = set(), []
     for item in candidates:
         times = []
         for identity in item["avatar_copies"]:
             row = avatar_rows[identity]
-            block = Path(row["block"])
-            if block.is_absolute() or ".." in block.parts:
-                return None
             objects.add((row["cab"], row["path_id"]))
-            try:
-                times.append((Path(root) / block).stat().st_mtime_ns)
-            except OSError:
+            times.append(zzz_index.block_time(root, row))
+            if times[-1] is None:
                 return None
         newest.append(max(times))
     best = max(newest, default=None)

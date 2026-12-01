@@ -768,7 +768,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
             # Layer tracks the body also lists are only candidates: they join the mask later,
             # when the converted body proves them unmoved at the reference pose.
             mask, shared = sorted(layer_ids - body_ids), sorted(layer_ids & body_ids)
-            if not mask and not shared:
+            if not layer_ids:
                 raise ValueError("Secondary clip has no body-omitted authored tracks.")
             pairs[package] = layer_path, mask, shared, timing
         except (ValueError, KeyError, TypeError) as error:

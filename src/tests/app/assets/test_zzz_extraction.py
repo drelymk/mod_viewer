@@ -1799,22 +1799,18 @@ def test_prop_textures_skip_prefabs_that_reskin_the_captured_body(tmp_path):
 
 
 def test_prop_renderers_accept_the_newest_copy_of_a_referenced_avatar(tmp_path):
-    from types import SimpleNamespace
-
     rows = {}
     for name, age in (("old", 1), ("current", 3), ("middle", 2)):
         (tmp_path / name).write_bytes(b"")
         os.utime(tmp_path / name, ns=(age * 10**9, age * 10**9))
         rows[name] = dict(block=name, offset=0, cab="CAB-a", file_ordinal=0, path_id=1, type="Avatar")
-    avatars = {("Avatar", "cab-a", 1): list(rows.values())}
-    reader = SimpleNamespace(client=SimpleNamespace(root=tmp_path))
     identity = {name: zzz_index.identity(row) for name, row in rows.items()}
-    assert zzz_prop_textures._current_copy(reader, avatars, set(identity.values())) == {identity["current"]}
+    assert zzz_prop_textures._current_copy(tmp_path, list(rows.values())) == {identity["current"]}
     # Two copies written at once, or an unreadable block, never resolve to one current version.
     os.utime(tmp_path / "middle", ns=(3 * 10**9, 3 * 10**9))
-    assert zzz_prop_textures._current_copy(reader, avatars, set(identity.values())) == set()
+    assert zzz_prop_textures._current_copy(tmp_path, list(rows.values())) == set()
     (tmp_path / "current").unlink()
-    assert zzz_prop_textures._current_copy(reader, avatars, set(identity.values())) == set()
+    assert zzz_prop_textures._current_copy(tmp_path, list(rows.values())) == set()
 
 
 @pytest.mark.parametrize("single,expected", [

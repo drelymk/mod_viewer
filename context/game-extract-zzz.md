@@ -142,8 +142,8 @@ Shared rules: [game-extract.md](game-extract.md). ZZMI mod palette proof is in
   are captured textures of the slot's role (another outfit's or form's re-skin); a few
   stray misses (other meshes sharing the bone paths) decide nothing. A renderer's Avatar
   pointer naming several versions of one Avatar object accepts the verified copy in the
-  Distinct texture reads stay bounded (192 per extraction), enough for a character of many parts.
-  uniquely most recently written block.
+  uniquely most recently written block. Distinct texture reads stay bounded (192 per
+  extraction), enough for a character of many parts.
   Untextured props report `texture_error`.
 - Visibility windows (clips have no visibility curves): manifest `visible` maps clip
   id to ordered disjoint `[start, end]` seconds (at most 64 per clip). A frame shows

@@ -139,40 +139,29 @@ def renderers(reader, chosen, mesh):
         return []
     routes, avatars = _routing(reader)
     paths = {bone["hash"] for bone in chosen["avatar"]["bones"]}
-    found = []
+    found, by_identity = [], None
     for row in routes.get(tuple(hashes), ()):
         renderer = row["renderer"]
         if zlib.crc32(renderer["path"].encode("utf-8")) not in paths:
             continue
         sources = zzz_index.references(avatars, row, renderer.get("avatar"), "Avatar")
         if sources and not sources <= chosen["avatar_sources"]:
-            sources = _current_copy(reader, avatars, sources)
+            by_identity = by_identity or {zzz_index.identity(item): item for items in avatars.values() for item in items}
+            sources = _current_copy(getattr(reader.client, "root", None), [by_identity[source] for source in sources])
         if sources and sources <= chosen["avatar_sources"]:
             found.append(row)
     return sorted(found, key=zzz_index.identity)
 
 
-def _current_copy(reader, avatars, sources):
+def _current_copy(root, rows):
     """The one copy of a referenced Avatar object in the most recently written block, else nothing.
 
     An install can keep outdated versions of one Avatar object beside the current one; the
     newest block's version is the one the game uses (as in the Avatar proof itself)."""
-    root = getattr(reader.client, "root", None)
-    rows = {zzz_index.identity(item): item for items in avatars.values() for item in items}
-    if root is None or not sources <= rows.keys():
+    times = [zzz_index.block_time(root, row) for row in rows]
+    if None in times or times.count(max(times)) != 1:
         return set()
-    times = {}
-    for source in sources:
-        block = Path(rows[source]["block"])
-        if block.is_absolute() or ".." in block.parts:
-            return set()
-        try:
-            times[source] = (Path(root) / block).stat().st_mtime_ns
-        except OSError:
-            return set()
-    newest = max(times.values())
-    current = {source for source, time in times.items() if time == newest}
-    return current if len(current) == 1 else set()
+    return {zzz_index.identity(rows[times.index(max(times))])}
 
 
 def _named_segments(name, rows):
@@ -294,16 +283,20 @@ def _captured_payloads(asset, part):
     return result
 
 
+def _proven_parts(chosen, captured, asset, payloads):
+    """(captured texture roles, native mesh, source identity) per matched body part with captured textures."""
+    for number, palette in sorted(chosen["matched"].items()):
+        proven = {} if "attachment" in palette else payloads(asset, captured[number])
+        if proven:
+            native = chosen["native"][number][0]
+            yield proven, native["mesh"], zzz_index.identity(native["row"])
+
+
 def _learn_slots(reader, chosen, captured, asset, payloads=_captured_payloads):
     """Material slot -> viewer role, proven byte-exactly on captured body parts."""
     votes = {}
-    for number, palette in sorted(chosen["matched"].items()):
-        proven = {} if "attachment" in palette else payloads(asset, captured[number])
-        if not proven:
-            continue
-        native = chosen["native"][number][0]
-        for locator, material in (item for described in _materials(reader, chosen, native["mesh"],
-                                                                     zzz_index.identity(native["row"])) for item in described):
+    for proven, mesh, source in _proven_parts(chosen, captured, asset, payloads):
+        for locator, material in (item for described in _materials(reader, chosen, mesh, source) for item in described):
             for slot in material["textures"]:
                 texture = reader.texture(locator, slot.get("texture")) if isinstance(slot, dict) else None
                 role = proven.get(hashlib.sha256(texture["data"]).hexdigest()) if texture else None
@@ -325,12 +318,7 @@ def _other_outfits(reader, chosen, captured, asset, slots, payloads=_captured_pa
     one texture), so a minority of misses or hits decides nothing.
     """
     seen, worn = Counter(), Counter()
-    for number, palette in sorted(chosen["matched"].items()):
-        proven = {} if "attachment" in palette else payloads(asset, captured[number])
-        if not proven:
-            continue
-        native = chosen["native"][number][0]
-        mesh, source = native["mesh"], zzz_index.identity(native["row"])
+    for proven, mesh, source in _proven_parts(chosen, captured, asset, payloads):
         for row in reader.routed(chosen, mesh, source):
             context = _context(reader, row)
             if context is None:
