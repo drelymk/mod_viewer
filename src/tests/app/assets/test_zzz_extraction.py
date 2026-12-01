@@ -1740,3 +1740,110 @@ def test_zzz_extraction_skips_clips_that_move_no_bone_a_captured_mesh_uses(tmp_p
     manifest = json.loads((output / "Animation/manifest.json").read_text())
     assert [entry["name"] for entry in manifest["clips"]] != [companion["name"]] and len(manifest["clips"]) == 1
     assert len(list((output / "Animation").glob("*.bin"))) == 1
+
+
+def test_identical_blend_bytes_skinning_different_bones_leave_no_reusable_profile(tmp_path):
+    bones = [{"name": name, "parent": parent, "translation": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]}
+             for name, parent in (("Root", -1), ("JointA", 0), ("JointB", 0))]
+
+    def palette(bone, file):
+        return dict(geometry_hash="cccccccc", component_ordinal=0, first_index=0, index_count=6, metadata_file=file,
+                    metadata_entry=0, bone_map={"0": bone}, vertex_sha256="a" * 64, index_sha256="b" * 64)
+
+    palettes = [palette(1, "one/hash.json"), palette(2, "two/hash.json"), {**palette(1, "three/hash.json"), "geometry_hash": "dddddddd"}]
+    rig = validate_rig(dict(format="mod-viewer-rig", version=2, coordinate_space="asset", bones=bones,
+                            components=palettes, skin_bindings=[]))
+    captured = [dict(blend_sha256=digest * 64) for digest in "eef"]
+    chosen = dict(rig=rig, matched=dict(enumerate(palettes)))
+    adopted, previous = zzz_pipeline.adopt_rig(tmp_path, chosen, captured)
+    assert previous is None
+    # The two rigid streams with identical bytes disagree, so only the distinct stream is reusable.
+    assert [(item["sha256"], item["bone_map"]) for item in adopted["skin_bindings"]] == [("f" * 64, {"0": 1})]
+    assert len(adopted["components"]) == 3
+
+
+def test_prop_textures_skip_prefabs_that_reskin_the_captured_body(tmp_path):
+    from types import SimpleNamespace
+
+    captured_top, other_top = bytes(range(8)), bytes(8)
+    payload = {hashlib.sha256(captured_top).hexdigest(): "diffuse"}
+
+    def prefab(name, texture):
+        animator = dict(name=name, controller=dict(cab="CAB-" + name, path_id=1))
+        return dict(animator=animator, materials=[dict(textures=[dict(name="_MainTex", texture=texture)])])
+
+    # Another mesh sharing the bone paths may read other textures without making its prefab another outfit's.
+    drawn = {"body": {"normal": prefab("Normal", "captured"), "stray": prefab("Normal", "other"), "reskin": prefab("Reskin", "other")},
+             "prop": {"normal": prefab("Normal", "captured"), "reskin": prefab("Reskin", "other")}}
+    textures = dict(captured=dict(format=10, width=4, height=4, data=captured_top),
+                    other=dict(format=10, width=4, height=4, data=other_top))
+    renderers = {}
+    for group, rows in drawn.items():
+        renderers.update({(group, name): row for name, row in rows.items()})
+    reader = SimpleNamespace(
+        routed=lambda _chosen, mesh, _source: [(mesh["group"], name) for name in drawn[mesh["group"]]],
+        renderer=renderers.get, material=lambda _row, entry: ("locator", entry),
+        texture=lambda _locator, pointer: textures.get(pointer))
+    body = dict(mesh=dict(group="body", sections=[1]), row=dict(type="Mesh", block="b", offset=0, cab="c", file_ordinal=0, path_id=1))
+    chosen = dict(matched={0: {}}, native={0: [body]})
+    slots = {"_MainTex": "diffuse"}
+    skip = zzz_prop_textures._other_outfits(reader, chosen, [dict(metadata_file="x")], None, slots, lambda _asset, _part: payload)
+    # Only the prefab whose body wears an uncaptured top mip is another outfit's.
+    assert skip == {("Reskin", "cab-reskin", 1)}
+    (tmp_path / "Props").mkdir()
+    prop = dict(group="prop", sections=[1])
+    result, reason = zzz_prop_textures._prop_textures(reader, chosen, prop, "source", slots, tmp_path, None, skip)
+    assert reason is None and set(result) == {"diffuse"}
+    # Without the skip the two prefabs' differing diffuse textures leave the prop untextured.
+    assert zzz_prop_textures._prop_textures(reader, chosen, prop, "source", slots, tmp_path, None)[0] == {}
+
+
+def test_prop_renderers_accept_the_newest_copy_of_a_referenced_avatar(tmp_path):
+    from types import SimpleNamespace
+
+    rows = {}
+    for name, age in (("old", 1), ("current", 3), ("middle", 2)):
+        (tmp_path / name).write_bytes(b"")
+        os.utime(tmp_path / name, ns=(age * 10**9, age * 10**9))
+        rows[name] = dict(block=name, offset=0, cab="CAB-a", file_ordinal=0, path_id=1, type="Avatar")
+    avatars = {("Avatar", "cab-a", 1): list(rows.values())}
+    reader = SimpleNamespace(client=SimpleNamespace(root=tmp_path))
+    identity = {name: zzz_index.identity(row) for name, row in rows.items()}
+    assert zzz_prop_textures._current_copy(reader, avatars, set(identity.values())) == {identity["current"]}
+    # Two copies written at once, or an unreadable block, never resolve to one current version.
+    os.utime(tmp_path / "middle", ns=(3 * 10**9, 3 * 10**9))
+    assert zzz_prop_textures._current_copy(reader, avatars, set(identity.values())) == set()
+    (tmp_path / "current").unlink()
+    assert zzz_prop_textures._current_copy(reader, avatars, set(identity.values())) == set()
+
+
+@pytest.mark.parametrize("single,expected", [
+    (0, {"0": 0, "1": 1, "2": 2}),
+    # A slot the weights prove somewhere else shows the palette is not the mesh's own order.
+    (3, None),
+])
+def test_weight_palette_keeps_own_slots_for_bones_always_weighted_equally(single, expected):
+    def stream(weights, bones):
+        return [*weights, *bones]
+
+    part = dict(blends=[stream((1, 0, 0, 0), (0, 0, 0, 0)), stream((.5, .5, 0, 0), (1, 2, 0, 0)),
+                        stream((.5, .5, 0, 0), (2, 1, 0, 0))])
+    mesh = dict(weights=[[1, 0, 0, 0], [.5, .5, 0, 0], [.5, .5, 0, 0]],
+                bone_indices=[[single, 0, 0, 0], [1, 2, 0, 0], [2, 1, 0, 0]])
+    mapping = dict(enumerate(range(3)))
+    # Both assignments skin the captured mesh identically; only identity-proven streams may pick one.
+    assert zzz_native._weight_palette(part, mesh, mapping) == expected
+
+
+def test_prop_texture_reads_are_bounded_but_cover_a_many_part_character():
+    from types import SimpleNamespace
+
+    client = SimpleNamespace(read=lambda _locator: None, work=Path("."))
+    reader = zzz_prop_textures.Reader(client, [], threading.Event())
+    limit = zzz_prop_textures.MAX_TEXTURE_READS
+    # A character of a couple dozen parts reads well over a hundred distinct textures to learn its slots.
+    assert limit >= 150
+    for number in range(limit):
+        reader.read(dict(block="b", offset=0, cab="c", file_ordinal=0, path_id=number))
+    with pytest.raises(ValueError, match="too many texture reads"):
+        reader.read(dict(block="b", offset=0, cab="c", file_ordinal=0, path_id=limit))

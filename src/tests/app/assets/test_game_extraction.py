@@ -652,6 +652,28 @@ def test_incomplete_animation_discovery_never_produces_sidecars(tmp_path, failur
     assert not output.exists() and not (asset / "Rig.json").exists() and not (asset / "Animation").exists()
 
 
+def test_layer_fills_a_body_listed_track_that_never_leaves_the_reference_pose(tmp_path):
+    root, asset, record, client, rows = fixture(tmp_path)
+    batch = client.batch
+
+    def list_both_bones(kind, packages, destination, format=None):
+        result = batch(kind, packages, destination, format)
+        if kind == "json":
+            file = destination / "Clip01.json"
+            document = json.loads(file.read_text())
+            document[0]["Properties"]["TrackToSkeletonMapTable"] = [dict(BoneTreeIndex=0), dict(BoneTreeIndex=1)]
+            file.write_text(json.dumps(document))
+        return result
+    client.batch = list_both_bones
+    result, _ = pipeline.build(client, str(root), record, tmp_path / "output", "Character01", lambda *_: None, threading.Event())
+    assert result["secondary"] == 1 and result["skipped"] == 0
+    clip = json.loads((tmp_path / "output/Animation/Clip01.json").read_text())
+    # Bone 1 is in the body track table, yet its unmoved rows let the layer supply its motion.
+    assert clip["reference_layer"]["bone_ids"] == [1] and clip["keyed_bones"] == [0, 1]
+    data = (tmp_path / "output/Animation/Clip01.bin").read_bytes()
+    assert list(struct.iter_unpack("<7f", data)) == [rows[0], rows[1], rows[2], (1, 2, 3, 0, 0, 1, 0)]
+
+
 def test_native_proof_and_secondary_pipeline_lifecycle(tmp_path):
     root, asset, record, client, rows = fixture(tmp_path)
     search, batch = client.search, client.batch

@@ -185,6 +185,36 @@ def reference_layer_timing(frames, duration, layer_frames, layer_duration):
                 held_frames=max(0, frames - layer_frames), trimmed_frames=max(0, layer_frames - frames))
 
 
+def _unmoved(row, other):
+    # Converted keys of an untouched bone differ between frames only by float noise.
+    return all(abs(a - b) <= 1e-6 + 1e-7 * abs(a) for a, b in zip(row, other))
+
+
+def reference_pose_bones(base, rig, bone_ids):
+    """The ``bone_ids`` whose base rows hold the rig's reference pose in every frame.
+
+    A body clip may list a bone in its track table yet never move it; such a
+    track carries no motion, so a reference-pose layer may still fill it.
+    """
+    bones = rig["bones"]
+    stride = len(bones) * 28
+    if not base or len(base) % stride:
+        raise ValueError("Layer tracks do not match the base animation.")
+    result = []
+    for index in bone_ids:
+        first, bone = struct.unpack_from("<7f", base, index * 28), bones[index]
+        if (
+            _near(first[:3], bone["translation"])
+            and _same_rotation(first[3:], bone["rotation"])
+            and all(
+                _unmoved(first, struct.unpack_from("<7f", base, offset + index * 28))
+                for offset in range(0, len(base), stride)
+            )
+        ):
+            result.append(index)
+    return result
+
+
 def merge_reference_layer(base, layer, rig, bone_ids, *, duration=None, layer_duration=None):
     """Fill explicitly selected reference-pose tracks with a baked local layer.
 
@@ -211,18 +241,12 @@ def merge_reference_layer(base, layer, rig, bone_ids, *, duration=None, layer_du
         reference_layer_timing(frames, duration, layer_frames, layer_duration)
     elif frames != layer_frames:
         raise ValueError("Layer tracks do not match the base animation.")
+    if len(reference_pose_bones(base, rig, bone_ids)) != len(bone_ids):
+        raise ValueError("A selected layer bone already has base motion.")
     output = bytearray(base)
     for frame in range(frames):
         for index in bone_ids:
             offset = frame * stride + index * 28
-            row = struct.unpack_from("<7f", base, offset)
-            bone = bones[index]
-            if (
-                base[offset : offset + 28] != base[index * 28 : (index + 1) * 28]
-                or not _near(row[:3], bone["translation"])
-                or not _same_rotation(row[3:], bone["rotation"])
-            ):
-                raise ValueError("A selected layer bone already has base motion.")
             source_offset = min(frame, layer_frames - 1) * stride + index * 28
             output[offset : offset + 28] = layer[source_offset : source_offset + 28]
     return bytes(output)

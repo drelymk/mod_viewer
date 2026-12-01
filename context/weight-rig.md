@@ -58,6 +58,8 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   safety stop it: no exact binding to an enabled Asset, an invalid or missing
   `Rig.json`, no palette for the bound component, a v1 rig for ZZMI/GIMI, and
   attachment weights (strict: they belong to separate geometry).
+- Palette identity includes `metadata_file`: captures of one index buffer in separate
+  `hash.json` files stay distinct; a binding picks by its own file.
 - A ZZMI/GIMI section without `match_first_index` matches every draw of its hash, so it
   has no range: it is never exact evidence for an Asset, but when the mod's exact parts
   prove one Asset it binds to it with an unknown range. Its rig prefers the one native
