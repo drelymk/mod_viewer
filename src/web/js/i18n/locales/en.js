@@ -262,6 +262,7 @@ export default {
   'animation.filterShared': 'Shared',
   'animation.byNameHint': "Paired with the character's clips by name, not by game data.",
   'animation.showProps': 'Show props',
+  'animation.hideStill': 'Hide still characters',
   'animation.noMatches': 'No matching animations',
   'animation.stepCount': '{count} steps',
   'animation.showControls': 'Show animation controls',
@@ -623,6 +624,8 @@ export default {
   'texture.materialMap': 'MaterialMap',
   'texture.noTextures': 'No textures yet.',
   'texture.loadFailed': 'Cannot load texture "{file}". Its format may be unsupported or the file may be invalid.',
+  'texture.tooLarge':
+    'Texture "{file}" is {width}×{height}, larger than the {max}×{max} this GPU supports. Use a smaller image.',
   'texture.replace': 'Replace {title}: {file}',
   'texture.add': 'Add {title}',
   'texture.remove': 'Remove {title}',

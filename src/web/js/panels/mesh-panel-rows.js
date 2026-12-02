@@ -71,8 +71,13 @@ window.addEventListener('mod-viewer-isolation-changed', () => {
   if (button) button.hidden = !isMeshIsolationActive();
 });
 
-export function showTextureLoadError(key) {
-  alertDialog(t('texture.loadFailed', { file: textureFile(key) || t('texture.unknown') }));
+export function showTextureLoadError(key, oversized = null) {
+  const file = textureFile(key) || t('texture.unknown');
+  alertDialog(
+    oversized
+      ? t('texture.tooLarge', { file, width: oversized.width, height: oversized.height, max: oversized.max })
+      : t('texture.loadFailed', { file }),
+  );
 }
 
 window.addEventListener('mod-viewer-texture-load-error', ({ detail }) => {
@@ -83,7 +88,7 @@ window.addEventListener('mod-viewer-texture-load-error', ({ detail }) => {
       group.itemObjs.some((mesh) => mesh.userData.manualTexOverride === key && mesh.userData.texKey === key),
     )
   )
-    showTextureLoadError(key);
+    showTextureLoadError(key, detail.oversized);
 });
 
 export function meshRowWrap(mesh) {

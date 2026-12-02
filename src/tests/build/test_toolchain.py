@@ -3,7 +3,9 @@
 import hashlib
 import importlib.util
 import json
+import re
 from pathlib import Path
+import struct
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -153,3 +155,65 @@ def test_helper_rebuild_skips_only_unchanged_intact_publish(tmp_path, monkeypatc
     assert builder.up_to_date(dest, original) is False
     (dest / "runtime.json").write_text("[]")
     assert builder.up_to_date(dest, original) is False
+
+
+def _pe(imports, delay=()):
+    """Minimal PE32+ image whose import and delay-import tables name the given DLLs."""
+    image = bytearray(0x600)
+    image[0:2] = b"MZ"
+    struct.pack_into("<I", image, 0x3C, 0x40)
+    image[0x40:0x44] = b"PE\0\0"
+    struct.pack_into("<HHIIIHH", image, 0x44, 0x8664, 1, 0, 0, 0, 240, 0x22)
+    optional = 0x58
+    struct.pack_into("<H", image, optional, 0x20B)
+    struct.pack_into("<I", image, optional + 108, 16)
+    directories = optional + 112
+    # Section-relative layout: import descriptors at 0x000, delay descriptors at 0x100, names at 0x200.
+    section = bytearray(0x400)
+    names = {}
+    cursor = 0x200
+    for name in (*imports, *delay):
+        encoded = name.encode("ascii") + b"\0"
+        section[cursor:cursor + len(encoded)] = encoded
+        names[name] = 0x1000 + cursor
+        cursor += len(encoded)
+    for index, name in enumerate(imports):
+        struct.pack_into("<I", section, 20 * index + 12, names[name])
+    for index, name in enumerate(delay):
+        struct.pack_into("<II", section, 0x100 + 32 * index, 1, names[name])
+    struct.pack_into("<II", image, directories + 8 * 1, 0x1000, 20 * (len(imports) + 1))
+    if delay:
+        struct.pack_into("<II", image, directories + 8 * 13, 0x1100, 32 * (len(delay) + 1))
+    struct.pack_into("<8sIIII", image, optional + 240, b".idata\0\0", 0x400, 0x1000, 0x400, 0x200)
+    image[0x200:0x600] = section
+    return bytes(image)
+
+
+@pytest.mark.parametrize("files,expected", [
+    pytest.param({"helper.exe": (["Native.dll", "KERNEL32.dll"], ()),
+                  "native.dll": (["api-ms-win-crt-runtime-l1-1-0.dll"], ())},
+                 None, id="bundled-dependency-resolves"),
+    pytest.param({"helper.exe": (["oodle.dll"], ()),
+                  "oodle.dll": (["VCRUNTIME140.dll"], ())},
+                 "oodle.dll: VCRUNTIME140.dll", id="missing-vc-runtime-fails"),
+    pytest.param({"helper.exe": ([], ["custom.dll"])},
+                 "helper.exe: custom.dll", id="delay-import-counts"),
+    pytest.param({"helper.exe": (["oodle.dll"], ()),
+                  "oodle.dll": (["VCRUNTIME140.dll"], ()),
+                  "vcruntime140.dll": (["KERNEL32.dll"], ())},
+                 None, id="bundled-vcruntime-satisfies-import"),
+])
+def test_helper_import_scan_requires_bundled_or_windows_dependencies(tmp_path, files, expected):
+    script = Path(__file__).resolve().parents[3] / "tools/build_game_extract.py"
+    spec = importlib.util.spec_from_file_location("native_import_scan_build", script)
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    for name, (imports, delay) in files.items():
+        (tmp_path / name).write_bytes(_pe(imports, delay))
+    if expected is None:
+        builder.check_native_imports(tmp_path)
+    else:
+        with pytest.raises(ValueError, match=re.escape(expected)):
+            builder.check_native_imports(tmp_path)
+    with pytest.raises(ValueError):
+        builder.pe_imports(b"MZ" + b"\0" * 62)

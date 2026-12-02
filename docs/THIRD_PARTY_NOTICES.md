@@ -45,6 +45,10 @@ upstream files.
   Epic Games/RAD Game Tools component; its upstream terms apply.
 - zlib-ng uses the pinned decoder distributed by Zlib-ng.NET 1.0.0,
   https://github.com/NotOfficer/Zlib-ng.NET (MIT wrapper; zlib license for zlib-ng).
+- The Microsoft Visual C++ runtime `vcruntime140.dll` (14.42, Microsoft-signed) is
+  bundled app-locally beside the Oodle and zlib-ng decoders that require it, taken
+  from the pinned CPython 3.14.2 Windows embeddable package (https://www.python.org/),
+  redistributed under the Microsoft Visual C++ Redistributable terms.
 - The self-contained .NET runtime and locked NuGet libraries retain their
   upstream licenses. ImageSharp 3.1.12 retains its Six Labors Split License and
   known upstream advisories. The affected image operations are unreachable through
@@ -65,8 +69,9 @@ distributed or invoked.
   decoder source (MIT), both decoders rebuilt from that source.
   Source: https://github.com/Escartem/AnimeStudio
 - The build excludes the GUI, media exporters, FBX library and Ooz distribution.
-  It reuses the pinned WuWa Oodle decoder described above. Both native ACL
-  sources embed ACL/RTM code under their MIT licenses; those notices are retained.
+  It reuses the pinned WuWa Oodle decoder and the bundled VC++ runtime described
+  above. Both native ACL sources embed ACL/RTM code under their MIT licenses;
+  those notices are retained.
 - Managed libraries use committed NuGet dependency locks and retain their license
   texts, package metadata and inventory under `assets/zzz-extract/licenses`.
   The source license is included there too. Build pins and deliberate reader

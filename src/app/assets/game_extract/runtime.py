@@ -64,7 +64,7 @@ def ensure_runtime(cancel, bundle=None):
             raise ValueError("Unsupported extraction runtime version.")
         files = record.get("files", {})
         required = {executable.name, "CUE4Parse.dll", "CUE4Parse-Conversion.dll", "CUE4Parse-Natives.dll",
-                    "oodle-data-shared.dll", "zlib-ng2.dll", "keys.json", "ModViewer.GameExtract.deps.json", "ModViewer.GameExtract.runtimeconfig.json"}
+                    "oodle-data-shared.dll", "zlib-ng2.dll", "vcruntime140.dll", "keys.json", "ModViewer.GameExtract.deps.json", "ModViewer.GameExtract.runtimeconfig.json"}
         if not isinstance(files, dict) or not required.issubset(files) or len(files) > 2000:
             raise ValueError("Incomplete extraction runtime manifest.")
         for relative, digest in files.items():

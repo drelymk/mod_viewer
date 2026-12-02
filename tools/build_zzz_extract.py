@@ -13,6 +13,8 @@ from build_game_extract import (
     ROOT,
     dependency_notices,
     download,
+    bundle_vc_runtime,
+    check_native_imports,
     inputs_fingerprint,
     resolve_dotnet,
     run,
@@ -259,6 +261,7 @@ def build(dotnet, update_locks=False, verify_format=False, force=False):
             if name.endswith("oodle-data-shared.dll")
         )
         (output / "oodle-data-shared.dll").write_bytes(archive.read(name))
+    bundle_vc_runtime(cache, output)
     native = upstream / "AnimeStudio.ACL/AnimeStudio.ACL.ZZZV2"
     run(
         [
@@ -321,6 +324,7 @@ def build(dotnet, update_locks=False, verify_format=False, force=False):
             file, output / "licenses" / (file.parent.name + "-" + file.name)
         )
     dependency_notices(cache / "nuget", output)
+    check_native_imports(output)
     run([output / "ModViewer.ZzzExtract.exe", "--self-test"])
     files = {
         file.relative_to(output).as_posix(): hashlib.sha256(

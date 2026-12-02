@@ -6,7 +6,9 @@
   private process-lifetime temp directory during explicit extraction, with
   cancellation, containment, size and digest checks, then run the pinned runtime
   validation. Never unpack on startup/model-load paths. Source builds keep ordinary
-  publish folders.
+  publish folders. Helper bundles carry every non-Windows DLL their binaries import
+  (an app-local, pin-verified VC++ runtime for prebuilt decoders); the build's PE
+  import scan fails otherwise, so users never install runtimes.
 - Native helper builds check the SDK selected by each `global.json` via PATH or an
   explicit `--dotnet`; never assume a machine-specific SDK cache. Let .NET resolve
   stable roll-forward in the project directory; never reject a newer selected SDK.

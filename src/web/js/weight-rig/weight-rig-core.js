@@ -400,7 +400,8 @@ const rigAnimation = createRigAnimation({
     setCharacterGroundAnchor(rigGroundAnchor(rig, binding?.meshes.keys() || knownMeshes));
   },
   suspendPhysics: (value) => rigPoseRuntime.setHumanoidEditPhysicsSuspended(value),
-  applyPose: (transforms, { finalize = false, morphs = null, playback = null } = {}) => {
+  hasCharacters: () => animationMeshes.hasCharacters(getAnimationBinding()),
+  applyPose: (transforms, { finalize = false, morphs = null, playback = null, keyed = null } = {}) => {
     animationMeshes.setMorphs(getAnimationBinding(), morphs);
     if (!transforms) {
       animationMeshes.stop();
@@ -408,7 +409,7 @@ const rigAnimation = createRigAnimation({
       setCharacterGroundAnchor(null);
     }
     if (transforms) {
-      animationMeshes.apply(transforms, { finalize });
+      animationMeshes.apply(transforms, { finalize, keyed });
       animationProps.apply(transforms, playback);
       if (!modelSkinningRig?.gameRig) return;
     }
@@ -459,6 +460,9 @@ export const weightRigApi = Object.freeze({
   // Every game prop shows unless the viewer turns them off (the snapshot's `hasProps` says whether any exist).
   getRigPropsShown: () => animationProps.showProps,
   setRigPropsShown: (value) => animationProps.setShowProps(value),
+  // Playback hides the characters the clip never moves unless the viewer turns that off.
+  getRigStillHidden: () => animationMeshes.hideStill,
+  setRigStillHidden: (value) => animationMeshes.setHideStill(value),
   setRigAnimationPlaying: rigAnimation.setPlaying,
   stopRigAnimation: rigAnimation.stop,
   seekRigAnimation: rigAnimation.seek,

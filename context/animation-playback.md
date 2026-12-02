@@ -10,7 +10,11 @@ and props as the viewer plays them. How each game produces them is in the
   v2 TQS sidecars bound to the normalized skeleton fingerprint. Binary clips are
   bounded, checksummed, frame-major local float32 tracks in Asset coordinates.
   Timing is endpoint-inclusive with normalized quaternion interpolation, the
-  original hierarchy and animated-world x inverse-rest-world deltas.
+  original hierarchy and animated-world x inverse-rest-world deltas. A v2 clip
+  with `storage: "keyed"` stores one full-skeleton rest frame plus per-frame rows
+  of its `keyed_bones` only (unkeyed bones hold that rest row); the shared reader
+  expands it to the full table, so consumers never see the compact form. Writers
+  use it only when the unkeyed rows are provably constant (`compact_clip`).
 - Optional native morphs append named frame-major weights to the clip binary with
   a contained, checksummed sparse-target sidecar. Extraction and library
   preservation validate checksums and finite samples/deltas. Playback does fresh
@@ -178,9 +182,17 @@ and props as the viewer plays them. How each game produces them is in the
   shows them only while a clip is applied (never at rest, in manual posing or after
   Stop), following the body mesh's model transform. Textured props use the body's
   game material profile and the shared registry under prop-scoped keys released on
-  disposal. Windowed props (`visible` or track `start`/`end`) show only inside a
+  disposal. Props download together and stay loaded across rig objects of the same
+  animation session; a prop that fails to pose is dropped, never thrown into the
+  playback frame. Windowed props (`visible` or track `start`/`end`) show only inside a
   window of the playing clip; props without windows (older libraries) show whenever
   a clip is applied. An abandoned or failed prop load disposes what it built.
 - The Show props toggle (on by default; beside Stop in the playback dock, mirrored
   in the Weight/Rig animation section, shown only when the rig has props) shows or
   hides all props at once.
+- Hide still characters (on by default; dock button and Weight/Rig checkbox, shown only for
+  rigs with characters): a prefab's characters are the subtrees under the bone after the
+  trunk all mesh bones share, valid only with two or more and no mesh skinned across them.
+  A clip's `keyed_bones` (both clips during a crossfade) decide which characters move;
+  the others' meshes are filtered from playback visibility, trunk-only meshes stay, and a
+  clip without keyed bones or moving no character hides nothing. Never changes manual visibility.

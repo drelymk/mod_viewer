@@ -3391,3 +3391,43 @@ def test_default_animation_lookup_follows_name_list_priority_then_own_sequence_s
         'matched': 'c2', 'sequence': 's1', 'listed': 's1', 'ordered': 'c1', 'unmatched': None, 'unset': None,
         'kinds': ['WWMI', 'GIMI', 'ZZMI', 'WWMI', None],
     }
+
+
+def _png_data_uri(width, height):
+    import base64
+    import zlib
+
+    def chunk(kind, body):
+        payload = kind + body
+        return (struct.pack('>I', len(body)) + payload
+                + struct.pack('>I', zlib.crc32(payload) & 0xFFFFFFFF))
+
+    rows = b''.join(b'\x00' + b'\x80\x40\x20\xff' * width for _ in range(height))
+    png = (b'\x89PNG\r\n\x1a\n'
+           + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 6, 0, 0, 0))
+           + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+    return 'data:image/png;base64,' + base64.b64encode(png).decode()
+
+
+def test_texture_larger_than_gpu_limit_is_rejected_with_its_size(module_page):
+    result = module_page.evaluate('''async uri => {
+      const factory = await import('./js/mesh/mesh-factory.js');
+      const limits = await import('./js/textures/gpu-limits.js');
+      const key = 'diffuse::wide.png';
+      const events = [];
+      window.addEventListener('mod-viewer-texture-load-error', event => events.push(event.detail));
+      const attempt = async max => {
+        limits.setMaxTextureDimension(max);
+        factory.setTextures({[key]: uri});
+        try { await factory.reloadTextures([key]); } catch { /* rejection is the contract */ }
+        return {usable: factory.hasTexture(key), ready: !!factory.getReadyTextureForPreview(key)};
+      };
+      const rejected = await attempt(4);
+      const accepted = await attempt(16);
+      limits.setMaxTextureDimension(Infinity);
+      return {rejected, accepted, events};
+    }''', _png_data_uri(8, 2))
+    assert result['rejected'] == {'usable': False, 'ready': False}
+    assert result['accepted'] == {'usable': True, 'ready': True}
+    assert [event['oversized'] for event in result['events']] == [
+        {'width': 8, 'height': 2, 'max': 4}]

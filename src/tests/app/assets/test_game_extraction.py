@@ -1215,7 +1215,7 @@ def test_bundled_runtime_pin_integrity_and_containment(tmp_path):
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     required = ("ModViewer.GameExtract.exe", "CUE4Parse.dll", "CUE4Parse-Conversion.dll", "CUE4Parse-Natives.dll",
-                "oodle-data-shared.dll", "zlib-ng2.dll", "keys.json", "ModViewer.GameExtract.deps.json", "ModViewer.GameExtract.runtimeconfig.json")
+                "oodle-data-shared.dll", "zlib-ng2.dll", "vcruntime140.dll", "keys.json", "ModViewer.GameExtract.deps.json", "ModViewer.GameExtract.runtimeconfig.json")
     files = {}
     for name in required:
         (bundle / name).write_bytes(b"synthetic runtime")

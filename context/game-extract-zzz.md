@@ -111,6 +111,14 @@ Shared rules: [game-extract.md](game-extract.md). ZZMI mod palette proof is in
   mesh is skinned to (a companion's own bones; its controller's states cannot be
   paired with body clips) is skipped and reported, and an earlier extraction's clip
   of that source is dropped from the preserved library.
+- Sibling outfits: one Avatar can draw several outfits (renderers named for another
+  character, skinned to their own skeleton) whose clips key only that skeleton. A
+  family clip gains a sibling's clip (`zzz_siblings`, metadata `companions`) only when
+  the sibling's family is the base family of a renderer name skinned to captured bones
+  the family's own renderers never use, the clip has the same suffix and exactly one
+  clip object, lasts as long as the body clip, mostly drives bones the body clip leaves
+  unkeyed, and drives a captured-skinned one. It writes only those bones; overlapping
+  siblings are ambiguous and add nothing.
 - Root motion: keep a clip's complete Animator `MotionT`/`MotionQ` muscle set (an
   incomplete set stays an omitted channel) as the optional root-motion track.
 

@@ -757,6 +757,48 @@ def test_animation_mesh_preparation_is_lazy_and_frame_maps_are_reused(module_pag
     assert result == {'before': 0, 'live': {'prepared': 1, 'applied': 2, 'reused': True}, 'finalized': 2, 'cleared': True, 'fillOnly': True}
 
 
+def test_playback_hides_characters_whose_skeleton_the_clip_never_moves(module_page):
+    result = module_page.evaluate('''async () => {
+      const {animationCharacters,createAnimationMeshSession}=await import('./js/weight-rig/rig-animation-meshes.js');
+      // 0 mesh-space > 1 trunk > two characters (2: bones 3,4 / 5: bones 6,7) and a shared FX bone 8.
+      const parents=[-1,0,1,2,3,1,5,6,1];
+      const bones=parents.map(parent=>({parent}));
+      const meshes=['a','b','c','trunk'].map(name=>({name,visible:true,userData:{}}));
+      const [a,b,c,trunk]=meshes;
+      const binding={rig:{bones},meshes:new Map([
+        [a,new Map([[0,3],[1,4]])],[b,new Map([[0,6]])],[c,new Map([[0,7]])],[trunk,new Map([[0,1]])]])};
+      const groups=animationCharacters(binding);
+      const names=owner=>[...groups.characters.get(owner)].map(mesh=>mesh.name);
+      const owners=Object.fromEntries([3,4,6,7,1,8].map(bone=>[bone,groups.ownerOf(bone)]));
+      // A mesh skinned across both characters, or a single character, has no characters to tell apart.
+      const straddling={rig:{bones},meshes:new Map([[a,new Map([[0,3],[1,6]])],[b,new Map([[0,7]])]])};
+      const single={rig:{bones},meshes:new Map([[a,new Map([[0,3]])],[b,new Map([[0,4]])]])};
+      const shown=[];
+      const session=createAnimationMeshSession({states:new Map(),skinningRuntime:{},
+        setVisibility:set=>shown.push(set&&[...set].map(mesh=>mesh.name).sort().join('')),invalidateShadow:()=>{},requestRender:()=>{}});
+      session.prepare(binding);
+      const move=keyed=>{session.apply(new Map(),{keyed});return shown.at(-1);};
+      const only=move([[3,4]]);               // only the first character moves
+      const both=move([[3,4],[6]]);           // a crossfade between clips moving each
+      const none=move([[0,1]]);               // trunk-only clip: nothing to tell apart
+      const unknown=move([undefined]);        // a clip without keyed bones hides nothing
+      move([[6]]);session.setHideStill(false);const off=shown.at(-1);
+      session.setHideStill(true);const on=shown.at(-1);
+      session.stop();
+      return {count:groups.characters.size,first:names(groups.ownerOf(3)),second:names(groups.ownerOf(6)),owners,
+        straddling:animationCharacters(straddling),single:animationCharacters(single),only,both,none,unknown,off,on,
+        stopped:shown.at(-1)};
+    }''')
+    assert result['count'] == 2 and result['first'] == ['a'] and result['second'] == ['b', 'c']
+    # Bones under a character belong to it; trunk bones and the unskinned FX bone belong to none.
+    assert result['owners'] == {'3': 2, '4': 2, '6': 5, '7': 5, '1': None, '8': 8}
+    assert result['straddling'] is None and result['single'] is None
+    # Meshes skinned only to the trunk stay visible whatever moves.
+    assert result['only'] == 'atrunk' and result['both'] == 'abctrunk' and result['none'] == 'abctrunk'
+    assert result['unknown'] == 'abctrunk' and result['off'] == 'abctrunk' and result['on'] == 'bctrunk'
+    assert result['stopped'] is None
+
+
 @pytest.mark.parametrize('kind', ['asset', 'mod'])
 @pytest.mark.parametrize('partial', [False, True])
 def test_animation_panel_and_weight_rig_model_lifecycle(viewer, tmp_path, kind, partial):
@@ -1420,6 +1462,42 @@ def test_game_props_load_once_skin_by_rig_deltas_and_exist_only_while_a_clip_is_
     assert result['skinned'] == [0, 0, 3]
     # The prop follows the body mesh's model transform.
     assert result['world'] == [5, 0, 3]
+
+
+def test_props_survive_an_equal_rig_rebuild_and_a_failing_prop_never_throws_into_playback(module_page):
+    result = module_page.evaluate('''async () => {
+      const T = await import('three');
+      const {createAnimationProps} = await import('./js/weight-rig/rig-animation-props.js');
+      const buffer = new ArrayBuffer(3 * 56 + 12);
+      new Float32Array(buffer, 0, 24).set([0,0,1, 0,0,1, 0,0,  1,0,1, 0,0,1, 1,0,  0,1,1, 0,0,1, 0,1]);
+      new Uint16Array(buffer, 96, 12).set([1,0,0,0, 1,0,0,0, 1,0,0,0]);
+      new Float32Array(buffer, 120, 12).set([1,0,0,0, 1,0,0,0, 1,0,0,0]);
+      new Uint32Array(buffer, 168, 3).set([0,1,2]);
+      const url = URL.createObjectURL(new Blob([buffer]));
+      const descriptor = id => ({id, name:id, layout:'prop-v1', vertex_count:3, index_count:3,
+        data:{url, length:buffer.byteLength}, textures:{}});
+      let loads = 0;
+      const scene = new T.Scene();
+      const props = createAnimationProps({
+        loadProps: async () => { loads++; return {status:'ok', props:[descriptor('prop-01'), descriptor('prop-02')]}; },
+        getScene: () => scene, requestRender: () => {}});
+      const rig = () => ({id:'rig01', bones:[{},{}], animation_session:'session01', animation_props:[{}, {}]});
+      props.prepare(rig(), null);
+      await new Promise(r => setTimeout(r, 50));
+      // An equal rig object of the same session keeps the loaded props.
+      props.prepare(rig(), null);
+      await new Promise(r => setTimeout(r, 50));
+      props.apply(new Map([[0, new T.Matrix4()], [1, new T.Matrix4()]]));
+      const shown = scene.children.length;
+      // A prop that cannot pose is dropped instead of throwing into the playback frame.
+      let threw = false;
+      try { props.apply({get: () => { throw new Error('bad transform'); }}); } catch { threw = true; }
+      const afterFailure = scene.children.length;
+      props.dispose();
+      URL.revokeObjectURL(url);
+      return {loads, shown, threw, afterFailure};
+    }''')
+    assert result == {'loads': 1, 'shown': 2, 'threw': False, 'afterFailure': 0}
 
 
 def test_rigid_props_with_clip_windows_show_only_inside_them(module_page):

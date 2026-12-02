@@ -14,6 +14,10 @@ MAX_UNRESOLVED_TRACKS = .1
 # outfit's own skeleton, so a controller-paired body clip may also name the base outfit's
 # own bones; a clip authored for another skeleton still resolves almost nothing.
 MAX_PAIRED_UNRESOLVED_TRACKS = .5
+# A sibling outfit's clip must drive at least this share of its own bones beyond the body clip's.
+MIN_COMPANION_NEW_BONES = .5
+# Largest clip-duration difference (seconds) between a body clip and its sibling outfit's clip.
+COMPANION_DURATION_TOLERANCE = .001
 
 
 def dimension(binding):
@@ -191,12 +195,45 @@ def _overlay(layer, start, duration, targets, work, hash_to_bone, mask, morphs, 
     return written
 
 
-def convert(metadata, work, rig, avatar, morphs=None, *, layer=None, mask=frozenset(), max_unresolved=None):
+def hash_bones(avatar):
+    """``{path hash: rig bone index}``; rig bone 0 is the mesh-space root, so Avatar bones follow it."""
+    return {bone["hash"]: index + 1 for index, bone in enumerate(avatar["bones"])}
+
+
+def companion_mask(body, layer, mask, companion, hash_to_bone, skinned):
+    """Path hashes a sibling outfit's clip may write over ``body``, or None when it is no companion.
+
+    A prefab can hold several outfits, each with its own skeleton and clip family, while an
+    outfit's clips key only its own skeleton. A sibling clip qualifies only when it lasts as
+    long as the body clip, resolves on the Avatar, mostly drives bones the body clip (and its
+    skin layer) leaves unkeyed, and drives at least one bone a captured mesh is skinned to.
+    The sibling never overwrites a bone the body clip keys.
+    """
+    start, stop = timing(body)
+    other_start, other_stop = timing(companion)
+    if abs((stop - start) - (other_stop - other_start)) > COMPANION_DURATION_TOLERANCE:
+        return None
+    taken = {binding["path"] for binding in body["bindings"] if binding["type"] == "Transform"}
+    if layer is not None:
+        taken |= {binding["path"] for binding in layer["bindings"] if binding["type"] == "Transform" and binding["path"] in mask}
+    own = {binding["path"] for binding in companion["bindings"] if binding["type"] == "Transform"}
+    if not own or sum(path not in hash_to_bone for path in own) > len(own) * MAX_UNRESOLVED_TRACKS:
+        return None
+    new = frozenset(path for path in own if path in hash_to_bone and path not in taken)
+    if len(new) < len(own) * MIN_COMPANION_NEW_BONES or skinned.isdisjoint(hash_to_bone[path] for path in new):
+        return None
+    return new
+
+
+def convert(metadata, work, rig, avatar, morphs=None, *, layer=None, mask=frozenset(), max_unresolved=None,
+            companions=()):
     """Convert one native clip to version-2 TQS data.
 
     ``layer`` is an optional synced override clip (an outfit's skin layer) that replaces the
     body's value for the bones whose path hashes are in ``mask`` (and for facial curves it
-    animates), following the body's normalized time. Returns ``(binary, frames, duration,
+    animates), following the body's normalized time. ``companions`` are ``(clip, path hashes)``
+    pairs of sibling outfit clips (see :func:`companion_mask`), each writing only its own
+    path hashes; the caller drops overlapping (ambiguous) siblings. Returns ``(binary, frames, duration,
     unsupported, morph, keyed, root_motion)``.
     """
     start, stop = timing(metadata)
@@ -209,7 +246,7 @@ def convert(metadata, work, rig, avatar, morphs=None, *, layer=None, mask=frozen
     total = sampled.shape[1]
     poses = np.array([[*b["translation"], *b["rotation"], *b["scale"]] for b in rig["bones"]], dtype=float)
     output = np.broadcast_to(poses, (frames, *poses.shape)).copy()
-    hash_to_bone = {bone["hash"]: index + 1 for index, bone in enumerate(avatar["bones"])}
+    hash_to_bone = hash_bones(avatar)
     cursor, written, unsupported = 0, set(), 0
     # A clip shared across outfits may animate bones this model lacks (for example earrings).
     # Bone hashes cover full paths, so an absent bone has no descendants in the rig and its
@@ -267,6 +304,9 @@ def convert(metadata, work, rig, avatar, morphs=None, *, layer=None, mask=frozen
     policies = {metadata.get("blend_shape_clamp")} if morph_columns else set()
     if layer is not None:
         written |= _overlay(layer, start, duration, targets, work, hash_to_bone, mask, morphs, output, morph_columns, policies)
+    for clip, paths in companions:
+        # The sibling's own face and Animator curves belong to its outfit and are not exported.
+        written |= _overlay(clip, start, duration, targets, work, hash_to_bone, paths, None, output, {}, set())
     if not np.isfinite(output).all() or np.any(np.abs(output) > 1e6):
         raise ValueError("The native animation transform table is invalid.")
     root_motion = track = None

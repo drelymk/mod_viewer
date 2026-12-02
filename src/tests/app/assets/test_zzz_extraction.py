@@ -18,7 +18,7 @@ from app.assets import index
 from app.assets.animations import AnimationSessions, read_clip
 from app.assets.animation_morphs import read_morphs
 from app.assets.game_extract import (zzz_animation, zzz_index, zzz_layers, zzz_morphs, zzz_native, zzz_pipeline,
-                                     unity_dds, zzz_prop_textures, zzz_props, zzz_runtime)
+                                     unity_dds, zzz_prop_textures, zzz_props, zzz_runtime, zzz_siblings)
 from app.assets.game_extract.pipeline import rest_worlds
 from app.assets.game_extract.runtime import ExtractionCancelled
 from app.assets.loader.hash_asset import load_hash_asset
@@ -1512,7 +1512,7 @@ def test_zzz_runtime_manifest_integrity_containment_and_cancellation(tmp_path):
     bundle = tmp_path / "runtime"
     bundle.mkdir()
     names = ("ModViewer.ZzzExtract.exe", "UnityReader.dll", "AnimeStudio.ACL.ZZZV2.dll", "AnimeStudio.ACL.DB.dll",
-             "oodle-data-shared.dll", "ModViewer.ZzzExtract.deps.json", "ModViewer.ZzzExtract.runtimeconfig.json")
+             "oodle-data-shared.dll", "vcruntime140.dll", "ModViewer.ZzzExtract.deps.json", "ModViewer.ZzzExtract.runtimeconfig.json")
     files = {}
     for name in names:
         (bundle / name).write_bytes(b"synthetic runtime")
@@ -1575,6 +1575,67 @@ def test_zzz_skin_layer_overrides_only_masked_bones_and_facial_curves_at_normali
                               blend_shape_clamp=False)
     with pytest.raises(ValueError, match="weight policy"):
         zzz_animation.convert(body_shape, client.work, rig, avatar, morphs, layer=layer, mask=frozenset({0}))
+
+
+def test_zzz_sibling_outfit_clip_drives_only_unkeyed_skinned_bones_of_an_equal_length_body_clip(tmp_path):
+    _root, _asset, _record, avatar, _mesh, _rows, client = fixture(tmp_path)
+    rig = dict(bones=[dict(translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1])] * 4)
+    avatar["bones"].append(dict(path="Root/Sibling01", hash=200, parent=0, translation=[0, 0, 0],
+                                rotation=[0, 0, 0, 1], scale=[1, 1, 1]))
+    hash_to_bone = zzz_animation.hash_bones(avatar)
+    assert hash_to_bone == {0: 1, 100: 2, 200: 3}
+    body = _native_clip(client.work, "body", [_translation(100)], [[1, 0, 0], [2, 0, 0]])
+    sibling = _native_clip(client.work, "sibling", [_translation(200), _translation(100)],
+                           [[0, 3, 0, 9, 9, 9], [0, 5, 0, 9, 9, 9]])
+    mask = zzz_animation.companion_mask(body, None, frozenset(), sibling, hash_to_bone, {3})
+    # The body clip keeps the bone it keys; the sibling supplies only the bone the body leaves unkeyed.
+    assert mask == frozenset({200})
+    data, frames, _duration, _omitted, _morph, keyed, _motion = zzz_animation.convert(
+        body, client.work, rig, avatar, companions=[(sibling, mask)])
+    poses = np.frombuffer(data, "<f4", count=frames * 4 * 10).reshape(frames, 4, 10)
+    assert keyed == [2, 3] and poses[30, 2, :3] == pytest.approx([1.5, 0, 0]) and poses[30, 3, :3] == pytest.approx([0, 4, 0])
+    # The sibling must be as long as the body, drive a skinned bone, and mostly drive bones the body leaves unkeyed.
+    longer = _native_clip(client.work, "longer", [_translation(200)], [[0, 3, 0], [0, 5, 0]], stop=2.0)
+    assert zzz_animation.companion_mask(body, None, frozenset(), longer, hash_to_bone, {3}) is None
+    assert zzz_animation.companion_mask(body, None, frozenset(), sibling, hash_to_bone, {1}) is None
+    overlapping = _native_clip(client.work, "overlapping", [_translation(100)], [[0, 3, 0], [0, 5, 0]])
+    assert zzz_animation.companion_mask(body, None, frozenset(), overlapping, hash_to_bone, {2}) is None
+    # Two siblings driving the same bones are ambiguous: the body clip converts without either.
+    job = dict(body=body, skin=None, mask=frozenset(), unresolved=None)
+    reader = type("Reader", (), dict(work=client.work, read=staticmethod(lambda row: row)))
+    result, layered, used = zzz_pipeline._convert_job(reader, job, rig, avatar, None, [sibling, sibling], {3})
+    assert result[5] == [2] and not layered and used == []
+
+
+def test_zzz_sibling_outfit_clips_are_discovered_from_renderers_skinned_beyond_the_familys_own_bones():
+    def renderer(path, avatar, bones, cab="CAB-prefab"):
+        return dict(type="SkinnedMeshRenderer", cab=cab, path_id=1,
+                    renderer=dict(path=path, avatar=dict(cab="CAB-avatar", path_id=avatar), bone_paths=bones))
+
+    def clip(name, path_id=1, block="a"):
+        return dict(type="AnimationClip", name=name, cab="CAB-" + name, path_id=path_id, block=block, offset=0, file_ordinal=0)
+
+    family = "Avatar_Female_Size01_Alpha"
+    rows = [dict(type="Avatar", name=family + "_Avatar", cab="CAB-avatar", path_id=7),
+            renderer("Alpha_Body_1", 7, ["Root/Alpha"]), renderer("Beta_Body_1", 7, ["Root/Beta"]),
+            renderer("Gamma_Body_1", 7, ["Root/Alpha"]), renderer("Delta_Body_1", 7, ["Root/Delta"], cab="CAB-other"),
+            clip(family + "_Ani_Idle"), clip("Avatar_Female_Size02_Beta_Ani_Idle"), clip("Avatar_Female_Size02_Beta_Ani_Run"),
+            clip("Avatar_Female_Size02_Beta_Moonlit_Ani_Idle"), clip("Avatar_Female_Size03_Delta_Ani_Idle"),
+            clip("Avatar_Female_Size02_Beta_Ani_Dup", 1), clip("Avatar_Female_Size02_Beta_Ani_Dup", 2)]
+    rows.append(dict(type="Avatar", name="Avatar_Female_Size02_Beta_Avatar", cab="CAB-beta", path_id=8))
+    rows.append(dict(type="Avatar", name="Avatar_Female_Size02_Beta_Moonlit_Avatar", cab="CAB-moon", path_id=9))
+    rows.append(dict(type="Avatar", name="Avatar_Female_Size03_Delta_Avatar", cab="CAB-delta", path_id=10))
+    families = zzz_siblings.avatar_families(rows, zzz_pipeline._family)
+    # Only a character skinned to a bone the family's own character never uses names a sibling outfit,
+    # and a variant family never names the outfit's clips.
+    stems = zzz_siblings.sibling_stems(rows, families, family, ["Root/Alpha", "Root/Beta", "Root/Delta"])
+    assert stems == {"Beta", "Delta"}
+    companions = zzz_siblings.Companions(rows, families, family, ["Root/Alpha", "Root/Beta"])
+    assert companions.families == ["Avatar_Female_Size02_Beta"]
+    assert [row["name"] for row in companions.candidates(family + "_Ani_Idle")] == ["Avatar_Female_Size02_Beta_Ani_Idle"]
+    assert companions.candidates(family + "_Ani_Walk") == [] and companions.candidates("Avatar_Other_Ani_Idle") == []
+    # A sibling name matching two different clip objects is ambiguous and offers nothing.
+    assert companions.candidates(family + "_Ani_Dup") == []
 
 
 @pytest.mark.parametrize("layers, expected, reason", [
@@ -1843,3 +1904,74 @@ def test_prop_texture_reads_are_bounded_but_cover_a_many_part_character():
         reader.read(dict(block="b", offset=0, cab="c", file_ordinal=0, path_id=number))
     with pytest.raises(ValueError, match="too many texture reads"):
         reader.read(dict(block="b", offset=0, cab="c", file_ordinal=0, path_id=limit))
+
+
+def _grid_mesh(columns=5, rows=4):
+    """Native quad grid with unique positions and UVs, as (positions, uv, triangles)."""
+    points = [(x, y) for y in range(rows) for x in range(columns)]
+    positions = np.array([[x * .1, y * .13, .02 * ((x + y) % 3)] for x, y in points])
+    uv = np.array([[x / columns, y / rows] for x, y in points])
+    triangles = []
+    for y in range(rows - 1):
+        for x in range(columns - 1):
+            a, b, c, d = y * columns + x, y * columns + x + 1, (y + 1) * columns + x, (y + 1) * columns + x + 1
+            triangles += [[a, b, c], [b, d, c]]
+    return positions, uv, np.array(triangles)
+
+
+@pytest.mark.parametrize("case", [
+    "exact", "shuffled", "rotated", "reversed", "subset", "uv_off", "position_off", "missing_key", "duplicate_native",
+    "duplicate_triangle", "non_finite", "empty",
+])
+def test_vectorized_triangle_mapping_matches_the_reference_proof(case):
+    rng = np.random.default_rng(7)
+    positions, uv, indices = _grid_mesh()
+    if case == "duplicate_native":
+        positions[7], uv[7] = positions[8], uv[8]
+    order = rng.permutation(len(positions)) if case in ("shuffled", "rotated", "reversed", "duplicate_native") else np.arange(len(positions))
+    # Captured vertex ``n`` is native vertex ``order[n]``.
+    inverse = np.argsort(order)
+    triangles = inverse[indices]
+    if case == "rotated":
+        triangles = np.roll(triangles, 1, axis=1)
+    if case == "reversed":
+        triangles = triangles[:, [0, 2, 1]]
+    if case == "subset":
+        triangles = triangles[: len(triangles) // 2]
+    if case == "duplicate_triangle":
+        triangles = np.concatenate([triangles, triangles[:2]])
+    if case == "empty":
+        triangles = triangles[:0]
+    captured_positions = positions[order].astype(np.float32)
+    captured_uv = uv[order].astype(np.float32)
+    if case == "uv_off":
+        captured_uv[3, 0] += 2e-4
+    if case == "position_off":
+        captured_positions[5, 1] += 2e-4
+    if case == "missing_key":
+        captured_positions[2] += 5
+    if case == "non_finite":
+        captured_positions[4, 0] = np.nan
+    used = np.unique(triangles)
+    if case not in ("subset", "empty"):
+        used = np.arange(len(captured_positions))
+    remap = {int(old): new for new, old in enumerate(used)}
+    part = dict(positions=captured_positions[used], uv=captured_uv[used],
+                indices=[[remap[int(v)] for v in row] for row in triangles])
+    if case == "non_finite":
+        # Unrepresentable grid keys keep the reference path's exact behavior.
+        with pytest.raises(ValueError):
+            zzz_native._triangle_mapping_reference(part, positions, uv, indices)
+        with pytest.raises(ValueError):
+            zzz_native._triangle_mapping(part, positions, uv, indices, {})
+        return
+    reference = zzz_native._triangle_mapping_reference(part, positions, uv, indices)
+    cache = {}
+    for _reuse in range(2):  # The second call reuses the cached native signature index.
+        result = zzz_native._triangle_mapping(part, positions, uv, indices, cache)
+        assert result == reference
+        assert result is None or list(result.items()) == list(reference.items())
+    if case in ("exact", "shuffled", "rotated", "reversed", "duplicate_triangle", "subset"):
+        assert reference is not None and len(reference) == len(used)
+    if case in ("uv_off", "position_off", "missing_key", "duplicate_native"):
+        assert reference is None

@@ -9,6 +9,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 from urllib.request import urlopen
@@ -45,6 +46,12 @@ PINS = {
         "https://github.com/NotOfficer/Zlib-ng.NET/releases/download/1.0.0/zlib-ng2.dll.gz",
         "e11f814f64821c482fb81c05fb20d9e5a3be0feb0e2f8fd9480d1f341163e2c1",
     ),
+    # Microsoft-signed app-local VC++ runtime (vcruntime140.dll 14.42) for the prebuilt
+    # Oodle and zlib-ng DLLs, taken from CPython's redistributable embeddable package.
+    "vcruntime": (
+        "https://www.python.org/ftp/python/3.14.2/python-3.14.2-embed-amd64.zip",
+        "f05e28d161c6b15af64a7cb7f08b4a22b3a6b03eee71baee24ea557b3bdd5798",
+    ),
 }
 
 
@@ -76,6 +83,122 @@ def source(name, cache):
                 raise ValueError("Unsafe source archive member")
         archive.extractall(destination)
     return next(path for path in destination.iterdir() if path.is_dir())
+
+
+# Windows components every supported system provides. Anything else a helper binary
+# imports must ship beside it, so the portable app never needs a runtime install.
+SYSTEM_DLLS = frozenset(
+    {
+        "advapi32.dll",
+        "bcrypt.dll",
+        "crypt32.dll",
+        "dbghelp.dll",
+        "fontsub.dll",
+        "iphlpapi.dll",
+        "kernel32.dll",
+        "mscoree.dll",
+        "msvcrt.dll",
+        "ntdll.dll",
+        "ole32.dll",
+        "oleaut32.dll",
+        "rpcrt4.dll",
+        "secur32.dll",
+        "shell32.dll",
+        "sspicli.dll",
+        "ucrtbase.dll",
+        "user32.dll",
+        "version.dll",
+        "winmm.dll",
+        "ws2_32.dll",
+    }
+)
+
+
+def bundle_vc_runtime(cache, output):
+    """Place the pinned app-local VC++ runtime beside the helper's native DLLs."""
+    with zipfile.ZipFile(io.BytesIO(download("vcruntime", cache))) as archive:
+        (Path(output) / "vcruntime140.dll").write_bytes(
+            archive.read("vcruntime140.dll")
+        )
+
+
+def pe_imports(data):
+    """DLL names in a PE image's import and delay-import tables."""
+    try:
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        if data[pe : pe + 4] != b"PE\0\0":
+            raise ValueError("Malformed PE image")
+        section_count = struct.unpack_from("<H", data, pe + 6)[0]
+        optional_size = struct.unpack_from("<H", data, pe + 20)[0]
+        optional = pe + 24
+        magic = struct.unpack_from("<H", data, optional)[0]
+        if magic == 0x10B:
+            directories = optional + 96
+        elif magic == 0x20B:
+            directories = optional + 112
+        else:
+            raise ValueError("Malformed PE image")
+        sections = []
+        table = optional + optional_size
+        for index in range(section_count):
+            _, virtual_size, virtual_address, raw_size, raw_pointer = (
+                struct.unpack_from("<8sIIII", data, table + 40 * index)
+            )
+            sections.append((virtual_address, max(virtual_size, raw_size), raw_pointer))
+
+        def offset(rva):
+            for start, span, raw_pointer in sections:
+                if start <= rva < start + span:
+                    return rva - start + raw_pointer
+            raise ValueError("Malformed PE image")
+
+        names = []
+        for directory, stride, name_field in ((1, 20, 12), (13, 32, 4)):
+            rva = struct.unpack_from("<I", data, directories + 8 * directory)[0]
+            if not rva:
+                continue
+            position = offset(rva)
+            while True:
+                name_rva = struct.unpack_from("<I", data, position + name_field)[0]
+                if not name_rva:
+                    break
+                start = offset(name_rva)
+                end = data.index(b"\0", start)
+                names.append(data[start:end].decode("ascii"))
+                position += stride
+        return names
+    except (struct.error, IndexError, UnicodeDecodeError) as error:
+        raise ValueError("Malformed PE image") from error
+
+
+def check_native_imports(output):
+    """Fail the build when a helper binary needs a DLL that is neither bundled nor Windows."""
+    output = Path(output)
+    # Windows resolves dependencies from the executable's directory, so only top-level files count.
+    bundled = {path.name.lower() for path in output.iterdir() if path.is_file()}
+    unresolved = {}
+    for path in sorted(output.rglob("*")):
+        if path.suffix.lower() not in (".dll", ".exe") or not path.is_file():
+            continue
+        missing = sorted(
+            {
+                name
+                for name in pe_imports(path.read_bytes())
+                if name.lower() not in bundled
+                and name.lower() not in SYSTEM_DLLS
+                and not name.lower().startswith(("api-ms-win-", "ext-ms-"))
+            },
+            key=str.lower,
+        )
+        if missing:
+            unresolved[path.relative_to(output).as_posix()] = missing
+    if unresolved:
+        raise ValueError(
+            "Helper binaries import DLLs that are neither bundled nor part of Windows: "
+            + "; ".join(
+                f"{file}: {', '.join(names)}" for file, names in unresolved.items()
+            )
+        )
 
 
 def run(command, **options):
@@ -333,6 +456,7 @@ def build(dotnet="dotnet", *, update_locks=False, verify_format=False, force=Fal
             archive.read("bin/oodle-data-shared.dll")
         )
     (output / "zlib-ng2.dll").write_bytes(gzip.decompress(download("zlib", cache)))
+    bundle_vc_runtime(cache, output)
     (output / "keys.json").write_bytes(download("keys", cache))
     notices = output / "licenses"
     notices.mkdir(exist_ok=True)
@@ -343,6 +467,7 @@ def build(dotnet="dotnet", *, update_locks=False, verify_format=False, force=Fal
         ROOT / "docs/THIRD_PARTY_NOTICES.md", notices / "THIRD_PARTY_NOTICES.md"
     )
     dependency_notices(Path(environment["NUGET_PACKAGES"]), output)
+    check_native_imports(output)
     run([output / "ModViewer.GameExtract.exe", "--self-test"])
     files = {
         path.relative_to(output).as_posix(): hashlib.sha256(

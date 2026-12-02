@@ -12,7 +12,7 @@ from app.assets.animations import read_clip
 from . import (animator_sequences, gi_animation, gi_index, gi_props, gi_skill_objects, twin_parts, zzz_index, zzz_morphs,
                zzz_native, zzz_pipeline, zzz_props)
 from .mecanim import HumanSolver
-from .pipeline import (clip_id, document, manifest_props, preserve_library, report_props, rest_worlds, reusable_clip_key,
+from .pipeline import (MAX_LIBRARY_BYTES, clip_id, document, manifest_props, preserve_library, report_props, rest_worlds, reusable_clip_key,
                        write_document)
 from .runtime import ExtractionCancelled, check_cancelled, clear_samples
 
@@ -338,7 +338,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         body["points"][key] = point_tracks
         provenance.append(dict(id=key, source=source, state=pair["state"], layers=layers))
         imported += 1
-        if len(entries) > 1024 or sum(file.stat().st_size for file in library.rglob("*") if file.is_file()) > 2 * 1024 ** 3:
+        if len(entries) > 1024 or sum(file.stat().st_size for file in library.rglob("*") if file.is_file()) > MAX_LIBRARY_BYTES:
             raise ValueError("The extracted animation library exceeds its size limit.")
     if not imported:
         raise ValueError("No compatible Genshin Impact animation clips could be converted. Existing Asset files were preserved.")

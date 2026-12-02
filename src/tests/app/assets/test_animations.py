@@ -427,6 +427,63 @@ def test_animation_library_containment_integrity_and_session_lifecycle(tmp_path,
     assert sessions.catalog(str(tmp_path), "Asset01", rig, lambda: True)["animations"] == []
 
 
+def _keyed_clip(frames=4, bones=5, keyed=(1, 3), motion=True):
+    """A full version-2 TQS table whose unkeyed bones hold one rest row, plus an optional root-motion track."""
+    import numpy as np
+    rest = np.zeros((bones, 10))
+    rest[:, 3:7] = [0, 0, 0, 1]
+    rest[:, 7:] = 1
+    rest[:, 0] = np.arange(bones)
+    table = np.broadcast_to(rest, (frames, bones, 10)).copy()
+    for frame in range(frames):
+        table[frame, list(keyed), 0] += frame + 1
+    data = table.astype("<f4").tobytes()
+    if motion:
+        track = np.zeros((frames, 7))
+        track[:, 6] = 1
+        data += track.astype("<f4").tobytes()
+    return data
+
+
+def test_keyed_only_clip_storage_expands_to_the_full_table_and_rejects_invalid_forms(tmp_path):
+    import numpy as np
+    from app.assets.animations import compact_clip, read_clip
+
+    frames, bones, keyed = 4, 5, [1, 3]
+    full = _keyed_clip(frames, bones, keyed)
+    rig = dict(id="c" * 64, bones=[dict(name=f"B{n}") for n in range(bones)])
+    compact = compact_clip(full, frames, bones, keyed)
+    assert len(compact) == len(full) - frames * bones * 40 + (bones + frames * len(keyed)) * 40
+    metadata = dict(format="mod-viewer-animation", version=2, coordinate_space="asset", layout="frame-major-tqs-f32le",
+                    skeleton_id=rig["id"], frame_count=frames, bone_count=bones, duration=1, data_file="Clip01.bin",
+                    keyed_bones=keyed, storage="keyed", root_motion=dict(bone=0))
+    entry = dict(id="clip01", name="Clip 01", file="Clip01.json", duration=1)
+
+    def read(data, **changes):
+        (tmp_path / "Clip01.bin").write_bytes(data)
+        (tmp_path / "Clip01.json").write_text(json.dumps({**metadata, "sha256": hashlib.sha256(data).hexdigest(), **changes}))
+        return read_clip(str(tmp_path), entry, rig)
+
+    raw, data = read(compact)
+    assert data == full and raw["storage"] == "keyed"
+    for change in (dict(storage="other"), dict(keyed_bones=list(range(bones))), dict(keyed_bones=[]), dict(version=1)):
+        with pytest.raises(ValueError):
+            read(compact, **change)
+    with pytest.raises(ValueError, match="incomplete or has changed"):
+        read(compact[:-4])
+    bad = bytearray(compact)
+    struct.pack_into("<4f", bad, 12, 0, 0, 0, 5)
+    with pytest.raises(ValueError, match="invalid transforms"):
+        read(bytes(bad))
+    # Storage is refused (never lossy) when an unkeyed bone moves or every bone is keyed.
+    moving = bytearray(full)
+    struct.pack_into("<f", moving, (2 * 10) * 4 + (bones * 10) * 4, 9)
+    assert compact_clip(bytes(moving), frames, bones, keyed) is None
+    assert compact_clip(full, frames, bones, list(range(bones))) is None
+    assert compact_clip(full, frames, bones, []) is None
+    assert np.frombuffer(compact, "<f4", count=bones * 10).reshape(bones, 10)[[0, 2, 4], 0].tolist() == [0, 2, 4]
+
+
 # Root, Spine, Arm, Twist, a Chain (with a child) and an unskinned helper.
 _RUNTIME_CORE = {0, 1, 2, 3}
 _RUNTIME_SKINNED = {0, 1, 2, 3, 4, 5}
@@ -500,8 +557,8 @@ def test_runtime_and_keyed_evidence_gate_secondary_bones_per_clip(tmp_path, monk
         assert result["status"] == "ok"
         return result["clip"]
 
-    # Runtime bones the clip does not key are simulated.
-    assert load_clip()["secondary_bones"] == [1]
+    # Runtime bones the clip does not key are simulated; the keyed bones reach the viewer.
+    assert load_clip()["secondary_bones"] == [1] and load_clip()["keyed_bones"] == [0]
     # An invalid runtime list is ignored without failing the clip.
     manifest["runtime_bones"] = [5]
     write()
@@ -510,7 +567,7 @@ def test_runtime_and_keyed_evidence_gate_secondary_bones_per_clip(tmp_path, monk
     manifest["runtime_bones"] = [0, 1]
     del metadata["keyed_bones"]
     write()
-    assert "secondary_bones" not in load_clip()
+    assert "secondary_bones" not in load_clip() and "keyed_bones" not in load_clip()
 
 
 def test_captured_weights_follow_geometry_vertex_compaction(tmp_path):

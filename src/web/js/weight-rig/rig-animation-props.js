@@ -49,10 +49,19 @@ function propMesh(descriptor, buffer, boneCount, textured) {
   const position = new Float32Array(vertices * 3);
   const normal = new Float32Array(vertices * 3);
   const uv = new Float32Array(vertices * 2);
+  // Strided copies: a view per vertex would allocate hundreds of thousands of typed
+  // arrays on the main thread, the very frames the clip is playing in.
   for (let vertex = 0; vertex < vertices; vertex++) {
-    position.set(records.subarray(vertex * 8, vertex * 8 + 3), vertex * 3);
-    normal.set(records.subarray(vertex * 8 + 3, vertex * 8 + 6), vertex * 3);
-    uv.set(records.subarray(vertex * 8 + 6, vertex * 8 + 8), vertex * 2);
+    const source = vertex * 8;
+    const point = vertex * 3;
+    position[point] = records[source];
+    position[point + 1] = records[source + 1];
+    position[point + 2] = records[source + 2];
+    normal[point] = records[source + 3];
+    normal[point + 1] = records[source + 4];
+    normal[point + 2] = records[source + 5];
+    uv[vertex * 2] = records[source + 6];
+    uv[vertex * 2 + 1] = records[source + 7];
   }
   // Each prop gets a compact skeleton of only the (rig or prop) bones it uses.
   const palette = [];
@@ -79,7 +88,12 @@ function propMesh(descriptor, buffer, boneCount, textured) {
   // Props without proven textures stay a neutral untextured material.
   const material =
     textured?.material ||
-    new MeshStandardNodeMaterial({ color: 0x9aa0a8, metalness: 0.35, roughness: 0.5, side: DoubleSide });
+    new MeshStandardNodeMaterial({
+      color: 0x9aa0a8,
+      metalness: 0.35,
+      roughness: 0.5,
+      side: DoubleSide,
+    });
   // Bones stay outside the scene graph; their world matrices are asset-space deltas,
   // and an identity bind keeps the prop vertices in asset space.
   const bones = palette.map(() => {
@@ -136,7 +150,14 @@ function propTracks(descriptor, buffer) {
       offset + size > buffer.byteLength
     )
       return null;
-    tracks.set(clip, { values: new Float32Array(buffer, offset, size / 4), frames, duration, start, end, floats });
+    tracks.set(clip, {
+      values: new Float32Array(buffer, offset, size / 4),
+      frames,
+      duration,
+      start,
+      end,
+      floats,
+    });
   }
   return tracks.size ? tracks : null;
 }
@@ -218,22 +239,33 @@ export function createAnimationProps({ loadProps, getScene, requestRender, mater
   }
   function update() {
     const scene = getScene();
+    let broken = null;
     for (const prop of props) {
       if (!visible(prop)) {
         prop.mesh.removeFromParent();
         continue;
       }
-      if (prop.animation) {
-        // A null socket is a placement fixed in asset space.
-        const socket = (prop.animation.socket !== null && transforms.get(prop.animation.socket)) || IDENTITY;
-        poseTrack(prop, prop.animation.tracks.get(playback.clip), socket, playback.time);
-      } else {
-        prop.palette.forEach((bone, slot) => {
-          prop.mesh.skeleton.bones[slot].matrixWorld.copy(transforms.get(bone) || IDENTITY);
-        });
+      try {
+        if (prop.animation) {
+          // A null socket is a placement fixed in asset space.
+          const socket = (prop.animation.socket !== null && transforms.get(prop.animation.socket)) || IDENTITY;
+          poseTrack(prop, prop.animation.tracks.get(playback.clip), socket, playback.time);
+        } else {
+          prop.palette.forEach((bone, slot) => {
+            prop.mesh.skeleton.bones[slot].matrixWorld.copy(transforms.get(bone) || IDENTITY);
+          });
+        }
+        prop.mesh.skeleton.update();
+        if (prop.mesh.parent !== scene) scene.add(prop.mesh);
+      } catch {
+        // Props are optional: one that cannot pose is dropped rather than throwing into the
+        // playback frame, which would end the clip's animation loop.
+        (broken ||= []).push(prop);
       }
-      prop.mesh.skeleton.update();
-      if (prop.mesh.parent !== scene) scene.add(prop.mesh);
+    }
+    if (broken) {
+      props = props.filter((prop) => !broken.includes(prop));
+      broken.forEach(disposeProp);
     }
     // Props move every frame, so the cached shadow map must be redrawn with them.
     invalidateCharacterShadowMap({ request: false });
@@ -258,8 +290,10 @@ export function createAnimationProps({ loadProps, getScene, requestRender, mater
     if (descriptor.layout !== LAYOUT) return null;
     const animated = !!descriptor.tracks;
     if (animated && !TRACK_FLOATS[descriptor.tracks.layout]) return null;
-    const buffer = await download(descriptor.data, size);
-    const trackBuffer = animated ? await download(descriptor.tracks, descriptor.tracks.length) : null;
+    const [buffer, trackBuffer] = await Promise.all([
+      download(descriptor.data, size),
+      animated ? download(descriptor.tracks, descriptor.tracks.length) : null,
+    ]);
     if (current !== generation || !buffer) return null;
     const tracks = animated && trackBuffer ? propTracks(descriptor, trackBuffer) : null;
     if (animated && (!tracks || descriptor.socket >= target.bones.length)) return null;
@@ -275,7 +309,12 @@ export function createAnimationProps({ loadProps, getScene, requestRender, mater
       textured?.material?.dispose();
       throw error;
     }
-    if (animated) prop.animation = { socket: descriptor.socket, boneCount: descriptor.bone_count, tracks };
+    if (animated)
+      prop.animation = {
+        socket: descriptor.socket,
+        boneCount: descriptor.bone_count,
+        tracks,
+      };
     if (windows) prop.windows = windows;
     // Follow the body's model transform (orientation, placement) every frame.
     prop.mesh.updateMatrixWorld = function updateMatrixWorld() {
@@ -287,17 +326,16 @@ export function createAnimationProps({ loadProps, getScene, requestRender, mater
     const response = await loadProps(target.animation_session);
     if (current !== generation) return;
     if (response?.status !== 'ok' || !Array.isArray(response.props)) return;
-    const loaded = [];
-    try {
-      for (const descriptor of response.props) {
-        const prop = await build(target, descriptor, current);
-        if (prop) loaded.push(prop);
-        // An abandoned or failed load releases what it already built.
-        if (current !== generation) throw new Error('The prop load was superseded.');
-      }
-    } catch (error) {
+    // Props download together, in catalog order, so the clip never waits on them in turn.
+    const results = await Promise.allSettled(response.props.map((descriptor) => build(target, descriptor, current)));
+    const loaded = results
+      .filter((result) => result.status === 'fulfilled' && result.value)
+      .map((result) => result.value);
+    // An abandoned or failed load releases everything it built.
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure || current !== generation) {
       loaded.forEach(disposeProp);
-      throw error;
+      throw failure ? failure.reason : new Error('The prop load was superseded.');
     }
     props = loaded;
     update();
@@ -306,7 +344,12 @@ export function createAnimationProps({ loadProps, getScene, requestRender, mater
     // Load the rig's props once; a different rig replaces them.
     prepare(target, referenceMesh) {
       reference = referenceMesh || null;
-      if (target === rig) return;
+      // A rebuilt binding hands back an equal rig under the same session: keep the loaded
+      // props (and their textures and pipelines) instead of fetching and compiling again.
+      if (target === rig || (target?.animation_session && target.animation_session === rig?.animation_session)) {
+        rig = target;
+        return;
+      }
       dispose();
       rig = target;
       if (!target?.animation_props?.length || !target.animation_session) return;

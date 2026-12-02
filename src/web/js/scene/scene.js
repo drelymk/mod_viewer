@@ -13,6 +13,7 @@ import { createViewportRenderPipeline } from './viewport-render-pipeline.js';
 import { createViewGizmoController } from './view-gizmo-controller.js';
 import { createPhysicsDragController } from './physics-drag-controller.js';
 import { t } from '../i18n/index.js';
+import { setMaxTextureDimension } from '../textures/gpu-limits.js';
 import { setAnimationComputeRenderer, withAnimationGpuAccess } from '../mesh/deformation-gpu.js';
 
 const container = document.getElementById('canvas-container');
@@ -71,6 +72,7 @@ async function initializeRenderer() {
     requiredFeatures: ['texture-compression-bc'],
   });
   if (!device) throw new Error('The WebGPU device could not be created.');
+  setMaxTextureDimension(device.limits?.maxTextureDimension2D);
 
   // WebGPUBackend accepts an application-owned device through its public
   // parameters object. Supplying the preflighted device keeps renderer.init()

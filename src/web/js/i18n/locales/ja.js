@@ -274,6 +274,7 @@ export default {
   'animation.filterShared': '共通',
   'animation.byNameHint': 'ゲームデータではなく名前でキャラクターのクリップと対応付けています。',
   'animation.showProps': '小道具を表示',
+  'animation.hideStill': '動かないキャラクターを隠す',
   'animation.noMatches': '一致するアニメーションはありません',
   'animation.stepCount': '{count} ステップ',
   'animation.showControls': 'アニメーション コントロールを表示',
@@ -629,6 +630,8 @@ export default {
   'texture.materialMap': 'MaterialMap',
   'texture.noTextures': 'テクスチャはまだありません。',
   'texture.loadFailed': 'テクスチャ「{file}」を読み込めません。未対応の形式か、無効なファイルの可能性があります。',
+  'texture.tooLarge':
+    'テクスチャ「{file}」は {width}×{height} で、この GPU が対応する {max}×{max} を超えています。より小さい画像を使用してください。',
   'texture.replace': '{title}を置換：{file}',
   'texture.add': '{title}を追加',
   'texture.remove': '{title}を削除',
