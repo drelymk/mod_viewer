@@ -1600,8 +1600,11 @@ def test_zzz_sibling_outfit_clip_drives_only_unkeyed_skinned_bones_of_an_equal_l
     assert zzz_animation.companion_mask(body, None, frozenset(), sibling, hash_to_bone, {1}) is None
     overlapping = _native_clip(client.work, "overlapping", [_translation(100)], [[0, 3, 0], [0, 5, 0]])
     assert zzz_animation.companion_mask(body, None, frozenset(), overlapping, hash_to_bone, {2}) is None
-    with pytest.raises(ValueError, match="same bones"):
-        zzz_animation.convert(body, client.work, rig, avatar, companions=[(sibling, mask), (sibling, mask)])
+    # Two siblings driving the same bones are ambiguous: the body clip converts without either.
+    job = dict(body=body, skin=None, mask=frozenset(), unresolved=None)
+    reader = type("Reader", (), dict(work=client.work, read=staticmethod(lambda row: row)))
+    result, layered, used = zzz_pipeline._convert_job(reader, job, rig, avatar, None, [sibling, sibling], {3})
+    assert result[5] == [2] and not layered and used == []
 
 
 def test_zzz_sibling_outfit_clips_are_discovered_from_renderers_skinned_beyond_the_familys_own_bones():
@@ -1963,7 +1966,8 @@ def test_vectorized_triangle_mapping_matches_the_reference_proof(case):
             zzz_native._triangle_mapping(part, positions, uv, indices, {})
         return
     reference = zzz_native._triangle_mapping_reference(part, positions, uv, indices)
-    for cache in ({}, {}):
+    cache = {}
+    for _reuse in range(2):  # The second call reuses the cached native signature index.
         result = zzz_native._triangle_mapping(part, positions, uv, indices, cache)
         assert result == reference
         assert result is None or list(result.items()) == list(reference.items())

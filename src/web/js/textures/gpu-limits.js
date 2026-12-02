@@ -7,10 +7,6 @@ export function setMaxTextureDimension(value) {
   maxTextureDimension = Number.isFinite(value) && value > 0 ? value : Infinity;
 }
 
-export function getMaxTextureDimension() {
-  return maxTextureDimension;
-}
-
 /** Returns `{ width, height, max }` when the texture cannot be uploaded, else null. */
 export function oversizedTexture(texture) {
   const width = texture?.image?.width || 0;

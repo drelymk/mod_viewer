@@ -233,7 +233,7 @@ def convert(metadata, work, rig, avatar, morphs=None, *, layer=None, mask=frozen
     body's value for the bones whose path hashes are in ``mask`` (and for facial curves it
     animates), following the body's normalized time. ``companions`` are ``(clip, path hashes)``
     pairs of sibling outfit clips (see :func:`companion_mask`), each writing only its own
-    path hashes, which must not overlap. Returns ``(binary, frames, duration,
+    path hashes; the caller drops overlapping (ambiguous) siblings. Returns ``(binary, frames, duration,
     unsupported, morph, keyed, root_motion)``.
     """
     start, stop = timing(metadata)
@@ -304,8 +304,6 @@ def convert(metadata, work, rig, avatar, morphs=None, *, layer=None, mask=frozen
     policies = {metadata.get("blend_shape_clamp")} if morph_columns else set()
     if layer is not None:
         written |= _overlay(layer, start, duration, targets, work, hash_to_bone, mask, morphs, output, morph_columns, policies)
-    if sum(len(paths) for _clip, paths in companions) != len(frozenset().union(*(paths for _clip, paths in companions))):
-        raise ValueError("The sibling outfit clips drive the same bones.")
     for clip, paths in companions:
         # The sibling's own face and Animator curves belong to its outfit and are not exported.
         written |= _overlay(clip, start, duration, targets, work, hash_to_bone, paths, None, output, {}, set())

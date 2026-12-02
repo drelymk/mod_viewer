@@ -346,11 +346,10 @@ export function createAnimationProps({ loadProps, getScene, requestRender, mater
       reference = referenceMesh || null;
       // A rebuilt binding hands back an equal rig under the same session: keep the loaded
       // props (and their textures and pipelines) instead of fetching and compiling again.
-      if (rig && target && target.animation_session && target.animation_session === rig.animation_session) {
+      if (target === rig || (target?.animation_session && target.animation_session === rig?.animation_session)) {
         rig = target;
         return;
       }
-      if (target === rig) return;
       dispose();
       rig = target;
       if (!target?.animation_props?.length || !target.animation_session) return;
