@@ -13,6 +13,7 @@ import { getMeshView } from './mesh-view-bindings.js';
 import { loadDDSTexture, reloadDDSTexture } from '../textures/dds-loader.js';
 import { clearDDSPreviews } from '../textures/dds-preview.js';
 import { requestRender } from '../scene/render-scheduler.js';
+import { oversizedTexture } from '../textures/gpu-limits.js';
 import { splitTextureKey } from '../textures/texture-key.js';
 import { CHARACTER_AO_LAYER } from '../scene/viewer-layers.js';
 
@@ -117,6 +118,10 @@ function loadPngReload(key, uri, requestUri, oldTexture, token, keepOld) {
       if (reloadTokens.get(key) !== token || registry[key] !== uri) {
         disposeTexture(replacement);
         resolve(false);
+        return;
+      }
+      if (oversizedTexture(replacement)) {
+        finishError(new Error('Texture exceeds the GPU maximum texture size.'));
         return;
       }
       loaders[key] = replacement;
@@ -320,6 +325,10 @@ function handleTextureReady(key, texture, uri) {
     disposeTexture(texture);
     return;
   }
+  if (oversizedTexture(texture)) {
+    handleTextureError(key, texture, uri);
+    return;
+  }
   readyTextures.add(key);
   failedTextures.delete(key);
   texture.wrapS = THREE.RepeatWrapping;
@@ -336,12 +345,14 @@ function handleTextureError(key, texture, uri) {
     disposeTexture(texture);
     return;
   }
+  // Read the size before disposal; it explains the failure to the user.
+  const oversized = oversizedTexture(texture);
   readyTextures.delete(key);
   failedTextures.add(key);
   if (loaders[key] === texture) delete loaders[key];
   disposeTexture(texture);
   for (const mesh of textureUsers.get(key) || []) refreshMeshTexture(mesh);
-  window.dispatchEvent(new CustomEvent('mod-viewer-texture-load-error', { detail: { key } }));
+  window.dispatchEvent(new CustomEvent('mod-viewer-texture-load-error', { detail: { key, oversized } }));
 }
 
 export function isDDSUri(uri) {

@@ -74,6 +74,7 @@ export function initAnimationPlayback() {
   const button = $('animation-play-pause');
   const stopButton = $('animation-stop');
   const propsButton = $('animation-props');
+  const stillButton = $('animation-still');
   const slider = $('animation-frame');
   const steps = $('animation-steps');
   const timeline = steps.parentElement;
@@ -314,6 +315,8 @@ export function initAnimationPlayback() {
     stopButton.disabled = !rig.selected && !rig.loading;
     propsButton.hidden = !rig.hasProps;
     propsButton.setAttribute('aria-pressed', String(!!getRig()?.getRigPropsShown()));
+    stillButton.hidden = !rig.hasCharacters;
+    stillButton.setAttribute('aria-pressed', String(!!getRig()?.getRigStillHidden()));
     const sequence = choice?.kind === 'sequence' ? choice.item : null;
     // A playing sequence scrubs along its whole timeline over the step bar.
     const live = !!sequence && !rig.loading && rig.stepCount === sequence.steps.length;
@@ -395,6 +398,7 @@ export function initAnimationPlayback() {
     message.hidden = true;
     stopButton.disabled = false;
     propsButton.hidden = true;
+    stillButton.hidden = true;
     slider.disabled = false;
     slider.step = '1';
     slider.setAttribute('aria-label', t('animation.frame'));
@@ -458,6 +462,12 @@ export function initAnimationPlayback() {
     const feature = getRig();
     feature?.setRigPropsShown(!feature.getRigPropsShown());
     propsButton.setAttribute('aria-pressed', String(!!feature?.getRigPropsShown()));
+  });
+  // Hides the characters the playing clip never moves (on by default); the panel checkbox mirrors this.
+  stillButton.addEventListener('click', () => {
+    const feature = getRig();
+    feature?.setRigStillHidden(!feature.getRigStillHidden());
+    stillButton.setAttribute('aria-pressed', String(!!feature?.getRigStillHidden()));
   });
   previous.addEventListener('click', () => advance(-1));
   next.addEventListener('click', () => advance(1));

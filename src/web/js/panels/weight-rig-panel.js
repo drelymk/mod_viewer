@@ -9,6 +9,8 @@ const {
   getRigAnimationState,
   getRigPropsShown,
   setRigPropsShown,
+  getRigStillHidden,
+  setRigStillHidden,
   selectRigAnimation,
   setRigAnimationPlaying,
   stopRigAnimation,
@@ -700,9 +702,23 @@ function buildAnimationSection(parent) {
   addText(propsLabel, 'weight-label', '', 'animation.showProps');
   propsLabel.hidden = true;
   section.appendChild(propsLabel);
+  // Playback hides the characters the clip never moves unless turned off; the dock's button mirrors this.
+  const stillLabel = document.createElement('label');
+  stillLabel.className = 'weight-checkbox rig-animation-still';
+  const still = document.createElement('input');
+  still.type = 'checkbox';
+  still.className = 'rig-animation-still-enable';
+  still.checked = true;
+  still.addEventListener('change', () => setRigStillHidden(still.checked));
+  stillLabel.appendChild(still);
+  addText(stillLabel, 'weight-label', '', 'animation.hideStill');
+  stillLabel.hidden = true;
+  section.appendChild(stillLabel);
   Object.assign(ui, {
     animationProps: props,
     animationPropsLabel: propsLabel,
+    animationStill: still,
+    animationStillLabel: stillLabel,
     animationSelect: select,
     animationPlay: play,
     animationStop: stop,
@@ -727,6 +743,8 @@ function syncAnimation(state = getRigAnimationState()) {
   ui.animationSelect.value = state.selected || '';
   ui.animationPropsLabel.hidden = !state.hasProps;
   ui.animationProps.checked = getRigPropsShown();
+  ui.animationStillLabel.hidden = !state.hasCharacters;
+  ui.animationStill.checked = getRigStillHidden();
   // Clips need only the decoded weights, so they play while the Rig still builds.
   ui.animationSelect.disabled = !state.clips.length && !state.sequences?.length;
   ui.animationPlay.textContent = t(state.playing ? 'animation.pause' : 'animation.play');

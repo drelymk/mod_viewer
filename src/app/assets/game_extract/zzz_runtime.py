@@ -53,7 +53,7 @@ def ensure_runtime(cancel, bundle=None):
             raise ValueError("Unsupported extraction runtime manifest.")
         files = record.get("files")
         required = {"ModViewer.ZzzExtract.exe", "UnityReader.dll", "AnimeStudio.ACL.ZZZV2.dll", "AnimeStudio.ACL.DB.dll", "oodle-data-shared.dll",
-                    "ModViewer.ZzzExtract.deps.json", "ModViewer.ZzzExtract.runtimeconfig.json"}
+                    "vcruntime140.dll", "ModViewer.ZzzExtract.deps.json", "ModViewer.ZzzExtract.runtimeconfig.json"}
         if (record.get("version") != VERSION or record.get("parser") != PARSER_COMMIT
                 or not isinstance(files, dict) or not required.issubset(files) or len(files) > 2000):
             raise ValueError("Unsupported extraction runtime manifest.")

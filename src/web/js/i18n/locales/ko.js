@@ -273,6 +273,7 @@ export default {
   'animation.filterShared': '공용',
   'animation.byNameHint': '게임 데이터가 아닌 이름으로 캐릭터 클립과 짝지었습니다.',
   'animation.showProps': '소품 표시',
+  'animation.hideStill': '움직이지 않는 캐릭터 숨기기',
   'animation.noMatches': '일치하는 애니메이션이 없습니다',
   'animation.stepCount': '{count}단계',
   'animation.showControls': '애니메이션 컨트롤 표시',
@@ -627,6 +628,8 @@ export default {
   'texture.noTextures': '텍스처가 아직 없음.',
   'texture.loadFailed':
     '텍스처 "{file}"을(를) 불러올 수 없습니다. 지원되지 않는 형식이거나 유효하지 않은 파일일 수 있습니다.',
+  'texture.tooLarge':
+    '텍스처 "{file}"의 크기는 {width}×{height}로, 이 GPU가 지원하는 {max}×{max}를 초과합니다. 더 작은 이미지를 사용하세요.',
   'texture.replace': '{title} 교체: {file}',
   'texture.add': '{title} 추가',
   'texture.remove': '{title} 제거',

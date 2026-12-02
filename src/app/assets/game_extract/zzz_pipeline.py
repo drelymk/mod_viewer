@@ -8,11 +8,11 @@ import re
 import numpy as np
 
 from app.assets import animation_keys
-from app.assets.animations import read_clip
+from app.assets.animations import compact_clip, read_clip
 from app.assets.rig import validate_rig
-from . import animator_sequences, zzz_animation, zzz_index, zzz_layers, zzz_morphs, zzz_props
+from . import animator_sequences, zzz_animation, zzz_index, zzz_layers, zzz_morphs, zzz_props, zzz_siblings
 from .native import humanoid_controls
-from .pipeline import manifest_props, report_props, clip_id, document, preserve_library, reusable_clip_key, sub_skeleton_map, write_document
+from .pipeline import MAX_LIBRARY_BYTES, manifest_props, report_props, clip_id, document, preserve_library, reusable_clip_key, sub_skeleton_map, write_document
 from .runtime import ExtractionCancelled, check_cancelled, clear_samples
 from .zzz_native import (avatar_bones, capture, match_attachment_candidates, match_component_candidates,
                          mesh_placement_drift)
@@ -249,11 +249,12 @@ def verify_candidates(client, captured, rows, query, cancel, *,
             if placed is None:
                 continue
             bone_map, placement, posed = placed
+            native_cache = {}
             for number, part in enumerate(captured):
                 if part.get("weightless"):
                     found = match_attachment_candidates(part, mesh, attachment_offset)
                 elif any(section["count"] == part["index_count"] for section in mesh["sections"]):
-                    found = match_component_candidates(part, mesh, weight_drift)
+                    found = match_component_candidates(part, mesh, weight_drift, native_cache)
                 else:
                     continue
                 for palette, signs, vertices, *attachment in found:
@@ -469,18 +470,33 @@ def _discard_clip(library, entries, existing, source):
                 (library / name).unlink(missing_ok=True)
 
 
-def _convert_job(client, job, rig, avatar, morphs):
-    """Convert one body clip row with its skin-layer clip row.
+def _convert_job(client, job, rig, avatar, morphs, companions=(), skinned=frozenset()):
+    """Convert one body clip row with its skin-layer clip row and sibling outfit clips.
 
-    Returns ``(result, layered)`` where ``result`` is :func:`zzz_animation.convert`'s tuple.
+    ``companions`` are candidate sibling clip rows. Those that complement the body clip (see
+    :func:`zzz_animation.companion_mask`) supply the bones it leaves unkeyed, unless two of
+    them drive the same bones (ambiguous), which uses none. Returns ``(result, layered,
+    companion rows)`` where ``result`` is :func:`zzz_animation.convert`'s tuple.
     """
     try:
         body = client.read(job["body"])
         skin = client.read(job["skin"]) if job["skin"] is not None else None
         if skin is not None and not zzz_animation.has_curves(skin):
             skin = None  # An empty skin clip leaves the body motion unchanged.
+        found, hash_to_bone = [], zzz_animation.hash_bones(avatar)
+        for row in companions:
+            try:
+                clip = client.read(row)
+                paths = zzz_animation.companion_mask(body, skin, job["mask"], clip, hash_to_bone, skinned)
+            except (ValueError, KeyError, TypeError):
+                continue  # An unreadable sibling clip leaves the body clip as it is.
+            if paths is not None:
+                found.append((row, clip, paths))
+        if sum(len(paths) for _row, _clip, paths in found) != len(frozenset().union(*(paths for _row, _clip, paths in found))):
+            found = []
         return zzz_animation.convert(body, client.work, rig, avatar, morphs, layer=skin, mask=job["mask"],
-                                     max_unresolved=job["unresolved"]), skin is not None
+                                     max_unresolved=job["unresolved"],
+                                     companions=[(clip, paths) for _row, clip, paths in found]), skin is not None, [row for row, _clip, _paths in found]
     finally:
         # Sample buffers belong to a single clip.
         clear_samples(client.work)
@@ -551,6 +567,9 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         raise ValueError("No bounded character animation set was found for the verified ZZZ Avatar.")
     # A clip keying no bone any captured mesh is skinned to (a companion's own bones) moves nothing of the model.
     skinned = {bone for palette in rig["components"] for bone in palette["bone_map"].values()}
+    # Sibling outfits of the prefab (another family's renderers on skeletons this family's clips never key).
+    companions = zzz_siblings.Companions(index, zzz_siblings.avatar_families(index, _family), chosen["family"],
+                                         [rig["bones"][bone]["name"] for bone in sorted(skinned)])
     imported, provenance, seen, claimed = 0, [], {}, set()
     # (CAB casefold, PathID) -> the (clip key, duration) values of the converted clips a clip takes part in.
     pointers = {}
@@ -568,8 +587,8 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         else:
             source = zzz_index.identity(job["body"])
         try:
-            (binary, frames, duration, unsupported, morph, keyed, root_motion), layered = _convert_job(
-                client, job, rig, avatar, facial["bindings"])
+            (binary, frames, duration, unsupported, morph, keyed, root_motion), layered, siblings = _convert_job(
+                client, job, rig, avatar, facial["bindings"], companions.candidates(job["body"]["name"]), skinned)
         except ExtractionCancelled:
             raise
         except (ValueError, KeyError, TypeError) as error:
@@ -590,14 +609,21 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                 key = clip_id(name, source, set(entries))
                 if (library / (key + ".json")).exists() or (library / (key + ".bin")).exists():
                     raise ValueError("Extracted clips conflict with preserved user files.")
+            # Bones no track writes hold their rest row; store them once instead of in every frame.
+            compact = compact_clip(binary, frames, len(rig["bones"]), keyed)
+            if compact is not None:
+                binary = compact
             metadata = dict(format="mod-viewer-animation", version=2, coordinate_space="asset", layout="frame-major-tqs-f32le",
                             skeleton_id=rig["id"], frame_count=frames, bone_count=len(rig["bones"]), duration=duration,
-                            data_file=key + ".bin", sha256=digest, source=source, omitted_non_transform_channels=unsupported,
-                            keyed_bones=keyed)
+                            data_file=key + ".bin", sha256=hashlib.sha256(binary).hexdigest(), source=source,
+                            omitted_non_transform_channels=unsupported, keyed_bones=keyed,
+                            **({"storage": "keyed"} if compact is not None else {}))
             if layered:
                 metadata["layers"] = dict(body_source=zzz_index.identity(job["body"]), body_name=job["body"]["name"],
                                           skin_source=zzz_index.identity(skin), skin_name=skin["name"],
                                           mask_bones=len(job["mask"]))
+            if siblings:
+                metadata["companions"] = [dict(source=zzz_index.identity(row), name=row["name"]) for row in siblings]
             if morph:
                 metadata["morphs"] = zzz_morphs.export_glb(facial, morph, frames, duration, library)
                 metadata["blend_shape_clamp"] = morph["clamp"]
@@ -612,7 +638,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
             provenance.append(dict(id=key, source=source, omitted_non_transform_channels=unsupported,
                                    facial_glb=metadata.get("morphs", {}).get("file")))
             imported += 1
-            if len(entries) > 1024 or sum(file.stat().st_size for file in library.rglob("*") if file.is_file()) > 2 * 1024 ** 3:
+            if len(entries) > 1024 or sum(file.stat().st_size for file in library.rglob("*") if file.is_file()) > MAX_LIBRARY_BYTES:
                 raise ValueError("The extracted animation library exceeds its size limit.")
         for row in (job["body"], skin):
             if row is None:

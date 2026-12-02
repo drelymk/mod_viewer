@@ -275,6 +275,7 @@ export default {
   'animation.filterShared': 'Compartidas',
   'animation.byNameHint': 'Emparejado con los clips del personaje por nombre, no por datos del juego.',
   'animation.showProps': 'Mostrar accesorios',
+  'animation.hideStill': 'Ocultar personajes inmóviles',
   'animation.noMatches': 'No hay animaciones coincidentes',
   'animation.stepCount': '{count} pasos',
   'animation.showControls': 'Mostrar controles de animación',
@@ -634,6 +635,8 @@ export default {
   'texture.noTextures': 'Aún no hay texturas.',
   'texture.loadFailed':
     'No se puede cargar la textura "{file}". Puede que su formato no sea compatible o que el archivo no sea válido.',
+  'texture.tooLarge':
+    'La textura "{file}" mide {width}×{height}, más que los {max}×{max} que admite esta GPU. Usa una imagen más pequeña.',
   'texture.replace': 'Reemplazar {title}: {file}',
   'texture.add': 'Añadir {title}',
   'texture.remove': 'Quitar {title}',

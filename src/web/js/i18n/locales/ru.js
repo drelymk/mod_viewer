@@ -274,6 +274,7 @@ export default {
   'animation.filterShared': 'Общие',
   'animation.byNameHint': 'Сопоставлено с клипами персонажа по имени, а не по данным игры.',
   'animation.showProps': 'Показывать реквизит',
+  'animation.hideStill': 'Скрывать неподвижных персонажей',
   'animation.noMatches': 'Нет подходящих анимаций',
   'animation.stepCount': 'Шагов: {count}',
   'animation.showControls': 'Показать управление анимацией',
@@ -630,6 +631,8 @@ export default {
   'texture.noTextures': 'Текстур пока нет.',
   'texture.loadFailed':
     'Не удалось загрузить текстуру "{file}". Возможно, формат не поддерживается или файл некорректен.',
+  'texture.tooLarge':
+    'Текстура "{file}" имеет размер {width}×{height}, что больше поддерживаемых этим GPU {max}×{max}. Используйте изображение меньшего размера.',
   'texture.replace': 'Заменить {title}: {file}',
   'texture.add': 'Добавить {title}',
   'texture.remove': 'Удалить {title}',

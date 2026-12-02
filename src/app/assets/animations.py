@@ -141,14 +141,23 @@ def _read_clip(directory, entry, rig, *, validated_morphs=None, full_validation=
             or duration != entry["duration"] or type(duration) not in (int, float)
             or not math.isfinite(duration) or not 0 < duration <= 3600):
         raise ValueError("Animation does not match the loaded rig.")
+    # ``storage: "keyed"`` keeps one full-skeleton rest frame plus per-frame rows of the keyed
+    # bones only; every other bone holds its rest row. Readers expand it to the full layout.
+    keyed = None
+    if raw.get("storage") is not None:
+        keyed = animation_keys.bone_list(raw.get("keyed_bones"), bones)
+        if raw["storage"] != "keyed" or raw["version"] != 2 or not keyed or len(keyed) == bones:
+            raise ValueError("Animation does not match the loaded rig.")
     bone_size = frames * bones * width * 4
+    stored_size = bone_size if keyed is None else (bones + frames * len(keyed)) * width * 4
     names = morph_names(raw.get("morphs"))
     morph_size = frames * len(names) * 4
     # An optional per-frame MotionT.xyz/MotionQ.xyzw track follows the morph weights.
     motion = _root_motion_bone(raw.get("root_motion"), bones)
-    size = bone_size + morph_size + (frames * 7 * 4 if motion is not None else 0)
-    if size > _MAX_BYTES:
+    tail = morph_size + (frames * 7 * 4 if motion is not None else 0)
+    if bone_size + tail > _MAX_BYTES:
         raise ValueError("Animation data is too large.")
+    size = stored_size + tail
     file = raw.get("data_file")
     path = paths.safe_asset_path(directory, file) if isinstance(file, str) else None
     if not path:
@@ -157,16 +166,41 @@ def _read_clip(directory, entry, rig, *, validated_morphs=None, full_validation=
         data = stream.read(size + 1)
     if len(data) != size or (full_validation and hashlib.sha256(data).hexdigest() != raw.get("sha256")):
         raise ValueError("Animation data is incomplete or has changed.")
-    if full_validation and not _valid_transforms(data, bone_size, width):
+    if full_validation and not _valid_transforms(data, stored_size, width):
         raise ValueError("Animation contains invalid transforms.")
-    if full_validation and motion is not None and not _valid_transforms(data[bone_size + morph_size:], frames * 7 * 4, 7):
+    if full_validation and motion is not None and not _valid_transforms(data[stored_size + morph_size:], frames * 7 * 4, 7):
         raise ValueError("Animation contains an invalid root-motion track.")
     morph_data = None
     if names:
-        if full_validation and not bounded(np.frombuffer(data, "<f4", count=morph_size // 4, offset=bone_size)):
+        if full_validation and not bounded(np.frombuffer(data, "<f4", count=morph_size // 4, offset=stored_size)):
             raise ValueError("Animation contains invalid morph weights.")
         morph_data = read_morphs(directory, raw["morphs"], validated=validated_morphs, full_validation=full_validation)
+    if keyed is not None:
+        rest = np.frombuffer(data, "<f4", count=bones * width).reshape(bones, width)
+        rows = np.frombuffer(data, "<f4", count=frames * len(keyed) * width,
+                             offset=bones * width * 4).reshape(frames, len(keyed), width)
+        full = np.empty((frames, bones, width), "<f4")
+        full[:] = rest
+        full[:, keyed] = rows
+        data = full.tobytes() + data[stored_size:]
     return raw, data, morph_data
+
+
+def compact_clip(data, frames, bones, keyed, width=10):
+    """Keyed-only storage of a full frame-major clip, or None when it would not be lossless or smaller.
+
+    Every bone outside ``keyed`` must hold the same row in all frames; ``data`` may carry morph and
+    root-motion tracks after the bone table, which are kept unchanged.
+    """
+    keyed = animation_keys.bone_list(keyed, bones)
+    if not keyed or len(keyed) == bones:
+        return None
+    size = frames * bones * width * 4
+    table = np.frombuffer(data, "<f4", count=frames * bones * width).reshape(frames, bones, width)
+    others = np.setdiff1d(np.arange(bones), keyed)
+    if not np.array_equal(table[:, others], np.broadcast_to(table[:1, others], (frames, len(others), width))):
+        return None
+    return table[0].tobytes() + np.ascontiguousarray(table[:, keyed]).tobytes() + data[size:]
 
 
 def read_clip(directory, entry, rig, *, validated_morphs=None, full_validation=True):
@@ -683,6 +717,9 @@ class AnimationSessions:
                     "data": {"url": url, "length": len(data)}}
             # Bones the game leaves to runtime physics that this clip does not key.
             keyed = animation_keys.bone_list(raw.get("keyed_bones"), raw["bone_count"])
+            if keyed is not None:
+                # The viewer hides the characters whose skeleton the clip never moves.
+                clip["keyed_bones"] = keyed
             pool = shared["secondary_pool"] if shared else session["runtime"]
             if pool and keyed is not None:
                 secondary = sorted(set(pool) - set(keyed))

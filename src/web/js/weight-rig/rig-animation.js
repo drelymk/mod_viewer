@@ -224,6 +224,7 @@ export function createRigAnimation({
   suspendPhysics,
   prepare,
   notify,
+  hasCharacters = () => false,
   sequenceCacheBytes = SEQUENCE_CACHE_BYTES,
 }) {
   let generation = 0;
@@ -279,6 +280,8 @@ export function createRigAnimation({
     sequences: sequences(),
     // Whether the rig has game props, which the Show props toggle shows or hides.
     hasProps: !!getRig()?.animation_props?.length,
+    // Whether the rig draws several characters, which the Hide still characters toggle filters.
+    hasCharacters: !!hasCharacters(),
     selected,
     playing,
     loading,
@@ -336,7 +339,9 @@ export function createRigAnimation({
         ? sampleMergedMorphWeights(faces, [[clip, values, time, 1]], blink)
         : sampleMorphWeights(clip, values, time, blink);
     }
-    applyPose(transforms, { finalize, morphs: morphs || sampleIdleBlink(idle, idleTime, playing), playback });
+    // The bones the playing clips key (both during a crossfade) tell which characters stay still.
+    const keyed = [clip.keyed_bones, ...(outgoing && fadeDuration > 0 ? [outgoing.clip.keyed_bones] : [])];
+    applyPose(transforms, { finalize, morphs: morphs || sampleIdleBlink(idle, idleTime, playing), playback, keyed });
   };
   function cancel() {
     if (frame !== null) cancelAnimationFrame(frame);

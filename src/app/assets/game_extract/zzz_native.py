@@ -202,16 +202,19 @@ def _native_geometry(part, mesh):
     return native, uv, indices
 
 
-def match_component_candidates(part, mesh, weight_drift=0.0):
+def match_component_candidates(part, mesh, weight_drift=0.0, cache=None):
     """Retain coordinate hypotheses for the model-wide placement proof.
 
     ``weight_drift`` is the largest per-influence difference a game may show between its
-    captured Blend stream and the native mesh; zero demands exact weights.
+    captured Blend stream and the native mesh; zero demands exact weights. ``cache`` is an
+    optional dict the caller keeps for one native mesh, so its triangle index is built once
+    per axis reflection instead of once per captured component.
     """
     geometry = _native_geometry(part, mesh)
     if geometry is None:
         return []
     native, uv, indices = geometry
+    cache = {} if cache is None else cache
     # Unity and captured coordinates can differ by one axis reflection. Every
     # triangle and weight must prove the same conversion; never fit arbitrary geometry.
     matches = []
@@ -225,7 +228,7 @@ def match_component_candidates(part, mesh, weight_drift=0.0):
             if _section_triangles(part, mesh, indices, dict(enumerate(original))):
                 mapping = dict(enumerate(original))
         if not mapping:
-            mapping = _triangle_mapping(part, positions, uv, indices)
+            mapping = _triangle_mapping(part, positions, uv, indices, cache.setdefault(signs, {}))
         if mapping is None or not _section_triangles(part, mesh, indices, mapping):
             continue
         palette = _weight_palette(part, mesh, mapping) or (
@@ -431,7 +434,98 @@ def _section_triangles(part, mesh, indices, mapping, complete=True):
     return False
 
 
-def _triangle_mapping(part, positions, uv, indices):
+# Largest captured-triangle x native-candidate table the vectorized proof builds.
+_MAX_CANDIDATE_PAIRS = 4_000_000
+
+
+def _grid_keys(positions, uv):
+    """Position/UV integer-grid keys as float rows, or None when empty or a value is not finite.
+
+    Native JSON reads as float64 while captured attributes are float32, so both hash in the
+    authored float32 domain.
+    """
+    count = len(positions)
+    if not count:
+        return None
+    values = np.concatenate([np.asarray(positions, dtype=np.float32).reshape(count, 3),
+                             np.asarray(uv, dtype=np.float32).reshape(count, -1)], axis=1)
+    if not np.isfinite(values).all():
+        return None
+    # Adding zero folds -0.0 into 0.0 so equal grid cells always compare and hash equal.
+    return np.rint(values.astype(np.float64) * 10000) + 0.0
+
+
+def _signature_index(positions, uv, indices):
+    """Every rotation and reversal of each native triangle, sorted by its grid-key signature."""
+    keys = _grid_keys(positions, uv)
+    if keys is None:
+        return None
+    ids = {}
+    native = np.fromiter((ids.setdefault(key, len(ids)) for key in map(tuple, keys.tolist())),
+                         dtype=np.int64, count=len(keys))
+    variants = []
+    for shift in range(3):
+        rolled = np.roll(indices, shift, axis=1)
+        variants += [rolled, rolled[:, [0, 2, 1]]]
+    rows = np.concatenate(variants)
+    base = len(ids)
+    corners = native[rows]
+    codes = (corners[:, 0] * base + corners[:, 1]) * base + corners[:, 2]
+    order = np.argsort(codes, kind="stable")
+    return dict(ids=ids, base=base, rows=rows[order], codes=codes[order])
+
+
+def _triangle_mapping(part, positions, uv, indices, cache):
+    """Unique captured-to-native vertex mapping proven by triangles, or None.
+
+    Equivalent to :func:`_triangle_mapping_reference`, using sorted signature tables instead of
+    per-triangle Python loops; non-finite or very ambiguous data takes the reference path.
+    """
+    if "index" not in cache:
+        cache["index"] = _signature_index(positions, uv, indices)
+    index = cache["index"]
+    captured = _grid_keys(part["positions"], part["uv"])
+    if index is None or captured is None:
+        return _triangle_mapping_reference(part, positions, uv, indices)
+    ids = index["ids"]
+    base = index["base"]
+    # A triangle match necessarily contains every referenced position/UV key.
+    try:
+        captured_ids = np.fromiter((ids[key] for key in map(tuple, captured.tolist())),
+                                   dtype=np.int64, count=len(captured))
+    except KeyError:
+        return None
+    triangles = np.asarray(part["indices"], dtype=np.int64).reshape(-1, 3)
+    corners = captured_ids[triangles]
+    codes = (corners[:, 0] * base + corners[:, 1]) * base + corners[:, 2]
+    low = np.searchsorted(index["codes"], codes, side="left")
+    counts = np.searchsorted(index["codes"], codes, side="right") - low
+    if np.any(counts == 0):
+        return None
+    total = int(counts.sum())
+    if total > _MAX_CANDIDATE_PAIRS:
+        return _triangle_mapping_reference(part, positions, uv, indices)
+    owner = np.repeat(np.arange(len(triangles)), counts)
+    place = np.arange(total) - np.repeat(np.cumsum(counts) - counts, counts) + np.repeat(low, counts)
+    rows = index["rows"][place]
+    sources = triangles[owner]
+    cap_positions = np.asarray(part["positions"], dtype=np.float64)
+    cap_uv = np.asarray(part["uv"], dtype=np.float64).reshape(len(cap_positions), -1)
+    close = ((np.abs(cap_positions[sources] - positions[rows]) <= 1e-4).all(axis=(1, 2))
+             & (np.abs(cap_uv[sources] - uv[rows]) <= 1e-4).all(axis=(1, 2)))
+    distinct = np.unique(np.column_stack([owner[close], rows[close]]), axis=0)
+    if len(distinct) != len(triangles) or np.any(np.bincount(distinct[:, 0], minlength=len(triangles)) != 1):
+        return None
+    pairs = np.column_stack([triangles.reshape(-1), distinct[:, 1:].reshape(-1)])
+    unique_pairs = np.unique(pairs, axis=0)
+    if len(np.unique(unique_pairs[:, 0])) != len(unique_pairs):
+        return None
+    _, first = np.unique(pairs[:, 0], return_index=True)
+    mapping = {int(pairs[i, 0]): int(pairs[i, 1]) for i in sorted(first)}
+    return mapping if len(mapping) == len(part["positions"]) else None
+
+
+def _triangle_mapping_reference(part, positions, uv, indices):
     signatures = {}
     def key(point, texcoord):
         # Native JSON reads as float64 while captured attributes are float32.

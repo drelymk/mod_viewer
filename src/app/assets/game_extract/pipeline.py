@@ -19,6 +19,8 @@ from .morphs import export_morphs, sample_curves
 
 # ActorX's 32-byte keys plus skeleton headers for the viewer's 128 MiB clip limit.
 MAX_ANIMATION_BYTES = 160 * 1024 * 1024
+# Libraries written before keyed-only clip storage reach ~2.2 GiB and must stay re-extractable.
+MAX_LIBRARY_BYTES = 4 * 1024 ** 3
 
 
 def document(file, limit=64 * 1024 * 1024):
@@ -363,7 +365,7 @@ def preserve_library(asset, output, rig, previous=None, *, validated_morphs=None
             raise ValueError("The existing Animation path must be an ordinary directory.")
         files = list(original.rglob("*"))
         if (len(files) > 4096 or any(file.is_symlink() for file in files)
-                or sum(file.stat().st_size for file in files if file.is_file()) > 2 * 1024 ** 3):
+                or sum(file.stat().st_size for file in files if file.is_file()) > MAX_LIBRARY_BYTES):
             raise ValueError("The existing Animation directory contains linked or oversized resources.")
         # Preserve original exports and other user files as well as catalog clips.
         shutil.copytree(original, output, dirs_exist_ok=True)
@@ -388,9 +390,9 @@ def preserve_library(asset, output, rig, previous=None, *, validated_morphs=None
         key = entry.get("id")
         if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key) or key in result:
             raise ValueError("Existing animation IDs are invalid.")
-        metadata, data = read_clip(str(catalog.parent), entry, check, validated_morphs=validated_morphs)
-        total += len(data)
-        if total > 2 * 1024 ** 3:
+        metadata, _data = read_clip(str(catalog.parent), entry, check, validated_morphs=validated_morphs)
+        total += (catalog.parent / metadata["data_file"]).stat().st_size
+        if total > MAX_LIBRARY_BYTES:
             raise ValueError("Animation library exceeds its size limit.")
         if check is not rig:
             write_document(output / entry["file"], {**metadata, "skeleton_id": rig["id"]}, 1024 * 1024)
@@ -898,7 +900,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     for item in provenance:
         if item["secondary"]:
             layer_bones.update(item["secondary"]["bone_ids"])
-    if sum(file.stat().st_size for file in library.rglob("*") if file.is_file()) > 2 * 1024 ** 3:
+    if sum(file.stat().st_size for file in library.rglob("*") if file.is_file()) > MAX_LIBRARY_BYTES:
         raise ValueError("The extracted animation library exceeds its size limit.")
     converted = {item["source"]: (item["id"], entries[item["id"]]["duration"]) for item in provenance}
     # Each clip's own effect notify windows, for props the game spawns while they run.
