@@ -9,6 +9,7 @@ resolved bones and skinned bones show it complements the body clip
 """
 
 import re
+from collections import Counter
 
 import numpy as np
 
@@ -87,14 +88,16 @@ class Companions:
         return found
 
 
-def _main_root(parents, bones):
-    """The top bone of ``bones`` heading the most of them (lowest index on ties), or None."""
-    counts = {}
-    for bone in bones:
-        top = bone
-        while parents[top] in bones:
-            top = parents[top]
-        counts[top] = counts.get(top, 0) + 1
+def _climb(parents, bone, climb):
+    """``bone``'s highest ancestor-or-self reached while ``climb(parent)`` holds."""
+    while climb(parents[bone]):
+        bone = parents[bone]
+    return bone
+
+
+def _most(tops):
+    """The most frequent of ``tops`` (lowest index on ties), or None."""
+    counts = Counter(tops)
     return min(counts, key=lambda top: (-counts[top], top)) if counts else None
 
 
@@ -110,20 +113,16 @@ def stands_apart(rig, binary, frames, body_bones, sibling_bones):
     """
     bones = rig["bones"]
     parents = [int(bone["parent"]) for bone in bones]
-    sibling = _main_root(parents, set(sibling_bones))
+    sibling_bones = set(sibling_bones)
+    sibling = _most(_climb(parents, bone, sibling_bones.__contains__) for bone in sibling_bones)
     if sibling is None or parents[sibling] < 0:
         return True
-    beside = {bone for bone in body_bones if bone not in sibling_bones}
-    tops = {}
-    for bone in beside:
-        top = bone
-        while top >= 0 and parents[top] != parents[sibling]:
-            top = parents[top]
-        if top >= 0 and top != sibling:
-            tops[top] = tops.get(top, 0) + 1
-    if not tops:
+    anchor = parents[sibling]
+    tops = (_climb(parents, bone, lambda parent: parent >= 0 and parent != anchor)
+            for bone in body_bones if bone not in sibling_bones)
+    body = _most(top for top in tops if parents[top] == anchor and top != sibling)
+    if body is None:
         return True
-    body = min(tops, key=lambda top: (-tops[top], top))
     chains = []
     for bone in (sibling, body):
         chain = []

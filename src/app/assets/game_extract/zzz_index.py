@@ -62,12 +62,11 @@ def outdated_copies(root, rows):
     objects = {}
     for row in rows:
         objects.setdefault((row["type"], row["cab"].casefold(), row["path_id"]), []).append(row)
-    outdated, blocks = set(), {}
+    outdated = set()
     for copies in objects.values():
         if len(copies) < 2:
             continue
-        times = [blocks[row["block"]] if row["block"] in blocks
-                 else blocks.setdefault(row["block"], block_time(root, row)) for row in copies]
+        times = [block_time(root, row) for row in copies]
         if None in times or times.count(max(times)) != 1:
             continue
         outdated.update(identity(row) for row, time in zip(copies, times) if time != max(times))

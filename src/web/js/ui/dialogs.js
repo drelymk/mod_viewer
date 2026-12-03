@@ -9,21 +9,18 @@ let activeHasInput = false;
 let activeRange = null;
 let activeChoice = null;
 
+// data-i18n stays in step so a language switch retranslates the buttons too.
+function setLabel(id, key) {
+  $(id).dataset.i18n = key;
+  $(id).textContent = t(key);
+}
+
 function syncActiveLabels() {
   if (!$('dialog-backdrop').classList.contains('show')) return;
-  if (activeChoice) {
-    $('dialog-ok').textContent = t(activeChoice.okKey);
-    $('dialog-extra').textContent = t(activeChoice.extraKey);
-    $('dialog-cancel').textContent = t(activeChoice.cancelKey);
-    return;
-  }
-  const button = $('dialog-ok');
-  button.textContent = activeRange
-    ? t(activeRange.okKey || 'common.ok')
-    : activeHasInput
-      ? t('common.yes')
-      : t('common.ok');
-  button.dataset.i18n = activeRange ? activeRange.okKey || 'common.ok' : activeHasInput ? 'common.yes' : 'dialog.ok';
+  const okKey = activeRange ? activeRange.okKey || 'common.ok' : activeHasInput ? 'common.yes' : 'dialog.ok';
+  setLabel('dialog-ok', activeChoice?.okKey || okKey);
+  setLabel('dialog-cancel', activeChoice?.cancelKey || 'dialog.cancel');
+  if (activeChoice) setLabel('dialog-extra', activeChoice.extraKey);
 }
 
 function close(result) {
@@ -36,8 +33,6 @@ function close(result) {
   activeHasInput = false;
   activeRange = null;
   activeChoice = null;
-  $('dialog-ok').dataset.i18n = 'dialog.ok';
-  $('dialog-cancel').dataset.i18n = 'dialog.cancel';
   if (resolve) resolve(result);
 }
 
@@ -52,14 +47,6 @@ function open(message, { cancelable, inputValue, range, choice } = {}) {
     activeRange = range || null;
     activeChoice = choice || null;
     $('dialog-extra').style.display = activeChoice ? '' : 'none';
-    for (const [id, key] of [
-      ['dialog-ok', activeChoice?.okKey],
-      ['dialog-cancel', activeChoice?.cancelKey],
-    ]) {
-      // Keep data-i18n in step so a language switch retranslates the buttons.
-      if (key) $(id).dataset.i18n = key;
-    }
-    if (activeChoice) $('dialog-extra').dataset.i18n = activeChoice.extraKey;
     input.style.display = hasInput ? 'block' : 'none';
     input.value = hasInput ? inputValue : '';
     const rangeField = $('dialog-range-field');

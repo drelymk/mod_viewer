@@ -16,16 +16,14 @@ import re
 import urllib.request
 import webbrowser
 
+from app.runtime.server import REPO_URL
 from app.settings import config
 from app.settings.paths import APP_VERSION
 
-REPOSITORY = "drelymk/mod_viewer"
-LATEST_RELEASE_API = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
-RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
-_RELEASE_PAGE_PREFIX = RELEASES_URL + "/"
+LATEST_RELEASE_API = REPO_URL.replace("https://github.com/", "https://api.github.com/repos/") + "/releases/latest"
+RELEASES_URL = REPO_URL + "/releases"
 _TIMEOUT_SECONDS = 5
 _MAX_RESPONSE_BYTES = 1 << 20
-_VERSION_PART = re.compile(r"\d+")
 SKIPPED_KEY = "skippedUpdateVersion"
 
 
@@ -34,9 +32,7 @@ def parse_version(text):
     if not isinstance(text, str):
         return None
     match = re.fullmatch(r"[vV]?(\d+(?:\.\d+)*)", text.strip())
-    if not match:
-        return None
-    return tuple(int(part) for part in _VERSION_PART.findall(match.group(1)))
+    return tuple(map(int, match.group(1).split("."))) if match else None
 
 
 def _is_newer(candidate, current):
@@ -67,20 +63,19 @@ def fetch_latest_release(timeout=_TIMEOUT_SECONDS):
         return None
     url = payload.get("html_url")
     # Only ever open this project's own release pages, whatever the reply says.
-    if not (isinstance(url, str) and url.startswith(_RELEASE_PAGE_PREFIX)):
+    if not (isinstance(url, str) and url.startswith(RELEASES_URL + "/")):
         url = RELEASES_URL
     return tag, url
 
 
-def find_update(current=APP_VERSION, fetch=fetch_latest_release):
+def find_update(current=APP_VERSION):
     """Return ``(tag, page_url)`` when a newer release exists, else None."""
     current_version = parse_version(current)
-    latest = fetch()
+    latest = fetch_latest_release()
     if current_version is None or latest is None:
         return None
-    tag, url = latest
-    if _is_newer(parse_version(tag), current_version):
-        return tag, url
+    if _is_newer(parse_version(latest[0]), current_version):
+        return latest
     return None
 
 
@@ -111,40 +106,33 @@ class UpdateCheck:
     or version: opening and skipping act only on the release found here.
     """
 
-    def __init__(self, find=find_update, open_url=webbrowser.open,
-                 load_skipped=load_skipped_version,
-                 save_skipped=save_skipped_version):
-        self._find = find
-        self._open_url = open_url
-        self._load_skipped = load_skipped
-        self._save_skipped = save_skipped
+    def __init__(self):
         self._offered = None
 
     def check(self):
         """Return ``{"tag", "current"}`` for an unskipped newer release."""
         self._offered = None
         try:
-            update = self._find()
+            update = find_update()
             if update is None:
                 return None
-            tag, url = update
-            skipped = parse_version(self._load_skipped())
-            if skipped is not None and not _is_newer(parse_version(tag), skipped):
+            skipped = parse_version(load_skipped_version())
+            if skipped is not None and not _is_newer(parse_version(update[0]), skipped):
                 return None
         except Exception:
             return None
-        self._offered = (tag, url)
-        return {"tag": tag, "current": APP_VERSION}
+        self._offered = update
+        return {"tag": update[0], "current": APP_VERSION}
 
     def open_page(self):
         if self._offered is None:
             return False
-        self._open_url(self._offered[1])
+        webbrowser.open(self._offered[1])
         return True
 
     def skip(self):
         """Skip the offered release; later releases still prompt."""
         if self._offered is None:
             return False
-        self._save_skipped(self._offered[0])
+        save_skipped_version(self._offered[0])
         return True

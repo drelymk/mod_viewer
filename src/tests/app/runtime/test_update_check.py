@@ -20,8 +20,9 @@ PAGE = update_check.RELEASES_URL + "/tag/v9.0.0"
         ("not-a-version", ("v9.0.0", PAGE), False),
     ],
 )
-def test_find_update_compares_numeric_versions(current, latest, expected):
-    found = update_check.find_update(current, lambda: latest)
+def test_find_update_compares_numeric_versions(monkeypatch, current, latest, expected):
+    monkeypatch.setattr(update_check, "fetch_latest_release", lambda: latest)
+    found = update_check.find_update(current)
 
     assert (found is not None) is expected
 
@@ -60,23 +61,21 @@ def test_fetch_latest_release_is_silent_when_offline(monkeypatch):
     assert update_check.fetch_latest_release() is None
 
 
-def _check(find=lambda: ("v9.0.0", PAGE), skipped=None):
+def _check(monkeypatch, find=lambda: ("v9.0.0", PAGE), skipped=None):
     opened, saved = [], []
-    check = update_check.UpdateCheck(
-        find=find,
-        open_url=opened.append,
-        load_skipped=lambda: skipped,
-        save_skipped=saved.append,
-    )
-    return check, opened, saved
+    monkeypatch.setattr(update_check, "find_update", find)
+    monkeypatch.setattr(update_check.webbrowser, "open", opened.append)
+    monkeypatch.setattr(update_check, "load_skipped_version", lambda: skipped)
+    monkeypatch.setattr(update_check, "save_skipped_version", saved.append)
+    return update_check.UpdateCheck(), opened, saved
 
 
 @pytest.mark.parametrize(
     ("skipped", "offered"),
     [(None, True), ("v8.0.0", True), ("v9.0.0", False), ("v9.1.0", False)],
 )
-def test_skipped_version_hides_only_that_release(skipped, offered):
-    check, _, _ = _check(skipped=skipped)
+def test_skipped_version_hides_only_that_release(monkeypatch, skipped, offered):
+    check, _, _ = _check(monkeypatch, skipped=skipped)
 
     result = check.check()
 
@@ -85,8 +84,8 @@ def test_skipped_version_hides_only_that_release(skipped, offered):
     )
 
 
-def test_open_and_skip_act_only_on_the_offered_release():
-    check, opened, saved = _check()
+def test_open_and_skip_act_only_on_the_offered_release(monkeypatch):
+    check, opened, saved = _check(monkeypatch)
 
     # Nothing was offered yet, so neither action may do anything.
     assert (check.open_page(), check.skip()) == (False, False)
@@ -95,17 +94,17 @@ def test_open_and_skip_act_only_on_the_offered_release():
     assert (opened, saved) == ([PAGE], ["v9.0.0"])
 
     # A later check that finds nothing withdraws the offer.
-    check._find = lambda: None
+    monkeypatch.setattr(update_check, "find_update", lambda: None)
     assert check.check() is None
     assert (check.open_page(), check.skip()) == (False, False)
     assert (opened, saved) == ([PAGE], ["v9.0.0"])
 
 
-def test_check_swallows_failures():
+def test_check_swallows_failures(monkeypatch):
     def boom():
         raise RuntimeError("boom")
 
-    check, _, _ = _check(find=boom)
+    check, _, _ = _check(monkeypatch, find=boom)
 
     assert check.check() is None
 
