@@ -12,7 +12,7 @@ from .draw_scan import _scan_sections_for_draws
 from .dnf import build_bool_alias_map
 from .texture_roles import TextureOverrideIndex
 from .animations import discover_animation_clocks
-from ..materials.game_profile import collect_game_evidence
+from ..games.handlers import HANDLER_IDS
 
 
 @dataclass
@@ -30,9 +30,6 @@ class IniAnalysis:
     gating_vars: set
     animations: list = field(default_factory=list)
     draw_groups: list = field(default_factory=list)
-    game_evidence: list = field(default_factory=list)
-    runtime_evidence: list = field(default_factory=list)
-    texture_api_evidence: list = field(default_factory=list)
     texture_override_index: TextureOverrideIndex = field(
         default_factory=TextureOverrideIndex)
     condition_aliases: dict = field(default_factory=dict)
@@ -41,7 +38,8 @@ class IniAnalysis:
 
 def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
                 seen=None, extra_gating_vars=None, qualified_vars=None,
-                canonical_vars=None, resource_source=None, external_neutral=frozenset()):
+                canonical_vars=None, resource_source=None, external_neutral=frozenset(),
+                handlers=HANDLER_IDS):
     """Analyze ``sections`` once and return all derived semantic models.
 
     Extractors accept the shared canonical spelling map so a normal load does
@@ -49,13 +47,13 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
     receives the already-known gating set instead of rediscovering toggles,
     menu variables and state rules internally. The shared draw scan also keeps
     a resolved texture index for INIs that do not produce any geometry groups.
+
+    ``handlers`` limits the palette proofs to the enabled handler ids.
     """
     if canonical_vars is None:
         canonical_vars = canonical_var_names(sections)
     resources = (ResourceTable.normalize(resources) if resources is not None
                  else extract_resources(sections))
-    game_evidence, runtime_evidence, texture_api_evidence = \
-        collect_game_evidence(sections, resources)
     toggles = extract_toggle_keys(
         sections, var_prefix=var_prefix, source=source,
         canonical_vars=canonical_vars)
@@ -122,7 +120,8 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
         seen=seen, gating_vars=scan_gating_vars,
         animation_vars=animation_analysis.frame_vars,
         qualified_vars=qualified_vars, section_info=section_info,
-        resource_source=resource_source, external_neutral=external_neutral)
+        resource_source=resource_source, external_neutral=external_neutral,
+        handlers=handlers)
     return IniAnalysis(
         sections=sections,
         canonical_vars=canonical_vars,
@@ -135,9 +134,6 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
         gating_vars=gating_vars,
         animations=list(animation_analysis.clocks),
         draw_groups=draw_groups,
-        game_evidence=game_evidence,
-        runtime_evidence=runtime_evidence,
-        texture_api_evidence=texture_api_evidence,
         texture_override_index=section_info.texture_override_index,
         condition_aliases=condition_aliases,
         geometry_hashes={match.hash for name, info in section_info.items()

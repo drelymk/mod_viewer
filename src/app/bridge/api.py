@@ -15,6 +15,7 @@ import webview
 from app.assets.game_extract import backends
 from app.runtime.update_check import UpdateCheck
 from app.settings import game_folders
+from core.games.registry import game_profiles
 from app.bridge.access import FolderAccess
 from app.bridge.asset_preview import AssetPreview
 from app.bridge import ini as ini_api
@@ -118,6 +119,14 @@ class ModViewerAPI:
 
     def get_game_extraction_support(self):
         return backends.capabilities()
+
+    def get_game_profiles(self):
+        """Read-only game list from the game profiles, in profile order."""
+        return {"games": [
+            {"id": profile.id, "label": profile.label, "assetType": profile.asset_type,
+             "view": {"uprightRotation": profile.view.upright_rotation,
+                      "initialRotationYDeg": profile.view.initial_rotation_y_deg}}
+            for profile in game_profiles()]}
 
     def get_game_folders(self):
         try:

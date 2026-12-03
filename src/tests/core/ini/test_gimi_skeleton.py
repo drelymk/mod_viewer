@@ -4,7 +4,7 @@ import pytest
 
 from core.ini.draw_groups import build_draw_groups
 from core.ini.draw_scan import _scan_sections_for_draws
-from core.ini.gimi_skeleton import stock_gimi_palette_sources
+from core.ini.skin_pass_palette import skin_pass_palette_sources
 from core.ini.sections import extract_resources, parse_sections
 from tests.support.model_data import standard_component_resources
 
@@ -50,7 +50,7 @@ filename = blend.buf
     # The drawing override runs after the skinning pass, so its state never changes the palette.
     ("vertex_shader", True), ("unknown_helper", True),
 ])
-def test_stock_gimi_palette_proof_requires_an_unchanged_skinning_pass(change, accepted):
+def test_skin_pass_palette_proof_requires_an_unchanged_skinning_pass(change, accepted):
     text = STOCK + standard_component_resources(position_stride=40)
     replacements = {
         "variable_count": ("draw = 4, 0", "draw = $count, 0"),
@@ -76,7 +76,7 @@ def test_stock_gimi_palette_proof_requires_an_unchanged_skinning_pass(change, ac
         text += "\n[CommandListOther]\nResourceOther = ref ResourceComponent01Blend\n"
     sections = parse_sections("source-01.ini", text=text)
     resources = extract_resources(sections)
-    hashes, safe = stock_gimi_palette_sources(sections, resources, _scan_sections_for_draws(sections, resources=resources))
+    hashes, safe = skin_pass_palette_sources(sections, resources, _scan_sections_for_draws(sections, resources=resources))
     source = build_draw_groups(sections, extract_resources(sections))[0]["draws"][0].skinning_source
     # A Blend without a 32-byte file never becomes a GIMI skin source at all.
     proven = source.native_palette_hashes if source is not None else None
@@ -135,3 +135,16 @@ def test_hash_named_sections_pair_a_draw_with_the_blend_stream_of_its_hash():
     other = HASH_NAMED.replace("TextureOverride_VB_aaaaaaaa_body_Blend", "TextureOverride_VB_bbbbbbbb_body_Blend")
     sections = parse_sections("source-01.ini", text=other)
     assert build_draw_groups(sections, extract_resources(sections))[0]["draws"][0].skinning_source is None
+
+
+def test_handler_gating_limits_the_stock_skin_pass_palette_proof():
+    text = STOCK + standard_component_resources(position_stride=40)
+    sections = parse_sections("source-01.ini", text=text)
+    resources = extract_resources(sections)
+    enabled = build_draw_groups(sections, resources, handlers=frozenset({"stock_skin_pass_palette"}))
+    assert enabled[0]["draws"][0].skinning_source.native_palette_hashes == ("33333333",)
+    # With the handler disabled the draw and its skinning source remain, but no palette is proven.
+    disabled = build_draw_groups(sections, resources, handlers=frozenset())
+    source = disabled[0]["draws"][0].skinning_source
+    assert source is not None and source.file == "blend.buf"
+    assert not source.native_palette_hashes

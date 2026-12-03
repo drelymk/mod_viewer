@@ -4,7 +4,7 @@ import pytest
 
 from core.ini.draw_groups import build_draw_groups
 from core.ini.sections import extract_resources, parse_sections
-from core.ini.zzz_merged_skeleton import SKINNING_TEMPLATE
+from core.ini.concat_palette import SKINNING_TEMPLATE
 from core.mod_source import DirectoryModSource
 from tests.support.model_data import standard_component_resources
 

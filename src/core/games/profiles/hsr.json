@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "hsr",
+  "label": "Honkai: Star Rail",
+  "formats": ["srmi"],
+  "order": 40,
+  "detection": {
+    "evidence": {
+      "srmi_runtime_marker": 100
+    }
+  },
+  "texture": {
+    "normal_y_sign": 1,
+    "bind_normal_map": false,
+    "normal_transport_role": "normal_map",
+    "notes": "SRMI texture semantics stay conservative until the runtime's packed normal/material layout is modeled explicitly."
+  },
+  "geometry": {
+    "reverse_winding": false
+  },
+  "materials": []
+}

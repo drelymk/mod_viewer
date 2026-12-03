@@ -5,6 +5,8 @@ entry form; it is still read and rewritten as an object on the next save."""
 
 import os
 
+from core.games.registry import asset_types
+
 from . import config
 
 
@@ -12,7 +14,7 @@ GAME_FOLDERS_KEY = "gameFolders"
 PATH_KEY = "path"
 SETTINGS_KEY = "Settings"
 DEFAULT_ANI_KEY = "DefaultAni"
-GAME_KINDS = ("GIMI", "ZZMI", "WWMI")
+GAME_KINDS = tuple(asset_types())
 MAX_DEFAULT_ANIMATION_LENGTH = 500
 
 

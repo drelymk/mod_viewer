@@ -28,7 +28,7 @@ from PIL import Image
 from app.assets import paths
 from app.assets.animations import (MAX_PROP_INDICES, MAX_PROP_TRACK_BYTES, MAX_PROP_VERTICES, MAX_PROPS, PROP_LAYOUT,
                                    pack_prop)
-from app.assets.loader.wwmi import _metadata_paths
+from app.assets.loader.component_metadata import _metadata_paths
 from app.assets.texture_rows import canonical_rows, row_role
 from . import unity_dds
 from .native import read_limited, read_mesh

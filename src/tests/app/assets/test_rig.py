@@ -129,7 +129,7 @@ def test_stock_merged_palette_admits_changed_weights_with_full_reference_proof(t
     from dataclasses import replace
 
     from core.ini.sections import parse_sections
-    from core.ini.wwmi_skeleton import stock_wwmi_merged_layouts
+    from core.ini.skeleton_programs import merged_skeleton_layouts
     from tests.support.wwmi_skeleton import stock_merged_skeleton_ini
 
     asset, raw, binding, source, _fingerprint = rig_fixture(tmp_path)
@@ -151,7 +151,7 @@ def test_stock_merged_palette_admits_changed_weights_with_full_reference_proof(t
     assert validate_rig(raw)["id"] == identity
     (asset / "Rig.json").write_text(json.dumps(raw))
     sections = parse_sections("source-01.ini", text=stock_merged_skeleton_ini())
-    layout = stock_wwmi_merged_layouts(sections)["textureoverridepart01"][1]
+    layout = merged_skeleton_layouts(sections)["textureoverridepart01"][1]
 
     def resolve(proof=layout, current_source=source, digest="f" * 64):
         return resolve_game_rig(binding, current_source, (0, 1, 2),
@@ -468,7 +468,7 @@ def test_zzz_merged_ids_map_through_each_captured_native_blend_stream(monkeypatc
     from app.assets import rig
 
     streams = {("hash.json", 0): {"blend_vb": "33333333"}, ("hash.json", 1): {"blend_vb": "44444444"}}
-    monkeypatch.setattr(rig, "_zzz_metadata", lambda _directory, palette, _cache: streams.get(
+    monkeypatch.setattr(rig, "_hash_metadata", lambda _directory, palette, _cache: streams.get(
         (palette["metadata_file"], palette["metadata_entry"])))
 
     def component(entry, bone_map):
@@ -505,7 +505,7 @@ def test_zzz_native_stream_palette_is_shared_by_every_component_and_drawing_over
         component("aaaaaaaa", 0, 0, {"0": 5, "1": 6}), component("aaaaaaaa", 1, 0, {"2": 7}),
         component("bbbbbbbb", 0, 1, {"0": 8})]}
     monkeypatch.setattr(rig, "_admitted_rig", lambda *_: (str(tmp_path), model))
-    monkeypatch.setattr(rig, "_zzz_metadata", lambda _directory, palette, _cache: streams[palette["metadata_entry"]])
+    monkeypatch.setattr(rig, "_hash_metadata", lambda _directory, palette, _cache: streams[palette["metadata_entry"]])
     monkeypatch.setattr(rig, "_zzz_morph_reference", lambda *_: object())
     monkeypatch.setattr(rig, "_mod_morph_vertices", lambda *_args, **_kwargs: [0])
 
@@ -607,7 +607,7 @@ def test_attachment_palette_admits_only_the_assets_own_attachment_stream(tmp_pat
     del skinned["attachment"]
     model = {"id": "rig", "version": 2, "bones": [], "skin_bindings": [], "components": [attached, skinned]}
     monkeypatch.setattr(rig, "_admitted_rig", lambda *_: (str(tmp_path), model))
-    monkeypatch.setattr(rig, "_zzz_metadata", lambda *_: {})
+    monkeypatch.setattr(rig, "_hash_metadata", lambda *_: {})
 
     def binding(geometry_hash, asset_type="GIMI"):
         return AssetComponentBinding(status="exact", asset_type=asset_type, root=str(tmp_path), metadata="hash.json",
@@ -654,7 +654,7 @@ def test_alternate_passes_sharing_an_index_range_are_told_apart_by_metadata_entr
     twin = {**second, "metadata_entry": 0, "metadata_file": "other/hash.json"}
     assert len(validate_rig({**raw, "components": [first, twin]})["components"]) == 2
     monkeypatch.setattr(rig, "_admitted_rig", lambda *_: (str(tmp_path), model))
-    monkeypatch.setattr(rig, "_zzz_metadata", lambda *_: {})
+    monkeypatch.setattr(rig, "_hash_metadata", lambda *_: {})
 
     def binding(entry):
         return AssetComponentBinding(status="exact", asset_type="GIMI", root=str(tmp_path), metadata="hash.json",

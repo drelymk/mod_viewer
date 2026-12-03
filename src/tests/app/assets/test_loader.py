@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import shutil
 import struct
 from dataclasses import replace
 
@@ -15,9 +16,10 @@ from app.settings import paths as paths
 from app.runtime import server as server
 from app.assets.index import build_index
 from app.assets.loader import (AssetLoadResult, AssetMeshPart, AssetTexture, hash_asset,
-                               load_asset)
+                               load_asset, load_asset_parts)
 from app.assets.loader.models import build_asset_fill_payload
 from app.bridge.api import ModViewerAPI
+from core.games.registry import PROFILE_DIRECTORY, use_profile_directory
 from core.geometry.component_coverage import ComponentCoverageKey
 from core.geometry.transport import GeometryBlob
 from core.geometry.migoto_dump import MigotoDumpError, parse_index_dump, parse_vertex_dump
@@ -1014,3 +1016,27 @@ def test_api_rejects_category_and_keeps_disabled_root_browsable(tmp_path, monkey
     listing = api.list_asset_subfolders(str(root))
     assert listing["folders"][0]["asset"] is True
     assert "error" in api.load_asset(str(root))
+
+
+def test_new_asset_type_reuses_the_hash_layout_from_its_profile(tmp_path):
+    games = tmp_path / "games"
+    shutil.copytree(PROFILE_DIRECTORY, games)
+    _write_json(games / "examplegame.json", {
+        "schema": 1, "id": "examplegame", "label": "Example Game", "order": 50,
+        "formats": ["zzmi"],
+        "asset": {"type": "EXMI", "layout": "hash_components", "index_dialect": "zzmi"}})
+    root = tmp_path / "assets"
+    asset = root / "Asset01"
+    asset.mkdir(parents=True)
+    rows = [((x, y, 0), (0, 0, 1), (0, 0)) for x, y in ((0, 0), (1, 0), (0, 1))]
+    _text_vb(asset / "Asset01Surface01-vb0=11111111.txt", 32, rows)
+    (asset / "Asset01Surface01A-ib=aaaaaaaa.txt").write_text(
+        _index_text((0, 1, 2)), encoding="utf-8")
+    _write_json(asset / "hash.json", [{
+        "component_name": "Surface01", "ib": "aaaaaaaa", "position_vb": "11111111",
+        "object_indexes": [0], "object_index_counts": [3]}])
+    with use_profile_directory(games):
+        index = build_index("EXMI", str(root))
+        assert index["type"] == "EXMI" and index["stats"]["assetCount"] == 1
+        loaded = load_asset_parts("EXMI", str(root), index["assets"][0])
+    assert [part.component_name for part in loaded.parts] == ["Surface01"]

@@ -24,6 +24,7 @@ import { refreshMeshTexture } from './mesh/mesh-factory.js';
 import { initSelection } from './scene/selection.js';
 import { initModFolderPanel } from './panels/mod-folder-panel.js';
 import { bridgeReady } from './app/bridge.js';
+import { loadGameProfiles } from './app/game-profiles.js';
 import { checkForUpdate } from './app/update-check.js';
 import { initAssetFolderPanel } from './panels/asset-folder-panel.js';
 import { initLeftDock, setLeftDockTab } from './panels/left-dock.js';
@@ -312,6 +313,7 @@ rendererReady.then(async (ready) => {
   if (!ready || !isRendererAvailable()) return;
   try {
     await bridgeReady();
+    await loadGameProfiles();
   } catch (error) {
     await alertDialog(t('errors.startupMod', { detail: error?.message || String(error) }));
     return;

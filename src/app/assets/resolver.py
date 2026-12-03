@@ -4,20 +4,13 @@ from dataclasses import dataclass
 import logging
 
 from core.geometry.identity import GeometryMatch
+from core.games.registry import asset_type_for_game, asset_types
 
 from . import folders as asset_folders
 from . import index as asset_index
 
 
 _LOGGER = logging.getLogger(__name__)
-
-
-_GAME_ASSET_TYPES = {
-    "genshin": "GIMI",
-    "zzz": "ZZMI",
-    "wuwa": "WWMI",
-}
-GAME_BY_ASSET_TYPE = {asset_type: game for game, asset_type in _GAME_ASSET_TYPES.items()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,15 +88,6 @@ class AssetResolutionSummary:
             "assets": list(self.assets),
             "components": [dict(item) for item in self.components],
         }
-
-
-def _game_id(game):
-    value = getattr(game, "game", game)
-    return value.casefold() if isinstance(value, str) else value
-
-
-def _asset_type(game):
-    return _GAME_ASSET_TYPES.get(_game_id(game))
 
 
 def _range_matches(item, geometry_match):
@@ -248,13 +232,13 @@ def _indexes_for_game(game, asset_entries, *, availability=None):
     unknown game has no trustworthy type evidence, so it may use every
     enabled type, but only exact range matches are eligible for binding.
     """
-    asset_type = _asset_type(game)
+    asset_type = asset_type_for_game(game)
     if asset_type is not None:
         return asset_type, _load_enabled_indexes(
             asset_type, asset_entries, availability=availability)
 
     indexes = []
-    for candidate_type in dict.fromkeys(_GAME_ASSET_TYPES.values()):
+    for candidate_type in asset_types():
         indexes.extend(_load_enabled_indexes(
             candidate_type, asset_entries, availability=availability,
             accumulate=True))

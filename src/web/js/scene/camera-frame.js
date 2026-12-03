@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { computeModelBounds } from './model-bounds.js';
+import { gameProfile } from '../app/game-profiles.js';
 
 const INITIAL_CAMERA_DIRECTION = new THREE.Vector3(0, 0, 1);
 const INITIAL_CAMERA_UP = new THREE.Vector3(0, 1, 0);
@@ -10,7 +11,8 @@ export function shouldApplyUprightRotation({ gameId, rawSize } = {}) {
   const id = String(gameId || '')
     .trim()
     .toLowerCase();
-  if (id === 'zzz' || id === 'wuwa') return true;
+  const profile = gameProfile(id);
+  if (profile) return Boolean(profile.view?.uprightRotation);
   if (id && id !== 'unknown') return false;
   return Number(rawSize?.z) > Number(rawSize?.y) * 1.5 && Number(rawSize?.z) > Number(rawSize?.x) * 1.15;
 }

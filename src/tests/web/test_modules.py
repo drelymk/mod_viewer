@@ -3358,6 +3358,13 @@ def test_default_animation_lookup_follows_name_list_priority_then_own_sequence_s
     result = module_page.evaluate('''async () => {
       const {setDefaultAnimations, findDefaultAnimationId, gameKindFromPayload} = await import('./js/app/default-animation.js');
       const {viewerState} = await import('./js/app/state.js');
+      const {setGameProfiles} = await import('./js/app/game-profiles.js');
+      setGameProfiles({games: [
+        {id: 'genshin', label: 'Genshin Impact', assetType: 'GIMI', view: {uprightRotation: false, initialRotationYDeg: 0}},
+        {id: 'zzz', label: 'Zenless Zone Zero', assetType: 'ZZMI', view: {uprightRotation: true, initialRotationYDeg: 0}},
+        {id: 'wuwa', label: 'Wuthering Waves', assetType: 'WWMI', view: {uprightRotation: true, initialRotationYDeg: 180}},
+        {id: 'hsr', label: 'Honkai: Star Rail', assetType: null, view: {uprightRotation: false, initialRotationYDeg: 0}},
+      ]});
       const state = {
         clips: [{id: 'x1', name: 'Idle', shared: true}, {id: 'c1', name: 'Walk'}, {id: 'c2', name: 'Idle'}],
         sequences: [{id: 's1', name: 'Combo'}],
@@ -3390,6 +3397,31 @@ def test_default_animation_lookup_follows_name_list_priority_then_own_sequence_s
     assert result == {
         'matched': 'c2', 'sequence': 's1', 'listed': 's1', 'ordered': 'c1', 'unmatched': None, 'unset': None,
         'kinds': ['WWMI', 'GIMI', 'ZZMI', 'WWMI', None],
+    }
+
+
+def test_upright_rotation_and_game_kind_follow_loaded_game_profiles(module_page):
+    result = module_page.evaluate('''async () => {
+      const {setGameProfiles} = await import('./js/app/game-profiles.js');
+      const {shouldApplyUprightRotation} = await import('./js/scene/camera-frame.js');
+      const {gameKindFromPayload} = await import('./js/app/default-animation.js');
+      setGameProfiles({games: [
+        {id: 'examplegame', label: 'Example Game', assetType: 'EXMI', view: {uprightRotation: true, initialRotationYDeg: 0}},
+        {id: 'genshin', label: 'Genshin Impact', assetType: 'GIMI', view: {uprightRotation: false, initialRotationYDeg: 0}},
+      ]});
+      const flat = {x: 1, y: 1, z: 1};
+      const tall = {x: 1, y: 1, z: 3};
+      return {
+        profileTrue: shouldApplyUprightRotation({gameId: 'examplegame', rawSize: flat}),
+        profileFalse: shouldApplyUprightRotation({gameId: 'genshin', rawSize: tall}),
+        unknownTall: shouldApplyUprightRotation({gameId: 'unknown', rawSize: tall}),
+        unknownFlat: shouldApplyUprightRotation({gameId: 'unknown', rawSize: flat}),
+        kind: gameKindFromPayload({game: {id: 'examplegame'}}),
+      };
+    }''')
+    assert result == {
+        'profileTrue': True, 'profileFalse': False, 'unknownTall': True,
+        'unknownFlat': False, 'kind': 'EXMI',
     }
 
 

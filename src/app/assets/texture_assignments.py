@@ -6,6 +6,7 @@ import tempfile
 
 from . import index as asset_index
 from . import paths as asset_paths
+from core.games.registry import is_component_metadata
 from .metadata import entries, texture_role, ROLE_LABELS, authored_roles
 from .texture_rows import (canonical_rows, is_extra, next_extra_label, role_label, row_role,
                            row_slot, set_role)
@@ -66,7 +67,7 @@ def _store_authored(entry, part, authored):
     entry["texture_assignment_roles"] = {**ranges, str(part.texture_range): sorted(authored)}
 
 
-def _rewrite_wwmi(part, entry, assignments, root, record):
+def _rewrite_component_metadata(part, entry, assignments, root, record):
     """Move role markers between slot rows; slot labels and row order never change."""
     rows = _row(entry, part.texture_range)
     current = canonical_rows(rows[part.texture_range])
@@ -108,8 +109,8 @@ def _rewrite_wwmi(part, entry, assignments, root, record):
 
 
 def _rewrite(part, entry, assignments, root, record):
-    if part.asset_type == "WWMI":
-        return _rewrite_wwmi(part, entry, assignments, root, record)
+    if is_component_metadata(part.asset_type):
+        return _rewrite_component_metadata(part, entry, assignments, root, record)
     rows = _row(entry, part.texture_range)
     original = rows[part.texture_range]
     metadata_dir = os.path.dirname(_path(root, record, part.metadata_path))

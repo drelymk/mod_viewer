@@ -2,10 +2,12 @@
 
 import os
 
+from core.games.registry import asset_spec, asset_types
 from app.settings import config
 
 
-ASSET_TYPES = frozenset({"GIMI", "ZZMI", "WWMI"})
+def asset_type_message():
+    return f"Asset Folder type must be one of {', '.join(asset_types())}."
 
 
 class AssetFolderError(ValueError):
@@ -38,8 +40,8 @@ def _read_entries(config_file=None):
             raise AssetFolderError("Each Asset Folder entry must be an object.")
         asset_type = raw.get("type")
         folder = raw.get("path")
-        if asset_type not in ASSET_TYPES:
-            raise AssetFolderError("Asset Folder type must be GIMI, ZZMI or WWMI.")
+        if asset_spec(asset_type) is None:
+            raise AssetFolderError(asset_type_message())
         if not isinstance(folder, str) or not os.path.isabs(folder):
             raise AssetFolderError("Asset Folder path must be absolute.")
         enabled = raw.get("enabled", True)
@@ -73,8 +75,8 @@ def enabled_entries_for_type(entries, asset_type):
 
 
 def _validated_entry(asset_type, folder, *, require_exists):
-    if asset_type not in ASSET_TYPES:
-        raise AssetFolderError("Asset Folder type must be GIMI, ZZMI or WWMI.")
+    if asset_spec(asset_type) is None:
+        raise AssetFolderError(asset_type_message())
     if not isinstance(folder, str) or not os.path.isabs(folder):
         raise AssetFolderError("Asset Folder path must be absolute.")
     normalized = normalize_path(folder)

@@ -38,6 +38,7 @@ import { setOutlineSuppressedByDebug } from '../scene/outline-renderer.js';
 import { beginLoadBenchmark, finishLoadBenchmark, measureAsyncLoadStage, measureLoadStage } from './load-benchmark.js';
 import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
 import { findDefaultAnimationId, gameKindFromPayload } from './default-animation.js';
+import { gameProfile } from './game-profiles.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -358,10 +359,10 @@ export async function displayMeshPayload(
     fitTo(activeMeshes, {
       preserveCamera,
       gameId,
-      // WWMI models use the opposite horizontal facing convention from the
-      // viewer's default front view. Keep this as a model base transform so
-      // camera controls and viewer-only orientation state remain independent.
-      initialRotationY: String(gameId || '').toLowerCase() === 'wuwa' ? Math.PI : 0,
+      // The game profile decides the initial facing relative to the viewer's default front
+      // view. Keep this as a model base transform so camera controls and viewer-only
+      // orientation state remain independent.
+      initialRotationY: ((gameProfile(gameId)?.view?.initialRotationYDeg || 0) * Math.PI) / 180,
     }),
   );
 

@@ -1,8 +1,10 @@
 """Texture-role evidence and condition-aware assignment precedence."""
 
 from dataclasses import dataclass, field, replace
+import functools
 import re
 
+from ..games.formats import has_emission_role, texture_namespaces
 from ..geometry.identity import normalize_geometry_hash
 from .dnf import DNF_TRUE, dnf_and, dnf_not, dnf_or, normalize_dnf, parse_condition_dnf
 from .sections import ResourceTable
@@ -71,10 +73,36 @@ _SEMANTIC_TEXTURE_ROLES = {
     "materialmap": "material_map",
     "glowmap": "emission_map",
 }
-_SEMANTIC_TEXTURE_RESOURCE_RE = re.compile(
-    r"^Resource[\\/]"
-    r"(?P<namespace>GIMI|ZZMI|RabbitFX|WWMI)[\\/]"
-    r"(?P<role>Diffuse|NormalMap|LightMap|MaterialMap|GlowMap)$", re.I)
+_SEMANTIC_ROLE_NAMES = "Diffuse|NormalMap|LightMap|MaterialMap|GlowMap"
+
+
+def _texture_namespace_names():
+    return tuple(ns.name for ns in texture_namespaces())
+
+
+@functools.lru_cache(maxsize=8)
+def _semantic_resource_pattern(names, assignment):
+    """Build the framework-owned semantic resource pattern for a namespace vocabulary."""
+    namespaces = "|".join(re.escape(name) for name in names)
+    if assignment:
+        return re.compile(
+            rf"^(Resource[\\/](?:{namespaces})[\\/](?:{_SEMANTIC_ROLE_NAMES}))"
+            r"\s*=\s*(?:ref\s+)?(\S+)", re.I)
+    return re.compile(
+        rf"^Resource[\\/](?P<namespace>{namespaces})[\\/]"
+        rf"(?P<role>{_SEMANTIC_ROLE_NAMES})$", re.I)
+
+
+def semantic_texture_resource_re():
+    """Return the pattern for a framework-owned semantic resource name."""
+    return _semantic_resource_pattern(_texture_namespace_names(), False)
+
+
+def semantic_texture_assignment_re():
+    """Return the pattern for a semantic resource assignment statement."""
+    return _semantic_resource_pattern(_texture_namespace_names(), True)
+
+
 _LEGACY_TEXTURE_RESOURCE_RE = re.compile(
     r"^Resource.*?(?P<role>Diffuse|NormalMap|LightMap|MaterialMap)"
     r"(?P<variant>.*)$", re.I)
@@ -150,11 +178,11 @@ def _collect_texture_override_index(sections, toggle_vars, alias_map,
 
 def _semantic_texture_role(resource):
     """Return a role only for a framework-owned semantic resource name."""
-    match = _SEMANTIC_TEXTURE_RESOURCE_RE.fullmatch(str(resource or ""))
+    match = semantic_texture_resource_re().fullmatch(str(resource or ""))
     if not match:
         return None
     if (match.group("role").casefold() == "glowmap"
-            and match.group("namespace").casefold() != "rabbitfx"):
+            and not has_emission_role(match.group("namespace"))):
         return None
     return _SEMANTIC_TEXTURE_ROLES[match.group("role").casefold()]
 

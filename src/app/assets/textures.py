@@ -9,15 +9,16 @@ from core.textures import split_texture_key, texture_key
 
 from . import folders as asset_folders
 from . import paths as asset_paths
-from .wuwa_texture_names import texture_component_ordinals
+from .component_texture_names import texture_component_ordinals
+from core.games.registry import is_component_metadata
 
 
 IMAGE_EXTENSIONS = (".dds", ".png", ".jpg", ".jpeg")
 
 
-def component_texture_matches(filename, components, *, wwmi=False):
+def component_texture_matches(filename, components, *, component_metadata=False):
     """Associate names conservatively; an association supplies no role."""
-    if wwmi:
+    if component_metadata:
         ordinals = texture_component_ordinals(filename) or ()
         return {key for key, ordinal in components.items() if ordinal in ordinals}
     stem = os.path.splitext(str(filename).replace("\\", "/").rsplit("/", 1)[-1])[0].casefold()
@@ -47,14 +48,14 @@ def metadata_texture_file(reference, *, authored, ordinal, directory, asset_dir)
     if authored:
         return reference
     if (os.path.normcase(os.path.dirname(reference)) != os.path.normcase(directory)
-            or not component_texture_matches(reference, {0: ordinal}, wwmi=True)):
+            or not component_texture_matches(reference, {0: ordinal}, component_metadata=True)):
         return None
     return reference
 
 
-def component_texture_name(group, *, wwmi=False):
+def component_texture_name(group, *, component_metadata=False):
     name = group.get("display_name") or group.get("name") or ""
-    if not wwmi:
+    if not component_metadata:
         return name
     match = re.fullmatch(r"Component(\d+)(?:_\d+)?", str(name), re.I)
     return int(match.group(1)) if match else None
@@ -74,7 +75,7 @@ def texture_asset_directories(binding):
     metadata_directories = [
             os.path.dirname(value.replace("\\", "/")) or "."
             for value in (binding.metadata, binding.detail_metadata) if value]
-    relatives = (metadata_directories if binding.asset_type == "WWMI"
+    relatives = (metadata_directories if is_component_metadata(binding.asset_type)
                  else [binding.asset, *metadata_directories])
     for relative in relatives:
         directory = asset_paths.safe_asset_dir(binding.root, relative)
@@ -130,7 +131,7 @@ def collect_texture_inventory(mod_dir, bindings=(), *, source=None, resource_fil
                 # A metadata file at the registered root permits immediate
                 # siblings only, never a traversal of the global library.
                 # WWMI ordinals restart in each metadata object.
-                recursive = (binding.asset_type != "WWMI" and
+                recursive = (not is_component_metadata(binding.asset_type) and
                              os.path.normcase(os.path.realpath(binding.root)) != os.path.normcase(directory))
                 scanned.append((*cache_key, recursive))
                 for filename in texture_directory_files(directory, recursive=recursive):

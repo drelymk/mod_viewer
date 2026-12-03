@@ -5,6 +5,8 @@ from .models import (AssetAdapterResult, AssetLoadError, AssetLoadResult,
 import logging
 import time
 
+from core.games.registry import is_component_metadata, is_hash_components
+
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,15 +33,15 @@ def load_asset(asset_type, root, record, *, geometry, texture_source=None,
 def load_asset_parts(asset_type, root, record, *, texture_source=None,
                      part_filter=None):
     """Adapt one exact index record without packing its geometry payload."""
-    if asset_type in ("GIMI", "ZZMI"):
+    if is_hash_components(asset_type):
         from .hash_asset import load_hash_asset
         adapted = load_hash_asset(
             asset_type, root, record, texture_source=texture_source,
             part_filter=part_filter)
-    elif asset_type == "WWMI":
-        from .wwmi import load_wwmi_asset
-        adapted = load_wwmi_asset(
-            root, record, texture_source=texture_source,
+    elif is_component_metadata(asset_type):
+        from .component_metadata import load_component_metadata_asset
+        adapted = load_component_metadata_asset(
+            asset_type, root, record, texture_source=texture_source,
             part_filter=part_filter)
     else:
         raise AssetLoadError(f"Unsupported Asset type: {asset_type}.")

@@ -57,6 +57,7 @@ EXPECTED_API_METHODS = {
     "get_saved_game_folder",
     "get_game_extraction_support",
     "get_game_folders",
+    "get_game_profiles",
     "select_game_directory",
     "clear_game_directory",
     "get_game_default_animations",
@@ -191,6 +192,15 @@ def test_startup_request_preserves_disabled_ini_flag(tmp_path, monkeypatch):
     api = ModViewerAPI(startup_mod=str(root), startup_disabled_ini=True)
 
     assert api.consume_startup_request()["disabled_ini"] is True
+
+
+def test_game_profiles_bridge_is_a_read_only_profile_listing():
+    games = ModViewerAPI().get_game_profiles()["games"]
+    by_id = {game["id"]: game for game in games}
+    assert [game["id"] for game in games] == ["genshin", "zzz", "wuwa", "hsr"]
+    assert by_id["zzz"] == {"id": "zzz", "label": "Zenless Zone Zero", "assetType": "ZZMI",
+                            "view": {"uprightRotation": True, "initialRotationYDeg": 0.0}}
+    assert by_id["hsr"]["assetType"] is None
 
 
 def test_viewer_preferences_bridge_round_trip_and_invalid_config(tmp_path, monkeypatch):

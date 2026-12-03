@@ -22,6 +22,7 @@ from app.mods.analysis import build_mod_ini_snapshot
 from app.assets.animations import AnimationSessions
 from app.mods.texture_save.service import save_texture_color
 from core.textures.profiles import texture_profile_for
+from core.games.registry import asset_types
 
 from app.assets import folders as asset_folders
 from app.assets.rig import resolve_game_rig
@@ -404,9 +405,9 @@ class ModPreview:
             game_rigs = {}
             rig_cache = {}
             enabled_roots = {os.path.normcase(item["path"]) for item in
-                             [*asset_folders.enabled_entries_for_type(context.asset_folders, "WWMI"),
-                              *asset_folders.enabled_entries_for_type(context.asset_folders, "ZZMI"),
-                              *asset_folders.enabled_entries_for_type(context.asset_folders, "GIMI")]}
+                             [item for asset_type in asset_types()
+                              for item in asset_folders.enabled_entries_for_type(
+                                  context.asset_folders, asset_type)]}
             pieces = []
             offset = 0
             buffers = BufferStore(
@@ -676,10 +677,7 @@ class ModPreview:
         publication = server.active_texture_publication(folder_path)
         profile = texture_profile_for(
             publication.game_profile if publication else None)
-        transport_role = texture_role
-        if (texture_role == "normal_map"
-                and profile.normal_transport_role == "normal_data"):
-            transport_role = profile.normal_transport_role
+        transport_role = profile.transport_role(texture_role)
         encoded = encode_texture_file(
             folder_path, result[0], transport_role,
             texture_source=texture_source)

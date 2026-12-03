@@ -1,14 +1,22 @@
-"""Prove native ZZZ palettes from the canonical per-INI binding history."""
+"""Prove native palettes from the per-INI vertex binding history.
+
+A Blend file bound at one vertex slot in a skinning draw, with its binding
+history proven in the INI, names the native palette of that draw's input hash.
+"""
 
 import re
 
+from ..games.formats import texture_check_sections, texture_helper_sections
 from ..geometry.skinning import normalize_skinning_source_file
-from .draw_scan import _EXTERNAL_TEXTURE_CHECKS
-from .wwmi_skeleton import _PIXEL_HELPERS, _commands
+from .skeleton_programs import _PIXEL_HELPERS, _commands
 
 
-# Stock helpers that only bind textures; they never touch vertex buffers.
-_TEXTURE_HELPERS = {*_EXTERNAL_TEXTURE_CHECKS, r"commandlist\zzmi\settextures", *_PIXEL_HELPERS}
+def texture_helpers():
+    """Stock helpers that only bind textures; they never touch vertex buffers."""
+    return frozenset({
+        *texture_check_sections(), *texture_helper_sections(), *_PIXEL_HELPERS})
+
+
 _SHADER_BINDING = re.compile(r"(?:vs(?:-(?:cb|t)\d+)?|cs-cb\d+) = ")
 
 
@@ -52,7 +60,7 @@ def safe_call_sections(commands, helpers):
     return {name for name in commands if safe_calls(name)}
 
 
-def stock_zzz_palette_sources(sections, resources, section_info, resolve_vertex_info):
+def binding_history_palette_sources(sections, resources, section_info, resolve_vertex_info):
     """Retain native input hashes for file-backed, unaliased vb2 streams.
 
     Returns ``(blend_hashes, position_blends)``: native hashes per Blend file
@@ -76,7 +84,7 @@ def stock_zzz_palette_sources(sections, resources, section_info, resolve_vertex_
                 if left.strip() != "vb2":
                     referenced.update(right.split())
 
-    safe_sections = safe_call_sections(commands, _TEXTURE_HELPERS)
+    safe_sections = safe_call_sections(commands, texture_helpers())
     hashes, position_blends = {}, {}
     for name, native_hash, history in candidates:
         if name not in safe_sections:

@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "id": "genshin",
+  "label": "Genshin Impact",
+  "formats": ["gimi"],
+  "order": 10,
+  "asset": {
+    "type": "GIMI",
+    "layout": "hash_components",
+    "index_dialect": "gimi",
+    "texture_api": "gimi",
+    "face_alignment": true,
+    "weightless_attachment": true
+  },
+  "detection": {
+    "evidence": {
+      "gimi_position_blend_texcoord": 75,
+      "gimi_settextures": 45,
+      "gimi_resource_namespace": 8,
+      "gimi_resource_assignment": 8
+    }
+  },
+  "texture": {
+    "normal_y_sign": -1,
+    "bind_normal_map": true,
+    "normal_transport_role": "normal_map"
+  },
+  "geometry": {
+    "reverse_winding": false
+  },
+  "materials": [
+    {
+      "texture_apis": [
+        "gimi",
+        "rabbitfx"
+      ],
+      "fields": {
+        "normal_xy": [
+          "r",
+          "g"
+        ],
+        "shadow_mask": "light_map.g",
+        "material_id": "light_map.a",
+        "material_id_decoder": "genshin_5_region",
+        "metalness": "light_map.r",
+        "specular": "light_map.r",
+        "specular_area": "light_map.b",
+        "metalness_scale": 0.08,
+        "specular_scale": 1.0,
+        "specular_influence": 0.15,
+        "toon_specular_shininess": 10.0,
+        "toon_specular_threshold_bias": 1.015,
+        "toon_specular_softness": 0.0,
+        "toon_specular_metal_cutoff": 0.9,
+        "shadow_threshold": 0.5,
+        "shadow_softness": 0.04,
+        "shadow_level": 0.35,
+        "shadow_influence": 0.45,
+        "direct_shadow_model": "genshin_toon"
+      },
+      "notes": [
+        "LightMap G is the validated first toon-shadow input; A classifies the authored material region and B gates the toon highlight area, all read from the same intact packed texture.",
+        "R is the first-pass specular response and a bounded metalness (classification data on some face materials); B controls the highlight threshold and is not an intensity map."
+      ]
+    }
+  ]
+}

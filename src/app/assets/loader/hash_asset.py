@@ -12,9 +12,10 @@ from core.geometry.migoto_dump import (MigotoDumpError, pack_indices,
 from core.textures import normalize_texture_role
 
 from app.assets import paths as asset_paths
+from core.games.registry import asset_capability
 from app.assets.metadata import entries as _entries, texture_role
 from app.assets.skinning import capture_attachment, capture_dump_skinning
-from . import gimi_face_alignment
+from . import face_alignment as face_math
 from .models import (AssetAdapterResult, AssetLoadError, AssetMeshPart,
                      make_texture, part_filter_matches)
 
@@ -519,10 +520,10 @@ def _alignment_mesh(record, vertex_cache, ib_cache, *, with_indices,
         if len(indices) < 3:
             return None
     try:
-        positions = gimi_face_alignment.unpack_f32x3(vertex_dump.positions)
+        positions = face_math.unpack_f32x3(vertex_dump.positions)
     except ValueError:
         return None
-    return gimi_face_alignment.AlignmentMesh(
+    return face_math.AlignmentMesh(
         name_override or record.component_name or "GIMI alignment", positions,
         tuple(indices))
 
@@ -566,7 +567,7 @@ def _solve_face_alignment(records, vertex_cache, ib_cache):
         if body_mesh is None:
             continue
         for face_mesh in face_meshes:
-            alignment = gimi_face_alignment.solve(
+            alignment = face_math.solve(
                 body_mesh, face_mesh, landmark_mesh,
                 landmark_kind=landmark_kind)
             if alignment is not None:
@@ -665,7 +666,7 @@ def load_hash_asset(asset_type, root, record, *, texture_source=None,
 
     face_alignment = None
     face_alignment_warning = False
-    if asset_type == "GIMI":
+    if asset_capability(asset_type, "face_alignment"):
         for item, _ranges_for_output in selected_records:
             if "gimi_face_placement" not in item.entry:
                 continue
@@ -680,7 +681,7 @@ def load_hash_asset(asset_type, root, record, *, texture_source=None,
                 warnings.append(_warning(
                     item.component_name, None, "captured_face_placement_approximate",
                     "Captured face placement is approximate; check the face alignment."))
-    if (asset_type == "GIMI"
+    if (asset_capability(asset_type, "face_alignment")
             and any(_is_face_local_record(item)
                     for item, _ranges_for_output in selected_records)):
         try:
@@ -693,7 +694,7 @@ def load_hash_asset(asset_type, root, record, *, texture_source=None,
         if face_alignment is None:
             warnings.append(_warning(
                 "Face", None, "face_alignment_unavailable",
-                "GIMI face geometry could not be aligned to native eye geometry."))
+                "Face geometry could not be aligned to native eye geometry."))
             face_alignment_warning = True
 
     parts = []
@@ -754,10 +755,10 @@ def load_hash_asset(asset_type, root, record, *, texture_source=None,
                     and _is_face_local_record(item)):
                 try:
                     aligned_positions = (
-                        gimi_face_alignment.transform_position_bytes(
+                        face_math.transform_position_bytes(
                             positions, face_alignment.matrix))
                     aligned_normals = (
-                        gimi_face_alignment.transform_normal_bytes(
+                        face_math.transform_normal_bytes(
                             normals, face_alignment.matrix))
                     positions, normals = aligned_positions, aligned_normals
                 except Exception as error:
@@ -765,7 +766,7 @@ def load_hash_asset(asset_type, root, record, *, texture_source=None,
                         warnings.append(_warning(
                             component, classification,
                             "face_alignment_failed",
-                            f"GIMI face alignment was skipped: {error}"))
+                            f"Face alignment was skipped: {error}"))
                         face_alignment_warning = True
             effective_count = (
                 count if count is not None
@@ -783,12 +784,11 @@ def load_hash_asset(asset_type, root, record, *, texture_source=None,
                 label = f"{label} {ordinal + 1}"
             key = (f"{asset_path}::{item.metadata_path}::"
                    f"{component or 'part'}::{geometry_hash}::{ordinal}")
-            skinning = (capture_dump_skinning(root, item.vb_file, vertex_dump.layout, used_vertices, _ib_file)
-                        if asset_type in ("ZZMI", "GIMI") else None)
+            skinning = capture_dump_skinning(root, item.vb_file, vertex_dump.layout, used_vertices, _ib_file)
             # GIMI faces are drawn without Blend data; only an extracted rig's
             # attachment proof may later bind them through native weights.
             attachment = (capture_attachment(root, item.vb_file, vertex_dump.layout, used_vertices, _ib_file)
-                          if asset_type == "GIMI" and skinning is None else None)
+                          if asset_capability(asset_type, "weightless_attachment") and skinning is None else None)
             parts.append(AssetMeshPart(
                 key=key, label=label, asset_type=asset_type,
                 asset_path=asset_path, geometry_hash=geometry_hash,

@@ -1,10 +1,11 @@
-"""Metadata-driven WWMI direct Asset loading."""
+"""Direct loading of component-metadata Assets (metadata objects with ordinal texture names)."""
 
 import json
 import math
 import os
 import struct
 
+from core.games.registry import game_for_asset_type
 from core.geometry.conventions import geometry_convention_for
 from core.geometry.transport import canonicalize_uvs
 from core.geometry.migoto_format import MigotoFormatError, parse_fmt
@@ -214,7 +215,7 @@ def _component_texture_candidates(files, root, ordinal, texture_source):
         if not path.casefold().endswith(_IMAGE_EXTENSIONS):
             continue
         if not asset_textures.component_texture_matches(
-                path, {ordinal: ordinal}, wwmi=True):
+                path, {ordinal: ordinal}, component_metadata=True):
             continue
         # Candidate-only associations deliberately carry no semantic role.
         key = asset_textures.asset_texture_key(root, path, "diffuse")
@@ -234,7 +235,7 @@ def _warning(component, ordinal, reason, message):
             "reason": reason, "message": message}
 
 
-def _explicit_textures(root, metadata_relative, component, ordinal, files, texture_source, asset_dir=None, *, authored_only=False):
+def _explicit_textures(root, metadata_relative, component, ordinal, files, texture_source, asset_dir=None, *, authored_only=False, texture=None):
     """Use proven metadata roles and exact files; numeric slots remain candidates."""
     by_role = {}
     directory = os.path.dirname(os.path.join(root, metadata_relative))
@@ -253,8 +254,7 @@ def _explicit_textures(root, metadata_relative, component, ordinal, files, textu
                 directory=directory)
             if not path or not (authored or path in files):
                 continue
-            if role == "normal_map":
-                role = texture_profile_for("wuwa").normal_transport_role
+            role = texture.transport_role(role)
             if role:
                 by_role.setdefault(role, set()).add(path)
     textures = {}
@@ -266,10 +266,12 @@ def _explicit_textures(root, metadata_relative, component, ordinal, files, textu
     return textures
 
 
-def load_wwmi_asset(root, record, *, texture_source=None, part_filter=None):
+def load_component_metadata_asset(asset_type, root, record, *, texture_source=None, part_filter=None):
     parts = []
     warnings = []
-    convention = geometry_convention_for("wuwa")
+    game = game_for_asset_type(asset_type)
+    convention = geometry_convention_for(game)
+    texture = texture_profile_for(game)
     metadata_paths = _metadata_paths(record)
     if not metadata_paths:
         raise AssetLoadError("WWMI Asset has no indexed Metadata.json.")
@@ -279,17 +281,17 @@ def load_wwmi_asset(root, record, *, texture_source=None, part_filter=None):
             metadata_file = asset_paths.safe_asset_path(root, metadata_relative)
             if not metadata_file:
                 raise AssetLoadError(
-                    "WWMI Metadata.json is missing from this Asset.")
+                    "Asset Metadata.json is missing from this Asset.")
             with open(metadata_file, encoding="utf-8") as stream:
                 raw = json.load(stream)
             if not isinstance(raw, dict):
-                raise AssetLoadError("WWMI Metadata.json must contain an object.")
+                raise AssetLoadError("Asset Metadata.json must contain an object.")
             components = raw.get("components")
             if components is None:
                 components = [{}]
             if not isinstance(components, list):
                 raise AssetLoadError(
-                    "WWMI Metadata.json components must be a list.")
+                    "Asset Metadata.json components must be a list.")
         except (AssetLoadError, OSError, UnicodeError,
                 json.JSONDecodeError) as error:
             warnings.append(_warning(
@@ -379,9 +381,10 @@ def load_wwmi_asset(root, record, *, texture_source=None, part_filter=None):
             if raw.get("format") == FORMAT or authored_range(component, 0):
                 textures = _explicit_textures(
                     root, metadata_relative, component, ordinal, component_files, texture_source,
-                    asset_paths.safe_asset_dir(root, record.get("path", "")), authored_only=raw.get("format") != FORMAT)
+                    asset_paths.safe_asset_dir(root, record.get("path", "")), authored_only=raw.get("format") != FORMAT,
+                    texture=texture)
             parts.append(AssetMeshPart(
-                key=key, label=label, asset_type="WWMI", asset_path=source_path,
+                key=key, label=label, asset_type=asset_type, asset_path=source_path,
                 geometry_hash=geometry_hash, component_name=name,
                 classification=(str(component.get("classification"))
                                 if component.get("classification") else name),
@@ -395,4 +398,4 @@ def load_wwmi_asset(root, record, *, texture_source=None, part_filter=None):
     return AssetAdapterResult(tuple(parts), tuple(warnings))
 
 
-__all__ = ["load_wwmi_asset"]
+__all__ = ["load_component_metadata_asset"]

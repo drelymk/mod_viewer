@@ -67,7 +67,7 @@ def test_supported_asset_types_and_multiple_roots(tmp_path, asset_type):
 
 @pytest.mark.parametrize("asset_type", ["gimi", "SRMI", ""])
 def test_invalid_asset_type_is_rejected(tmp_path, asset_type):
-    with pytest.raises(asset_folders.AssetFolderError, match="GIMI, ZZMI or WWMI"):
+    with pytest.raises(asset_folders.AssetFolderError, match="must be one of GIMI, ZZMI, WWMI"):
         asset_folders.add_folder(asset_type, _directory(tmp_path, "root"), _config(tmp_path))
 
 

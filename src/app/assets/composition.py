@@ -7,17 +7,11 @@ from core.geometry.component_coverage import (
     collect_component_overrides,
 )
 from core.materials.game_profile import collect_game_evidence, resolve_game_detection
+from core.games.registry import asset_type_for_game, asset_types
 from core.ini.sections import extract_resources
 
 from . import folders as asset_folders
 from . import index as asset_index
-
-
-_GAME_ASSET_TYPES = {
-    "genshin": "GIMI",
-    "zzz": "ZZMI",
-    "wuwa": "WWMI",
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,11 +74,6 @@ class AssetFillPlan:
             },
             "index_status": self.index_status,
         }
-
-
-def _asset_type(game):
-    value = getattr(game, "game", game)
-    return _GAME_ASSET_TYPES.get(value.casefold()) if isinstance(value, str) else None
 
 
 def _asset_parts(asset_type, root, asset):
@@ -155,7 +144,7 @@ def _enabled_asset_entries(asset_type, asset_entries):
             asset_entries, asset_type)
     return [
         entry
-        for candidate_type in _GAME_ASSET_TYPES.values()
+        for candidate_type in asset_types()
         for entry in asset_folders.enabled_entries_for_type(
             asset_entries, candidate_type)
     ]
@@ -229,7 +218,7 @@ def plan_missing_asset_parts(context):
         authored.extend(collect_component_overrides(sections, ini_path))
     detection = resolve_game_detection(
         game_evidence, runtime_evidence, texture_api_evidence)
-    asset_type = _asset_type(detection)
+    asset_type = asset_type_for_game(detection)
 
     roots = _enabled_asset_entries(asset_type, context.asset_folders)
     if not roots:

@@ -144,6 +144,10 @@ def test_pyinstaller_command_bundles_third_party_notices(monkeypatch):
     notice_index = command.index("--add-data", first_data + 1)
     assert command[notice_index:notice_index + 2] == [
         "--add-data", notice_data]
+    for source, target in ((build.GAME_PROFILES, "profiles"), (build.GAME_FORMATS, "format_profiles")):
+        data = f"{source}{os.pathsep}{os.path.join('core', 'games', target)}"
+        assert any(command[index:index + 2] == ["--add-data", data]
+                   for index in range(len(command) - 1))
     assert not any(command[index:index + 2] == ["--exclude-module", "numpy"]
                    for index in range(len(command) - 1))
     for name in ("cryptography", "setuptools", "PIL._avif", "PIL.AvifImagePlugin"):

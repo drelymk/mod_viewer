@@ -12,14 +12,16 @@ from core.ini.document import IniDocument
 from core.ini.snapshot import IniRecord, ModIniSnapshot
 from core.ini.draw_scan import gating_var_names
 from core.ini.menu import extract_controller_toggles
-from core.ini.wwmi_skeleton import pixel_draw_lists
+from core.ini.skeleton_programs import pixel_draw_lists
 from core.ini.sections import (canonical_var_names, extract_ini_namespace,
                                extract_resources, sections_from_document)
 from core.ini.animations import (
     compute_animation_control_vars, discover_compute_animations,
-    discover_wwmi_sparse_animations,
+    discover_sparse_present_animations,
 )
-from core.materials.game_profile import GameDetection, resolve_game_detection
+from core.games.formats import enabled_handlers
+from core.materials.game_profile import (
+    GameDetection, collect_game_evidence, resolve_game_detection)
 from core.mod_source import DirectoryModSource
 
 
@@ -346,9 +348,6 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
     groups = []
     toggle_keys, menu_slots, toggle_defaults, state_rules = {}, {}, {}, []
     present_infos, present_sources = [], []
-    game_evidence = []
-    runtime_evidence = []
-    texture_api_evidence = []
     animations = []
     animation_control_vars = set()
     resource_files = []
@@ -413,6 +412,16 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
     # Shared across every INI: duplicate generic component names are
     # disambiguated instead of one silently overwriting another.
     seen_labels = {}
+    # Detection runs once over every INI before any per-INI analysis, so the
+    # enabled handlers are known before the first INI is analyzed.
+    game_evidence, runtime_evidence, texture_api_evidence = [], [], []
+    for record in ini_records:
+        game, runtime, texture_api = collect_game_evidence(record["sections"])
+        game_evidence.extend(game)
+        runtime_evidence.extend(runtime)
+        texture_api_evidence.extend(texture_api)
+    detection = resolve_game_detection(game_evidence, runtime_evidence, texture_api_evidence)
+    handlers = enabled_handlers(detection)
 
     for record in ini_records:
         ini_path = record["ini_path"]
@@ -427,7 +436,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
             extra_gating_vars=record["extra_gating_vars"],
             qualified_vars=qualified_vars,
             canonical_vars=record["canonical_vars"], resource_source=resource_source,
-            external_neutral=external_neutral)
+            external_neutral=external_neutral, handlers=handlers)
         compute = discover_compute_animations(
             secs, resources, mod_dir=folder_path, ini_path=ini_path,
             source=source, var_prefix=var_prefix,
@@ -441,10 +450,13 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
                        item, shape_sliders)]
         animation_control_vars.update(
             compute_animation_control_vars(compute, analysis.state_rules))
-        sparse_compute = discover_wwmi_sparse_animations(
-            secs, shape_sliders, mod_dir=folder_path, ini_path=ini_path,
-            source=source, var_prefix=var_prefix,
-            canonical_vars=record["canonical_vars"])
+        if "sparse_present_animation" in handlers:
+            sparse_compute = discover_sparse_present_animations(
+                secs, shape_sliders, mod_dir=folder_path, ini_path=ini_path,
+                source=source, var_prefix=var_prefix,
+                canonical_vars=record["canonical_vars"])
+        else:
+            sparse_compute = []
         animation_control_vars.update(
             compute_animation_control_vars(
                 sparse_compute, analysis.state_rules))
@@ -475,9 +487,6 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
                 group["_compute_animation"] = matches[0]
         _attach_sparse_animations(ini_groups, sparse_compute)
         state_rules.extend(analysis.state_rules)
-        game_evidence.extend(analysis.game_evidence)
-        runtime_evidence.extend(analysis.runtime_evidence)
-        texture_api_evidence.extend(analysis.texture_api_evidence)
         animations.extend(analysis.animations)
         _attach_shape_sliders(ini_groups, analysis.shapes)
         groups.extend(ini_groups)
@@ -647,8 +656,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
         defaults=toggle_defaults,
         state_rules=state_rules,
         present=present,
-        game=resolve_game_detection(
-            game_evidence, runtime_evidence, texture_api_evidence),
+        game=detection,
         animations=animations,
         animation_control_vars=animation_control_vars,
         resource_files=list(dict.fromkeys(resource_files)),

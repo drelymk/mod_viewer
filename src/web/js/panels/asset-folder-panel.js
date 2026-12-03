@@ -2,6 +2,7 @@
 
 import { confirmDialog } from '../ui/dialogs.js';
 import { bridgeReady } from '../app/bridge.js';
+import { assetTypes } from '../app/game-profiles.js';
 import { createFolderRegistryPanel } from './folder-registry-panel.js';
 import { createIcon } from '../ui/ui-icons.js';
 import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
@@ -9,7 +10,6 @@ import { initAssetExtractionDialog } from './asset-extraction-dialog.js';
 import { initRigExtractionDialog } from './rig-extraction-dialog.js';
 
 const $ = (id) => document.getElementById(id);
-const ASSET_TYPES = ['ZZMI', 'GIMI', 'WWMI'];
 
 function baseName(path) {
   return (
@@ -112,7 +112,7 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
   });
 
   typeInput.replaceChildren(
-    ...ASSET_TYPES.map((value) => {
+    ...assetTypes().map((value) => {
       const option = document.createElement('option');
       option.value = value;
       option.textContent = value;
@@ -283,7 +283,7 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
     selectedPath = entry?.path || null;
     title.textContent = mode === 'edit' ? t('folder.editAsset') : t('folder.addAsset');
     save.textContent = mode === 'edit' ? t('common.save') : t('common.add');
-    typeInput.value = entry?.type || ASSET_TYPES[0];
+    typeInput.value = entry?.type || assetTypes()[0];
     pathInput.value = entry?.path || '';
     setTextError(modalError, '');
     backdrop.classList.add('show');

@@ -23,7 +23,7 @@ from tests.support.provenance import visible
     ("packed_blend", True),
 ])
 def test_stock_zzz_palette_proof_retains_native_hash_only_for_supported_programs(change, accepted):
-    from core.ini.zzz_skeleton import stock_zzz_palette_sources
+    from core.ini.binding_history_palette import binding_history_palette_sources
 
     text = """[TextureOverrideComponent01Blend]
 hash = 33333333
@@ -105,7 +105,7 @@ filename = blend.buf
     resources = extract_resources(sections)
     scanned = _scan_sections_for_draws(sections, resources=resources)
     buffers = _resolve_component_buffers(scanned, resources, {}, sections=sections)
-    hashes, _positions = stock_zzz_palette_sources(sections, resources, scanned, buffers["resolve_vertex_info"])
+    hashes, _positions = binding_history_palette_sources(sections, resources, scanned, buffers["resolve_vertex_info"])
     if change == "multiple":
         assert len(hashes) == 2
     source = build_draw_groups(sections, extract_resources(sections))[0]["draws"][0].skinning_source

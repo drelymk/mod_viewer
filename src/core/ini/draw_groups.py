@@ -5,6 +5,7 @@ import hashlib
 import json
 from dataclasses import replace
 
+from ..games.handlers import HANDLER_IDS
 from ..geometry.buffers import DEFAULT_UV_OFFSET, POSITION_STRIDE, _res_get
 from ..geometry.draw_call import AuthoredDrawCall, DrawCall
 from ..geometry.identity import DrawOccurrence
@@ -20,10 +21,10 @@ from .animation_resources import _read_resource_bytes, _resource_size, _shader_p
 from .dnf import DNF_FALSE, DNF_TRUE, dnf_and, dnf_or
 from .draw_scan import _buffer_resource_at_draw, _scan_sections_for_draws
 from .sections import ResourceTable, first_source
-from .wwmi_skeleton import native_wwmi_component_palettes, stock_wwmi_merged_layouts
-from .zzz_merged_skeleton import zzz_merged_palettes
-from .gimi_skeleton import stock_gimi_palette_sources, stock_gimi_position_hashes
-from .zzz_skeleton import stock_zzz_palette_sources
+from .skeleton_programs import native_component_palettes, merged_skeleton_layouts
+from .concat_palette import concat_palettes
+from .skin_pass_palette import skin_pass_palette_sources, skin_pass_position_hashes
+from .binding_history_palette import binding_history_palette_sources
 from .texture_roles import (TextureOverrideIndex, _condition_group_is_consistent,
                             _condition_difference)
 
@@ -223,15 +224,20 @@ def _auto_families(section_info):
 def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=None,
                       gating_vars=None, animation_vars=None,
                       qualified_vars=None, *, section_info=None, resource_source=None,
-                      external_neutral=frozenset()):
+                      external_neutral=frozenset(), handlers=HANDLER_IDS):
     """Build resolved component groups while preserving authored draw snapshots.
 
     ``external_neutral`` holds qualified sibling-INI pixel/draw lists that
-    skeleton proofs may treat as unable to change skinning state.
+    skeleton proofs may treat as unable to change skinning state.  ``handlers``
+    limits the palette proofs to the enabled handler ids.
     """
     resources = ResourceTable.normalize(resources)
-    merged_layouts = stock_wwmi_merged_layouts(sections, external_neutral)
-    native_components, native_altered = native_wwmi_component_palettes(sections, external_neutral)
+
+    merged_layouts = (merged_skeleton_layouts(sections, external_neutral)
+                      if "merged_skeleton_program" in handlers else {})
+    native_components, native_altered = (
+        native_component_palettes(sections, external_neutral)
+        if "native_component_skeleton" in handlers else ({}, frozenset()))
     if seen is None:
         seen = {}
     if section_info is None:
@@ -244,12 +250,18 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
         resource_source=resource_source)
     resource_source = resource_source or DirectoryModSource(".")
     resolve_vertex_info = resolved_buffers["resolve_vertex_info"]
-    zzz_hashes, zzz_position_blends = stock_zzz_palette_sources(
-        sections, resources, section_info, resolve_vertex_info)
-    gimi_hashes, gimi_sections = stock_gimi_palette_sources(sections, resources, section_info)
-    gimi_positions = stock_gimi_position_hashes(section_info, gimi_sections, resolved_buffers["resolve_vertex_info"])
-    zzz_merged = zzz_merged_palettes(
-        sections, resources, resolve_vertex_info, _shader_reader(sections, resource_source))
+    history_hashes, history_position_blends = (
+        binding_history_palette_sources(sections, resources, section_info, resolve_vertex_info)
+        if "binding_history_palette" in handlers else ({}, {}))
+    skin_pass_hashes, skin_pass_sections = (
+        skin_pass_palette_sources(sections, resources, section_info)
+        if "stock_skin_pass_palette" in handlers else ({}, set()))
+    skin_pass_positions = (
+        skin_pass_position_hashes(section_info, skin_pass_sections, resolved_buffers["resolve_vertex_info"])
+        if "stock_skin_pass_palette" in handlers else {})
+    concat_proofs = (
+        concat_palettes(sections, resources, resolve_vertex_info, _shader_reader(sections, resource_source))
+        if "compute_concat_palette" in handlers else {})
     component_buffers = resolved_buffers["component_buffers"]
     component_positions = resolved_buffers["component_positions"]
     component_texcoords = resolved_buffers["component_texcoords"]
@@ -641,30 +653,30 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
             # native palette) is bound; nested helpers inherit it unchanged.
             native_path = tuple(getattr(authored.occurrence, "path", ()) or ())
             root_section = str(native_path[0][0] if native_path else section_name).casefold()
-            merged_zzz = zzz_merged.get(root_section)
-            if merged_zzz and normalize_skinning_source_file(draw.position_file) == merged_zzz.position_file:
+            concat_proof = concat_proofs.get(root_section)
+            if concat_proof and normalize_skinning_source_file(draw.position_file) == concat_proof.position_file:
                 # The draw renders the merged kernel's output, so its Blend IDs
                 # index the proven concatenated palette rather than any native one.
-                skinning_source, skinning_error = SkinningSource(merged_zzz.blend_file, 32, 4, "gimi_f32_u32_4"), None
+                skinning_source, skinning_error = SkinningSource(concat_proof.blend_file, 32, 4, "gimi_f32_u32_4"), None
                 skinning_resolution["resolution_source"] = "verified_zzz_merged"
-                draw.skinning_merged_layout = merged_zzz.layout
+                draw.skinning_merged_layout = concat_proof.layout
             elif skinning_source is None and skinning_error is None and 2 not in vertex_resources:
-                blends = zzz_position_blends.get(normalize_skinning_source_file(draw.position_file), ())
+                blends = history_position_blends.get(normalize_skinning_source_file(draw.position_file), ())
                 if len(blends) == 1:
                     skinning_source = SkinningSource(next(iter(blends)), 32, 4, "gimi_f32_u32_4")
                     skinning_resolution["resolution_source"] = "verified_zzz"
             draw.skinning_source = skinning_source
-            if (skinning_source is not None and not merged_zzz
+            if (skinning_source is not None and not concat_proof
                     and not skinning_source.bone_id_offset and not skinning_source.blend_remap
                     and not skinning_source.vertex_vg_file):
                 # The skinning pass proves the palette. The drawing override runs only
                 # after it, so its commands and helpers never change which palette skinned.
                 blend_file = normalize_skinning_source_file(skinning_source.file)
-                zzz_palette = zzz_hashes.get(blend_file)
-                gimi_palette = gimi_hashes.get(blend_file)
-                palette_hash = zzz_palette or gimi_palette
+                history_palette = history_hashes.get(blend_file)
+                skin_pass_hash = skin_pass_hashes.get(blend_file)
+                palette_hash = history_palette or skin_pass_hash
                 if palette_hash:
-                    positions = () if zzz_palette else gimi_positions.get(
+                    positions = () if history_palette else skin_pass_positions.get(
                         normalize_skinning_source_file(draw.position_file), ())
                     draw.skinning_source = replace(
                         skinning_source, native_palette_hashes=palette_hash, native_position_hashes=positions)

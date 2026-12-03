@@ -1,6 +1,6 @@
-"""Prove merged ZZZ skeleton palettes assembled by a compute shader in one INI.
+"""Prove skeleton palettes concatenated by a compute kernel within one INI.
 
-Some ZZZ mods skin one component against several native palettes at once. At
+Some mods skin one component against several native palettes at once. At
 each component's Blend pass (``DRAW_TYPE == 1``) the bound ``vs-t0`` palette is
 copied into a resource, a compute shader concatenates those palettes into one
 buffer, and a fixed skinning shader reads the mod's Blend file whose IDs index
@@ -16,7 +16,7 @@ import re
 from ..geometry.skinning import normalize_skinning_source_file
 from .animation_resources import _strip_hlsl_comments
 from .command_phases import parse_command_line
-from .wwmi_skeleton import _commands
+from .skeleton_programs import _commands
 
 # The reference skinning kernel: t0 palette rows (float4, three per bone),
 # t1 40-byte position/normal/tangent vertices, t2 32-byte Blend vertices
@@ -81,7 +81,7 @@ _RESOURCE = r"resource[\w.\-\\]+"
 
 
 @dataclass(frozen=True, slots=True)
-class ZzzMergedProof:
+class ConcatPaletteProof:
     """One merged palette: Blend/position files and ``(blend hash, first bone, bone count)`` segments."""
 
     blend_file: str
@@ -158,8 +158,8 @@ def _runs(rows):
             bindings[key] = value
 
 
-def zzz_merged_palettes(sections, resources, resolve_vertex_info, read_shader):
-    """Return ``root section -> ZzzMergedProof`` for draws that run a proven merged skin.
+def concat_palettes(sections, resources, resolve_vertex_info, read_shader):
+    """Return ``root section -> ConcatPaletteProof`` for draws that run a proven merged skin.
 
     ``read_shader(value)`` returns the text of an INI shader reference or None.
     """
@@ -262,7 +262,7 @@ def zzz_merged_palettes(sections, resources, resolve_vertex_info, read_shader):
                 or [text for _s, text in writes.get(output, ())] != [f"cs-u0 = ref {output}"]
                 or not blend or not position):
             continue
-        skins[section] = ZzzMergedProof(blend, position, merges[0][1])
+        skins[section] = ConcatPaletteProof(blend, position, merges[0][1])
     if not skins:
         return {}
 

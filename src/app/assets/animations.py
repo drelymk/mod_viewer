@@ -9,6 +9,7 @@ from threading import RLock
 
 import numpy as np
 
+from core.games.registry import asset_spec
 from app.runtime import server
 from . import animation_keys, paths, shared_animations
 from .animation_morphs import bounded, idle_blink, morph_names, read_morphs, static_face_blink
@@ -315,9 +316,11 @@ def _listed_name(asset_type, entry):
 
     A ZZZ clip is stored as ``<Avatar family>_Ani_<label>`` and listed as its label."""
     name = entry["name"]
-    if asset_type != "ZZMI" or entry.get("shared"):
+    spec = asset_spec(asset_type)
+    separator = spec.clip_label_separator if spec is not None else None
+    if separator is None or entry.get("shared"):
         return name
-    return name.partition("_Ani_")[2] or name
+    return name.partition(separator)[2] or name
 
 
 def _props(raw):
