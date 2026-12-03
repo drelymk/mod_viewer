@@ -7,6 +7,7 @@ import shutil
 import tempfile
 
 from app.settings import config
+from core.games.registry import asset_spec
 from . import folders, index
 from .paths import relative_asset_path
 from .permissions import inherit_directory_permissions
@@ -67,7 +68,9 @@ def extract_asset(folder_path, name, dump_path, original_path=None):
     warnings = []
     try:
         payload.mkdir()
-        package = extract(analyze(dump), Selection(destination.name))
+        spec = asset_spec(asset_type)
+        package = extract(analyze(dump, capture_family=spec.capture if spec else None),
+                          Selection(destination.name))
         report = export(package, payload, options=ExportOptions(asset_type=asset_type))
         report_file = Path(report.report_path)
         details = json.loads(report_file.read_text(encoding="utf-8"))

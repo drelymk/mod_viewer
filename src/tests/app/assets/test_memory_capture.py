@@ -185,12 +185,12 @@ def test_memory_and_disk_capture_preserve_pixel_roles_geometry_and_asset_metadat
         "000002 DrawIndexed", "000002 PSSetShaderResources(StartSlot:0, NumViews:1)\n"
         "       0: resource=0x60 hash=66666666\n000002 DrawIndexed"), encoding="utf-8")
     manifest, factory = capture_data({p.name: p.read_bytes() for p in dump.iterdir()})
-    disk = analyze(dump)
+    disk = analyze(dump, capture_family="zzz")
     texture = disk.components[0].parts[0].textures[0]
     assert texture["role"] == "Diffuse"
     assert texture["role_confidence"] == "inferred_pixels_high"
     with MemoryCapture(manifest, mapping_factory=factory) as source:
-        memory = analyze(source)
+        memory = analyze(source, capture_family="zzz")
         assert memory.components == disk.components
         disk_report = export(extract(disk, Selection("Sample")), tmp_path / "disk-output")
         memory_report = export(extract(memory, Selection("Sample")), tmp_path / "memory-output")
@@ -227,8 +227,8 @@ def test_lowercased_capture_names_preserve_zzz_material_roles_and_dedup_lookup(t
         f"000002 3DMigoto Dumping Texture2D C:\\Runtime\\{diffuse} -> C:\\Runtime\\deduped\\87654321-BC7_UNORM_SRGB.dds\n"
         f"000002 3DMigoto Dumping Texture2D C:\\Runtime\\{normal} -> C:\\Runtime\\deduped\\{target}\n"
         "000002 DrawIndexed"), encoding="utf-8")
-    disk = analyze(dump)
-    expected = [(t["role"], t["format"]) for t in disk.components[0].parts[0].textures]
+    disk = analyze(dump, capture_family="zzz")
+    expected =[(t["role"], t["format"]) for t in disk.components[0].parts[0].textures]
     assert expected == [("Diffuse", "BC7_UNORM_SRGB"), ("NormalMap", "R8G8B8A8_UNORM")]
     expected_hashes = ["87654321", "12345678"] if hashless else ["66666666", "77777777"]
     assert [t["hash"] for t in disk.components[0].parts[0].textures] == expected_hashes
@@ -240,8 +240,8 @@ def test_lowercased_capture_names_preserve_zzz_material_roles_and_dedup_lookup(t
         data.pop(normal.lower())
     manifest, factory = capture_data(data)
     with MemoryCapture(manifest, mapping_factory=factory) as source:
-        memory = analyze(source)
-        actual = [(t["role"], t["format"]) for t in memory.components[0].parts[0].textures]
+        memory = analyze(source, capture_family="zzz")
+        actual =[(t["role"], t["format"]) for t in memory.components[0].parts[0].textures]
         assert actual == expected
         assert [t["hash"] for t in memory.components[0].parts[0].textures] == expected_hashes
         assert (source.root / "deduped" / target).read_bytes() == (dump / normal).read_bytes()

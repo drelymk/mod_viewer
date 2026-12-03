@@ -31,6 +31,12 @@ PROFILE_DIRECTORY = Path(__file__).resolve().parent / "profiles"
 # Asset layouts are code (indexing, loading, enrichment); a profile names one of
 # these families and may reuse an existing family for its own Asset type.
 ASSET_LAYOUTS = frozenset({"hash_components", "component_metadata"})
+# Game-folder extraction adapters are per-game code; a profile names one by id
+# (ids are also the persisted `game` value of extraction reports).
+ASSET_EXTRACTION_BACKENDS = frozenset({"wuwa", "zzz", "gi"})
+# Frame-dump capture classifier families (app/assets/extractor/profiles modules);
+# ids also appear in persisted `inferred_<family>_pass_format_bindings` role confidences.
+ASSET_CAPTURE_FAMILIES = frozenset({"gimi", "zzz", "wwmi"})
 ASSET_INDEX_DIALECTS = frozenset({"gimi", "zzmi"})
 _ASSET_TYPE_RE = re.compile(r"[A-Z][A-Z0-9_]*")
 # Capabilities that only the hash-component family implements.
@@ -40,7 +46,7 @@ _ASSET_CAPABILITIES = _HASH_ONLY_CAPABILITIES + ("rig_rest_positions",)
 _VIEW_KEYS = frozenset({"upright_rotation", "initial_rotation_y_deg", "notes"})
 _ASSET_KEYS = frozenset({
     "type", "layout", "index_dialect", "texture_api", "clip_label_separator",
-    "notes", *_ASSET_CAPABILITIES})
+    "extraction", "capture", "notes", *_ASSET_CAPABILITIES})
 
 _TOP_LEVEL_KEYS = frozenset({
     "schema", "id", "label", "order", "asset", "view",
@@ -82,6 +88,8 @@ class AssetSpec:
     merged_skeleton_layout: bool = False
     rig_rest_positions: bool = False
     clip_label_separator: str | None = None
+    extraction: str | None = None
+    capture: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -272,12 +280,18 @@ def _parse_asset(value, source):
     if separator is not None and (not isinstance(separator, str) or not separator):
         _fail(source, "asset.clip_label_separator", "must be null or a non-empty string")
 
+    for name, allowed in (("extraction", ASSET_EXTRACTION_BACKENDS), ("capture", ASSET_CAPTURE_FAMILIES)):
+        if name in asset and (not isinstance(asset[name], str) or asset[name] not in allowed):
+            _fail(source, f"asset.{name}", f"must be one of {sorted(allowed)}")
+
     return AssetSpec(
         type=asset_type,
         layout=layout,
         index_dialect=index_dialect,
         texture_api=texture_api,
         clip_label_separator=separator,
+        extraction=asset.get("extraction"),
+        capture=asset.get("capture"),
         **values,
     )
 
@@ -415,18 +429,17 @@ def load_profiles(directory, formats=None):
         data, source=path.name, expected_id=path.stem, formats=formats))
         for path, data in iter_json_documents(directory)]
 
-    ids, asset_types = {}, {}
+    seen = {}
     for name, profile in loaded:
-        if profile.id in ids:
-            raise GameProfileError(
-                f"{ids[profile.id]} and {name}: duplicate id {profile.id!r}")
-        ids[profile.id] = name
-        if profile.asset is not None:
-            if profile.asset_type in asset_types:
+        asset = profile.asset
+        for kind, value in (("id", profile.id), ("asset type", asset and asset.type),
+                            ("extraction backend", asset and asset.extraction)):
+            if value is None:
+                continue
+            if (kind, value) in seen:
                 raise GameProfileError(
-                    f"{asset_types[profile.asset_type]} and {name}: "
-                    f"duplicate asset type {profile.asset_type!r}")
-            asset_types[profile.asset_type] = name
+                    f"{seen[kind, value]} and {name}: duplicate {kind} {value!r}")
+            seen[kind, value] = name
     return tuple(sorted(
         (profile for _name, profile in loaded),
         key=lambda profile: (profile.order, profile.id)))
@@ -506,6 +519,14 @@ def asset_spec(asset_type):
     return profile.asset if profile is not None else None
 
 
+def extraction_profile(backend):
+    """Return the profile whose ``asset.extraction`` is ``backend``."""
+    for profile in game_profiles():
+        if profile.asset is not None and profile.asset.extraction == backend:
+            return profile
+    raise LookupError(f"no game profile uses extraction backend {backend!r}")
+
+
 def is_component_metadata(asset_type):
     """Whether an Asset type uses the component-metadata layout."""
     spec = asset_spec(asset_type)
@@ -540,8 +561,11 @@ def asset_types():
 
 
 __all__ = [
-    "GameProfileError", "PROFILE_DIRECTORY", "asset_capability", "asset_spec",
-    "asset_type_for_game", "asset_types", "game_for_asset_type", "game_profile",
-    "game_profiles", "is_component_metadata", "is_hash_components", "load_profiles",
+    "ASSET_CAPTURE_FAMILIES", "ASSET_EXTRACTION_BACKENDS", "GameProfileError",
+    "PROFILE_DIRECTORY",
+    "asset_capability", "asset_spec", "asset_type_for_game", "asset_types",
+    "extraction_profile", "game_for_asset_type", "game_profile",
+    "game_profiles",
+    "is_component_metadata", "is_hash_components", "load_profiles",
     "use_profile_directory",
 ]

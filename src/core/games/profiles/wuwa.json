@@ -7,6 +7,8 @@
   "asset": {
     "type": "WWMI",
     "layout": "component_metadata",
+    "extraction": "wuwa",
+    "capture": "wwmi",
     "rig_rest_positions": true
   },
   "view": {

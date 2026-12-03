@@ -1,4 +1,4 @@
-"""Uncaptured ZZZ props (weapons) skinned to the verified rig, shown only during clip playback.
+"""Uncaptured Unity props (ZZZ weapons, Genshin props) skinned to the verified rig, shown only during clip playback.
 
 The capture never draws a character's weapon, but the game's model meshes skin it to
 bones of the same Avatar. A prop is a native model mesh of the verified family that no
@@ -22,10 +22,10 @@ import numpy as np
 
 from app.assets.animations import (MAX_PROP_INDICES, MAX_PROP_VERTICES, MAX_PROP_WINDOWS, MAX_PROPS, PROP_LAYOUT,
                                    pack_prop)
-from . import zzz_index, zzz_prop_textures
+from . import unity_index, unity_prop_textures
 from .pipeline import rest_worlds
 from .runtime import ExtractionCancelled, check_cancelled
-from .zzz_native import mesh_placement
+from .unity_native import mesh_placement
 
 MAX_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_VISIBLE_BYTES = 256 * 1024
@@ -331,12 +331,12 @@ def _part_windows(reader, chosen, rig, clips, pending, captured_bones, controlle
     contexts drawing no props play (when ``controller_clips`` is given)."""
     parts = {}
     for _name, row, _parts, mesh, _number, payload, vertices, _indices, digest in pending:
-        parts.setdefault(digest, (decode(payload, vertices), mesh, zzz_index.identity(row)))
+        parts.setdefault(digest, (decode(payload, vertices), mesh, unity_index.identity(row)))
     digests = list(parts)
     windows = clip_windows(rig, clips, [parts[digest][0] for digest in digests], captured_bones)
     if controller_clips is not None:
         shown = [parts[digest][1:] for digest, item in zip(digests, windows) if item]
-        drawn = zzz_prop_textures.contexts(reader, chosen, shown) if shown else {}
+        drawn = unity_prop_textures.contexts(reader, chosen, shown) if shown else {}
         if drawn:
             windows = filter_contexts(windows, drawn, controller_clips(list(drawn)))
     return dict(zip(digests, windows))
@@ -351,13 +351,13 @@ def extract(client, chosen, rig, index, library, cancel, mesh_hint, captured_par
     were proven against ``captured_parts`` of ``asset``; otherwise ``texture_error``
     says why it stays untextured. ``admit(row, mesh)`` may add a game's own evidence
     to the attachment proof, returning why a candidate is not a prop (or None).
-    ``textures`` holds a game's ``zzz_prop_textures.attach`` routing and payload options.
+    ``textures`` holds a game's ``unity_prop_textures.attach`` routing and payload options.
     ``clips`` (clip_id, metadata, data) triples give each written prop its ``visible``
     clip windows (see :func:`clip_windows`); a prop no clip shows is not written.
     ``alternates`` drops another outfit's meshes that route to the same renderers
-    (see ``zzz_prop_textures.alternates``). ``controller_clips(keys)`` gives the clip ids each
+    (see ``unity_prop_textures.alternates``). ``controller_clips(keys)`` gives the clip ids each
     renderer context's controller plays; clips played only under contexts that draw no props
-    lose their windows (see ``zzz_prop_textures.contexts`` and :func:`filter_contexts`).
+    lose their windows (see ``unity_prop_textures.contexts`` and :func:`filter_contexts`).
     ``timed(row)`` limits the clip windows to the props it accepts (default: every prop);
     the others are written without ``visible`` and shown in every clip.
     """
@@ -369,7 +369,7 @@ def extract(client, chosen, rig, index, library, cancel, mesh_hint, captured_par
     reference = np.sign(np.prod(signs))
     rows = sorted((row for row in index if row["type"] == "Mesh" and mesh_hint(family, row)
                    and not re.search(r"_LOD[1-9]", row["name"], re.I)
-                   and zzz_index.identity(row) not in captured), key=zzz_index.identity)
+                   and unity_index.identity(row) not in captured), key=unity_index.identity)
     if len(rows) > 256:
         raise ValueError("The character has too many candidate prop meshes to verify.")
     folder = library / "Props"
@@ -396,11 +396,11 @@ def extract(client, chosen, rig, index, library, cancel, mesh_hint, captured_par
         encoded, reason = encode_parts(mesh, np.asarray(bone_map) + 1, root @ placement, reference, captured_bones)
         if encoded is None:
             if reason:
-                skipped.append(dict(source=zzz_index.identity(row), name=row["name"], reason=reason))
+                skipped.append(dict(source=unity_index.identity(row), name=row["name"], reason=reason))
             continue
         reason = admit(row, mesh) if admit else None
         if reason:
-            skipped.append(dict(source=zzz_index.identity(row), name=row["name"], reason=reason))
+            skipped.append(dict(source=unity_index.identity(row), name=row["name"], reason=reason))
             continue
         copies = found.setdefault(row["name"], [])
 
@@ -409,10 +409,10 @@ def extract(client, chosen, rig, index, library, cancel, mesh_hint, captured_par
         # Copies are read in identity order, so the first of equivalent copies is the one kept.
         if not any(same_copy(known, encoded, bone_map, placement, placement_tolerance, encode_at) for known in copies):
             copies.append((row, encoded, mesh, bone_map, placement))
-    shared = zzz_prop_textures.Reader(client, index, cancel, (textures or {}).get("route"))
+    shared = unity_prop_textures.Reader(client, index, cancel, (textures or {}).get("route"))
     single = {name: copies[0][:3] for name, copies in found.items() if len(copies) == 1}
-    dropped = zzz_prop_textures.alternates(
-        shared, chosen, [(name, mesh, zzz_index.identity(row)) for name, (row, _parts, mesh) in sorted(single.items())]
+    dropped = unity_prop_textures.alternates(
+        shared, chosen, [(name, mesh, unity_index.identity(row)) for name, (row, _parts, mesh) in sorted(single.items())]
     ) if alternates else {}
     # Parts in write order: (name, row, parts, mesh, section number, payload, vertices, indices, digest).
     pending = []
@@ -423,7 +423,7 @@ def extract(client, chosen, rig, index, library, cancel, mesh_hint, captured_par
             continue
         row, parts, mesh = single[name]
         if name in dropped:
-            skipped.append(dict(name=name, source=zzz_index.identity(row), reason=dropped[name]))
+            skipped.append(dict(name=name, source=unity_index.identity(row), reason=dropped[name]))
             continue
         for number, (payload, vertices, indices) in enumerate(parts):
             pending.append((name, row, parts, mesh, number, payload, vertices, indices, hashlib.sha256(payload).hexdigest()))
@@ -438,7 +438,7 @@ def extract(client, chosen, rig, index, library, cancel, mesh_hint, captured_par
         label = name if len(parts) == 1 else f"{name} {number + 1}"
         visible = windows.get(digest) if clock else None
         if clock and not visible:
-            skipped.append(dict(name=label, source=zzz_index.identity(row), reason="No clip shows the prop."))
+            skipped.append(dict(name=label, source=unity_index.identity(row), reason="No clip shows the prop."))
             continue
         if len(entries) == MAX_PROPS or total + len(payload) > MAX_TOTAL_BYTES:
             skipped.append(dict(name=name, reason="The prop budget is exhausted."))
@@ -454,11 +454,11 @@ def extract(client, chosen, rig, index, library, cancel, mesh_hint, captured_par
         (library / file).write_bytes(payload)
         total += len(payload)
         entries.append(dict(id=f"prop-{digest[:12]}", name=label[:128], file=file, layout=PROP_LAYOUT, sha256=digest,
-                            vertex_count=vertices, index_count=indices, source=zzz_index.identity(row),
+                            vertex_count=vertices, index_count=indices, source=unity_index.identity(row),
                             **({"section": number} if len(parts) > 1 else {}),
                             **({"visible": visible} if visible is not None else {})))
         meshes.append(mesh)
     if entries:
-        zzz_prop_textures.attach(entries, meshes, client, chosen, index, library, cancel, captured_parts, asset,
+        unity_prop_textures.attach(entries, meshes, client, chosen, index, library, cancel, captured_parts, asset,
                                  **(textures or {}), reader=shared)
     return entries, skipped

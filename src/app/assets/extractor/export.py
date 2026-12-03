@@ -11,6 +11,7 @@ from .capture import Inventory
 from .geometry import decode_component, codec
 from .textures import digest
 from . import __version__
+from core.games.registry import is_component_metadata
 from ..package_format import FORMAT, WWMI_METADATA
 from ..permissions import inherit_directory_permissions
 from ..texture_rows import captured_row
@@ -310,7 +311,7 @@ def export(package, output, context=None, *, options=None):
     inv = Inventory(source or dump, ctx)
     # Restore only recorded, capture-relative dedup paths; no log rescan required.
     inv.targets.update(package.analysis.metrics.get("dedup_targets", {}))
-    wwmi = options.asset_type == "WWMI" or (
+    wwmi = is_component_metadata(options.asset_type) or (
         options.asset_type is None and any(
             m.component.provenance.get("geometry_kind") == "attribute_skinning"
             for m in package.meshes))

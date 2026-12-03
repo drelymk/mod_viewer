@@ -1,4 +1,4 @@
-"""Game textures for ZZZ props, with texture roles learned from the captured body.
+"""Game textures for Unity props (ZZZ and Genshin), with texture roles learned from the captured body.
 
 Renderers route to a native mesh only through their complete ordered bone paths and an
 Animator Avatar among the verified copies (the facial-routing proof). Which material
@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 import zlib
 
-from . import unity_dds, zzz_index
+from . import unity_dds, unity_index
 from .runtime import ExtractionCancelled, check_cancelled
 
 # Captured hash.json role names -> viewer texture roles extraction can prove byte-exactly.
@@ -45,7 +45,7 @@ class Reader:
 
     def renderer(self, row):
         """One renderer row's native read, or None when it cannot be read."""
-        key = zzz_index.identity(row)
+        key = unity_index.identity(row)
         if key not in self.renderer_reads:
             check_cancelled(self.cancel)
             try:
@@ -67,7 +67,7 @@ class Reader:
                 for block, offset, ordinal, cab in self.files.get(pointer["cab"].casefold(), [])]
 
     def read(self, locator):
-        key = zzz_index.identity(locator)
+        key = unity_index.identity(locator)
         if key not in self.cache:
             check_cancelled(self.cancel)
             if self.reads >= MAX_TEXTURE_READS:
@@ -144,13 +144,13 @@ def renderers(reader, chosen, mesh):
         renderer = row["renderer"]
         if zlib.crc32(renderer["path"].encode("utf-8")) not in paths:
             continue
-        sources = zzz_index.references(avatars, row, renderer.get("avatar"), "Avatar")
+        sources = unity_index.references(avatars, row, renderer.get("avatar"), "Avatar")
         if sources and not sources <= chosen["avatar_sources"]:
-            by_identity = by_identity or {zzz_index.identity(item): item for items in avatars.values() for item in items}
+            by_identity = by_identity or {unity_index.identity(item): item for items in avatars.values() for item in items}
             sources = _current_copy(getattr(reader.client, "root", None), [by_identity[source] for source in sources])
         if sources and sources <= chosen["avatar_sources"]:
             found.append(row)
-    return sorted(found, key=zzz_index.identity)
+    return sorted(found, key=unity_index.identity)
 
 
 def _current_copy(root, rows):
@@ -158,10 +158,10 @@ def _current_copy(root, rows):
 
     An install can keep outdated versions of one Avatar object beside the current one; the
     newest block's version is the one the game uses (as in the Avatar proof itself)."""
-    times = [zzz_index.block_time(root, row) for row in rows]
+    times = [unity_index.block_time(root, row) for row in rows]
     if None in times or times.count(max(times)) != 1:
         return set()
-    return {zzz_index.identity(rows[times.index(max(times))])}
+    return {unity_index.identity(rows[times.index(max(times))])}
 
 
 def _named_segments(name, rows):
@@ -192,7 +192,7 @@ def alternates(reader, chosen, candidates):
         if not rows:
             result[name] = "The captured outfit's renderers never draw the mesh."
             continue
-        groups.setdefault(frozenset(zzz_index.identity(row) for row in rows), []).append((name, rows))
+        groups.setdefault(frozenset(unity_index.identity(row) for row in rows), []).append((name, rows))
     for group in groups.values():
         named = {name: _named_segments(name, rows) for name, rows in group}
         best = {}
@@ -219,7 +219,7 @@ def contexts(reader, chosen, meshes):
     rows = {}
     for mesh, source in meshes:
         for row in reader.routed(chosen, mesh, source):
-            rows.setdefault(zzz_index.identity(row), row)
+            rows.setdefault(unity_index.identity(row), row)
     result = {}
     for row in list(rows.values())[:MAX_CONTEXT_READS]:
         value = reader.renderer(row) or {}
@@ -289,7 +289,7 @@ def _proven_parts(chosen, captured, asset, payloads):
         proven = {} if "attachment" in palette else payloads(asset, captured[number])
         if proven:
             native = chosen["native"][number][0]
-            yield proven, native["mesh"], zzz_index.identity(native["row"])
+            yield proven, native["mesh"], unity_index.identity(native["row"])
 
 
 def _learn_slots(reader, chosen, captured, asset, payloads=_captured_payloads):

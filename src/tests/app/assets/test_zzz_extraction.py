@@ -17,8 +17,9 @@ import pytest
 from app.assets import index
 from app.assets.animations import AnimationSessions, read_clip
 from app.assets.animation_morphs import read_morphs
-from app.assets.game_extract import (zzz_animation, zzz_index, zzz_layers, zzz_morphs, zzz_native, zzz_pipeline,
-                                     unity_dds, zzz_prop_textures, zzz_props, zzz_runtime, zzz_siblings)
+from app.assets.game_extract import (unity_animation, unity_index, unity_rig, zzz_index, zzz_layers, unity_morphs,
+                                     unity_native, zzz_pipeline, unity_dds, unity_prop_textures, unity_props,
+                                     unity_runtime, zzz_runtime, zzz_siblings)
 from app.assets.game_extract.pipeline import rest_worlds
 from app.assets.game_extract.runtime import ExtractionCancelled
 from app.assets.loader.hash_asset import load_hash_asset
@@ -303,20 +304,20 @@ def test_zzz_serialized_inverse_binds_preserve_affine_placement(tmp_path):
     placement = np.array([[0, 0, 1, 4], [0, 1, 0, -3], [-1, 0, 0, 2], [0, 0, 0, 1]])
     binds = [np.linalg.inv(world) @ placement for world in (root_world, root_world @ child_local)]
     mesh["bind_poses"] = [matrix.ravel(order="C").tolist() for matrix in binds]
-    mapping, actual = zzz_native.mesh_placement(mesh, avatar)
+    mapping, actual = unity_native.mesh_placement(mesh, avatar)
     assert mapping == [0, 1]
     np.testing.assert_allclose(actual, placement, atol=1e-12)
-    captured, _ = zzz_native.capture(root, record)
-    chosen = zzz_pipeline.verify_candidates(client, captured, rows, "Character01", threading.Event())
+    captured, _ = unity_native.capture(root, record, extraction="zzz")
+    chosen = unity_rig.verify_candidates(client, captured, rows, "Character01", threading.Event(), label="Zenless Zone Zero")
     worlds = rest_worlds(chosen["rig"]["bones"], affine=True)
     np.testing.assert_allclose(worlds[0], np.linalg.inv(placement), atol=1e-12)
     np.testing.assert_allclose(worlds[2], np.linalg.inv(placement) @ root_world @ child_local, atol=1e-12)
     changed = deepcopy(mesh)
     changed["bind_poses"] = [matrix.ravel(order="F").tolist() for matrix in binds]
-    assert zzz_native.mesh_placement(changed, avatar) is None
+    assert unity_native.mesh_placement(changed, avatar) is None
     changed = deepcopy(mesh)
     changed["bind_poses"][1][3] += .01
-    assert zzz_native.mesh_placement(changed, avatar) is None
+    assert unity_native.mesh_placement(changed, avatar) is None
 
 
 @pytest.mark.parametrize("weight,drift,accepted", [
@@ -335,7 +336,7 @@ def test_zzz_placement_tolerates_small_inverse_bind_drift_only_on_lightly_weight
     mesh["bind_poses"].append(bind.ravel(order="C").tolist())
     mesh["weights"][0] = [.75 - weight, .25, weight, 0]
     mesh["bone_indices"][0] = [0, 1, 2, 0]
-    placed = zzz_native.mesh_placement(mesh, avatar)
+    placed = unity_native.mesh_placement(mesh, avatar)
     assert (placed is not None) == accepted
     if accepted:
         # The heavily weighted bones define the placement, never the drifting one.
@@ -358,9 +359,9 @@ def test_zzz_placement_tolerates_one_posed_subtree_with_a_shared_rigid_offset(tm
         mesh["bind_poses"].append(bind.ravel(order="C").tolist())
     mesh["weights"] = [[.6, .2, .12, .08] if case == "too_heavy" else [.72, .2, .05, .03]] * 3
     mesh["bone_indices"] = [[0, 1, 2, 3]] * 3
-    placed = zzz_native.mesh_placement_drift(mesh, avatar)
+    placed = unity_native.mesh_placement_drift(mesh, avatar)
     assert (placed[2] if placed else None) == accepted
-    assert (zzz_native.mesh_placement(mesh, avatar) is not None) == (accepted is not None)
+    assert (unity_native.mesh_placement(mesh, avatar) is not None) == (accepted is not None)
     if accepted:
         # The unposed bones, not the drifting subtree, define the placement.
         np.testing.assert_allclose(placed[1], np.eye(4), atol=1e-12)
@@ -368,10 +369,10 @@ def test_zzz_placement_tolerates_one_posed_subtree_with_a_shared_rigid_offset(tm
 
 def test_zzz_native_proof_rejects_wrong_rest_weights_topology_and_ambiguous_palettes(tmp_path):
     root, _asset, record, avatar, mesh, _rows, _client = fixture(tmp_path)
-    part = zzz_native.capture(root, record)[0][0]
-    placement = zzz_native.mesh_placement(mesh, avatar)
+    part = unity_native.capture(root, record, extraction="zzz")[0][0]
+    placement = unity_native.mesh_placement(mesh, avatar)
     assert placement is not None
-    assert zzz_native.match_component(part, mesh)[0] == {"8": 0, "12": 1}
+    assert unity_native.match_component(part, mesh)[0] == {"8": 0, "12": 1}
     reordered = deepcopy(mesh)
     order = [2, 0, 1]
     reordered["vertices"] = np.asarray(mesh["vertices"]).reshape(-1, 3)[order].ravel().tolist()
@@ -379,23 +380,23 @@ def test_zzz_native_proof_rejects_wrong_rest_weights_topology_and_ambiguous_pale
     reordered["weights"] = [mesh["weights"][i] for i in order]
     reordered["bone_indices"] = [mesh["bone_indices"][i] for i in order]
     reordered["indices"] = [order.index(i) for i in mesh["indices"]]
-    assert zzz_native.match_component(part, reordered)[0] == {"8": 0, "12": 1}
+    assert unity_native.match_component(part, reordered)[0] == {"8": 0, "12": 1}
     repeated = deepcopy(part)
     repeated["blends"][0] = (.5, .5, 0, 0, 8, 8, 0, 0)
     changed = deepcopy(mesh)
     changed["weights"][0] = [.5, .5, 0, 0]
-    assert zzz_native.match_component(repeated, changed) is None
+    assert unity_native.match_component(repeated, changed) is None
     changed = deepcopy(mesh)
     changed["bind_poses"][1][0] = 2
-    assert zzz_native.mesh_placement(changed, avatar) is None
+    assert unity_native.mesh_placement(changed, avatar) is None
     changed = deepcopy(mesh)
     changed["weights"][0] = [.5, .5, 0, 0]
-    assert zzz_native.match_component(part, changed) is None
+    assert unity_native.match_component(part, changed) is None
     changed["weights"] = [[.5, .5, 0, 0]] * 3
     part["blends"] = [(.5, .5, 0, 0, 8, 12, 0, 0)] * 3
-    assert zzz_native.match_component(part, changed) is None
+    assert unity_native.match_component(part, changed) is None
     changed["indices"] = [0, 0, 1]
-    assert zzz_native.match_component(part, changed) is None
+    assert unity_native.match_component(part, changed) is None
 
 
 @pytest.mark.parametrize("uv,accepted", [
@@ -408,9 +409,9 @@ def test_zzz_native_proof_rejects_wrong_rest_weights_topology_and_ambiguous_pale
 ])
 def test_zzz_native_uv_layout_must_prove_two_coordinates_per_vertex(tmp_path, uv, accepted):
     root, _asset, record, _avatar, mesh, _rows, _client = fixture(tmp_path)
-    part = zzz_native.capture(root, record)[0][0]
+    part = unity_native.capture(root, record, extraction="zzz")[0][0]
     mesh["uv"] = uv
-    assert bool(zzz_native.match_component_candidates(part, mesh)) == accepted
+    assert bool(unity_native.match_component_candidates(part, mesh)) == accepted
 
 
 def test_zzz_extraction_adds_textured_props_driven_only_by_uncaptured_bones(tmp_path, monkeypatch):
@@ -451,7 +452,7 @@ def test_zzz_extraction_adds_textured_props_driven_only_by_uncaptured_bones(tmp_
     metadata = json.loads((asset / "hash.json").read_text())
     metadata[0]["texture_hashes"] = [[["Diffuse", ".dds", "33333333", "body-diffuse.dds"]]]
     (asset / "hash.json").write_text(json.dumps(metadata))
-    (asset / "body-diffuse.dds").write_bytes(zzz_prop_textures.unity_dds.encode(4, 4, 10, body_block, srgb=True))
+    (asset / "body-diffuse.dds").write_bytes(unity_prop_textures.unity_dds.encode(4, 4, 10, body_block, srgb=True))
     record = index.build_index("ZZMI", root)["assets"][0]
     textures = {20: body_block, 21: prop_block, 22: other_block}
 
@@ -495,11 +496,11 @@ def test_zzz_extraction_adds_textured_props_driven_only_by_uncaptured_bones(tmp_
     client.read = read_row
     output = tmp_path / "output"
     report, _ = zzz_pipeline.build(client, root, record, output, "Character01", lambda *_: None, threading.Event(),
-                                   zzz_index.IndexRows(rows, files))
+                                   unity_index.IndexRows(rows, files))
     assert report["props"] == [dict(id=report["props"][0]["id"], name=prop["name"],
-                                    source=zzz_index.identity(rows[3]), textures=["diffuse"])]
+                                    source=unity_index.identity(rows[3]), textures=["diffuse"])]
     # The alternate copy routes to the same renderers, which name only the captured outfit's prop.
-    assert report["skipped_props"] == [dict(name=alternate["name"], source=zzz_index.identity(rows[6]),
+    assert report["skipped_props"] == [dict(name=alternate["name"], source=unity_index.identity(rows[6]),
                                             reason="Another outfit's mesh: the renderers it routes to are named for a different mesh.")]
     manifest = json.loads((output / "Animation/manifest.json").read_text())
     entry = manifest["props"][0]
@@ -577,7 +578,7 @@ def test_clip_windows_show_a_rig_prop_only_where_clips_place_it_above_the_floor(
     positions = np.array([[0, 2, 1], [1, 2, 1], [0, 2.5, 1]], dtype=float) - [0, lift, 0]
     joints = np.array([[bone, 0, 0, 0]] * 3, dtype=np.int64)
     weights = np.array([[1, 0, 0, 0]] * 3, dtype=float)
-    windows = zzz_props.clip_windows(rig, [("clip01", metadata, frames.tobytes())], [(positions, joints, weights)], {1})
+    windows = unity_props.clip_windows(rig, [("clip01", metadata, frames.tobytes())], [(positions, joints, weights)], {1})
     assert windows == [expected]
 
 
@@ -629,8 +630,8 @@ def test_alternates_drop_unnamed_competitors_of_a_shared_renderer(paths, routes,
         return [rows[number] for number in routes[mesh["name"]]]
 
     candidates = [(name, dict(name=name), name) for name in routes]
-    reader = zzz_prop_textures.Reader(None, (), threading.Event(), route)
-    assert zzz_prop_textures.alternates(reader, None, candidates) == expected
+    reader = unity_prop_textures.Reader(None, (), threading.Event(), route)
+    assert unity_prop_textures.alternates(reader, None, candidates) == expected
 
 
 @pytest.mark.parametrize("drawn, played, windows, expected", [
@@ -646,7 +647,7 @@ def test_alternates_drop_unnamed_competitors_of_a_shared_renderer(paths, routes,
     ({}, {}, {"clip01": [[0, 1]]}, {"clip01": [[0, 1]]}),
 ])
 def test_filter_contexts_removes_clips_only_non_prop_drawing_contexts_play(drawn, played, windows, expected):
-    assert zzz_props.filter_contexts([windows], drawn, played) == [expected]
+    assert unity_props.filter_contexts([windows], drawn, played) == [expected]
 
 
 def _animator(path_id):
@@ -678,9 +679,9 @@ class _ReadClient:
 def test_contexts_report_whether_a_controller_draws_props_by_default(reads, expected):
     rows = {number: dict(block="B", offset=0, cab="CAB", file_ordinal=0, path_id=number,
                          type="SkinnedMeshRenderer", renderer=dict(path="Weapon")) for number in reads}
-    reader = zzz_prop_textures.Reader(_ReadClient(reads), (), threading.Event(),
+    reader = unity_prop_textures.Reader(_ReadClient(reads), (), threading.Event(),
                                       lambda chosen, mesh, source: [rows[number] for number in reads])
-    found = zzz_prop_textures.contexts(reader, None, [(dict(name="Mesh"), "source")])
+    found = unity_prop_textures.contexts(reader, None, [(dict(name="Mesh"), "source")])
     assert found == expected
 
 
@@ -718,7 +719,7 @@ def test_zzz_extraction_rejects_uvless_candidate_and_keeps_verified_rig_and_clip
     visited = []
     def read_candidate(row):
         data = read(row)
-        visited.append(zzz_index.identity(row))
+        visited.append(unity_index.identity(row))
         if row is helper:
             data["uv"] = None
         elif row is static:
@@ -728,8 +729,8 @@ def test_zzz_extraction_rejects_uvless_candidate_and_keeps_verified_rig_and_clip
     before = {file.name: file.read_bytes() for file in asset.iterdir()}
     output = tmp_path / "output"
     report, _ = zzz_pipeline.build(client, root, record, output, "Character01", lambda *_: None, threading.Event(), rows)
-    assert {zzz_index.identity(helper), zzz_index.identity(static)} <= set(visited)
-    assert report["meshes"] == [zzz_index.identity(rows[3])]
+    assert {unity_index.identity(helper), unity_index.identity(static)} <= set(visited)
+    assert report["meshes"] == [unity_index.identity(rows[3])]
     assert report["proven_components"] == report["imported"] == report["clips"] == 1
     rig = validate_rig(json.loads((output / "Rig.json").read_text()))
     entry = json.loads((output / "Animation/manifest.json").read_text())["clips"][0]
@@ -739,14 +740,14 @@ def test_zzz_extraction_rejects_uvless_candidate_and_keeps_verified_rig_and_clip
     assert isinstance(json.loads((output / "Animation/manifest.json").read_text())["runtime_bones"], list)
     assert before == {file.name: file.read_bytes() for file in asset.iterdir()}
     # Without a UV-verifiable mesh, fail with the ordinary proof diagnostic.
-    captured, _ = zzz_native.capture(root, record)
-    with pytest.raises(ValueError, match="No ZZZ mesh could be verified"):
-        zzz_pipeline.verify_candidates(client, captured, [rows[0], helper], "Character01", threading.Event())
+    captured, _ = unity_native.capture(root, record, extraction="zzz")
+    with pytest.raises(ValueError, match="No Zenless Zone Zero mesh could be verified"):
+        unity_rig.verify_candidates(client, captured, [rows[0], helper], "Character01", threading.Event(), label="Zenless Zone Zero")
 
 
 def test_zzz_symmetric_component_requires_a_unique_model_wide_placement(tmp_path):
     root, _asset, record, _avatar, mesh, rows, client = fixture(tmp_path)
-    anchor = zzz_native.capture(root, record)[0][0]
+    anchor = unity_native.capture(root, record, extraction="zzz")[0][0]
     symmetric = deepcopy(anchor)
     symmetric["positions"] = np.array([[-1, .3, .4], [1, .3, .4], [0, 1.2, .7]], dtype=np.float32)
     symmetric["uv"] = np.tile([.1, .8], (3, 1))
@@ -758,22 +759,22 @@ def test_zzz_symmetric_component_requires_a_unique_model_wide_placement(tmp_path
         return deepcopy(symmetric_mesh) if row["path_id"] == rows[1]["path_id"] else original_read(row)
     client.read = read
     cancel = threading.Event()
-    assert len(zzz_native.match_component_candidates(symmetric, symmetric_mesh)) == 2
+    assert len(unity_native.match_component_candidates(symmetric, symmetric_mesh)) == 2
     with pytest.raises(ValueError, match="ambiguous"):
-        zzz_pipeline.verify_candidates(client, [symmetric], rows, "Character01", cancel)
+        unity_rig.verify_candidates(client, [symmetric], rows, "Character01", cancel, label="Zenless Zone Zero")
     # The asymmetric component proves which reflected hypothesis belongs to the
     # shared Avatar placement, without discarding the symmetric component.
     anchor["component_ordinal"] = 1
     candidates = [*rows, {**rows[1], "path_id": 50}]
-    chosen = zzz_pipeline.verify_candidates(client, [symmetric, anchor], candidates, "Character01", cancel)
-    reordered = zzz_pipeline.verify_candidates(client, [symmetric, anchor], list(reversed(candidates)), "Character01", cancel)
+    chosen = unity_rig.verify_candidates(client, [symmetric, anchor], candidates, "Character01", cancel, label="Zenless Zone Zero")
+    reordered = unity_rig.verify_candidates(client, [symmetric, anchor], list(reversed(candidates)), "Character01", cancel, label="Zenless Zone Zero")
     assert len(chosen["matched"]) == 2 and chosen["rig"]["id"] == reordered["rig"]["id"]
     assert chosen["rig"]["bones"][0]["scale"] == pytest.approx([1, 1, 1])
 
 
 def test_zzz_discovery_skips_unrelated_variants_before_native_avatar_reads(tmp_path):
     root, _asset, record, _avatar, _mesh, rows, client = fixture(tmp_path)
-    captured, _files = zzz_native.capture(root, record)
+    captured, _files = unity_native.capture(root, record, extraction="zzz")
     alternate = {**rows[0], "name": "Avatar_Type01_Character01_Alternate_ModelAvatar", "path_id": 50}
     alternate_mesh = {**rows[1], "name": "SeparateMesh_Avatar_Type01_Character01_Alternate_Model_Body", "shape": [[50, 60]], "path_id": 51}
     no_mesh = {**rows[0], "name": "Avatar_Type01_Character01_Extra_ModelAvatar", "path_id": 52}
@@ -786,14 +787,14 @@ def test_zzz_discovery_skips_unrelated_variants_before_native_avatar_reads(tmp_p
         return original_read(row)
     client.read = read
     candidates = [*rows, alternate, alternate_mesh, no_mesh]
-    chosen = zzz_pipeline.verify_candidates(client, captured, candidates, "Character01", threading.Event())
+    chosen = unity_rig.verify_candidates(client, captured, candidates, "Character01", threading.Event(), label="Zenless Zone Zero")
     assert chosen["family"] == "Avatar_Type01_Character01" and len(chosen["matched"]) == 1
     assert not {50, 51, 52} & set(reads)
     # A shape-compatible unreadable candidate must still fail closed rather than
     # disappearing from the uniqueness check for the chosen native skeleton.
     alternate_mesh["shape"] = [[3, 3]]
     with pytest.raises(ValueError, match="unsupported candidate"):
-        zzz_pipeline.verify_candidates(client, captured, candidates, "Character01", threading.Event())
+        unity_rig.verify_candidates(client, captured, candidates, "Character01", threading.Event(), label="Zenless Zone Zero")
 
 
 @pytest.mark.parametrize("change, same", [
@@ -814,7 +815,7 @@ def test_zzz_prop_copies_in_different_blocks_match_only_up_to_float_noise(change
              "position": [encode((1e-3, 0, 0, 1, 0, 0, 0, 1, 0))], "weight": [encode(weight=.9)],
              "joint": [encode(joints=2)], "triangle": [encode(triangle=(0, 2, 1))],
              "count": [encode((0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0))], "sections": [encode(), encode()]}[change]
-    assert zzz_props.equivalent_copies(first, other) is same
+    assert unity_props.equivalent_copies(first, other) is same
 
 
 @pytest.mark.parametrize("change, same", [
@@ -831,13 +832,13 @@ def test_zzz_prop_copies_whose_placements_the_proof_cannot_tell_apart_are_one_pr
     known = ("row", [encode()], "mesh", [0, 1], np.eye(4))
     # Bind poses a little beyond serialization noise move the whole encoded copy.
     candidate = [encode(shift=5e-5)]
-    assert not zzz_props.equivalent_copies(known[1], candidate)
+    assert not unity_props.equivalent_copies(known[1], candidate)
     placement = np.eye(4) + (1e-3 if change == "placement" else 5e-5)
     bones = [1, 0] if change == "bones" else [0, 1]
 
     def encode_at(_at):
         return [encode(weight=.9 if change == "geometry" else 1.0)]
-    assert zzz_props.same_copy(known, candidate, bones, placement, 2e-4, encode_at) is same
+    assert unity_props.same_copy(known, candidate, bones, placement, 2e-4, encode_at) is same
 
 
 def test_zzz_meshes_named_for_another_stem_are_found_through_the_avatar_renderers(tmp_path):
@@ -845,7 +846,7 @@ def test_zzz_meshes_named_for_another_stem_are_found_through_the_avatar_renderer
     # The Avatar is named for the game's public name while its meshes keep an internal stem.
     mesh["name"] = rows[1]["name"] = "Other_Body"
     rows[1]["shape"] = [[3, 3]]
-    captured, _files = zzz_native.capture(root, record)
+    captured, _files = unity_native.capture(root, record, extraction="zzz")
     def pointer(row):
         return {key: row[key] for key in ("cab", "path_id", "offset", "file_ordinal")}
     renderer = {**rows[0], "type": "SkinnedMeshRenderer", "path_id": 99, "name": "",
@@ -853,17 +854,17 @@ def test_zzz_meshes_named_for_another_stem_are_found_through_the_avatar_renderer
     unrelated = {**rows[1], "name": "Other_Unrelated", "path_id": 60}
 
     def search(candidates, query):
-        return zzz_pipeline.verify_candidates(client, captured, candidates, query, threading.Event())
+        return unity_rig.verify_candidates(client, captured, candidates, query, threading.Event(), label="Zenless Zone Zero")
 
     # Without a renderer the stem is unknown: neither a name query nor the shape fallback finds the mesh.
     for query in ("Character01", "UnmatchedQuery"):
         with pytest.raises(ValueError):
             search(rows, query)
-    assert [row["name"] for row in zzz_index.limit(zzz_index.IndexRows(rows))] == [
+    assert [row["name"] for row in zzz_index.limit(unity_index.IndexRows(rows))] == [
         "Avatar_Type01_Character01_ModelAvatar", "Avatar_Type01_Character01_Ani_Clip01"]
     # The renderer names the mesh for the index filter and for both ways of choosing the Avatar.
     candidates = [*rows, renderer, unrelated]
-    kept = {row["name"] for row in zzz_index.limit(zzz_index.IndexRows(candidates))}
+    kept = {row["name"] for row in zzz_index.limit(unity_index.IndexRows(candidates))}
     assert "Other_Body" in kept and "Other_Unrelated" not in kept
     for query in ("Character01", "UnmatchedQuery"):
         chosen = search(candidates, query)
@@ -888,7 +889,7 @@ def test_zzz_shape_fallback_keeps_body_avatar_when_a_prop_has_an_extra_legacy_me
     prop_mesh["vertices"] = (np.asarray(mesh["vertices"]).reshape(-1, 3) + [0, 0, 2]).ravel().tolist()
     prop_rows = [{**rows[0], "name": prop_avatar["name"], "path_id": 50},
                  {**rows[1], "name": prop_mesh["name"], "path_id": 51}]
-    captured, _files = zzz_native.capture(root, record)
+    captured, _files = unity_native.capture(root, record, extraction="zzz")
     prop_part = deepcopy(captured[0])
     prop_part["positions"] = prop_part["positions"] + [0, 0, 2]
     prop_part["component_ordinal"] = 1
@@ -902,7 +903,7 @@ def test_zzz_shape_fallback_keeps_body_avatar_when_a_prop_has_an_extra_legacy_me
     def read(row):
         return deepcopy({50: prop_avatar, 51: prop_mesh}[row["path_id"]]) if row["path_id"] in (50, 51) else original_read(row)
     client.read = read
-    chosen = zzz_pipeline.verify_candidates(client, [*captured, prop_part], [*rows, *prop_rows], "UnmatchedQuery", threading.Event())
+    chosen = unity_rig.verify_candidates(client, [*captured, prop_part], [*rows, *prop_rows], "UnmatchedQuery", threading.Event(), label="Zenless Zone Zero")
     assert chosen["family"] == "Avatar_Type01_Character01"
     assert len(chosen["matched"]) == 2 and len(chosen["rig"]["bones"]) == 4
     assert chosen["matched"][1]["bone_map"] == {"8": 1, "12": 3}
@@ -935,23 +936,23 @@ def test_zzz_equivalent_native_avatar_copies_and_genuine_ambiguity(tmp_path, dif
     def read(row):
         return deepcopy(duplicate) if row["path_id"] == 50 else original_read(row)
     client.read = read
-    captured, _files = zzz_native.capture(root, record)
+    captured, _files = unity_native.capture(root, record, extraction="zzz")
     candidates = [*rows, duplicate_row]
     if difference == "roundoff":
-        chosen = zzz_pipeline.verify_candidates(client, captured, candidates, "Character01", threading.Event())
-        reordered = zzz_pipeline.verify_candidates(client, captured, list(reversed(candidates)), "Character01", threading.Event())
+        chosen = unity_rig.verify_candidates(client, captured, candidates, "Character01", threading.Event(), label="Zenless Zone Zero")
+        reordered = unity_rig.verify_candidates(client, captured, list(reversed(candidates)), "Character01", threading.Event(), label="Zenless Zone Zero")
         assert len(chosen["matched"]) == 1 and chosen["rig"]["id"] == reordered["rig"]["id"]
-        assert chosen["source"] == min(zzz_index.identity(row) for row in (rows[0], duplicate_row))
+        assert chosen["source"] == min(unity_index.identity(row) for row in (rows[0], duplicate_row))
     elif difference == "model_helper":
         # Only an unskinned helper's rest differs, so the animation Avatar's rig is adopted.
         for ordered in (candidates, list(reversed(candidates))):
-            chosen = zzz_pipeline.verify_candidates(client, captured, ordered, "Character01", threading.Event())
-            assert chosen["source"] == zzz_index.identity(duplicate_row)
-            assert chosen["avatar_sources"] == {zzz_index.identity(row) for row in (rows[0], duplicate_row)}
+            chosen = unity_rig.verify_candidates(client, captured, ordered, "Character01", threading.Event(), label="Zenless Zone Zero")
+            assert chosen["source"] == unity_index.identity(duplicate_row)
+            assert chosen["avatar_sources"] == {unity_index.identity(row) for row in (rows[0], duplicate_row)}
             assert chosen["rig"]["bones"][3]["translation"][0] == pytest.approx(.01, abs=1e-6)
     else:
         with pytest.raises(ValueError, match="ambiguous"):
-            zzz_pipeline.verify_candidates(client, captured, candidates, "Character01", threading.Event())
+            unity_rig.verify_candidates(client, captured, candidates, "Character01", threading.Event(), label="Zenless Zone Zero")
 
 
 @pytest.mark.parametrize("case", ["copy_newer", "original_newer", "tied", "missing_block", "different_object"])
@@ -978,18 +979,18 @@ def test_zzz_stale_block_version_of_one_avatar_yields_to_the_newest_block(tmp_pa
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(b"block")
         os.utime(file, ns=(stamp * 10**9, stamp * 10**9))
-    captured, _files = zzz_native.capture(root, record)
+    captured, _files = unity_native.capture(root, record, extraction="zzz")
     candidates = [*rows, version_row]
     if case in ("copy_newer", "original_newer"):
         newest = version_row if case == "copy_newer" else rows[0]
         for ordered in (candidates, list(reversed(candidates))):
-            chosen = zzz_pipeline.verify_candidates(client, captured, ordered, "Character01", threading.Event())
-            assert chosen["source"] == zzz_index.identity(newest)
-            assert chosen["avatar_sources"] == {zzz_index.identity(newest)}
+            chosen = unity_rig.verify_candidates(client, captured, ordered, "Character01", threading.Event(), label="Zenless Zone Zero")
+            assert chosen["source"] == unity_index.identity(newest)
+            assert chosen["avatar_sources"] == {unity_index.identity(newest)}
             assert chosen["rig"]["bones"][-1]["translation"][0] == pytest.approx(.01 if case == "copy_newer" else 0, abs=1e-6)
     else:
         with pytest.raises(ValueError, match="ambiguous"):
-            zzz_pipeline.verify_candidates(client, captured, candidates, "Character01", threading.Event())
+            unity_rig.verify_candidates(client, captured, candidates, "Character01", threading.Event(), label="Zenless Zone Zero")
 
 
 def test_zzz_case_only_clip_names_keep_distinct_files_and_stable_reimport_ids(tmp_path):
@@ -1045,7 +1046,7 @@ def test_zzz_case_only_clip_names_keep_distinct_files_and_stable_reimport_ids(tm
 def test_parallel_index_scan_keeps_archive_order_and_stops_every_helper(tmp_path, monkeypatch, case):
     monkeypatch.setattr(zzz_index.os, "cpu_count", lambda: 8)
     files = [f"block-{number:03}" for number in range(100)]
-    failing = files[3 * zzz_index.SCAN_BATCH] if case == "failure" else None
+    failing = files[3 * unity_index.SCAN_BATCH] if case == "failure" else None
     helpers, consumed = [], []
     cancel = threading.Event()
 
@@ -1080,13 +1081,13 @@ def test_parallel_index_scan_keeps_archive_order_and_stops_every_helper(tmp_path
         if case == "cancelled" and current:
             cancel.set()
     if case in ("complete", "serial"):
-        zzz_index.scan_batches(client, files, progress, cancel, consumed.append)
+        unity_index.scan_batches(client, files, progress, cancel, consumed.append)
         assert [row["block"] for batch in consumed for row in batch] == files
-        assert len(helpers) == (0 if case == "serial" else zzz_index.MAX_SCAN_WORKERS)
+        assert len(helpers) == (0 if case == "serial" else unity_index.MAX_SCAN_WORKERS)
     else:
         expected = (ValueError, "Synthetic scan failure") if case == "failure" else (ExtractionCancelled, "cancelled")
         with pytest.raises(expected[0], match=expected[1]):
-            zzz_index.scan_batches(client, files, progress, cancel, consumed.append)
+            unity_index.scan_batches(client, files, progress, cancel, consumed.append)
         # Earlier batches were consumed in order; every helper was told to stop.
         assert len(consumed) == (3 if case == "failure" else 1)
         assert all(helper.stop.is_set() for helper in helpers)
@@ -1130,7 +1131,7 @@ def test_zzz_index_composite_identity_staleness_and_failed_build_preserve_cache(
         ("AnimatorController", "Monster01_Controller", 8), ("SkinnedMeshRenderer", "", 9)])
     with patch.object(client, "scan_many", side_effect=AssertionError("A ready index must be reused.")):
         assert zzz_index.ensure(client, folder, lambda *_: None, cancel) == rows
-        monkeypatch.setattr(zzz_runtime, "VERSION", "synthetic-clip-runtime-update")
+        monkeypatch.setattr(unity_runtime, "VERSION", "synthetic-clip-runtime-update")
         assert zzz_index.ensure(client, folder, lambda *_: None, cancel) == rows
     # A schema upgrade needs one completed rebuild; subsequent extractions use
     # that persisted result, including after the indexing client is replaced.
@@ -1143,8 +1144,8 @@ def test_zzz_index_composite_identity_staleness_and_failed_build_preserve_cache(
     replacement = Client()
     with patch.object(replacement, "scan_many", side_effect=AssertionError("The rebuilt index must be reused.")):
         assert zzz_index.ensure(replacement, folder, lambda *_: None, cancel) == rows
-    assert zzz_index.identity(rows[0]) != zzz_index.identity({**rows[0], "offset": 4})
-    assert zzz_index.identity(rows[0]) != zzz_index.identity({**rows[0], "file_ordinal": 1})
+    assert unity_index.identity(rows[0]) != unity_index.identity({**rows[0], "offset": 4})
+    assert unity_index.identity(rows[0]) != unity_index.identity({**rows[0], "file_ordinal": 1})
     before = zzz_index.index_path(folder).read_bytes()
     # A malformed row fails the build even when the limit would drop it.
     scanned[4]["offset"] = -1
@@ -1161,23 +1162,23 @@ def test_zzz_clip_rejects_unknown_transform_and_uncontained_native_samples(tmp_p
     _root, _asset, _record, avatar, _mesh, rows, client = fixture(tmp_path)
     metadata = client.read(rows[-1])
     rig = dict(bones=[dict(translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1])] * 3)
-    baseline = zzz_animation.convert(metadata, client.work, rig, avatar)
+    baseline = unity_animation.convert(metadata, client.work, rig, avatar)
     baseline_path = metadata["bindings"][1]["path"]
     metadata["bindings"][0]["path"] = 999
     with pytest.raises(ValueError, match="unsupported transform"):
-        zzz_animation.convert(metadata, client.work, rig, avatar)
+        unity_animation.convert(metadata, client.work, rig, avatar)
     # A few tracks for bones the model lacks are omitted (and counted); a clip for another
     # skeleton, mostly unresolved, still fails.
-    with patch.object(zzz_animation, "MAX_UNRESOLVED_TRACKS", .5):
-        tolerant = zzz_animation.convert(metadata, client.work, rig, avatar)
+    with patch.object(unity_animation, "MAX_UNRESOLVED_TRACKS", .5):
+        tolerant = unity_animation.convert(metadata, client.work, rig, avatar)
         assert tolerant[3] == baseline[3] + 1
         metadata["bindings"][1]["path"] = 998
         with pytest.raises(ValueError, match="unsupported transform"):
-            zzz_animation.convert(metadata, client.work, rig, avatar)
+            unity_animation.convert(metadata, client.work, rig, avatar)
         metadata["bindings"][1]["path"] = baseline_path
     metadata["file"] = "../samples.bin"
     with pytest.raises(ValueError, match="incomplete"):
-        zzz_animation.convert(metadata, client.work, rig, avatar)
+        unity_animation.convert(metadata, client.work, rig, avatar)
 
 
 def test_zzz_index_pools_exact_renderer_paths_and_reuses_complete_cache(tmp_path, monkeypatch):
@@ -1262,7 +1263,7 @@ def test_zzz_mixed_streamed_dense_constant_tracks_without_acl(tmp_path, step, tr
             dict(index=i, value=time if i == 0 else 0, incoming=0, outgoing="Infinity" if step else 0)
             for i in range(3)]) for time in (0, 1)])
     rig = dict(bones=[dict(translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1])] * 3)
-    data, frames, duration, omitted, morph, keyed, root_motion = zzz_animation.convert(metadata, client.work, rig, avatar)
+    data, frames, duration, omitted, morph, keyed, root_motion = unity_animation.convert(metadata, client.work, rig, avatar)
     samples = np.frombuffer(data, dtype="<f4").reshape(frames, 3, 10)
     assert duration == 1 and omitted == 0 and morph is None and root_motion is None
     # The only transform track targets avatar bone hash 100, the rig's bone 2.
@@ -1285,7 +1286,7 @@ def test_zzz_root_motion_track_conversion_validation_and_publication(tmp_path, m
                              for attribute in attributes]
     rig = dict(id="a" * 64, bones=[dict(name=f"Joint{i:02}", parent=i - 1, translation=[0, 0, 0],
                                         rotation=[0, 0, 0, 1], scale=[1, 1, 1]) for i in range(3)])
-    data, frames, _duration, omitted, _morph, _keyed, root_motion = zzz_animation.convert(
+    data, frames, _duration, omitted, _morph, _keyed, root_motion = unity_animation.convert(
         metadata, client.work, rig, avatar)
     bone_bytes = frames * 3 * 10 * 4
     if len(attributes) < 7:
@@ -1344,11 +1345,11 @@ def test_zzz_geometry_proof_preserves_complete_section_triangle_multiplicity(tri
     mesh = dict(vertices=positions.ravel().tolist(), uv=(uv * [1, -1] + [0, 1]).ravel().tolist(),
         indices=triangles, weights=[[.75, .25, 0, 0]] * 4, bone_indices=[[0, 1, 0, 0]] * 4,
         sections=[dict(first=first, count=count) for first, count in sections])
-    assert (zzz_native.match_component(part, mesh) is not None) == accepted
+    assert (unity_native.match_component(part, mesh) is not None) == accepted
     # Reordered vertices take the geometric correspondence path and need the
     # same multiset proof as the direct source-index fast path.
     part["source_vertices"] = [3, 2, 1, 0]
-    assert (zzz_native.match_component(part, mesh) is not None) == accepted
+    assert (unity_native.match_component(part, mesh) is not None) == accepted
 
 
 def test_zzz_scalar_sampling_budget_rejects_before_native_read_or_allocation(tmp_path):
@@ -1357,9 +1358,9 @@ def test_zzz_scalar_sampling_budget_rejects_before_native_read_or_allocation(tmp
     (client.work / metadata["file"]).write_bytes(b"")
     metadata.update(stop=999, acl_count=0, times=[], constant=[1] * 65536, bindings=[])
     rig = dict(bones=[dict(translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1])] * 3)
-    with patch.object(zzz_animation.np, "empty") as allocate, patch.object(zzz_animation.np, "fromfile") as read:
+    with patch.object(unity_animation.np, "empty") as allocate, patch.object(unity_animation.np, "fromfile") as read:
         with pytest.raises(ValueError, match="sampling memory budget"):
-            zzz_animation.convert(metadata, client.work, rig, avatar)
+            unity_animation.convert(metadata, client.work, rig, avatar)
     allocate.assert_not_called()
     read.assert_not_called()
 
@@ -1376,9 +1377,9 @@ def test_zzz_facial_weights_follow_verified_player_policy(tmp_path, policy):
     rig = dict(bones=[dict(translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1])] * 3)
     if type(policy) is not bool:
         with pytest.raises(ValueError, match="weight policy is unavailable"):
-            zzz_animation.convert(metadata, client.work, rig, avatar, {(0, 123): ("Shape01", 100)})
+            unity_animation.convert(metadata, client.work, rig, avatar, {(0, 123): ("Shape01", 100)})
         return
-    raw, frames, _duration, _omitted, morph, keyed, _motion = zzz_animation.convert(
+    raw, frames, _duration, _omitted, morph, keyed, _motion = unity_animation.convert(
         metadata, client.work, rig, avatar, {(0, 123): ("Shape01", 100)})
     assert keyed == [2]
     weights = np.frombuffer(raw, dtype="<f4")[-frames:]
@@ -1489,11 +1490,11 @@ def test_zzz_facial_renderer_routes_require_native_pointer_or_unique_palette_pro
     elif route == "ambiguous_cab":
         renderer["mesh"] = {key: renderer["mesh"][key] for key in ("cab", "path_id")}
         rows.append({**rows[1], "name": "UnrelatedMesh01", "block": "ZenlessZoneZero_Data/StreamingAssets/Blocks/2.blk"})
-    captured, _ = zzz_native.capture(root, record)
-    chosen = zzz_pipeline.verify_candidates(client, captured, rows, "Character01", threading.Event())
+    captured, _ = unity_native.capture(root, record, extraction="zzz")
+    chosen = unity_rig.verify_candidates(client, captured, rows, "Character01", threading.Event(), label="Zenless Zone Zero")
     if route.startswith("copy_"):
-        assert len({zzz_index.identity(item["row"]) for items in chosen["native"].values() for item in items}) == 2
-    prepared = zzz_morphs.prepare(chosen, captured, rows)
+        assert len({unity_index.identity(item["row"]) for items in chosen["native"].values() for item in items}) == 2
+    prepared = unity_morphs.prepare(chosen, captured, rows)
     assert bool(prepared["bindings"]) == bool(prepared["components"]) == (
         route in ("direct", "streamed", "empty_defaults", "equivalent_avatar", "copy_noise"))
     if prepared["components"]:
@@ -1540,22 +1541,22 @@ def test_zzz_runtime_manifest_integrity_containment_and_cancellation(tmp_path):
     for name in names:
         (bundle / name).write_bytes(b"synthetic runtime")
         files[name] = hashlib.sha256(b"synthetic runtime").hexdigest()
-    record = dict(version=zzz_runtime.VERSION, parser=zzz_runtime.PARSER_COMMIT, files=files)
+    record = dict(version=unity_runtime.VERSION, parser=unity_runtime.PARSER_COMMIT, files=files)
     manifest = bundle / "runtime.json"
     manifest.write_text(json.dumps(record))
     cancel = threading.Event()
-    assert zzz_runtime.ensure_runtime(cancel, bundle) == bundle / names[0]
+    assert unity_runtime.ensure_runtime(cancel, bundle) == bundle / names[0]
     (bundle / names[1]).write_bytes(b"changed")
     with pytest.raises(ValueError, match="checksum"):
-        zzz_runtime.ensure_runtime(cancel, bundle)
+        unity_runtime.ensure_runtime(cancel, bundle)
     record["files"]["../outside.dll"] = "0" * 64
     manifest.write_text(json.dumps(record))
     (bundle / names[1]).write_bytes(b"synthetic runtime")
     with pytest.raises(ValueError, match="Unsafe"):
-        zzz_runtime.ensure_runtime(cancel, bundle)
+        unity_runtime.ensure_runtime(cancel, bundle)
     cancel.set()
     with pytest.raises(ExtractionCancelled):
-        zzz_runtime.ensure_runtime(cancel, bundle)
+        unity_runtime.ensure_runtime(cancel, bundle)
 
 
 def _native_clip(work, name, bindings, values, stop=1.0, **extra):
@@ -1580,7 +1581,7 @@ def test_zzz_skin_layer_overrides_only_masked_bones_and_facial_curves_at_normali
                          [[0, 5, 0, 7, 7, 7, 1, 1, 1, 0], [0, 9, 0, 7, 7, 7, 1, 1, 1, 100]], stop=2.0,
                          blend_shape_clamp=True)
     morphs = {(0, 123): ("Shape01", 100)}
-    data, frames, duration, omitted, morph, keyed, _root_motion = zzz_animation.convert(
+    data, frames, duration, omitted, morph, keyed, _root_motion = unity_animation.convert(
         body, client.work, rig, avatar, morphs, layer=layer, mask=frozenset({0}))
     poses = np.frombuffer(data, "<f4", count=frames * 3 * 10).reshape(frames, 3, 10)
     assert duration == 1 and frames == 61 and omitted == 0 and keyed == [1, 2]
@@ -1591,13 +1592,13 @@ def test_zzz_skin_layer_overrides_only_masked_bones_and_facial_curves_at_normali
     assert morph["names"] == ["Shape01"] and morph["clamp"] is True
     assert morph["weights"][:, 0] == pytest.approx(np.linspace(0, 1, frames))
     # Without a mask the layer writes no transforms; the root stays at its rest pose.
-    bare = zzz_animation.convert(body, client.work, rig, avatar, morphs, layer=layer)
+    bare = unity_animation.convert(body, client.work, rig, avatar, morphs, layer=layer)
     assert bare[5] == [2] and np.frombuffer(bare[0], "<f4", count=frames * 30).reshape(frames, 3, 10)[30, 1, :3] == pytest.approx([0, 0, 0])
     # A body and layer that disagree on the blend-shape weight policy have no single policy.
     body_shape = _native_clip(client.work, "shape", [_translation(100), shape], [[1, 0, 0, 0], [2, 0, 0, 50]],
                               blend_shape_clamp=False)
     with pytest.raises(ValueError, match="weight policy"):
-        zzz_animation.convert(body_shape, client.work, rig, avatar, morphs, layer=layer, mask=frozenset({0}))
+        unity_animation.convert(body_shape, client.work, rig, avatar, morphs, layer=layer, mask=frozenset({0}))
 
 
 def test_zzz_sibling_outfit_clip_drives_only_unkeyed_skinned_bones_of_an_equal_length_body_clip(tmp_path):
@@ -1605,24 +1606,24 @@ def test_zzz_sibling_outfit_clip_drives_only_unkeyed_skinned_bones_of_an_equal_l
     rig = dict(bones=[dict(translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1])] * 4)
     avatar["bones"].append(dict(path="Root/Sibling01", hash=200, parent=0, translation=[0, 0, 0],
                                 rotation=[0, 0, 0, 1], scale=[1, 1, 1]))
-    hash_to_bone = zzz_animation.hash_bones(avatar)
+    hash_to_bone = unity_animation.hash_bones(avatar)
     assert hash_to_bone == {0: 1, 100: 2, 200: 3}
     body = _native_clip(client.work, "body", [_translation(100)], [[1, 0, 0], [2, 0, 0]])
     sibling = _native_clip(client.work, "sibling", [_translation(200), _translation(100)],
                            [[0, 3, 0, 9, 9, 9], [0, 5, 0, 9, 9, 9]])
-    mask = zzz_animation.companion_mask(body, None, frozenset(), sibling, hash_to_bone, {3})
+    mask = unity_animation.companion_mask(body, None, frozenset(), sibling, hash_to_bone, {3})
     # The body clip keeps the bone it keys; the sibling supplies only the bone the body leaves unkeyed.
     assert mask == frozenset({200})
-    data, frames, _duration, _omitted, _morph, keyed, _motion = zzz_animation.convert(
+    data, frames, _duration, _omitted, _morph, keyed, _motion = unity_animation.convert(
         body, client.work, rig, avatar, companions=[(sibling, mask)])
     poses = np.frombuffer(data, "<f4", count=frames * 4 * 10).reshape(frames, 4, 10)
     assert keyed == [2, 3] and poses[30, 2, :3] == pytest.approx([1.5, 0, 0]) and poses[30, 3, :3] == pytest.approx([0, 4, 0])
     # The sibling must be as long as the body, drive a skinned bone, and mostly drive bones the body leaves unkeyed.
     longer = _native_clip(client.work, "longer", [_translation(200)], [[0, 3, 0], [0, 5, 0]], stop=2.0)
-    assert zzz_animation.companion_mask(body, None, frozenset(), longer, hash_to_bone, {3}) is None
-    assert zzz_animation.companion_mask(body, None, frozenset(), sibling, hash_to_bone, {1}) is None
+    assert unity_animation.companion_mask(body, None, frozenset(), longer, hash_to_bone, {3}) is None
+    assert unity_animation.companion_mask(body, None, frozenset(), sibling, hash_to_bone, {1}) is None
     overlapping = _native_clip(client.work, "overlapping", [_translation(100)], [[0, 3, 0], [0, 5, 0]])
-    assert zzz_animation.companion_mask(body, None, frozenset(), overlapping, hash_to_bone, {2}) is None
+    assert unity_animation.companion_mask(body, None, frozenset(), overlapping, hash_to_bone, {2}) is None
     # Two siblings driving the same bones are ambiguous: the body clip converts without either.
     job = dict(body=body, skin=None, mask=frozenset(), unresolved=None)
     reader = type("Reader", (), dict(work=client.work, read=staticmethod(lambda row: row)))
@@ -1686,7 +1687,7 @@ def test_zzz_sibling_outfit_clips_are_discovered_from_renderers_skinned_beyond_t
     rows.append(dict(type="Avatar", name="Avatar_Female_Size02_Beta_Avatar", cab="CAB-beta", path_id=8))
     rows.append(dict(type="Avatar", name="Avatar_Female_Size02_Beta_Moonlit_Avatar", cab="CAB-moon", path_id=9))
     rows.append(dict(type="Avatar", name="Avatar_Female_Size03_Delta_Avatar", cab="CAB-delta", path_id=10))
-    families = zzz_siblings.avatar_families(rows, zzz_pipeline._family)
+    families = zzz_siblings.avatar_families(rows, unity_rig.family)
     # Only a character skinned to a bone the family's own character never uses names a sibling outfit,
     # and a variant family never names the outfit's clips.
     stems = zzz_siblings.sibling_stems(rows, families, family, ["Root/Alpha", "Root/Beta", "Root/Delta"])
@@ -1822,7 +1823,7 @@ def test_zzz_extraction_plays_skin_layer_clips_over_their_controllers_body_clips
     poses = np.frombuffer(data, "<f4", count=metadata["frame_count"] * 30).reshape(-1, 3, 10)
     assert poses[30, 2, :3] == pytest.approx([1.5, 0, 0]) and poses[30, 1, :3] == pytest.approx([0, 5, 0])
     assert metadata["keyed_bones"] == [1, 2] and metadata["layers"] == dict(
-        body_source=zzz_index.identity(body_row), body_name=body_row["name"], skin_source=zzz_index.identity(skin_row),
+        body_source=unity_index.identity(body_row), body_name=body_row["name"], skin_source=unity_index.identity(skin_row),
         skin_name=skin_row["name"], mask_bones=1)
     # A body clip for another skeleton (tracks the Avatar lacks) cannot be paired.
     read_body = client.read
@@ -1861,7 +1862,7 @@ def test_zzz_outdated_block_copies_of_a_clip_yield_to_the_newest_block(tmp_path)
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(b"block")
         os.utime(file, ns=(stamp * 10**9, stamp * 10**9))
-    assert zzz_index.outdated_copies(game, rows) == {zzz_index.identity(original)}
+    assert zzz_index.outdated_copies(game, rows) == {unity_index.identity(original)}
     # The game plays the copy in the newest block; the outdated copy's earlier clip leaves the library.
     client.root = game
     output = tmp_path / "output"
@@ -1869,7 +1870,7 @@ def test_zzz_outdated_block_copies_of_a_clip_yield_to_the_newest_block(tmp_path)
     assert report["clips"] == report["imported"] == 1
     manifest = json.loads((output / "Animation/manifest.json").read_text())
     (entry,) = manifest["clips"]
-    assert json.loads((output / "Animation" / entry["file"]).read_text())["source"] == zzz_index.identity(patched)
+    assert json.loads((output / "Animation" / entry["file"]).read_text())["source"] == unity_index.identity(patched)
     assert len(list((output / "Animation").glob("*.bin"))) == 1
     # Tied or unreadable block times prove nothing.
     os.utime(game / patched["block"], ns=(1_000 * 10**9, 1_000 * 10**9))
@@ -1900,7 +1901,7 @@ def test_zzz_extraction_skips_clips_that_move_no_bone_a_captured_mesh_uses(tmp_p
     output = tmp_path / "output"
     report, _ = zzz_pipeline.build(client, root, record, output, "Character01", lambda *_: None, cancel, rows)
     assert report["clips"] == report["imported"] == 1
-    assert report["skipped_details"] == [dict(source=zzz_index.identity(companion), name=companion["name"],
+    assert report["skipped_details"] == [dict(source=unity_index.identity(companion), name=companion["name"],
                                               reason="The clip moves no bone the model's meshes use.")]
     manifest = json.loads((output / "Animation/manifest.json").read_text())
     assert [entry["name"] for entry in manifest["clips"]] != [companion["name"]] and len(manifest["clips"]) == 1
@@ -1920,7 +1921,7 @@ def test_identical_blend_bytes_skinning_different_bones_leave_no_reusable_profil
                             components=palettes, skin_bindings=[]))
     captured = [dict(blend_sha256=digest * 64) for digest in "eef"]
     chosen = dict(rig=rig, matched=dict(enumerate(palettes)))
-    adopted, previous = zzz_pipeline.adopt_rig(tmp_path, chosen, captured)
+    adopted, previous = unity_rig.adopt_rig(tmp_path, chosen, captured)
     assert previous is None
     # The two rigid streams with identical bytes disagree, so only the distinct stream is reusable.
     assert [(item["sha256"], item["bone_map"]) for item in adopted["skin_bindings"]] == [("f" * 64, {"0": 1})]
@@ -1952,15 +1953,15 @@ def test_prop_textures_skip_prefabs_that_reskin_the_captured_body(tmp_path):
     body = dict(mesh=dict(group="body", sections=[1]), row=dict(type="Mesh", block="b", offset=0, cab="c", file_ordinal=0, path_id=1))
     chosen = dict(matched={0: {}}, native={0: [body]})
     slots = {"_MainTex": "diffuse"}
-    skip = zzz_prop_textures._other_outfits(reader, chosen, [dict(metadata_file="x")], None, slots, lambda _asset, _part: payload)
+    skip = unity_prop_textures._other_outfits(reader, chosen, [dict(metadata_file="x")], None, slots, lambda _asset, _part: payload)
     # Only the prefab whose body wears an uncaptured top mip is another outfit's.
     assert skip == {("Reskin", "cab-reskin", 1)}
     (tmp_path / "Props").mkdir()
     prop = dict(group="prop", sections=[1])
-    result, reason = zzz_prop_textures._prop_textures(reader, chosen, prop, "source", slots, tmp_path, None, skip)
+    result, reason = unity_prop_textures._prop_textures(reader, chosen, prop, "source", slots, tmp_path, None, skip)
     assert reason is None and set(result) == {"diffuse"}
     # Without the skip the two prefabs' differing diffuse textures leave the prop untextured.
-    assert zzz_prop_textures._prop_textures(reader, chosen, prop, "source", slots, tmp_path, None)[0] == {}
+    assert unity_prop_textures._prop_textures(reader, chosen, prop, "source", slots, tmp_path, None)[0] == {}
 
 
 def test_prop_renderers_accept_the_newest_copy_of_a_referenced_avatar(tmp_path):
@@ -1969,13 +1970,13 @@ def test_prop_renderers_accept_the_newest_copy_of_a_referenced_avatar(tmp_path):
         (tmp_path / name).write_bytes(b"")
         os.utime(tmp_path / name, ns=(age * 10**9, age * 10**9))
         rows[name] = dict(block=name, offset=0, cab="CAB-a", file_ordinal=0, path_id=1, type="Avatar")
-    identity = {name: zzz_index.identity(row) for name, row in rows.items()}
-    assert zzz_prop_textures._current_copy(tmp_path, list(rows.values())) == {identity["current"]}
+    identity = {name: unity_index.identity(row) for name, row in rows.items()}
+    assert unity_prop_textures._current_copy(tmp_path, list(rows.values())) == {identity["current"]}
     # Two copies written at once, or an unreadable block, never resolve to one current version.
     os.utime(tmp_path / "middle", ns=(3 * 10**9, 3 * 10**9))
-    assert zzz_prop_textures._current_copy(tmp_path, list(rows.values())) == set()
+    assert unity_prop_textures._current_copy(tmp_path, list(rows.values())) == set()
     (tmp_path / "current").unlink()
-    assert zzz_prop_textures._current_copy(tmp_path, list(rows.values())) == set()
+    assert unity_prop_textures._current_copy(tmp_path, list(rows.values())) == set()
 
 
 @pytest.mark.parametrize("single,expected", [
@@ -1993,15 +1994,15 @@ def test_weight_palette_keeps_own_slots_for_bones_always_weighted_equally(single
                 bone_indices=[[single, 0, 0, 0], [1, 2, 0, 0], [2, 1, 0, 0]])
     mapping = dict(enumerate(range(3)))
     # Both assignments skin the captured mesh identically; only identity-proven streams may pick one.
-    assert zzz_native._weight_palette(part, mesh, mapping) == expected
+    assert unity_native._weight_palette(part, mesh, mapping) == expected
 
 
 def test_prop_texture_reads_are_bounded_but_cover_a_many_part_character():
     from types import SimpleNamespace
 
     client = SimpleNamespace(read=lambda _locator: None, work=Path("."))
-    reader = zzz_prop_textures.Reader(client, [], threading.Event())
-    limit = zzz_prop_textures.MAX_TEXTURE_READS
+    reader = unity_prop_textures.Reader(client, [], threading.Event())
+    limit = unity_prop_textures.MAX_TEXTURE_READS
     # A character of a couple dozen parts reads well over a hundred distinct textures to learn its slots.
     assert limit >= 150
     for number in range(limit):
@@ -2065,14 +2066,14 @@ def test_vectorized_triangle_mapping_matches_the_reference_proof(case):
     if case == "non_finite":
         # Unrepresentable grid keys keep the reference path's exact behavior.
         with pytest.raises(ValueError):
-            zzz_native._triangle_mapping_reference(part, positions, uv, indices)
+            unity_native._triangle_mapping_reference(part, positions, uv, indices)
         with pytest.raises(ValueError):
-            zzz_native._triangle_mapping(part, positions, uv, indices, {})
+            unity_native._triangle_mapping(part, positions, uv, indices, {})
         return
-    reference = zzz_native._triangle_mapping_reference(part, positions, uv, indices)
+    reference = unity_native._triangle_mapping_reference(part, positions, uv, indices)
     cache = {}
     for _reuse in range(2):  # The second call reuses the cached native signature index.
-        result = zzz_native._triangle_mapping(part, positions, uv, indices, cache)
+        result = unity_native._triangle_mapping(part, positions, uv, indices, cache)
         assert result == reference
         assert result is None or list(result.items()) == list(reference.items())
     if case in ("exact", "shuffled", "rotated", "reversed", "duplicate_triangle", "subset"):

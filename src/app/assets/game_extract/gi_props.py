@@ -16,7 +16,8 @@ from pathlib import Path
 import zlib
 
 from app.assets.loader.hash_asset import load_hash_asset
-from . import unity_dds, zzz_index, zzz_prop_textures, zzz_props
+from core.games.registry import extraction_profile
+from . import gi_runtime, unity_dds, unity_index, unity_prop_textures, unity_props
 from .runtime import ExtractionCancelled, check_cancelled
 
 MAX_RENDERERS = 64
@@ -46,8 +47,8 @@ def routes(index, sources, avatar, prefabs=frozenset()):
         names = [renderer["path"], *([renderer["path"].split("/", 1)[1]] if "/" in renderer["path"] else [])]
         if not any(zlib.crc32(name.encode("utf-8")) in paths for name in names):
             continue
-        avatars = zzz_index.references(lookup, row, renderer.get("avatar"), "Avatar")
-        meshes = zzz_index.references(lookup, row, renderer.get("mesh"), "Mesh")
+        avatars = unity_index.references(lookup, row, renderer.get("avatar"), "Avatar")
+        meshes = unity_index.references(lookup, row, renderer.get("mesh"), "Mesh")
         if len(meshes) == 1 and (avatars and avatars <= sources or _null_avatar(row, renderer, prefabs)):
             found.setdefault(next(iter(meshes)), []).append(row)
     return found
@@ -59,7 +60,7 @@ def admission(client, routed, cancel, hidden):
     A prop some prefab hides is admitted, and its identity added to ``hidden``, for clip windows."""
 
     def admit(row, _mesh):
-        renderers = sorted(routed.get(zzz_index.identity(row), ()), key=zzz_index.identity)
+        renderers = sorted(routed.get(unity_index.identity(row), ()), key=unity_index.identity)
         if not renderers:
             return "No prefab under the verified Avatar draws the prop."
         if len(renderers) > MAX_RENDERERS:
@@ -78,7 +79,7 @@ def admission(client, routed, cancel, hidden):
             elif visible is not True:
                 return "The prop's prefab visibility could not be proven."
         if hides:
-            hidden.add(zzz_index.identity(row))
+            hidden.add(unity_index.identity(row))
         return None
 
     return admit
@@ -86,7 +87,7 @@ def admission(client, routed, cancel, hidden):
 
 def captured_payloads(root, record):
     """``payloads(asset, part)`` for GIMI: digests of a captured part's resolved role textures."""
-    roles = set(zzz_prop_textures.CAPTURED_ROLES.values())
+    roles = set(unity_prop_textures.CAPTURED_ROLES.values())
     files = None
 
     def payloads(_asset, captured):
@@ -95,7 +96,7 @@ def captured_payloads(root, record):
             # Loaded once, only when a prop needs textures; a load failure leaves props untextured.
             files = {(part.geometry_hash, part.metadata_entry, part.component_ordinal):
                      {role: texture.path for role, texture in part.textures.items() if role in roles}
-                     for part in load_hash_asset("GIMI", root, record).parts}
+                     for part in load_hash_asset(extraction_profile(gi_runtime.EXTRACTION).asset_type, root, record).parts}
         key = (captured.get("geometry_hash"), captured.get("metadata_entry"), captured.get("component_ordinal"))
         result = {}
         for role, file in sorted(files.get(key, {}).items()):
@@ -121,10 +122,10 @@ def extract(client, chosen, rig, index, library, cancel, mesh_hint, placement_to
     ``routed`` is :func:`routes` for the verified Avatar copies, ``payloads`` :func:`captured_payloads`
     and ``clips`` yields (clip_id, metadata, data) for the windows of props a prefab hides.
     """
-    textures = dict(route=lambda _chosen, _mesh, source: sorted(routed.get(source, ()), key=zzz_index.identity),
+    textures = dict(route=lambda _chosen, _mesh, source: sorted(routed.get(source, ()), key=unity_index.identity),
                     payloads=payloads)
     hidden = set()
-    return zzz_props.extract(client, chosen, rig, index, library, cancel, mesh_hint, captured, None,
+    return unity_props.extract(client, chosen, rig, index, library, cancel, mesh_hint, captured, None,
                              placement_tolerance=placement_tolerance,
                              admit=admission(client, routed, cancel, hidden), textures=textures, clips=clips,
-                             timed=lambda row: zzz_index.identity(row) in hidden)
+                             timed=lambda row: unity_index.identity(row) in hidden)

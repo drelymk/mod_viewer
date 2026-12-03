@@ -17,7 +17,7 @@ import uuid
 from app.assets import shared_animations
 from app.assets.animation_conversion import convert_clip
 from app.assets.animations import read_clip
-from . import pipeline
+from . import pipeline, runtime
 from .native import read_limited
 from .runtime import check_cancelled, list_packages
 
@@ -120,7 +120,7 @@ def _convert(client, plan, output, progress, done, total, cancel):
         return False
     if sum(file.stat().st_size for file in output.iterdir() if file.is_file()) > MAX_LIBRARY_BYTES:
         raise ValueError("A shared animation library exceeds its size limit.")
-    manifest = dict(format=shared_animations.FORMAT, version=shared_animations.VERSION, game="wuwa",
+    manifest = dict(format=shared_animations.FORMAT, version=shared_animations.VERSION, game=runtime.EXTRACTION,
                     body=plan["body"], set=plan["set"], label=plan["label"], fingerprint=plan["fingerprint"],
                     skeleton_package=plan["skeleton"], skeleton_id=sid, skeleton=bones, clips=clips, skipped=skipped)
     pipeline.write_document(output / "manifest.json", manifest, shared_animations.MAX_MANIFEST_BYTES)
@@ -176,7 +176,7 @@ def _retire_outdated(shared, current):
         except (OSError, ValueError):
             continue
         if (not directory.is_symlink() and isinstance(raw, dict) and raw.get("format") == shared_animations.FORMAT
-                and raw.get("game") == "wuwa" and (raw.get("body"), raw.get("set")) in current.values()):
+                and raw.get("game") == runtime.EXTRACTION and (raw.get("body"), raw.get("set")) in current.values()):
             retired = shared / (".retired-" + uuid.uuid4().hex)
             directory.rename(retired)
             shutil.rmtree(retired, ignore_errors=True)

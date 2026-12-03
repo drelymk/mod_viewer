@@ -93,5 +93,5 @@ def test_api_selects_and_clears_game_directories(tmp_path, monkeypatch):
     assert "error" in api.select_game_directory("Other")
     assert api.select_game_directory("WWMI")["error"]
     assert api.get_game_folders() == {"value": {"ZZMI": str(folder.resolve())}}
-    assert api.get_saved_game_folder() is None
+    assert api.get_saved_game_folder("WWMI") is None
     assert api.clear_game_directory("ZZMI") == {"value": {}}

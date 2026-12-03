@@ -11,7 +11,9 @@
     "texture_api": "zzmi",
     "merged_skeleton_layout": true,
     "rig_rest_positions": true,
-    "clip_label_separator": "_Ani_"
+    "clip_label_separator": "_Ani_",
+    "extraction": "zzz",
+    "capture": "zzz"
   },
   "view": {"upright_rotation": true},
   "detection": {

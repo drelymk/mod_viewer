@@ -153,7 +153,7 @@ def apply_fallback(inv, textures, color_target, context):
         return
     normal_candidates = []
     light_candidates = []
-    gimi = inv.gimi_evidence and not inv.zzz_evidence
+    gimi = inv.capture_family == "gimi"
     for t in unknown:
         if t["role"] == "Diffuse" or t["file"] not in samples:
             continue

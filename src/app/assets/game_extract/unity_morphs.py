@@ -1,4 +1,4 @@
-"""Verified Unity renderer routes and contained facial GLBs for ZZZ playback."""
+"""Verified Unity renderer routes and contained facial GLBs for ZZZ and Genshin playback."""
 
 import functools
 import hashlib
@@ -9,7 +9,7 @@ import zlib
 
 import numpy as np
 
-from . import zzz_index
+from . import unity_index
 
 MAX_BYTES = 128 * 1024 * 1024
 # Equivalent native copies of one renderer mesh may differ by float export noise.
@@ -77,8 +77,8 @@ def prepare(chosen, captured, rows, expressions=None):
     (by channel hash) its capture already shows; they become per-target offsets.
     """
     native = chosen["native"]
-    sources = {zzz_index.identity(item["row"]) for items in native.values() for item in items}
-    source_meshes = {zzz_index.identity(item["row"]): item["mesh"] for items in native.values() for item in items}
+    sources = {unity_index.identity(item["row"]) for items in native.values() for item in items}
+    source_meshes = {unity_index.identity(item["row"]): item["mesh"] for items in native.values() for item in items}
     allowed_avatars = chosen["avatar_sources"]
     paths = {bone["hash"]: bone["path"] for bone in chosen["avatar"]["bones"]}
     channels_of = functools.cache(lambda source: _channels(source_meshes[source]))
@@ -86,7 +86,7 @@ def prepare(chosen, captured, rows, expressions=None):
 
     def mapped_of(item):
         if id(item) not in mapped:
-            mapped[id(item)] = _mapped(item, channels_of(zzz_index.identity(item["row"])))
+            mapped[id(item)] = _mapped(item, channels_of(unity_index.identity(item["row"])))
         return mapped[id(item)]
 
     def equivalent(copies):
@@ -97,7 +97,7 @@ def prepare(chosen, captured, rows, expressions=None):
         identities = [{key: (channel["name"], channel["weight"]) for key, channel in channels_of(source).items()}
                       for source in copies]
         first, *others = [[(number, mapped_of(item)) for number, items in native.items() for item in items
-                           if zzz_index.identity(item["row"]) == source] for source in copies]
+                           if unity_index.identity(item["row"]) == source] for source in copies]
         return all(other == identities[0] for other in identities[1:]) and all(len(other) == len(first) and all(
             number == other_number and _targets_agree(targets, other_targets)
             for (number, targets), (other_number, other_targets) in zip(first, other)) for other in others)
@@ -111,8 +111,8 @@ def prepare(chosen, captured, rows, expressions=None):
         renderer = owner.get("renderer") if owner["type"] == "SkinnedMeshRenderer" else None
         if not isinstance(renderer, dict) or not isinstance(renderer.get("path"), str):
             continue
-        meshes = zzz_index.references(lookup, owner, renderer.get("mesh"), "Mesh")
-        avatars = zzz_index.references(lookup, owner, renderer.get("avatar"), "Avatar")
+        meshes = unity_index.references(lookup, owner, renderer.get("mesh"), "Mesh")
+        avatars = unity_index.references(lookup, owner, renderer.get("avatar"), "Avatar")
         path = renderer["path"]
         key = zlib.crc32(path.encode("utf-8"))
         if isinstance(renderer.get("mesh"), dict) and renderer["mesh"].get("path_id") == 0:
@@ -145,7 +145,7 @@ def prepare(chosen, captured, rows, expressions=None):
         shown = (expressions or {}).get(number, {})
         candidates = []
         for item in items:
-            source = zzz_index.identity(item["row"])
+            source = unity_index.identity(item["row"])
             if source not in routes:
                 continue
             channels = channels_of(source)

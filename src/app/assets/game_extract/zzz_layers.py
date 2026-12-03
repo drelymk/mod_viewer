@@ -11,7 +11,7 @@ clip names.
 import hashlib
 import json
 
-from . import zzz_index
+from . import unity_index
 
 MAX_STATES = 4096
 
@@ -101,7 +101,7 @@ def state_pairs(controller, lookup, layer):
             if not body_rows or (other and not skin_rows):
                 skipped.append(dict(name=label, reason="A clip pointer is missing from the index."))
                 continue
-            key = tuple(zzz_index.identity(row) for row in body_rows), tuple(zzz_index.identity(row) for row in skin_rows or ())
+            key = tuple(unity_index.identity(row) for row in body_rows), tuple(unity_index.identity(row) for row in skin_rows or ())
             pair = seen.get(key)
             if pair is None:
                 pair = seen[key] = dict(body=body_rows, skin=skin_rows, state_indices=[])
@@ -113,5 +113,5 @@ def state_pairs(controller, lookup, layer):
 
 def pair_source(job):
     """Stable clip identity of a skin-layered job (the exact body and skin clip rows and mask)."""
-    parts = [zzz_index.identity(job["body"]), zzz_index.identity(job["skin"]), sorted(job["mask"])]
+    parts = [unity_index.identity(job["body"]), unity_index.identity(job["skin"]), sorted(job["mask"])]
     return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()

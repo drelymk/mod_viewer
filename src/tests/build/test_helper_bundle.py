@@ -9,7 +9,7 @@ import zipfile
 
 import pytest
 
-from app.assets.game_extract import bundle, runtime, zzz_runtime
+from app.assets.game_extract import bundle, runtime, unity_runtime
 
 
 def packer():
@@ -26,7 +26,7 @@ def published(tmp_path):
         "game-extract": (runtime.VERSION, runtime.PARSER_COMMIT,
             ["ModViewer.GameExtract.exe", "CUE4Parse.dll", "CUE4Parse-Conversion.dll", "CUE4Parse-Natives.dll",
              "oodle-data-shared.dll", "zlib-ng2.dll", "vcruntime140.dll", "keys.json", "ModViewer.GameExtract.deps.json", "ModViewer.GameExtract.runtimeconfig.json"]),
-        "zzz-extract": (zzz_runtime.VERSION, zzz_runtime.PARSER_COMMIT,
+        "zzz-extract": (unity_runtime.VERSION, unity_runtime.PARSER_COMMIT,
             ["ModViewer.ZzzExtract.exe", "UnityReader.dll", "AnimeStudio.ACL.ZZZV2.dll", "AnimeStudio.ACL.DB.dll", "oodle-data-shared.dll", "vcruntime140.dll",
              "ModViewer.ZzzExtract.deps.json", "ModViewer.ZzzExtract.runtimeconfig.json"]),
     }
@@ -63,7 +63,7 @@ def test_shared_archive_preserves_runtime_validation_and_lazy_helper_lifecycle(t
     assert not (root / "symbols.pdb").exists() and (root / "licenses/notice.txt").is_file()
     assert bundle.runtime_directory("game-extract", cancel, vendor=vendor) == root
     second = bundle.runtime_directory("zzz-extract", cancel, vendor=vendor)
-    assert zzz_runtime.ensure_runtime(cancel, second).name == "ModViewer.ZzzExtract.exe"
+    assert unity_runtime.ensure_runtime(cancel, second).name == "ModViewer.ZzzExtract.exe"
     assert (root / "shared-runtime.dll").read_bytes() == (second / "shared-runtime.dll").read_bytes()
     (root / "shared-runtime.dll").write_bytes(b"changed")
     with pytest.raises(ValueError, match="checksum"):

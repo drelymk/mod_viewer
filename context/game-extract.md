@@ -37,6 +37,7 @@ Rules every game backend follows. Per-game proof lives in
   Play); no match keeps the first clip.
 - Adapters own validation, native clients, indexing and package building; the
   shared bridge owns authorization, jobs and atomic installation.
+- Genshin and ZZZ share the Unity pipeline (`unity_*` modules); `zzz_*`/`gi_*` hold only game-specific layout, index rules and proofs.
 
 ## Proof principles
 

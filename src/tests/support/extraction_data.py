@@ -25,7 +25,6 @@ def make_capture(tmp_path):
         (root / (name + ".buf")).write_bytes(struct.pack("<6H", 3, 3, 3, 0, 1, 2))
         (root / (name + ".txt")).write_text("byte offset: 0\nfirst index: 3\nindex count: 3\ntopology: trianglelist\nformat: DXGI_FORMAT_R16_UINT\n\n0 1 2\n")
     (root / "log.txt").write_text("""analyse_options: 63d
-000001 3DMigoto [ShaderRegex\\ZZMIv1\\EnableTextureOverrides]
 000001 SOSetTargets(NumBuffers:1)
        0: resource=0x50 hash=55555555
 000001 IASetVertexBuffers(StartSlot:0, NumBuffers:3)

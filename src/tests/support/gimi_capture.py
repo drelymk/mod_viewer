@@ -82,7 +82,7 @@ def make_face_capture(parent, meshes, placement_case="valid"):
         path = dump / f"material-{i}.png"
         Image.new("RGB", (16, 16), (100 + i * 20, 80, 60)).save(path)
         texture.update(file=path.name, sha256=digest(path))
-    log = ["000001 3DMigoto [ShaderRegex\\GIMIv1\\EnableTextureOverrides]\n"]
+    log = []
 
     def stream(call, slot, identity, payload, fields, stride, count, topology):
         path = dump / f"{call}-vb{slot}={identity}.buf"
@@ -147,7 +147,7 @@ def make_face_capture(parent, meshes, placement_case="valid"):
         if placement_case == "unrelated_native":
             identity = (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
             (dump / "000007-vs-cb2=aaaaaaaa.buf").write_bytes(struct.pack("<40f", *(identity * 2 + (0,) * 8)))
-        log.append(renamed("".join(log[1:3])))
+        log.append(renamed("".join(log[0:2])))
     if placement_case == "dedup":
         source = dump / "000003-vs-cb3=55555555.buf"
         (dump / "deduped").mkdir()

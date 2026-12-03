@@ -107,13 +107,13 @@ class ModViewerAPI:
     def select_asset_dump_folder(self):
         return self.select_asset_folder()
 
-    def select_game_folder(self, kind="WWMI"):
+    def select_game_folder(self, kind):
         try:
             return self._rig_extraction.pick_game(self._window, kind)
         except (OSError, ValueError) as error:
             return {"error": str(error)}
 
-    def get_saved_game_folder(self, kind="WWMI"):
+    def get_saved_game_folder(self, kind):
         """Grant only this game's native-picked Settings folder."""
         return self._rig_extraction.saved_game(kind)
 
@@ -171,10 +171,10 @@ class ModViewerAPI:
         except (OSError, ValueError) as error:
             return {"error": str(error)}
 
-    def get_game_index_status(self, kind="WWMI"):
+    def get_game_index_status(self, kind):
         return self._rig_extraction.index_status(kind)
 
-    def start_game_index(self, kind="WWMI"):
+    def start_game_index(self, kind):
         return self._rig_extraction.start_index(kind)
 
     def get_game_index_job(self, job_id):

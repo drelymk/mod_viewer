@@ -11,7 +11,7 @@ from app.assets.animation_conversion import ReferencePoseMismatch, convert_clip,
 from app.assets import animation_keys
 from app.assets.animations import read_clip
 from app.assets.rig import validate_rig
-from . import montage_sequences, shared_layers
+from . import montage_sequences, runtime, shared_layers
 from .native import capture, float_noise_bound, make_rig, match_components, read_mesh, read_limited
 from .runtime import ExtractionCancelled, check_cancelled, list_packages
 from .morphs import export_morphs, sample_curves
@@ -980,7 +980,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         manifest["props"] = manifest_props(props)
     write_document(library / "manifest.json", manifest, 1024 * 1024)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
-    report = dict(format="mod-viewer-rig-extraction", version=1, game="wuwa", mesh=mesh_package,
+    report = dict(format="mod-viewer-rig-extraction", version=1, game=runtime.EXTRACTION, mesh=mesh_package,
                   skeleton=skeleton, skeleton_id=rig["id"], proven_components=len(proven), unmatched_components=len(captured) - len(proven),
                   companion_meshes=sorted({package for package, _ in companions.values()}), animations=provenance,
                   bones=len(rig["bones"]), clips=len(entries), imported=imported, secondary=secondary,

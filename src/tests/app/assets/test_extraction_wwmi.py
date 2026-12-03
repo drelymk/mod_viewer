@@ -563,7 +563,6 @@ def test_wwmi_diffuse_signature_survives_export_and_loading_without_pixel_guessi
     dump = make_attribute_capture(tmp_path)
     log = dump / "log.txt"
     text = log.read_text()
-    text = "000001 3DMigoto [ShaderRegex\\WWMIv1\\EnableTextureOverrides]\n" + text
     textures = [(fmt, 128, 128) for fmt in ("BC7_UNORM", "BC3_UNORM", "R8_UNORM", "BC7_UNORM_SRGB")]
     if family == "eye":
         textures = [("BC1_UNORM", 128, 128), ("BC3_UNORM_SRGB", 128, 128), ("BC7_UNORM_SRGB", 256, 256)]
@@ -595,7 +594,7 @@ def test_wwmi_diffuse_signature_survives_export_and_loading_without_pixel_guessi
                         _material_capture(dump, "000001", textures, aliases))
     log.write_text(text)
     Image.new("RGB", (16, 16)).save(dump / "000001-o0=aaaaaaaa.png")
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="wwmi")
     diffuse, = [t for t in analysis.components[0].parts[0].textures if t["role"] == "Diffuse"]
     assert diffuse["role_confidence"] == "inferred_wwmi_pass_format_bindings"
     expected_slot = (_additional_material_family(family)[2] if family in _ADDITIONAL_FAMILIES else
@@ -625,7 +624,7 @@ def test_wwmi_diffuse_signature_survives_export_and_loading_without_pixel_guessi
 def test_complete_material_pass_outweighs_less_specific_pass_with_more_resources(tmp_path, competing_family, target_family):
     dump = make_attribute_capture(tmp_path)
     log = dump / "log.txt"
-    text = "000001 3DMigoto [ShaderRegex\\WWMIv1\\EnableTextureOverrides]\n" + log.read_text()
+    text = log.read_text()
     textures = [("BC7_UNORM", 256, 256), ("BC7_UNORM_SRGB", 256, 256)]
     if competing_family == "main":
         textures = [(fmt, 256, 256) for fmt in ("BC7_UNORM", "BC3_UNORM", "R8_UNORM", "BC7_UNORM_SRGB")]
@@ -668,7 +667,7 @@ def test_complete_material_pass_outweighs_less_specific_pass_with_more_resources
     second_ib.write_text(second_ib.read_text().replace("first index: 3", "first index: 0"))
     for call in ("000001", "000002"):
         Image.new("RGB", (16, 16)).save(dump / f"{call}-o0=aaaaaaaa.png")
-    component, = analyze(dump).components
+    component, = analyze(dump, capture_family="wwmi").components
     part, = component.parts
     assert part.draws == ["000001", "000002"]
     diffuse, = [t for t in part.textures if t["role"] == "Diffuse"]

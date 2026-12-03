@@ -13,11 +13,11 @@ from pathlib import Path
 
 from app.assets import folders as asset_folders
 from app.settings import config, paths
+from core.games.registry import extraction_profile
 from . import pipeline, shared_library
-from .runtime import INDEX_VERSION, check_cancelled, find_paks, list_packages
+from .runtime import EXTRACTION, INDEX_VERSION, check_cancelled, find_paks, list_packages
 
 FORMAT = 2
-KIND = "WWMI"
 SCAN_ROOTS = (pipeline.ROLE_ROOT, "Client/Content/Aki/Character/Prop/RoleProp")
 MAX_BYTES = 64 * 1024 * 1024
 BATCH_SIZE = 250
@@ -34,9 +34,13 @@ def fingerprint(game_folder):
     return digest.hexdigest()
 
 
+def _kind():
+    return extraction_profile(EXTRACTION).asset_type
+
+
 def index_path(game_folder):
     key = os.path.normcase(os.path.realpath(game_folder))
-    return Path(paths.asset_index_dir()) / f"game-{KIND.lower()}-{hashlib.sha256(key.encode('utf-8')).hexdigest()[:32]}.json"
+    return Path(paths.asset_index_dir()) / f"game-{_kind().lower()}-{hashlib.sha256(key.encode('utf-8')).hexdigest()[:32]}.json"
 
 
 class GameIndex:
@@ -147,7 +151,7 @@ def ensure(client, game_folder, progress, cancel, rebuild=False, roots=()):
 def shared_roots():
     """Enabled WWMI Asset Folder roots that receive the shared animation libraries."""
     try:
-        entries = asset_folders.enabled_entries_for_type(asset_folders.load_registry(), KIND)
+        entries = asset_folders.enabled_entries_for_type(asset_folders.load_registry(), _kind())
     except ValueError:
         return []
     return [entry["path"] for entry in entries if os.path.isdir(entry["path"])]

@@ -102,8 +102,9 @@ rules they must follow.
 - Pass choice: recognized material passes outrank effects and inherited passes
   with more resources; bound-resource count is not evidence, and unresolved ties
   use the first captured color pass.
-- Diffuse/material-family recognition (GIMI, ZZMI, WWMI) needs capture evidence, a
-  color pass, bound shader/resource identities and the complete family's
+- Diffuse/material-family recognition (GIMI, ZZMI, WWMI) needs the destination
+  Asset type's capture family (profile `asset.capture`; log, loader and folder
+  names never select it), a color pass, bound shader/resource identities and the complete family's
   format/size/shared-resource signature (e.g. GIMI material triplets, layered eye
   families, WWMI hair/face/eye/unlit families). A complete family outranks simpler
   or inherited ones; partial, distinct or contaminated members cannot prove it.
