@@ -333,6 +333,11 @@ export default {
   'health.incomplete': 'INI 진단을 완료하지 못했습니다{detail}',
   'dialog.cancel': '취소',
   'dialog.ok': '확인',
+  'update.message':
+    '3DMigoto Mod Viewer의 새 버전을 사용할 수 있습니다: {tag} (현재 v{current}).\n\n지금 릴리스 페이지를 여시겠습니까?',
+  'update.open': '릴리스 페이지 열기',
+  'update.skip': '이 버전 건너뛰기',
+  'update.later': '나중에',
   'status.interactionHelp': '왼쪽 클릭 회전 · 오른쪽 클릭 이동 · 휠 확대',
   'status.githubRepository': 'GitHub 저장소',
   'errors.loadMod': 'MOD를 로드하지 못했습니다:\n\n{detail}',

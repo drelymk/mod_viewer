@@ -334,6 +334,11 @@ export default {
   'health.incomplete': 'Диагностику INI не удалось завершить{detail}',
   'dialog.cancel': 'Отмена',
   'dialog.ok': 'ОК',
+  'update.message':
+    'Доступна новая версия 3DMigoto Mod Viewer: {tag} (у вас v{current}).\n\nОткрыть страницу релиза сейчас?',
+  'update.open': 'Открыть страницу релиза',
+  'update.skip': 'Пропустить эту версию',
+  'update.later': 'Позже',
   'status.interactionHelp': 'ЛКМ — вращение · ПКМ — перемещение · колесо — масштаб',
   'status.githubRepository': 'Репозиторий GitHub',
   'errors.loadMod': 'Не удалось загрузить MOD:\n\n{detail}',

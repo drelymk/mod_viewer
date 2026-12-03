@@ -1,19 +1,18 @@
 """Startup check for a newer GitHub release.
 
-Runs once in the background after the window opens. It only asks GitHub for the
-latest published (non-draft, non-prerelease) release of this repository and, if
-that is newer than the running version, offers to open its release page. Every
-failure (offline, rate limit, malformed reply) is silent: the check must never
-get in the way of using the app.
+The UI asks once at startup. This only asks GitHub for the latest published
+(non-draft, non-prerelease) release of this repository and reports it when it is
+newer than the running version and not skipped. Every failure (offline, rate
+limit, malformed reply) is silent: the check must never get in the way of using
+the app.
 
-The dialog has three outcomes: open the release page, skip that version (it is
-remembered in the app config and never offered again; a newer one still is), or
-decide later (asked again at the next start).
+The dialog has three outcomes: open the release page, skip that version (kept in
+the app config and never offered again; a newer one still is), or decide later
+(asked again at the next start).
 """
 
 import json
 import re
-import sys
 import urllib.request
 import webbrowser
 
@@ -28,8 +27,6 @@ _TIMEOUT_SECONDS = 5
 _MAX_RESPONSE_BYTES = 1 << 20
 _VERSION_PART = re.compile(r"\d+")
 SKIPPED_KEY = "skippedUpdateVersion"
-
-OPEN, SKIP, LATER = "open", "skip", "later"
 
 
 def parse_version(text):
@@ -107,45 +104,47 @@ def save_skipped_version(tag):
         pass  # unreadable/unsupported config stays untouched
 
 
-def ask_user(window, tag):
-    """Ask what to do about *tag*; returns OPEN, SKIP or LATER."""
-    message = (
-        f"A new version of 3DMigoto Mod Viewer is available: {tag} "
-        f"(you have v{APP_VERSION}).\n\n"
-        "Yes: open the release page\n"
-        "No: skip this version\n"
-        "Cancel: remind me next time"
-    )
-    title = "Update available"
-    if sys.platform != "win32":
-        return OPEN if window.create_confirmation_dialog(title, message) else LATER
-    import ctypes
+class UpdateCheck:
+    """Finds a newer release and remembers what was offered.
 
-    MB_YESNOCANCEL, MB_ICONINFORMATION = 0x3, 0x40
-    MB_SETFOREGROUND, MB_TOPMOST = 0x10000, 0x40000
-    IDYES, IDNO = 6, 7
-    answer = ctypes.windll.user32.MessageBoxW(
-        None, message, title,
-        MB_YESNOCANCEL | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST)
-    return {IDYES: OPEN, IDNO: SKIP}.get(answer, LATER)
+    The UI shows the dialog (in the selected language) but never supplies a URL
+    or version: opening and skipping act only on the release found here.
+    """
 
+    def __init__(self, find=find_update, open_url=webbrowser.open,
+                 load_skipped=load_skipped_version,
+                 save_skipped=save_skipped_version):
+        self._find = find
+        self._open_url = open_url
+        self._load_skipped = load_skipped
+        self._save_skipped = save_skipped
+        self._offered = None
 
-def check_for_update(window, find=find_update, open_url=webbrowser.open,
-                     ask=ask_user, load_skipped=load_skipped_version,
-                     save_skipped=save_skipped_version):
-    """Offer a newer release. Safe to run on any thread."""
-    try:
-        update = find()
-        if update is None:
-            return
-        tag, url = update
-        skipped = parse_version(load_skipped())
-        if skipped is not None and not _is_newer(parse_version(tag), skipped):
-            return
-        choice = ask(window, tag)
-        if choice == OPEN:
-            open_url(url)
-        elif choice == SKIP:
-            save_skipped(tag)
-    except Exception:
-        pass
+    def check(self):
+        """Return ``{"tag", "current"}`` for an unskipped newer release."""
+        self._offered = None
+        try:
+            update = self._find()
+            if update is None:
+                return None
+            tag, url = update
+            skipped = parse_version(self._load_skipped())
+            if skipped is not None and not _is_newer(parse_version(tag), skipped):
+                return None
+        except Exception:
+            return None
+        self._offered = (tag, url)
+        return {"tag": tag, "current": APP_VERSION}
+
+    def open_page(self):
+        if self._offered is None:
+            return False
+        self._open_url(self._offered[1])
+        return True
+
+    def skip(self):
+        """Skip the offered release; later releases still prompt."""
+        if self._offered is None:
+            return False
+        self._save_skipped(self._offered[0])
+        return True

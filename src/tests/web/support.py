@@ -129,6 +129,9 @@ def viewer(edge_browser, frontend_url):
               return path;
             }),
             consume_startup_request: call('startup', () => {const request = state.startup; state.startup = null; return request;}),
+            check_for_update: call('updateCheck', null),
+            open_update_page: call('updateOpen', true),
+            skip_update_version: call('updateSkip', true),
             load_mod: call('load', load),
             import_mod: call('import', load),
             select_archive_mod: call('archivePick', () => {

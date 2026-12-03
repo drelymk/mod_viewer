@@ -334,6 +334,11 @@ export default {
   'health.incomplete': 'INI診断を完了できませんでした{detail}',
   'dialog.cancel': 'キャンセル',
   'dialog.ok': 'OK',
+  'update.message':
+    '3DMigoto Mod Viewer の新しいバージョンが利用できます: {tag}（現在のバージョン: v{current}）。\n\nリリースページを開きますか？',
+  'update.open': 'リリースページを開く',
+  'update.skip': 'このバージョンをスキップ',
+  'update.later': '後で',
   'status.interactionHelp': '左クリック 回転・右クリック パン・ホイール ズーム',
   'status.githubRepository': 'GitHubリポジトリ',
   'errors.loadMod': 'MODを読み込めませんでした：\n\n{detail}',

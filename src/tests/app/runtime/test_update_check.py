@@ -60,46 +60,54 @@ def test_fetch_latest_release_is_silent_when_offline(monkeypatch):
     assert update_check.fetch_latest_release() is None
 
 
-@pytest.mark.parametrize(
-    ("choice", "opened", "saved"),
-    [
-        (update_check.OPEN, [PAGE], []),
-        (update_check.SKIP, [], ["v9.0.0"]),
-        (update_check.LATER, [], []),
-    ],
-)
-def test_dialog_choice_opens_skips_or_defers(choice, opened, saved):
-    opens, saves = [], []
-
-    update_check.check_for_update(
-        None,
-        find=lambda: ("v9.0.0", PAGE),
-        open_url=opens.append,
-        ask=lambda window, tag: choice,
-        load_skipped=lambda: None,
-        save_skipped=saves.append,
+def _check(find=lambda: ("v9.0.0", PAGE), skipped=None):
+    opened, saved = [], []
+    check = update_check.UpdateCheck(
+        find=find,
+        open_url=opened.append,
+        load_skipped=lambda: skipped,
+        save_skipped=saved.append,
     )
-
-    assert (opens, saves) == (opened, saved)
+    return check, opened, saved
 
 
 @pytest.mark.parametrize(
-    ("skipped", "asked"),
+    ("skipped", "offered"),
     [(None, True), ("v8.0.0", True), ("v9.0.0", False), ("v9.1.0", False)],
 )
-def test_skipped_version_hides_only_that_release(skipped, asked):
-    prompts = []
+def test_skipped_version_hides_only_that_release(skipped, offered):
+    check, _, _ = _check(skipped=skipped)
 
-    update_check.check_for_update(
-        None,
-        find=lambda: ("v9.0.0", PAGE),
-        open_url=lambda url: None,
-        ask=lambda window, tag: prompts.append(tag) or update_check.LATER,
-        load_skipped=lambda: skipped,
-        save_skipped=lambda tag: None,
+    result = check.check()
+
+    assert result == (
+        {"tag": "v9.0.0", "current": update_check.APP_VERSION} if offered else None
     )
 
-    assert bool(prompts) is asked
+
+def test_open_and_skip_act_only_on_the_offered_release():
+    check, opened, saved = _check()
+
+    # Nothing was offered yet, so neither action may do anything.
+    assert (check.open_page(), check.skip()) == (False, False)
+    check.check()
+    assert (check.open_page(), check.skip()) == (True, True)
+    assert (opened, saved) == ([PAGE], ["v9.0.0"])
+
+    # A later check that finds nothing withdraws the offer.
+    check._find = lambda: None
+    assert check.check() is None
+    assert (check.open_page(), check.skip()) == (False, False)
+    assert (opened, saved) == ([PAGE], ["v9.0.0"])
+
+
+def test_check_swallows_failures():
+    def boom():
+        raise RuntimeError("boom")
+
+    check, _, _ = _check(find=boom)
+
+    assert check.check() is None
 
 
 def test_skip_is_persisted_without_losing_other_config(tmp_path, monkeypatch):
@@ -121,10 +129,3 @@ def test_skip_is_persisted_without_losing_other_config(tmp_path, monkeypatch):
     update_check.save_skipped_version("v10.0.0")
     assert config_file.read_text(encoding="utf-8") == "{ not json"
     assert update_check.load_skipped_version() is None
-
-
-def test_check_for_update_swallows_failures():
-    def boom():
-        raise RuntimeError("boom")
-
-    update_check.check_for_update(None, find=boom)

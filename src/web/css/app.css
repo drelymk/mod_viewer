@@ -1041,8 +1041,9 @@ body.focus-mode #view-gizmo { top: 12px; right: 12px; }
 }
 .dialog-range-input:invalid { border-color: var(--danger); }
 .dialog-range-hint { color: var(--text-muted); font-size: 10px; }
-#dialog-cancel { background: var(--panel-fill-control); color: var(--text); }
-#dialog-cancel:hover { background: var(--panel-fill-border); }
+#dialog-cancel, #dialog-extra { background: var(--panel-fill-control); color: var(--text); }
+#dialog-cancel:hover, #dialog-extra:hover { background: var(--panel-fill-border); }
+.dialog-box .modal-actions { flex-wrap: wrap; }
 #dialog-ok { background: var(--panel-fill-success); color: #fff; border-color: rgba(240,246,252,.15); }
 #dialog-ok:hover { background: var(--panel-fill-success-hover); }
 

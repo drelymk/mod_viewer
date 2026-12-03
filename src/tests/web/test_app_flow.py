@@ -29,6 +29,33 @@ def test_cancel_switch_then_export_and_switch(viewer):
     assert bridge_calls(page, 'discard') == []
 
 
+@pytest.mark.parametrize(('button', 'calls'), [
+    ('#dialog-ok', ['updateOpen']),
+    ('#dialog-extra', ['updateSkip']),
+    ('#dialog-cancel', []),
+])
+def test_update_dialog_localizes_and_reports_the_choice(viewer, button, calls):
+    page = viewer({}, preferences={'language': 'ja'},
+                  native={'updateCheck': {'tag': 'v9.0.0', 'current': '4.0.0'}})
+    page.locator('#dialog-backdrop.show').wait_for()
+    message = page.locator('#dialog-message').inner_text()
+    assert 'v9.0.0' in message and 'v4.0.0' in message
+    assert page.locator('#dialog-extra').is_visible()
+    assert page.locator('#dialog-ok').inner_text() == page.evaluate(
+        "import('./js/i18n/index.js').then(m => m.LOCALES.ja['update.open'])")
+    page.locator(button).click()
+    page.locator('#dialog-backdrop.show').wait_for(state='hidden')
+    assert [name for name in ('updateOpen', 'updateSkip') if bridge_calls(page, name)] == calls
+    assert not page.locator('#dialog-extra').is_visible()
+
+
+def test_no_update_leaves_dialog_closed(viewer):
+    page = viewer({})
+    page.wait_for_function(
+        "window.__bridge.calls.some(call => call.name === 'updateCheck')")
+    assert not page.locator('#dialog-backdrop.show').count()
+
+
 def test_load_error_clears_stale_model_and_allows_recovery(viewer):
     page = viewer({'fixture-01': model_payload(), 'fixture-02': {'error': 'fixture failure'}})
     open_model(page, 'fixture-01')
