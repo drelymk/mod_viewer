@@ -103,7 +103,10 @@ export function initAnimationPlayback() {
   const rigAvailable = () => !!rigState()?.clips.length;
 
   const describe = (choice) => {
-    if (choice.kind === 'sequence') return t('animation.stepCount', { count: choice.item.steps.length });
+    if (choice.kind === 'sequence') {
+      const count = choice.item.steps.length;
+      return t(`animation.stepCount.${count === 1 ? 'one' : 'many'}`, { count });
+    }
     const duration = Number(choice.item.duration);
     return choice.kind === 'clip' && Number.isFinite(duration) ? `${duration.toFixed(2)} s` : '';
   };
