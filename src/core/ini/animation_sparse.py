@@ -43,7 +43,7 @@ _WWMI_PHASE_RE = re.compile(
     r"\$(?P<speed>\w+)\s*\*\s*\$dt\s*$", re.I)
 
 
-def _wwmi_present_runs(sections, canonical, var_prefix):
+def _sparse_present_runs(sections, canonical, var_prefix):
     present_name = next((name for name in sections
                          if str(name).casefold() == "present"), None)
     if present_name is None:
@@ -86,7 +86,7 @@ def _wwmi_present_runs(sections, canonical, var_prefix):
     return records
 
 
-def _wwmi_phase_update(lines, canonical, var_prefix):
+def _sparse_phase_update(lines, canonical, var_prefix):
     found = None
     for raw in lines:
         line = str(raw).split(";", 1)[0].strip()
@@ -104,7 +104,7 @@ def _wwmi_phase_update(lines, canonical, var_prefix):
     return found
 
 
-def _wwmi_animation_shader(sections, child_section, *, inputs, canonical, var_prefix):
+def _sparse_animation_shader(sections, child_section, *, inputs, canonical, var_prefix):
     u5_resource = None
     shader_value = None
     registers = {}
@@ -169,7 +169,7 @@ def _wwmi_animation_shader(sections, child_section, *, inputs, canonical, var_pr
     }
 
 
-def _wwmi_shape_key_template_key(shape):
+def _sparse_shape_key_template_key(shape):
     try:
         shape_id = int(shape["shape_id"])
         return tuple(str(shape[key]).casefold() for key in (
@@ -180,14 +180,14 @@ def _wwmi_shape_key_template_key(shape):
         return None
 
 
-def _wwmi_resolve_shape_ids(candidates, template, shape_sliders, *, mod_dir,
+def _sparse_resolve_shape_ids(candidates, template, shape_sliders, *, mod_dir,
                             source):
-    template_key = _wwmi_shape_key_template_key(template)
+    template_key = _sparse_shape_key_template_key(template)
     if template_key is None:
         return None
     known = []
     for shape in shape_sliders or ():
-        if _wwmi_shape_key_template_key(shape) != template_key:
+        if _sparse_shape_key_template_key(shape) != template_key:
             continue
         try:
             shape_id = int(shape["shape_id"])
@@ -233,7 +233,7 @@ def discover_sparse_present_animations(sections, shape_sliders, *, mod_dir=None,
                                     var_prefix=None, canonical_vars=None):
     """Discover the narrow WWMI sparse shape-key animation contract."""
     canonical = canonical_vars or canonical_var_names(sections)
-    present_runs = _wwmi_present_runs(sections, canonical, var_prefix)
+    present_runs = _sparse_present_runs(sections, canonical, var_prefix)
     if not present_runs:
         return []
     section_lookup = {
@@ -243,7 +243,7 @@ def discover_sparse_present_animations(sections, shape_sliders, *, mod_dir=None,
 
     candidates = []
     for record in present_runs:
-        phase_update = _wwmi_phase_update(
+        phase_update = _sparse_phase_update(
             sections.get(record["section"], ()), canonical, var_prefix)
         if phase_update is None:
             if any(_WWMI_PHASE_RE.fullmatch(str(raw).split(";", 1)[0].strip())
@@ -259,7 +259,7 @@ def discover_sparse_present_animations(sections, shape_sliders, *, mod_dir=None,
                 or not str(run_sections[0]).casefold().startswith("customshader")):
             return []
         child_section = run_sections[0]
-        shader = _wwmi_animation_shader(
+        shader = _sparse_animation_shader(
             sections, child_section, inputs=inputs,
             canonical=canonical, var_prefix=var_prefix)
         if (shader is None or shader["phase_var"] != phase_update["phase_var"]
@@ -286,7 +286,7 @@ def discover_sparse_present_animations(sections, shape_sliders, *, mod_dir=None,
     for shape in shape_sliders or ():
         if shape.get("shape_id") is None:
             continue
-        key = _wwmi_shape_key_template_key(shape)
+        key = _sparse_shape_key_template_key(shape)
         if key is None or not all(shape.get(name) for name in (
                 "base_file", "offset_file", "vertex_id_file",
                 "vertex_offset_file")):
@@ -304,7 +304,7 @@ def discover_sparse_present_animations(sections, shape_sliders, *, mod_dir=None,
     result = []
     for template in templates:
         template_batch = int(template["shape_id"]) // 127
-        resolved = _wwmi_resolve_shape_ids(
+        resolved = _sparse_resolve_shape_ids(
             candidates, template, shape_sliders, mod_dir=mod_dir,
             source=source)
         if resolved is None:

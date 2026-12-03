@@ -1,7 +1,7 @@
 // Per-game default animation names saved in Settings, and the lookup that picks one by name.
 import { viewerState } from './state.js';
+import { gameProfile } from './game-profiles.js';
 
-const GAME_IDS = { genshin: 'GIMI', zzz: 'ZZMI', wuwa: 'WWMI' };
 let defaults = {};
 
 export function setDefaultAnimations(value) {
@@ -10,9 +10,10 @@ export function setDefaultAnimations(value) {
 export function getDefaultAnimation(kind) {
   return defaults[kind] || '';
 }
-// Game kind (GIMI/ZZMI/WWMI) of the loaded model, from an Asset's type or the payload's game id.
+// Game kind (the Asset type, e.g. GIMI) of the loaded model: the Asset's type, else the
+// game profile's Asset type for the payload's game id.
 export function gameKindFromPayload(metadata) {
-  return metadata?.asset?.type || GAME_IDS[String(metadata?.game?.id || '').toLowerCase()] || null;
+  return metadata?.asset?.type || gameProfile(metadata?.game?.id)?.assetType || null;
 }
 // The default is a ;-separated name list, highest priority first. Returns the clip or sequence
 // for the first name that matches (own clips, then sequences, then shared), else null.

@@ -86,6 +86,9 @@ def test_bundled_profiles_define_the_supported_games():
     assert game_profile("zzz").asset.layout == "hash_components"
     assert game_profile("zzz").asset.merged_skeleton_layout is True
     assert game_profile("wuwa").asset.layout == "component_metadata"
+    assert game_profile("zzz").view.upright_rotation is True
+    assert game_profile("wuwa").view.initial_rotation_y_deg == 180.0
+    assert game_profile("genshin").view.upright_rotation is False
     assert asset_spec("WWMI").rig_rest_positions is True
     assert asset_spec("GIMI").weightless_attachment is True
     assert asset_spec("hsr") is None
@@ -268,6 +271,11 @@ _MINIMAL = {"schema": 1, "id": "examplegame", "label": "Example Game", "formats"
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
                                            "bogus": 1}),
                  "asset.bogus", id="unknown-asset-key"),
+    pytest.param(lambda d: d.update(view={"bogus": 1}), "view.bogus", id="unknown-view-key"),
+    pytest.param(lambda d: d.update(view={"upright_rotation": 1}), "view.upright_rotation",
+                 id="upright-rotation-not-boolean"),
+    pytest.param(lambda d: d.update(view={"initial_rotation_y_deg": True}),
+                 "view.initial_rotation_y_deg", id="initial-rotation-bool"),
     pytest.param(lambda d: d.update(texture={"normal_y_sign": 0}),
                  "normal_y_sign", id="normal-y-sign-zero"),
     pytest.param(lambda d: d.update(texture={"bogus": 1}), "texture.bogus",

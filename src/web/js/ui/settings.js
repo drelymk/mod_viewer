@@ -4,17 +4,102 @@ import { createPreferencePersistence } from './preference-persistence.js';
 import { closeHeaderPopovers } from './header-popovers.js';
 import { initAppearanceControls } from './appearance.js';
 import { bridgeReady } from '../app/bridge.js';
-import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
+import { assetTypes, loadGameProfiles } from '../app/game-profiles.js';
+import { LANGUAGE_CHANGED, applyTranslations, t } from '../i18n/index.js';
 import { initGameIndexDialog } from '../panels/game-index-dialog.js';
 import { initGameSettingsDialog } from '../panels/game-settings-dialog.js';
 import { getDefaultAnimation, setDefaultAnimations } from '../app/default-animation.js';
 
 const $ = (id) => document.getElementById(id);
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svgIcon(name) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'ui-icon');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', `#icon-${name}`);
+  svg.append(use);
+  return svg;
+}
+
+function gameButton(className, attributes, icon) {
+  const button = document.createElement('button');
+  button.className = `ui-button ${className}`;
+  button.type = 'button';
+  for (const [name, value] of Object.entries(attributes)) button.setAttribute(name, value);
+  button.append(svgIcon(icon));
+  return button;
+}
+
+// One Game Folder row and its index status paragraph, per Asset type from the game profiles.
+function createGameRow(kind) {
+  const row = document.createElement('div');
+  row.className = 'settings-game-row';
+  row.dataset.gameKind = kind;
+  const name = document.createElement('span');
+  name.className = 'settings-game-name';
+  name.textContent = kind;
+  const input = document.createElement('input');
+  input.className = 'settings-game-path';
+  input.type = 'text';
+  input.readOnly = true;
+  input.setAttribute('aria-label', `${kind} game directory`);
+  input.placeholder = 'Not set';
+  const config = gameButton(
+    'settings-game-config',
+    {
+      title: 'Game settings',
+      'aria-label': 'Game settings',
+      'data-i18n-title': 'settings.gameConfig',
+      'data-i18n-aria-label': 'settings.gameConfig',
+    },
+    'settings',
+  );
+  const index = gameButton(
+    'settings-game-index',
+    {
+      'data-i18n-title': 'gameIndex.button',
+      'data-i18n-aria-label': 'gameIndex.button',
+    },
+    'rebuild',
+  );
+  index.hidden = true;
+  const select = gameButton(
+    'settings-game-select',
+    {
+      title: 'Select folder',
+      'aria-label': 'Select folder',
+      'data-i18n-title': 'settings.selectFolder',
+      'data-i18n-aria-label': 'settings.selectFolder',
+    },
+    'library',
+  );
+  const clear = gameButton(
+    'settings-game-clear',
+    {
+      title: 'Clear',
+      'aria-label': 'Clear',
+      'data-i18n-title': 'settings.clearFolder',
+      'data-i18n-aria-label': 'settings.clearFolder',
+    },
+    'close',
+  );
+  clear.hidden = true;
+  row.append(name, input, config, index, select, clear);
+  const status = document.createElement('p');
+  status.className = 'settings-game-index-status modal-field-hint';
+  status.dataset.gameKind = kind;
+  status.setAttribute('role', 'status');
+  status.hidden = true;
+  return { row, status };
+}
 
 function initGameFolders(root) {
   const error = root.querySelector('.settings-game-error');
   if (!error) return;
-  const rows = [...root.querySelectorAll('.settings-game-row')];
+  const list = root.querySelector('.settings-game-rows');
+  let rows = [];
   const indexDialog = initGameIndexDialog();
   const settingsDialog = initGameSettingsDialog();
   const indexStates = new Map();
@@ -95,20 +180,26 @@ function initGameFolders(root) {
     const after = result?.value?.[kind];
     if (method === 'select_game_directory' && after && after !== before) await offerIndex(kind);
   };
-  for (const row of rows) {
-    row.querySelector('.settings-game-index').addEventListener('click', () => offerIndex(row.dataset.gameKind));
-    row
-      .querySelector('.settings-game-config')
-      .addEventListener('click', () =>
-        settingsDialog.open(row.dataset.gameKind, getDefaultAnimation(row.dataset.gameKind)),
-      );
-    row.querySelector('.settings-game-select').addEventListener('click', () => run(row, 'select_game_directory'));
-    row.querySelector('.settings-game-clear').addEventListener('click', () => run(row, 'clear_game_directory'));
-  }
+  const renderRows = () => {
+    rows = [];
+    for (const kind of assetTypes()) {
+      const { row, status } = createGameRow(kind);
+      list.append(row, status);
+      row.querySelector('.settings-game-index').addEventListener('click', () => offerIndex(kind));
+      row
+        .querySelector('.settings-game-config')
+        .addEventListener('click', () => settingsDialog.open(kind, getDefaultAnimation(kind)));
+      row.querySelector('.settings-game-select').addEventListener('click', () => run(row, 'select_game_directory'));
+      row.querySelector('.settings-game-clear').addEventListener('click', () => run(row, 'clear_game_directory'));
+      rows.push(row);
+    }
+    applyTranslations(list);
+  };
   window.addEventListener(LANGUAGE_CHANGED, () => show(current));
   bridgeReady()
     .then(async (api) => {
-      const [folders, capabilities, animations] = await Promise.allSettled([
+      const [profiles, folders, capabilities, animations] = await Promise.allSettled([
+        loadGameProfiles(),
         api.get_game_folders(),
         api.get_game_extraction_support(),
         api.get_game_default_animations?.(),
@@ -116,7 +207,9 @@ function initGameFolders(root) {
       if (animations.status === 'fulfilled') setDefaultAnimations(animations.value?.value);
       supportFailed = capabilities.status === 'rejected';
       support = capabilities.status === 'fulfilled' ? capabilities.value : {};
+      renderRows();
       apply(folders.status === 'fulfilled' ? folders.value : { error: folders.reason.message });
+      if (profiles.status === 'rejected') apply({ error: profiles.reason.message });
       await Promise.all(rows.map((row) => refreshIndex(row.dataset.gameKind)));
     })
     .catch((failure) => apply({ error: failure.message }));

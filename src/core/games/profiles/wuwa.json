@@ -9,6 +9,11 @@
     "layout": "component_metadata",
     "rig_rest_positions": true
   },
+  "view": {
+    "upright_rotation": true,
+    "initial_rotation_y_deg": 180,
+    "notes": "Models face the opposite horizontal direction from the other bundled games."
+  },
   "detection": {
     "evidence": {
       "wwmi_runtime_marker": 100

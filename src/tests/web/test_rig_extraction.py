@@ -11,6 +11,7 @@ def test_asset_rig_extraction_menu_and_dialog_lifecycle(module_page):
       const calls=[],switches=[];let response={status:'running',phase:'rig',current:1,total:2};
       let pick={token:'game01',path:'game-folder'},pickResolve=null;
       window.pywebview={api:{
+        get_game_profiles:async()=>({games:[{id:'genshin',label:'Genshin Impact',assetType:'GIMI'},{id:'zzz',label:'Zenless Zone Zero',assetType:'ZZMI'},{id:'wuwa',label:'Wuthering Waves',assetType:'WWMI'},{id:'hsr',label:'Honkai: Star Rail',assetType:null}]}),
         get_game_extraction_support:async()=>({GIMI:{extraction:false,index:false},ZZMI:{extraction:false,index:false},WWMI:{extraction:true,index:true}}),
         get_asset_folders:async()=>({folders:[root]}),list_asset_subfolders:async()=>({folders:[asset,unsupported]}),
         select_game_folder:async()=>pickResolve?await new Promise(r=>{pickResolve=r;}):pick,
@@ -18,6 +19,8 @@ def test_asset_rig_extraction_menu_and_dialog_lifecycle(module_page):
         get_asset_rig_extraction:async()=>response,
         cancel_asset_rig_extraction:async()=>{response={status:'cancelled',error:'cancelled'};return {cancelled:true};},
       }};
+      const {setGameProfiles}=await import('./js/app/game-profiles.js');
+      setGameProfiles({games:[{id:'genshin',label:'Genshin Impact',assetType:'GIMI'},{id:'zzz',label:'Zenless Zone Zero',assetType:'ZZMI'},{id:'wuwa',label:'Wuthering Waves',assetType:'WWMI'}]});
       const {initAssetFolderPanel}=await import('./js/panels/asset-folder-panel.js');
       initAssetFolderPanel({getCurrentSource:()=>({kind:'asset',path:asset.path}),
         switchAsset:async(...args)=>{switches.push(args);return true;}});
@@ -89,6 +92,7 @@ def test_settings_game_folders_save_and_prefill_extraction(module_page):
       document.body.innerHTML = new DOMParser().parseFromString(html,'text/html').body.innerHTML;
       let folders = {WWMI:'wwmi-game'};const picks=[],clears=[];
       window.pywebview={api:{
+        get_game_profiles:async()=>({games:[{id:'genshin',label:'Genshin Impact',assetType:'GIMI'},{id:'zzz',label:'Zenless Zone Zero',assetType:'ZZMI'},{id:'wuwa',label:'Wuthering Waves',assetType:'WWMI'},{id:'hsr',label:'Honkai: Star Rail',assetType:null}]}),
         get_game_extraction_support:async()=>({GIMI:{extraction:false,index:false},ZZMI:{extraction:false,index:false},WWMI:{extraction:true,index:true}}),
         get_viewer_preferences:async()=>({value:{}}),
         get_game_folders:async()=>({value:{...folders}}),
@@ -135,6 +139,7 @@ def test_settings_index_prompt_after_selecting_game_and_reused_by_index_button(m
       let folders={},state={state:'missing',meshes:0},job={status:'running',phase:'index',current:1,total:4};
       const starts=[],cancels=[];let startResolve=null;
       window.pywebview={api:{
+        get_game_profiles:async()=>({games:[{id:'genshin',label:'Genshin Impact',assetType:'GIMI'},{id:'zzz',label:'Zenless Zone Zero',assetType:'ZZMI'},{id:'wuwa',label:'Wuthering Waves',assetType:'WWMI'},{id:'hsr',label:'Honkai: Star Rail',assetType:null}]}),
         get_game_extraction_support:async()=>({GIMI:{extraction:false,index:false},ZZMI:{extraction:false,index:false},WWMI:{extraction:true,index:true}}),
         get_viewer_preferences:async()=>({value:{}}),
         get_game_folders:async()=>({value:{...folders}}),
@@ -190,6 +195,7 @@ def test_settings_game_default_animation_dialog_saves_and_cancels(module_page):
       document.body.innerHTML = new DOMParser().parseFromString(html,'text/html').body.innerHTML;
       let defaults = {GIMI:'Idle'};const saves=[];
       window.pywebview={api:{
+        get_game_profiles:async()=>({games:[{id:'genshin',label:'Genshin Impact',assetType:'GIMI'},{id:'zzz',label:'Zenless Zone Zero',assetType:'ZZMI'},{id:'wuwa',label:'Wuthering Waves',assetType:'WWMI'},{id:'hsr',label:'Honkai: Star Rail',assetType:null}]}),
         get_game_extraction_support:async()=>({GIMI:{extraction:false,index:false},ZZMI:{extraction:false,index:false},WWMI:{extraction:false,index:false}}),
         get_viewer_preferences:async()=>({value:{}}),
         get_game_folders:async()=>({value:{}}),

@@ -101,3 +101,7 @@
   game metadata for orientation without transforming stored geometry.
 - Docks float over the viewport; framing and projection use the whole canvas, and
   dock changes never shift, re-centre or refit the view.
+
+## Game profiles
+
+- Game Folder rows, Asset type lists, upright orientation and initial facing come from `get_game_profiles` (loaded once by `app/game-profiles.js` before startup uses them); the frontend holds no game id or Asset type literal.

@@ -13,6 +13,7 @@ them can import this one without creating an import cycle.
 import contextlib
 import dataclasses
 import json
+import math
 from pathlib import Path
 import re
 from types import MappingProxyType
@@ -38,6 +39,7 @@ _HASH_ONLY_CAPABILITIES = (
     "capture_skinning", "face_alignment", "weightless_attachment",
     "merged_skeleton_layout")
 _ASSET_CAPABILITIES = _HASH_ONLY_CAPABILITIES + ("rig_rest_positions",)
+_VIEW_KEYS = frozenset({"upright_rotation", "initial_rotation_y_deg", "notes"})
 _ASSET_KEYS = frozenset({
     "type", "layout", "index_dialect", "texture_api", "clip_label_separator",
     "notes", *_ASSET_CAPABILITIES})
@@ -45,7 +47,7 @@ _ASSET_KEYS = frozenset({
 _ID_RE = re.compile(r"[a-z][a-z0-9_]*")
 _API_RE = re.compile(r"[a-z][a-z0-9_]*")
 _TOP_LEVEL_KEYS = frozenset({
-    "schema", "id", "label", "order", "asset",
+    "schema", "id", "label", "order", "asset", "view",
     "detection", "texture", "geometry", "materials", "notes", "formats",
 })
 _RULE_KEYS = frozenset({"texture_apis", "material_kind", "id", "fields", "notes"})
@@ -88,6 +90,14 @@ class AssetSpec:
 
 
 @dataclasses.dataclass(frozen=True)
+class ViewSpec:
+    """Initial viewer orientation that a game profile declares."""
+
+    upright_rotation: bool = False  # rotate Z-up source geometry upright on first frame
+    initial_rotation_y_deg: float = 0.0  # initial model yaw in degrees
+
+
+@dataclasses.dataclass(frozen=True)
 class GameProfile:
     """Validated, immutable per-game values."""
 
@@ -100,6 +110,7 @@ class GameProfile:
     geometry: GeometryConvention
     materials: tuple  # tuple[MaterialRule, ...]
     formats: tuple = ()  # format ids this game uses; validated against loaded formats
+    view: ViewSpec = ViewSpec()
 
     @property
     def asset_type(self):
@@ -306,6 +317,22 @@ def _parse_asset(value, source):
     )
 
 
+def _parse_view(value, source):
+    """Validate the optional ``view`` object; absent means the defaults."""
+    if value is None:
+        return ViewSpec()
+    view = _object(value, source, "view", _VIEW_KEYS)
+    _check_notes(view.get("notes"), source, "view.notes")
+    upright = view.get("upright_rotation", False)
+    if not isinstance(upright, bool):
+        _fail(source, "view.upright_rotation", "must be a boolean")
+    yaw = view.get("initial_rotation_y_deg", 0)
+    if (isinstance(yaw, bool) or not isinstance(yaw, (int, float))
+            or not math.isfinite(yaw)):
+        _fail(source, "view.initial_rotation_y_deg", "must be a finite number")
+    return ViewSpec(upright_rotation=upright, initial_rotation_y_deg=float(yaw))
+
+
 def parse_profile(data, source="<profile>", expected_id=None, *, formats=None):
     """Validate one decoded profile object and return a ``GameProfile``.
 
@@ -351,6 +378,7 @@ def parse_profile(data, source="<profile>", expected_id=None, *, formats=None):
         _fail(source, "order", "must be an integer")
 
     asset = _parse_asset(data.get("asset"), source)
+    view = _parse_view(data.get("view"), source)
 
     detection = _object(data.get("detection", {}), source, "detection", ("evidence",))
     evidence = detection.get("evidence", {})
@@ -407,6 +435,7 @@ def parse_profile(data, source="<profile>", expected_id=None, *, formats=None):
         geometry=GeometryConvention(reverse_winding=reverse_winding),
         materials=materials,
         formats=tuple(game_formats),
+        view=view,
     )
 
 
@@ -532,7 +561,7 @@ def asset_types():
 
 
 __all__ = [
-    "ASSET_INDEX_DIALECTS", "ASSET_LAYOUTS", "AssetSpec", "GameProfile",
+    "ASSET_INDEX_DIALECTS", "ASSET_LAYOUTS", "AssetSpec", "GameProfile", "ViewSpec",
     "GameProfileError", "MaterialRule", "PROFILE_DIRECTORY", "RESERVED_IDS",
     "asset_spec", "asset_type_for_game", "asset_types", "game_for_asset_type",
     "game_profile", "game_profiles",

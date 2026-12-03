@@ -11,3 +11,4 @@
 - JSON has no comments: record the evidence behind a value in the documentation-only `notes` field when moving or adding it.
 - Handlers: the canonical proof order lives in `core.games.handlers`. Formats select handlers; a mod runs the handlers of its detected game's formats plus its detected runtime format, and all handlers when nothing is detected. Detection runs once before per-INI analysis.
 - Handler modules are named by structure (`skeleton_programs`, `skin_pass_palette`, `binding_history_palette`, `concat_palette`, `animation_sparse`). Wire strings such as skinning encodings and resolution sources are persisted and keep their names.
+- View (optional `view` object): `upright_rotation` rotates Z-up source geometry upright on first frame; `initial_rotation_y_deg` sets the initial model yaw. The frontend reads profiles only through `get_game_profiles`; Game Folder rows and Asset types come from profiles.

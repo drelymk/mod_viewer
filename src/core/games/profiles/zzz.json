@@ -14,6 +14,7 @@
     "rig_rest_positions": true,
     "clip_label_separator": "_Ani_"
   },
+  "view": {"upright_rotation": true},
   "detection": {
     "evidence": {
       "zzz_draw_type_vb2_blend": 90,
