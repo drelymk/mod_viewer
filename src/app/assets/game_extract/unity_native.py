@@ -1,4 +1,4 @@
-"""Prove Unity meshes against captured ZZZ triangles, UVs and float skin weights."""
+"""Prove Unity meshes against captured triangles, UVs and float skin weights (ZZZ and Genshin)."""
 
 import hashlib
 import itertools
@@ -11,15 +11,15 @@ import numpy as np
 
 from app.assets import paths
 from app.assets.loader.hash_asset import load_hash_asset
+from core.games.registry import extraction_profile
 from core.geometry.migoto_dump import parse_vertex_dump
 from .native import read_limited
 from .pipeline import rest_worlds
 
-_LABELS = {"ZZMI": "ZZZ", "GIMI": "Genshin Impact"}
 
-
-def capture(root, record, asset_type="ZZMI"):
-    label = _LABELS[asset_type]
+def capture(root, record, *, extraction):
+    profile = extraction_profile(extraction)
+    asset_type, label = profile.asset_type, profile.label
     result = load_hash_asset(asset_type, root, record)
     asset = Path(paths.safe_asset_dir(root, record["path"]) or "")
     components, weightless, files, dumps = [], [], {}, {}

@@ -9,6 +9,8 @@
     "layout": "hash_components",
     "index_dialect": "gimi",
     "texture_api": "gimi",
+    "extraction": "gi",
+    "capture": "gimi",
     "face_alignment": true,
     "weightless_attachment": true
   },

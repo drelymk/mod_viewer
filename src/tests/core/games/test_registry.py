@@ -12,6 +12,7 @@ from core.games.registry import (
     asset_spec,
     asset_type_for_game,
     asset_types,
+    extraction_profile,
     game_for_asset_type,
     game_profile,
     game_profiles,
@@ -93,6 +94,12 @@ def test_bundled_profiles_define_the_supported_games():
     assert asset_spec("WWMI").rig_rest_positions is True
     assert asset_spec("GIMI").weightless_attachment is True
     assert asset_spec("hsr") is None
+    assert [extraction_profile(backend).asset_type for backend in ("wuwa", "zzz", "gi")] == [
+        "WWMI", "ZZMI", "GIMI"]
+    assert asset_spec("GIMI").capture == "gimi"
+    assert asset_spec("ZZMI").capture == "zzz"
+    assert asset_spec("WWMI").capture == "wwmi"
+    assert game_profile("hsr").asset is None
     assert game_profile("unknown") is None
     assert game_profile(None) is None
     assert [fmt.id for fmt in format_profiles()] == [
@@ -270,6 +277,12 @@ _MINIMAL = {"schema": 1, "id": "examplegame", "label": "Example Game", "formats"
                                            "clip_label_separator": ""}),
                  "asset.clip_label_separator", id="empty-clip-label-separator"),
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           "extraction": "unknown"}),
+                 "asset.extraction", id="unknown-extraction-backend"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           "capture": "unknown"}),
+                 "asset.capture", id="unknown-capture-family"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
                                            "bogus": 1}),
                  "asset.bogus", id="unknown-asset-key"),
     pytest.param(lambda d: d.update(view={"bogus": 1}), "view.bogus", id="unknown-view-key"),
@@ -309,16 +322,22 @@ def test_invalid_profiles_are_rejected(tmp_path, mutate, fragment):
     assert fragment in message
 
 
-def test_duplicate_asset_type_names_both_files(tmp_path):
-    for stem in ("alpha", "beta"):
+@pytest.mark.parametrize("assets, fragment", [
+    ([{"type": "GIMI"}, {"type": "GIMI"}], "duplicate asset type"),
+    ([{"type": "GIMI", "extraction": "gi"}, {"type": "ZZMI", "extraction": "gi"}],
+     "duplicate extraction backend"),
+])
+def test_duplicate_asset_values_name_both_files(tmp_path, assets, fragment):
+    for stem, asset in zip(("alpha", "beta"), assets):
         data = {"schema": 1, "id": stem, "label": stem.title(), "formats": [],
-                "asset": {"type": "GIMI", "layout": "component_metadata"}}
+                "asset": {"layout": "component_metadata", **asset}}
         (tmp_path / f"{stem}.json").write_text(json.dumps(data), encoding="utf-8")
 
     with pytest.raises(GameProfileError) as excinfo:
         load_profiles(tmp_path)
 
     message = str(excinfo.value)
+    assert fragment in message
     assert "alpha.json" in message and "beta.json" in message
 
 

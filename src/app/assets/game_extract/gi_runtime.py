@@ -1,9 +1,10 @@
-"""Genshin Impact archive validation and the shared bounded native transport."""
+"""Genshin Impact archive validation on top of the shared Unity native extraction runtime."""
 
 from pathlib import Path
 
-from . import zzz_runtime
+from . import unity_runtime
 
+EXTRACTION = "gi"  # game-folder extraction id; also the persisted report `game`
 DATA = "GenshinImpact_Data"
 BLOCK_DIRS = (DATA + "/StreamingAssets/AssetBundles/blocks", DATA + "/Persistent/AssetBundles/blocks")
 # Discovery metadata has its own version; clip-only helper changes keep a ready index.
@@ -14,8 +15,7 @@ BLOCK_DIRS = (DATA + "/StreamingAssets/AssetBundles/blocks", DATA + "/Persistent
 # static meshes under each such Animator and keeps the family's effect prefabs with them;
 # gi-7 adds the meshes and plain effect clips of skill objects shared by name; gi-8 the prefabs named for a character
 # token; gi-9 the legacy Animation prefabs; gi-10 keeps every family prefab's controllers and clips.
-INDEX_VERSION = "gi-10-" + zzz_runtime.PARSER_COMMIT[:12]
-ensure_runtime = zzz_runtime.ensure_runtime
+INDEX_VERSION = "gi-10-" + unity_runtime.PARSER_COMMIT[:12]
 
 
 def validate_folder(folder):
@@ -58,14 +58,6 @@ def archives(root):
     return sorted(effective.values())
 
 
-class Client(zzz_runtime.Client):
-    # Scans list material and texture files; the index keeps those character renderers reach.
-    index_files = True
-
-    def __init__(self, executable, folder, work, cancel):
-        self.root = validate_folder(folder)
-        self.executable, self.work, self.cancel = Path(executable), Path(work), cancel
-        self.serial, self.process = 0, None
-
-    def command(self):
-        return [str(self.executable), "--gi", str(self.root), "--work", str(self.work)]
+class Client(unity_runtime.Client):
+    game_flag = "--gi"
+    validate_folder = staticmethod(validate_folder)

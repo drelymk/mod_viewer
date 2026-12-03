@@ -115,7 +115,7 @@ def test_gimi_packed_rg_normals_and_light_channels_have_distinct_fallback_roles(
         t["sha256"] = digest(dump / t["file"])
     original = copy.deepcopy(textures)
     inv = Inventory(dump)
-    inv.gimi_evidence = case != "foreign"
+    inv.capture_family = "gimi" if case != "foreign" else None
     pixel_roles.apply_fallback(inv, textures, True, Context())
     assert textures[0] == original[0]
     if case in ("main_maps", "colored_padding"):
@@ -123,7 +123,7 @@ def test_gimi_packed_rg_normals_and_light_channels_have_distinct_fallback_roles(
         assert textures[1]["pixel_analysis"]["active_xy_centered"] >= 0.7
         assert textures[1]["pixel_analysis"]["game_profile"] == "gimi_packed_channels"
         assert textures[2]["pixel_analysis"]["game_profile"] == "gimi_packed_channels"
-        package = extract(analyze(dump), Selection("Asset_001"))
+        package = extract(analyze(dump, capture_family="zzz"), Selection("Asset_001"))
         package.meshes[0].component.parts[0].textures = textures
         report = export(package, tmp_path / "exports")
         root = Path(report.output).parent
@@ -209,7 +209,7 @@ def test_pixel_fallback_exports_unique_color_without_dump_roles(tmp_path, case):
             "NumViews:1", "NumViews:2").replace(
             "       0: resource=0x60 hash=66666666\n",
             "       0: resource=0x60 hash=66666666\n       1: resource=0x70 hash=77777777\n"), encoding="utf-8")
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="zzz")
     textures = analysis.components[0].parts[0].textures
     texture = textures[0]
     if case == "atlas":

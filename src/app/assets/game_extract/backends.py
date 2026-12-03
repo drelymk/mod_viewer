@@ -1,13 +1,15 @@
 """Game-specific extraction adapters behind the shared bridge and UI contract.
 
-Register an adapter here when another game's verified extraction is available.
-Folder grants, background jobs and atomic sidecar installation stay in the bridge.
-Each adapter module implements only its game's archive/layout contract.
+Adapters are registered by extraction id, and a game profile's ``asset.extraction``
+selects one.  Register an adapter here when another game's verified extraction is
+available.  Folder grants, background jobs and atomic sidecar installation stay in
+the bridge.  Each adapter module implements only its game's archive/layout contract.
 """
 
 from pathlib import Path
 
 from app.settings.game_folders import GAME_KINDS
+from core.games.registry import asset_spec
 from . import gi, wwmi, zzz
 
 
@@ -16,13 +18,14 @@ class UnsupportedGame(ValueError):
         super().__init__("Game rig/animation extraction is not available for this game yet.")
 
 
-_BACKENDS = {"WWMI": wwmi, "ZZMI": zzz, "GIMI": gi}
+_ADAPTERS = {adapter.EXTRACTION: adapter for adapter in (wwmi, zzz, gi)}
 
 
 def backend_for(kind):
     if kind not in GAME_KINDS:
         raise ValueError("Unknown game folder.")
-    return _BACKENDS.get(kind)
+    spec = asset_spec(kind)
+    return _ADAPTERS.get(spec.extraction) if spec is not None and spec.extraction else None
 
 
 def require_backend(kind):

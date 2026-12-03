@@ -13,7 +13,8 @@ import numpy as np
 import pytest
 
 from app.assets import index
-from app.assets.game_extract import gi_index, gi_pipeline, gi_props, gi_runtime, zzz_index, zzz_native, zzz_prop_textures
+from app.assets.game_extract import (gi_index, gi_pipeline, gi_props, gi_runtime, unity_index, unity_native,
+                                     unity_prop_textures, unity_rig)
 from app.settings import paths
 
 
@@ -339,8 +340,8 @@ def test_gi_rig_proof_uses_colocated_meshes_and_skips_other_bundles(tmp_path):
     chosen, rig, previous, captured, _fingerprints = gi_pipeline.prove_rig(
         client, root, record, None, lambda *_: None, threading.Event(), rows)
     assert client.reads == Counter({("Avatar", 1): 1, ("Mesh", 2): 1})
-    assert chosen["source"] == zzz_index.identity(rows[0])
-    assert chosen["meshes"] == [zzz_index.identity(rows[1])]
+    assert chosen["source"] == unity_index.identity(rows[0])
+    assert chosen["meshes"] == [unity_index.identity(rows[1])]
     assert list(chosen["matched"]) == [0]
     assert len(captured[0]["blends"]) == 3
     assert previous is None
@@ -365,7 +366,7 @@ def test_gi_equivalent_avatar_copies_ignore_humanoid_data(tmp_path):
     client.documents[5] = {**deepcopy(client.documents[1]), "human": {"synthetic": False}}
     client.documents[6] = deepcopy(client.documents[2])
     chosen, *_ = gi_pipeline.prove_rig(client, root, record, None, lambda *_: None, threading.Event(), rows)
-    assert chosen["avatar_sources"] == {zzz_index.identity(rows[0]), zzz_index.identity(copy)}
+    assert chosen["avatar_sources"] == {unity_index.identity(rows[0]), unity_index.identity(copy)}
     # Equivalent copies are proven once; the other copy's native mesh is not read.
     assert client.reads[("Mesh", 2)] + client.reads[("Mesh", 6)] == 1
 
@@ -376,8 +377,8 @@ def test_gi_placement_tolerates_bind_noise_that_zzz_rejects(tmp_path):
     noisy[0, 3] += 5e-4  # Sub-millimetre inverse-bind noise on one joint.
     client.documents[2]["bind_poses"][1] = noisy.ravel().tolist()
     avatar = client.documents[1]
-    assert zzz_native.mesh_placement(client.documents[2], avatar) is None
-    assert zzz_native.mesh_placement(client.documents[2], avatar, gi_pipeline.PLACEMENT_TOLERANCE) is not None
+    assert unity_native.mesh_placement(client.documents[2], avatar) is None
+    assert unity_native.mesh_placement(client.documents[2], avatar, gi_pipeline.PLACEMENT_TOLERANCE) is not None
     chosen, *_ = gi_pipeline.prove_rig(client, root, record, None, lambda *_: None, threading.Event(), rows)
     assert list(chosen["matched"]) == [0]
     noisy[0, 3] += 5e-3  # A real placement disagreement still fails closed.
@@ -396,7 +397,7 @@ def test_gi_unproven_name_match_falls_back_to_geometry_but_not_on_cancel(tmp_pat
     client.documents[7] = deepcopy(client.documents[1])
     client.documents[8] = {**deepcopy(client.documents[2]), "weights": [[.5, .5, 0, 0]] * 3}
     chosen, *_ = gi_pipeline.prove_rig(client, root, record, "Shadow", lambda *_: None, threading.Event(), rows)
-    assert chosen["source"] == zzz_index.identity(rows[0])
+    assert chosen["source"] == unity_index.identity(rows[0])
     assert client.reads[("Avatar", 7)] >= 1  # The name attempt read the wrong character first.
     cancel = threading.Event()
     cancel.set()
@@ -405,7 +406,6 @@ def test_gi_unproven_name_match_falls_back_to_geometry_but_not_on_cancel(tmp_pat
 
 
 def test_gi_shape_prefilter_compares_index_counts_of_overlapping_sections(tmp_path):
-    from app.assets.game_extract import zzz_pipeline
 
     root, asset, record, rows, client = gimi_fixture(tmp_path)
     # Overlapping submesh vertex ranges report more vertices than the component references.
@@ -414,10 +414,11 @@ def test_gi_shape_prefilter_compares_index_counts_of_overlapping_sections(tmp_pa
             row["shape"] = [[9, 3]]
     chosen, *_ = gi_pipeline.prove_rig(client, root, record, None, lambda *_: None, threading.Event(), rows)
     assert list(chosen["matched"]) == [0]
-    captured, _files = zzz_native.capture(root, record, asset_type="GIMI")
+    captured, _files = unity_native.capture(root, record, extraction="gi")
     with pytest.raises(ValueError, match="Enter the character's game name"):
-        zzz_pipeline.verify_candidates(client, captured, rows, None, threading.Event(),
-                                       mesh_hint=gi_pipeline.colocated, shape_key=zzz_pipeline.exact_shape)
+        unity_rig.verify_candidates(client, captured, rows, None, threading.Event(),
+                                       label="Genshin Impact", mesh_hint=gi_pipeline.colocated,
+                                       shape_key=unity_rig.exact_shape)
 
 
 SHAPE_HASH = 7
@@ -480,7 +481,7 @@ def test_gi_weightless_part_adopts_native_weights_and_its_captured_expression(tm
     # Only the skinned part's captured Blend stream is reusable by mods.
     assert len(rig["skin_bindings"]) == 1
     # Without GI's placement allowance (ZZZ) an offset capture stays unproven.
-    assert bool(zzz_native.match_attachment_candidates(captured[1], client.documents[9])) == (offset == (0, 0, 0))
+    assert bool(unity_native.match_attachment_candidates(captured[1], client.documents[9])) == (offset == (0, 0, 0))
 
 
 def test_gi_attachment_joins_asset_weights_only_with_its_proven_rig(tmp_path, monkeypatch):
@@ -946,10 +947,10 @@ def test_gi_weight_drift_proves_palettes_only_by_clear_majorities(case, expected
                    swapped_neighbours=dict(drift=.004, swapped=4), too_many_outliers=dict(drift=.004, outliers=6),
                    beyond_drift=dict(drift=.05))[case]
     part, mesh, mapping = _drift_fixture(**options)
-    assert zzz_native._drifted_weight_palette(part, mesh, mapping, gi_pipeline.WEIGHT_DRIFT) == expected
+    assert unity_native._drifted_weight_palette(part, mesh, mapping, gi_pipeline.WEIGHT_DRIFT) == expected
     # Exact proof stays the first choice and never accepts drifting weights on its own.
     if case in ("drifting", "runtime_noise", "unpaired_noise", "too_many_outliers", "beyond_drift"):
-        assert zzz_native._weight_palette(part, mesh, mapping) is None
+        assert unity_native._weight_palette(part, mesh, mapping) is None
 
 
 def test_gi_build_exports_only_attached_props_every_verified_prefab_draws(tmp_path):
@@ -988,7 +989,7 @@ def test_gi_build_exports_only_attached_props_every_verified_prefab_draws(tmp_pa
     metadata = json.loads((asset / "hash.json").read_text())
     metadata[0]["texture_hashes"] = [[["Diffuse", ".dds", "33333333"]]]
     (asset / "hash.json").write_text(json.dumps(metadata))
-    (asset / "BodyADiffuse.dds").write_bytes(zzz_prop_textures.unity_dds.encode(4, 4, 10, body_block, srgb=True))
+    (asset / "BodyADiffuse.dds").write_bytes(unity_prop_textures.unity_dds.encode(4, 4, 10, body_block, srgb=True))
     record = index.build_index("GIMI", root)["assets"][0]
     textures = {80: body_block, 81: prop_block, 82: other_block, 83: second_block}
 
@@ -1025,7 +1026,7 @@ def test_gi_build_exports_only_attached_props_every_verified_prefab_draws(tmp_pa
     output = tmp_path / "output"
     files = {"cab-textures": [(GI_OTHER_BLOCK, 4096, 0, "CAB-Textures")]}
     report, _ = gi_pipeline.build(client, root, record, output, None, lambda *_: None, threading.Event(),
-                                  zzz_index.IndexRows(rows, files))
+                                  unity_index.IndexRows(rows, files))
     assert [(item["name"], item["textures"], item.get("texture_error")) for item in report["props"]] == [
         ("Prop01", ["diffuse"], None), ("Prop02 1", ["diffuse"], None), ("Prop02 2", ["diffuse"], None)]
     assert "prop_error" not in report
@@ -1056,7 +1057,7 @@ def test_gi_props_a_prefab_hides_are_admitted_for_clip_windows():
     meshes = {name: gi_row(name, "Mesh", number) for number, name in enumerate(("shown", "hidden", "unproven", "mixed"), 1)}
     renderers = {number: gi_row("", "SkinnedMeshRenderer", number) for number in (1, 2, 3)}
     visible = {1: True, 2: False, 3: None}
-    routed = {zzz_index.identity(meshes[name]): [renderers[number] for number in numbers]
+    routed = {unity_index.identity(meshes[name]): [renderers[number] for number in numbers]
               for name, numbers in (("shown", (1,)), ("hidden", (1, 2)), ("unproven", (3,)), ("mixed", (2, 3)))}
     client = SimpleNamespace(read=lambda row: dict(visible=visible[row["path_id"]]))
     hidden = set()
@@ -1065,7 +1066,7 @@ def test_gi_props_a_prefab_hides_are_admitted_for_clip_windows():
     assert reasons["shown"] is None and reasons["hidden"] is None
     assert "could not be proven" in reasons["unproven"] and "could not be proven" in reasons["mixed"]
     # Only the prop a prefab hides needs clip windows; a default-visible one stays always shown.
-    assert hidden == {zzz_index.identity(meshes["hidden"])}
+    assert hidden == {unity_index.identity(meshes["hidden"])}
 
 
 def test_gi_prop_failures_leave_clips_unaffected(tmp_path):
@@ -1561,8 +1562,8 @@ def test_prop_textures_ignore_renderers_whose_material_lacks_the_slot(tmp_path, 
     (tmp_path / "Props").mkdir()
 
     def described(*materials):
-        monkeypatch.setattr(zzz_prop_textures, "_materials", lambda *_: [[("locator", dict(textures=item))] for item in materials])
-        return zzz_prop_textures._prop_textures(reader, None, dict(sections=[1]), "source", {"_MainTex": "diffuse"}, tmp_path, None)
+        monkeypatch.setattr(unity_prop_textures, "_materials", lambda *_: [[("locator", dict(textures=item))] for item in materials])
+        return unity_prop_textures._prop_textures(reader, None, dict(sections=[1]), "source", {"_MainTex": "diffuse"}, tmp_path, None)
 
     shown = [dict(name="_MainTex", texture="a")]
     effect = [dict(name="_BaseTex", texture="b")]
@@ -1584,7 +1585,7 @@ def test_gi_generic_rig_renderers_route_only_inside_the_objects_own_prefabs():
     # A null Avatar pointer proves nothing alone; inside a prefab that plays the object's controller it routes.
     assert gi_props.routes(rows, set(), avatar) == {}
     assert gi_props.routes(rows, set(), avatar, {("b", 8)}) == {}
-    assert gi_props.routes(rows, set(), avatar, {("b", 7)}) == {zzz_index.identity(mesh): [renderer]}
+    assert gi_props.routes(rows, set(), avatar, {("b", 7)}) == {unity_index.identity(mesh): [renderer]}
 
 
 @pytest.mark.parametrize("name, expected", [

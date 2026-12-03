@@ -1073,7 +1073,7 @@ def test_job_picker_authorization_cancellation_revision_and_save_lifecycle(tmp_p
         return selected, dict(type="WWMI", path=str(root)), {}, record
     service = RigExtraction(selection)
     assert "error" in service.start(selected, "invented")
-    picked = service.pick_game(SimpleNamespace(create_file_dialog=lambda *_: [str(game.parents[2])]))
+    picked = service.pick_game(SimpleNamespace(create_file_dialog=lambda *_: [str(game.parents[2])]), "WWMI")
     assert "error" in service.start(str(tmp_path / "outside"), picked["token"])
     assert "error" in service.start(selected, picked["token"], "--config=outside.json")
     entered, resume = threading.Event(), threading.Event()
@@ -1128,7 +1128,7 @@ def test_native_game_picker_never_grants_mod_or_asset_access(tmp_path, monkeypat
     (game / "data.pak").write_bytes(b"archive")
     api = ModViewerAPI()
     api._window = SimpleNamespace(create_file_dialog=lambda *_: [str(game)])
-    picked = api.select_game_folder()
+    picked = api.select_game_folder("WWMI")
     assert picked["token"] and picked["path"] == str(game.resolve())
     assert not api._access.was_picker_selected(str(game))
     with pytest.raises(PermissionError):
@@ -1182,10 +1182,12 @@ def test_index_failure_is_reported_without_rescanning_required_indexes(tmp_path,
 @pytest.mark.parametrize("game_kind", ["GIMI"])
 def test_game_adapters_scope_grants_and_reject_unavailable_jobs(tmp_path, monkeypatch, game_kind):
     from app.assets.game_extract import backends
+    from core.games import registry
 
+    assert set(backends._ADAPTERS) == registry.ASSET_EXTRACTION_BACKENDS
     root, asset, record, _, _ = fixture(tmp_path)
     # Every shipped game has an adapter; an unregistered one keeps folder selection only.
-    monkeypatch.delitem(backends._BACKENDS, game_kind)
+    monkeypatch.delitem(backends._ADAPTERS, "gi")
     monkeypatch.setattr(paths, "config_path", lambda: str(tmp_path / "config.json"))
     game = tmp_path / "game"
     game.mkdir()
@@ -1204,7 +1206,7 @@ def test_game_adapters_scope_grants_and_reject_unavailable_jobs(tmp_path, monkey
     assert "error" in service.start(str(asset), other["token"])
     assert not service._jobs
     # A newly registered adapter routes through the same folder and job lifecycle.
-    monkeypatch.setitem(backends._BACKENDS, game_kind, backends.backend_for("WWMI"))
+    monkeypatch.setitem(backends._ADAPTERS, "gi", backends.backend_for("WWMI"))
     assert backends.capabilities()[game_kind] == dict(extraction=True, index=True)
     assert service.index_status(game_kind)["state"] == "missing"
     with pytest.raises(ValueError, match="Unknown"):

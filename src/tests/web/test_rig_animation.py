@@ -806,7 +806,7 @@ def test_animation_panel_and_weight_rig_model_lifecycle(viewer, tmp_path, kind, 
     import json
     import numpy as np
     from app.assets.animations import AnimationSessions
-    from app.assets.game_extract.zzz_morphs import export_glb
+    from app.assets.game_extract.unity_morphs import export_glb
     from tests.support.animations import compute_mod, load_mod
 
     payload, weights = weighted_payload()

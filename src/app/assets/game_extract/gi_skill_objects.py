@@ -74,14 +74,14 @@ import zlib
 import numpy as np
 
 from app.assets.animations import MAX_PROP_BONES, MAX_PROP_VERTICES, PROP_AFFINE_TRACK_LAYOUT, read_clip
-from . import gi_animation, gi_index, gi_props, legacy_clip, zzz_index, zzz_prop_textures, zzz_props
+from . import gi_animation, gi_index, gi_props, legacy_clip, unity_index, unity_prop_textures, unity_props
 from .animator_sequences import _fade, _playable
 from .pipeline import rest_worlds
 from .runtime import ExtractionCancelled, check_cancelled, clear_samples
 from .wuwa_blueprint_props import poses
 from .wuwa_props import Writer
-from .zzz_animation import dimension, sample_channels
-from .zzz_native import mesh_placement
+from .unity_animation import dimension, sample_channels
+from .unity_native import mesh_placement
 
 MAX_OBJECTS = 16
 MAX_OBJECT_CLIPS = 256
@@ -225,7 +225,7 @@ def _legacy_rows(index, family):
             avatars.setdefault(match["name"], []).append(row)
     prefixes = (f"{gi_index.EFFECT_CLIP}{family}_", *(f"{gi_index.EFFECT_CLIP}SkillObj_{name}_" for name in avatars))
     clips = [row for row in index if row["type"] == "AnimationClip" and row["name"].startswith(prefixes)]
-    return avatars, sorted(clips, key=zzz_index.identity)[:MAX_OBJECT_CLIPS]
+    return avatars, sorted(clips, key=unity_index.identity)[:MAX_OBJECT_CLIPS]
 
 
 def _moving(document):
@@ -328,7 +328,7 @@ def _object_clips(client, index, token, things, skeletons, cancel):
     Transform it animates, and its whole name after the token is its suffix."""
     prefix = f"Ani_SkillObj_{token}_"
     result = {thing: {} for thing in things}
-    for row in sorted(index, key=zzz_index.identity):
+    for row in sorted(index, key=unity_index.identity):
         if row["type"] != "AnimationClip" or not row["name"].startswith(prefix):
             continue
         rest = row["name"][len(prefix):]
@@ -425,7 +425,7 @@ def _prefabs(follows, cabs, family, thing, avatar_row, controllers):
         held = []
         for item in row["animators"]:
             avatar, target = _held(cabs, item)
-            controller = zzz_index.identity(target) if target is not None else None
+            controller = unity_index.identity(target) if target is not None else None
             if avatar is avatar_row or (avatar is None and controller in controllers):
                 held.append((item, controller if controller in controllers else None))
         if not held:
@@ -474,7 +474,7 @@ def _effect_objects(index, family, cabs):
                 clips = [gi_index.resolve_pointer(cabs, clip["cab"], clip["path_id"]) for clip in item.get("animations", [])]
                 if clips and all(clip is not None for clip in clips):
                     found.append((row, item, clips))
-    return sorted(found, key=lambda entry: (entry[0]["name"], entry[1]["path"], zzz_index.identity(entry[0])))
+    return sorted(found, key=lambda entry: (entry[0]["name"], entry[1]["path"], unity_index.identity(entry[0])))
 
 
 def point_hashes(index, chosen):
@@ -484,11 +484,11 @@ def point_hashes(index, chosen):
     family = _owning_family(index, cabs, chosen)
     token = _token(family)
     # The family's skill-object Avatars and controllers (generic-rig Animators have only the latter).
-    owned = {zzz_index.identity(row) for _thing, rows in _objects(index, token) for row in rows}
-    owned |= {zzz_index.identity(row) for row in index if row["type"] == "AnimatorController"
+    owned = {unity_index.identity(row) for _thing, rows in _objects(index, token) for row in rows}
+    owned |= {unity_index.identity(row) for row in index if row["type"] == "AnimatorController"
               and row["name"].startswith(f"Ani_SkillObj_{token}_")}
     names = {_point(row) for row in index if row["type"] == "Follow" and row["follow"] and any(
-        target is not None and zzz_index.identity(target) in owned
+        target is not None and unity_index.identity(target) in owned
         for item in row["animators"] for target in _held(cabs, item))}
     names |= {_point(row) for row, _item, _controller in _effect_objects(index, family, cabs) if row["follow"]}
     # Prefabs that switch an object on (see :func:`_activations`) follow a point too.
@@ -636,7 +636,7 @@ def _runs(client, index, cabs, token, things, cancel, skeletons=None):
     prefix = f"Ani_SkillObj_{token}_"
     result = {thing: [] for thing in things}
     controllers = [row for row in index if row["type"] == "AnimatorController" and row["name"].startswith(prefix)]
-    for row in sorted(controllers, key=zzz_index.identity):
+    for row in sorted(controllers, key=unity_index.identity):
         rest = row["name"][len(prefix):]
         thing = _owner(rest, things)
         chains = _chains(client, cabs, row, cancel)
@@ -653,7 +653,7 @@ def _runs(client, index, cabs, token, things, cancel, skeletons=None):
             names = [name, *([f"{label}_{name}"] if label else []),
                      *([first[len(clip_prefix):]] if first.startswith(clip_prefix) else []),
                      *([label] if label and entered else [])]
-            result[thing].append((names, chain, zzz_index.identity(row)))
+            result[thing].append((names, chain, unity_index.identity(row)))
     return result
 
 
@@ -841,7 +841,7 @@ def _tracks(client, thing, clips, runs, suffixes, sequences, bones, rest, anchor
 
     def document(row):
         # Each clip is read once per object; its sample buffer lives until the object is done.
-        key = zzz_index.identity(row)
+        key = unity_index.identity(row)
         if key not in documents:
             documents[key] = _read(client, row)
         return documents[key]
@@ -854,7 +854,7 @@ def _tracks(client, thing, clips, runs, suffixes, sequences, bones, rest, anchor
         playing = {}
         for _names, chain, controller in runs:
             for row, _state, _edge in chain:
-                playing.setdefault(zzz_index.identity(row), set()).add(controller)
+                playing.setdefault(unity_index.identity(row), set()).add(controller)
         # States another state of the same controller hands over to on its own.
         continued = {(controller, id(state)) for _names, chain, controller in runs for _row, state, _edge in chain[1:]}
         # A controller run pairs by its names and its length, or else spans a character sequence;
@@ -876,16 +876,16 @@ def _tracks(client, thing, clips, runs, suffixes, sequences, bones, rest, anchor
                 spans.append((chain, steps, 0, names[:1], controller, timeline))
             else:
                 continue
-            chained.update(zzz_index.identity(row) for row, _state, _edge in chain)
+            chained.update(unity_index.identity(row) for row, _state, _edge in chain)
         for suffix, rows in sorted(clips.items())[:MAX_OBJECT_CLIPS]:
             name = rows[0]["name"]
-            if any(zzz_index.identity(row) in chained for row in rows):
+            if any(unity_index.identity(row) in chained for row in rows):
                 continue
             if len(rows) != 1:
                 skip(thing, "Several object clips share one name.", name)
             elif (found := _partner([suffix], partners, characters))[0] is not None:
                 # A clip one controller plays is placed like that controller's runs.
-                partner, owners = found[0], playing.get(zzz_index.identity(rows[0]), set())
+                partner, owners = found[0], playing.get(unity_index.identity(rows[0]), set())
                 jobs.append(([(rows[0], None, None)], [(partner, partner["clips"], 0.0)],
                              0 if characters[id(partner)][0] == suffix else RANKS[found[1]],
                              [suffix], next(iter(owners)) if len(owners) == 1 else None, None))
@@ -982,7 +982,7 @@ def _geometry(client, index, thing, avatar_row, avatar, anchor, reference, toler
     """[(mesh row, mesh, encoded parts)] of the object's meshes proven on its own skeleton."""
     rows = sorted((row for row in index if row["type"] == "Mesh" and row["block"] == avatar_row["block"]
                    and row["offset"] == avatar_row["offset"] and not re.search(r"_LOD[1-9]", row["name"], re.I)),
-                  key=zzz_index.identity)
+                  key=unity_index.identity)
     found = []
     for row in rows:
         check_cancelled(cancel)
@@ -995,7 +995,7 @@ def _geometry(client, index, thing, avatar_row, avatar, anchor, reference, toler
         if not mesh.get("weights") or not mesh.get("bone_hashes"):
             continue
         placed = mesh_placement(mesh, avatar, tolerance)
-        encoded, reason = zzz_props.encode_parts(mesh, placed[0], anchor @ placed[1], reference) if placed else (None, None)
+        encoded, reason = unity_props.encode_parts(mesh, placed[0], anchor @ placed[1], reference) if placed else (None, None)
         if encoded is None:
             skip(thing, reason or "The object mesh has no proven placement on its own skeleton.", row["name"])
             continue
@@ -1063,7 +1063,7 @@ def _effect_geometry(client, prefab, item, cabs, nodes, worlds, anchor, referenc
         bone = nodes[node["path"]]
         # A static mesh is rigid to its own node: one full-weight influence per vertex.
         rigid = dict(mesh, bone_indices=[[bone, 0, 0, 0]] * count, weights=[[1.0, 0.0, 0.0, 0.0]] * count)
-        encoded, reason = zzz_props.encode_parts(rigid, list(range(len(worlds))), anchor @ worlds[bone], reference)
+        encoded, reason = unity_props.encode_parts(rigid, list(range(len(worlds))), anchor @ worlds[bone], reference)
         if encoded is None:
             skip(thing, reason or "The effect mesh has no usable geometry.", row["name"])
             continue
@@ -1115,8 +1115,8 @@ def _controller_clips(client, cabs, row, cancel):
                 for leaf in (motion or {}).get("leaves") or []:
                     clip = gi_index.resolve_pointer(cabs, leaf["cab"], leaf["path_id"])
                     if clip is not None:
-                        found[zzz_index.identity(clip)] = clip
-    return sorted(found.values(), key=zzz_index.identity)[:MAX_OBJECT_CLIPS]
+                        found[unity_index.identity(clip)] = clip
+    return sorted(found.values(), key=unity_index.identity)[:MAX_OBJECT_CLIPS]
 
 
 def _activations(client, cabs, follows, family, skeletons, cancel):
@@ -1150,7 +1150,7 @@ def _activations(client, cabs, follows, family, skeletons, cancel):
                 if len(found_windows) == 1 and found_windows[0] is not None:
                     found.setdefault(thing, []).append((
                         _label(row["name"], family, thing), _mount(row, item), found_windows[0],
-                        zzz_index.identity(controller), (row["block"], row["offset"])))
+                        unity_index.identity(controller), (row["block"], row["offset"])))
     return found
 
 
@@ -1299,7 +1299,7 @@ def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, 
             writer.add(row["name"], [(number if len(parts) > 1 else None, part) for number, part in enumerate(parts)],
                        socket=None, bone_count=count, tracks=written, track_layout=PROP_AFFINE_TRACK_LAYOUT)
             for entry, section in writer.materials[before:]:
-                entry["source"] = zzz_index.identity(row)
+                entry["source"] = unity_index.identity(row)
                 entry["placed"] = sorted(placed)
                 if section is not None:
                     entry["section"] = section
@@ -1345,7 +1345,7 @@ def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, 
         if not geometry:
             continue
         publish(tracks, geometry, len(bones))
-        routes.update(gi_props.routes(index, {zzz_index.identity(rows[0])}, avatar, files))
+        routes.update(gi_props.routes(index, {unity_index.identity(rows[0])}, avatar, files))
 
     def skip_effect(name, reason, source=None):
         skip(name, reason, source, "effect_prefab")
@@ -1362,7 +1362,7 @@ def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, 
         switched = set()
         if isinstance(source, dict):
             # The prefab is the evidence for placement; its controller's states are the runs.
-            own = zzz_index.identity(source)
+            own = unity_index.identity(source)
             runs_here = [([name], chain, own) for name, chain, _entered in _chains(client, cabs, source, cancel)]
             mount = mounting
         else:
@@ -1372,7 +1372,7 @@ def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, 
             own = None
             prefix = f"{gi_index.EFFECT_CLIP}{family}_"
             runs_here = [([row["name"][len(prefix):] if row["name"].startswith(prefix) else row["name"]], [(row, None, None)],
-                          zzz_index.identity(row)) for row in source]
+                          unity_index.identity(row)) for row in source]
             try:
                 for row in source:
                     document = _read(client, row)
@@ -1394,9 +1394,9 @@ def extract(client, chosen, rig, index, library, body_clips, cancel, tolerance, 
             continue
         publish(tracks, [entry[:3] for entry in geometry], len(bones))
         for row, _mesh, _parts, renderer in geometry:
-            routes[zzz_index.identity(row)] = [*routes.get(zzz_index.identity(row), ()), renderer]
+            routes[unity_index.identity(row)] = [*routes.get(unity_index.identity(row), ()), renderer]
     if entries:
-        zzz_prop_textures.attach(entries, meshes, client, chosen, index, library, cancel, captured, None,
-                                 route=lambda _chosen, _mesh, source: sorted(routes.get(source, ()), key=zzz_index.identity),
+        unity_prop_textures.attach(entries, meshes, client, chosen, index, library, cancel, captured, None,
+                                 route=lambda _chosen, _mesh, source: sorted(routes.get(source, ()), key=unity_index.identity),
                                  payloads=payloads)
     return entries, skipped

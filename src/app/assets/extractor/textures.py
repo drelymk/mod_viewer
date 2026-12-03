@@ -30,7 +30,8 @@ def _image_record(inv, name):
 
 
 def _captured_roles(inv, draw, images, color):
-    if not inv.zzz_evidence and (not color or not (inv.gimi_evidence or inv.wwmi_evidence)):
+    family = inv.capture_family
+    if family is None or (family != "zzz" and not color):
         return {}, 0
     by_slot = defaultdict(list)
     for slot, h, ext, name in images:
@@ -42,9 +43,9 @@ def _captured_roles(inv, draw, images, color):
         textures.append(dict(slot=slot, hash=h, resource=vars(resource) if resource else {},
                              format=inv.formats.get(name, "unknown"), contaminated="!" in name,
                              **_image_record(inv, name)))
-    if inv.zzz_evidence:
+    if family == "zzz":
         return zzz_material_evidence(textures, color, draw.shaders.get("ps", ""))
-    if not inv.gimi_evidence:
+    if family == "wwmi":
         return wwmi_material_evidence(textures, color, draw.shaders.get("ps", ""))
     return gimi_material_evidence(textures, color, draw.shaders.get("ps", ""))
 
@@ -105,17 +106,16 @@ def collect(inv, draws, context):
         context.tick("Collecting material textures")
         result.append(_texture(inv, draw, slot, h, name))
     roles = captured_roles[draw.id][0]
-    pass_kind = ("outline" if roles.get(2) == "Diffuse" else "color" if roles.get(3) == "Diffuse" else "unknown") if inv.zzz_evidence else "color" if roles else "unknown"
+    pass_kind = ("outline" if roles.get(2) == "Diffuse" else "color" if roles.get(3) == "Diffuse" else "unknown") if inv.capture_family == "zzz" else "color" if roles else "unknown"
     for t in result:
         t["pass_kind"] = pass_kind
         if t["slot"] in roles:
             t["role"] = roles[t["slot"]]
-            profile = "zzz" if inv.zzz_evidence else "gimi" if inv.gimi_evidence else "wwmi"
-            t["role_confidence"] = f"inferred_{profile}_pass_format_bindings"
-            if inv.gimi_evidence and not inv.zzz_evidence and captured_roles[draw.id][1] == 2:
+            t["role_confidence"] = f"inferred_{inv.capture_family}_pass_format_bindings"
+            if inv.capture_family == "gimi" and captured_roles[draw.id][1] == 2:
                 t["role_note"] = "Base iris diffuse identified by the complete layered GIMI eye material family."
         t["auxiliary"] = t["slot"] not in roles and auxiliary(t)
-        if inv.zzz_evidence and roles.get(3) == "Diffuse" and t["slot"] == 4 and t["format"] == "R16G16B16A16_FLOAT":
+        if inv.capture_family == "zzz" and roles.get(3) == "Diffuse" and t["slot"] == 4 and t["format"] == "R16G16B16A16_FLOAT":
             t.update(auxiliary=True, role_confidence="unsupported_face_normal_encoding",
                      role_note="Floating-point face shader resource is not validated as a tangent-space normal map; retained as a captured candidate without an automatic role.")
     # Inference changes automatic roles, never captured-pass membership.

@@ -143,7 +143,7 @@ def test_exports_inherit_actual_destination_permissions(tmp_path, monkeypatch, k
     _grant_guests(category)
     dump = make_capture(tmp_path)
     if kind == "standalone":
-        report = export(extract(analyze(dump), Selection("Sample")), category)
+        report = export(extract(analyze(dump, capture_family="zzz"), Selection("Sample")), category)
         _assert_inherited(Path(report.output), [Path(report.report_path)])
     else:
         config = tmp_path / "config.json"

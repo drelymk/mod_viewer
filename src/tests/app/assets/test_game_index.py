@@ -138,21 +138,21 @@ def test_picked_game_updates_settings_and_index_job_uses_it(tmp_path, monkeypatc
     monkeypatch.setattr(paths, "asset_index_dir", lambda: str(tmp_path / "asset-index"))
     game, _ = game_folder(tmp_path)
     service = RigExtraction(lambda _: None)
-    assert "error" in service.start_index()
-    assert service.index_status() == dict(state="none", meshes=0)
-    service.pick_game(SimpleNamespace(create_file_dialog=lambda *_: [str(game)]))
+    assert "error" in service.start_index("WWMI")
+    assert service.index_status("WWMI") == dict(state="none", meshes=0)
+    service.pick_game(SimpleNamespace(create_file_dialog=lambda *_: [str(game)]), "WWMI")
     assert game_folders.load_game_folders()["WWMI"] == str(game.resolve())
-    assert service.index_status()["state"] == "missing"
+    assert service.index_status("WWMI")["state"] == "missing"
     monkeypatch.setattr("app.assets.game_extract.runtime.ensure_runtime", lambda cancel: "tool.exe")
     monkeypatch.setattr("app.assets.game_extract.runtime.Client", lambda executable, folder, work, cancel: IndexClient(work))
     grants = dict(service._games)
-    job = service.start_index()["job_id"]
+    job = service.start_index("WWMI")["job_id"]
     deadline = time.monotonic() + 5
     while service.status(job)["status"] == "running" or service._active:
         assert time.monotonic() < deadline
         time.sleep(.01)
     assert service.status(job)["status"] == "complete" and service.status(job)["result"] == {"meshes": 1}
-    assert service.index_status() == dict(state="ready", meshes=1)
+    assert service.index_status("WWMI") == dict(state="ready", meshes=1)
     assert service._games == grants
 
 

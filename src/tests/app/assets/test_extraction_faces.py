@@ -123,7 +123,7 @@ def _no_fit(*_args, **_kwargs):
 @pytest.mark.parametrize("native_reference", [True, False])
 def test_captured_face_extraction_and_selection_lifecycle(tmp_path, monkeypatch, native_reference):
     dump, originals = _capture(tmp_path, monkeypatch, native_reference=native_reference)
-    analysis = discovery.analyze(dump)
+    analysis = discovery.analyze(dump, capture_family="gimi")
     package = extract(analysis, Selection("Asset_001"))
     native = package.meshes[0]
     assert not package.partial
@@ -166,7 +166,7 @@ def test_captured_face_extraction_and_selection_lifecycle(tmp_path, monkeypatch,
                                  "bad_palette", "unbound", "unsupported_scale"])
 def test_face_placement_rejects_missing_or_conflicting_capture_evidence(tmp_path, monkeypatch, case):
     dump, _originals = _capture(tmp_path, monkeypatch, case=case)
-    analysis = discovery.analyze(dump)
+    analysis = discovery.analyze(dump, capture_family="gimi")
     placements = [c.provenance["gimi_face_placement"] for c in analysis.components
                   if c.provenance.get("gimi_face_family")]
     assert len(placements) == 3 and {p["status"] for p in placements} == {"unresolved"}
@@ -175,7 +175,7 @@ def test_face_placement_rejects_missing_or_conflicting_capture_evidence(tmp_path
 def test_unresolved_face_export_preserves_raw_coordinates_and_warns(tmp_path, monkeypatch):
     dump, originals = _capture(tmp_path, monkeypatch, case="missing")
     monkeypatch.setattr(hash_asset, "_solve_face_alignment", _no_fit)
-    report, loaded = _export_and_load(extract(discovery.analyze(dump), Selection("Unplaced")), tmp_path / "exports")
+    report, loaded = _export_and_load(extract(discovery.analyze(dump, capture_family="gimi"), Selection("Unplaced")), tmp_path / "exports")
     assert report.partial
     assert len(loaded.warnings) == 3
     assert {w["reason"] for w in loaded.warnings} == {"captured_face_placement_unavailable"}
@@ -187,7 +187,7 @@ def test_unresolved_face_export_preserves_raw_coordinates_and_warns(tmp_path, mo
 
 def test_face_placement_uses_later_available_native_output(tmp_path, monkeypatch):
     dump, _originals = _capture(tmp_path, monkeypatch, case="missing_first_snapshot")
-    analysis = discovery.analyze(dump)
+    analysis = discovery.analyze(dump, capture_family="gimi")
     placements = [c.provenance["gimi_face_placement"] for c in analysis.components
                   if c.provenance.get("gimi_face_family")]
     assert len(placements) == 3 and {p["status"] for p in placements} == {"proven"}
@@ -200,7 +200,7 @@ def test_tilted_head_axes_need_skin_evidence_from_two_skeletons(tmp_path, monkey
     for name in ("alone", "pair"):
         (tmp_path / name).mkdir()
     alone, _ = _capture(tmp_path / "alone", monkeypatch, case="tilted")
-    family = [c for c in discovery.analyze(alone).components if c.provenance.get("gimi_face_family")]
+    family = [c for c in discovery.analyze(alone, capture_family="gimi").components if c.provenance.get("gimi_face_family")]
     assert len(family) == 3
     # No proof, but the one skin-dominant parent is used and labelled approximate.
     placements = [c.provenance["gimi_face_placement"] for c in family]
@@ -211,7 +211,7 @@ def test_tilted_head_axes_need_skin_evidence_from_two_skeletons(tmp_path, monkey
         "Captured skinning names the face parent in only one skeleton"}
 
     dump, originals = _capture(tmp_path / "pair", monkeypatch, case="tilted_corroborated")
-    analysis = discovery.analyze(dump)
+    analysis = discovery.analyze(dump, capture_family="gimi")
     family = [c for c in analysis.components if c.provenance.get("gimi_face_family")]
     placements = [c.provenance["gimi_face_placement"] for c in family]
     assert {p["status"] for p in placements} == {"proven"}
@@ -242,7 +242,7 @@ def test_tilted_head_axes_need_skin_evidence_from_two_skeletons(tmp_path, monkey
 
 def test_ambiguous_basis_ties_pick_a_best_effort_placement(tmp_path, monkeypatch):
     dump, _originals = _capture(tmp_path, monkeypatch, case="conflicting")
-    analysis = discovery.analyze(dump)
+    analysis = discovery.analyze(dump, capture_family="gimi")
     family = [c for c in analysis.components if c.provenance.get("gimi_face_family")]
     placements = [c.provenance["gimi_face_placement"] for c in family]
     assert {p["status"] for p in placements} == {"proven"}
@@ -331,7 +331,7 @@ def test_captured_family_without_eye_topology(tmp_path, monkeypatch, case):
     if case == "missing_material":
         material.pop()
     monkeypatch.setattr(discovery, "collect", lambda *_: copy.deepcopy(material))
-    analysis = discovery.analyze(dump)
+    analysis = discovery.analyze(dump, capture_family="gimi")
     family = [c for c in analysis.components if c.provenance.get("gimi_face_family")]
     assert len(family) == 3 and all(c.default_included for c in family)
     if case not in ("valid", "missing_material"):
@@ -355,7 +355,7 @@ def test_captured_family_without_eye_topology(tmp_path, monkeypatch, case):
 @pytest.mark.parametrize("case", ["valid", "unrelated_native"])
 def test_face_dependencies_validate_once_per_extraction_and_detect_later_changes(tmp_path, monkeypatch, case):
     dump, _originals = _capture(tmp_path, monkeypatch, native_reference=False, case=case)
-    analysis = discovery.analyze(dump)
+    analysis = discovery.analyze(dump, capture_family="gimi")
     family = [c for c in analysis.components if c.provenance.get("gimi_face_family")]
     assert len(family) == 3
     assert {c.provenance["gimi_face_placement"]["status"] for c in family} == {"proven"}
@@ -388,13 +388,13 @@ def test_face_dependencies_validate_once_per_extraction_and_detect_later_changes
 def test_face_placement_transport_round_trip(tmp_path, monkeypatch, transport):
     dump, _originals = _capture(tmp_path, monkeypatch, native_reference=False,
                                 case="dedup" if transport == "dedup" else "valid")
-    analysis = discovery.analyze(dump)
+    analysis = discovery.analyze(dump, capture_family="gimi")
     expected = extract(analysis, Selection("Asset_001"))
     monkeypatch.setattr(hash_asset, "_solve_face_alignment", _no_fit)
     if transport == "memory":
         manifest, factory = capture_data({p.name: p.read_bytes() for p in dump.iterdir()})
         with MemoryCapture(manifest, mapping_factory=factory) as capture:
-            candidate = discovery.analyze(capture)
+            candidate = discovery.analyze(capture, capture_family="gimi")
             package = extract(candidate, Selection("Asset_001"))
             report, loaded = _export_and_load(package, tmp_path / "exports")
     else:
@@ -604,7 +604,7 @@ def test_reused_face_stream_with_auxiliary_tangent_layout_merges(tmp_path, monke
         ("TANGENT", 0, "R8G8B8A8_UNORM", 0)]).replace(
         "vertex count: 4", f"vertex count: {len(meshes[1].vertices)}").replace("pointlist", "trianglelist"))
     monkeypatch.setattr(discovery, "collect", lambda *_: copy.deepcopy(material))
-    analysis = discovery.analyze(str(dump))
+    analysis = discovery.analyze(str(dump), capture_family="gimi")
     anchor_ib = meshes[1].component.ib
     anchors = [c for c in analysis.components if c.status == "included"
                and c.provenance.get("geometry_kind") == "direct" and c.ib == anchor_ib]

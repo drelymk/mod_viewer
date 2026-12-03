@@ -76,7 +76,7 @@ class RigExtraction:
         self._games, self._jobs = {}, {}
         self._active = None
 
-    def _grant(self, folder, kind="WWMI"):
+    def _grant(self, folder, kind):
         folder = Path(folder).resolve()
         backends.validate_folder(kind, folder)
         token = uuid.uuid4().hex
@@ -86,7 +86,7 @@ class RigExtraction:
             self._games[token] = {"path": str(folder), "kind": kind}
         return {"token": token, "path": str(folder), "kind": kind}
 
-    def pick_game(self, window, kind="WWMI"):
+    def pick_game(self, window, kind):
         backends.backend_for(kind)
         result = window.create_file_dialog(webview.FileDialog.FOLDER)
         if not result:
@@ -99,7 +99,7 @@ class RigExtraction:
             pass
         return granted
 
-    def saved_game(self, kind="WWMI"):
+    def saved_game(self, kind):
         """Grant the folder saved in Settings, which was chosen through the native picker."""
         try:
             folder = game_folders.load_game_folders().get(kind)
@@ -107,7 +107,7 @@ class RigExtraction:
         except (OSError, ValueError):
             return None
 
-    def index_status(self, kind="WWMI"):
+    def index_status(self, kind):
         try:
             backend = backends.backend_for(kind)
             if backend is None:
@@ -130,7 +130,7 @@ class RigExtraction:
             self._active = job_id
             return job_id
 
-    def start_index(self, kind="WWMI"):
+    def start_index(self, kind):
         """Build the index of the Settings game folder in the background."""
         try:
             backend = backends.require_backend(kind)

@@ -15,7 +15,7 @@ import numpy as np
 
 from . import gi_index
 from .mecanim import LAST, TDOF
-from .zzz_animation import dimension, has_curves, sample_channels, timing
+from .unity_animation import dimension, has_curves, sample_channels, timing
 
 MAX_STATES = 4096
 # Hands more than a tenth of the human scale from the clip's own IK goals mean the
@@ -203,7 +203,7 @@ def _points(found):
 def convert_state(body, streamer, work, rig, avatar, solver, mask, facial=None, points=frozenset()):
     """Convert one state's body (and optional streamer) clips to version-2 TQS data.
 
-    ``facial`` (from ``zzz_morphs.prepare``) routes blend-shape curves to proven
+    ``facial`` (from ``unity_morphs.prepare``) routes blend-shape curves to proven
     captured targets. ``points`` are path hashes of transforms outside the Avatar whose
     tracks to keep (the character points effect prefabs follow). Returns ``(binary, frames,
     duration, omitted, goal_errors, morph, keyed, point_tracks)``, where ``keyed`` is the

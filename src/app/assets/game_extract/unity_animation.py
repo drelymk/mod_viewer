@@ -1,4 +1,4 @@
-"""Convert native ZZZ ACL, dense, streamed and constant channels to bounded TQS clips."""
+"""Convert native Unity ACL, dense, streamed and constant channels (ZZZ and Genshin) to bounded TQS clips."""
 
 import math
 from pathlib import Path

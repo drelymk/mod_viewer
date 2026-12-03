@@ -5,7 +5,7 @@ own skeleton of the Avatar tree, while a clip family keys only its own outfit's 
 renderer names discover which sibling outfits the captured skinning reaches and the clip names
 discover their clips; neither is proof. The conversion accepts a clip only after its duration,
 resolved bones and skinned bones show it complements the body clip
-(:func:`zzz_animation.companion_mask`).
+(:func:`unity_animation.companion_mask`).
 """
 
 import re
@@ -13,9 +13,9 @@ from collections import Counter
 
 import numpy as np
 
-from . import zzz_index
+from . import unity_index
 from .pipeline import rest_worlds
-from .zzz_props import _GROUND_TOLERANCE, _local_matrices
+from .unity_props import _GROUND_TOLERANCE, _local_matrices
 
 _PREFIX = r"Avatar_(?:(?:Female|Male)_)?(?:Size\d+|Type\d+)_"
 # Outfits of one prefab share the Avatar origin; the game draws a sibling beside the body only
@@ -84,7 +84,7 @@ class Companions:
         for family in self.families:
             rows = self.clips.get(family + "_Ani_" + name[len(self.prefix):], [])
             if len({(row["cab"].casefold(), row["path_id"]) for row in rows}) == 1:
-                found.append(min(rows, key=zzz_index.identity))
+                found.append(min(rows, key=unity_index.identity))
         return found
 
 

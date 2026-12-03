@@ -9,14 +9,14 @@ import numpy as np
 from app.assets import animation_keys
 from app.assets.animation_morphs import idle_blink
 from app.assets.animations import read_clip
-from . import (animator_sequences, gi_animation, gi_index, gi_props, gi_skill_objects, twin_parts, zzz_index, zzz_morphs,
-               zzz_native, zzz_pipeline, zzz_props)
+from core.games.registry import extraction_profile
+from . import (animator_sequences, gi_animation, gi_index, gi_props, gi_runtime, gi_skill_objects, twin_parts, unity_index,
+               unity_morphs, unity_native, unity_props, unity_rig)
 from .mecanim import HumanSolver
 from .pipeline import (MAX_LIBRARY_BYTES, clip_id, document, manifest_props, preserve_library, report_props, rest_worlds, reusable_clip_key,
                        write_document)
 from .runtime import ExtractionCancelled, check_cancelled, clear_samples
 
-LABEL = "Genshin Impact"
 # Long Genshin face chains carry float noise just above ZZZ's 2e-4 inverse-bind
 # agreement (about 0.25 mm), and eye bones sit about 0.0015 off their mesh's common
 # bind placement; 2e-3 stays about 2 mm and 0.11 degrees.
@@ -35,13 +35,13 @@ def colocated(avatar_row, _family, mesh_row):
 def _verify(client, captured, index, query, cancel):
     # Genshin submeshes share overlapping vertex ranges, so SubMesh.vertexCount is
     # not the captured component's vertex count; only index counts narrow meshes.
-    return zzz_pipeline.verify_candidates(client, captured, index, query, cancel, mesh_hint=colocated, label=LABEL,
-                                          placement_tolerance=PLACEMENT_TOLERANCE, shape_key=zzz_pipeline.index_shape,
+    return unity_rig.verify_candidates(client, captured, index, query, cancel, mesh_hint=colocated, label=extraction_profile(gi_runtime.EXTRACTION).label,
+                                          placement_tolerance=PLACEMENT_TOLERANCE, shape_key=unity_rig.index_shape,
                                           weight_drift=WEIGHT_DRIFT, attachment_offset=PLACEMENT_TOLERANCE)
 
 
 def prove_rig(client, root, record, query, progress, cancel, index):
-    captured, fingerprints = zzz_native.capture(root, record, asset_type="GIMI")
+    captured, fingerprints = unity_native.capture(root, record, extraction=gi_runtime.EXTRACTION)
     progress("search", 0, 0)
     try:
         chosen = _verify(client, captured, index, query, cancel)
@@ -54,7 +54,7 @@ def prove_rig(client, root, record, query, progress, cancel, index):
         # back to geometry, which still requires the complete native proof.
         chosen = _verify(client, captured, index, None, cancel)
     progress("rig", 1, 1)
-    rig, previous = zzz_pipeline.adopt_rig(Path(root) / record["path"], chosen, captured)
+    rig, previous = unity_rig.adopt_rig(Path(root) / record["path"], chosen, captured)
     return chosen, rig, previous, captured, fingerprints
 
 
@@ -63,7 +63,7 @@ def _facial(chosen, captured, index):
     expressions = {number: palette["attachment"]["expression"]
                    for number, palette in chosen["matched"].items() if "attachment" in palette}
     try:
-        facial = zzz_morphs.prepare(chosen, captured, index, expressions)
+        facial = unity_morphs.prepare(chosen, captured, index, expressions)
     except ValueError as error:
         return None, str(error)
     return (facial, None) if facial["bindings"] and facial["components"] else (None, None)
@@ -87,7 +87,7 @@ def _idle_face(facial, library):
         return None
     names = blink[0]
     try:
-        morphs = zzz_morphs.export_glb(facial, dict(names=names, weights=np.zeros((2, len(names)), "<f4")), 2, 1 / 60, library)
+        morphs = unity_morphs.export_glb(facial, dict(names=names, weights=np.zeros((2, len(names)), "<f4")), 2, 1 / 60, library)
     except ValueError:
         return None
     return {**morphs, "rest_weights": _rest_weights(facial, names)}
@@ -97,7 +97,7 @@ def _props(client, chosen, rig, index, library, cancel, captured, root, record, 
     """Props the capture never drew: default-visible attached props, then name-paired skill
     objects; returns (props, skipped, prop_error, object_error). Failures leave the clips,
     and object failures the props, unaffected."""
-    avatar_row = next((row for row in index if zzz_index.identity(row) == chosen["source"]), None)
+    avatar_row = next((row for row in index if unity_index.identity(row) == chosen["source"]), None)
     if avatar_row is None:
         return [], [], "The verified Avatar is missing from the index.", None
     routed = gi_props.routes(index, chosen["avatar_sources"], chosen["avatar"])
@@ -134,7 +134,7 @@ def _twin(prop, part, match, palettes, number, rig, library):
     :mod:`twin_parts`). The bones can be paired, and so the part driven, only when it is skinned solely to bones
     that no other component uses, nothing of another component hangs below them, and each has one clear partner
     among the prop's by weight."""
-    positions, joints, weights = zzz_props.decode((Path(library) / prop["file"]).read_bytes(), prop["vertex_count"])
+    positions, joints, weights = unity_props.decode((Path(library) / prop["file"]).read_bytes(), prop["vertex_count"])
     if len(positions) != len(part["positions"]):
         return None
     matrix = twin_parts.register(part["positions"], positions)
@@ -223,7 +223,7 @@ def drive_twins(chosen, captured, rig, index, props, library, entries, existing,
     follow it; elsewhere the mod's part stays as captured. Either way the prop is dropped from ``props``.
     Returns ``(driven part reports, skipped prop reports)``."""
     palettes = {number: set(match["bone_map"].values()) for number, match in chosen["matched"].items()}
-    rows = {zzz_index.identity(row): row for row in index if row["type"] == "Mesh"}
+    rows = {unity_index.identity(row): row for row in index if row["type"] == "Mesh"}
     shared = Counter(prop.get("source") for prop in props)
     driven, skipped, rest = [], [], None
     for prop in list(props):
@@ -323,7 +323,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                         omitted_non_transform_channels=omitted["non_transform"] + omitted["translation_dof"], layers=layers,
                         keyed_bones=keyed)
         if morph:
-            metadata["morphs"] = zzz_morphs.export_glb(facial, morph, frames, duration, library)
+            metadata["morphs"] = unity_morphs.export_glb(facial, morph, frames, duration, library)
             metadata["morphs"]["rest_weights"] = _rest_weights(facial, morph["names"])
             metadata["blend_shape_clamp"] = morph["clamp"]
         (library / (key + ".bin")).write_bytes(binary)
@@ -357,7 +357,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         manifest["idle_face"] = idle_face
     write_document(library / "manifest.json", manifest, 1024 * 1024)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
-    report = dict(format="mod-viewer-rig-extraction", version=1, game="gi", skeleton_id=rig["id"], skeleton=chosen["source"],
+    report = dict(format="mod-viewer-rig-extraction", version=1, game=gi_runtime.EXTRACTION, skeleton_id=rig["id"], skeleton=chosen["source"],
                   meshes=chosen["meshes"], proven_components=len(chosen["matched"]),
                   attachments=sum(1 for palette in chosen["matched"].values() if "attachment" in palette),
                   unmatched_components=len(captured) - len(chosen["matched"]), bones=len(rig["bones"]),

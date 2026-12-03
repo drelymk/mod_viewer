@@ -9,6 +9,7 @@ import pytest
 from PIL import Image
 
 from app.assets import extraction, folders, index, loader
+from core.games.registry import asset_spec
 from app.assets.extractor.core import Cancelled, Context, Unsupported
 from app.assets.extractor.budget import CaptureBudget, ResourceLimit
 from app.assets.extractor.capture import Inventory, parse_log
@@ -96,7 +97,7 @@ def test_zzz_primary_material_and_face_outline_survive_export(tmp_path, kind, ov
              + "000004 IASetIndexBuffer(pIndexBuffer:0x80, Format:57, Offset:0) hash=88888888\n"
              + f"000004 DrawIndexed(IndexCount:3, StartIndexLocation:3, BaseVertexLocation:{1 if overlap else 0})\n")
     log.write_text(text)
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="zzz")
     primary, outline = analysis.components
     diffuse, = [t for t in primary.parts[0].textures if t["role"] == "Diffuse"]
     assert diffuse["draw"] == "000002" and diffuse["hash"] == "00000023"
@@ -189,7 +190,7 @@ def test_outline_overlap_work_requires_outline_and_color_evidence(tmp_path, monk
         return original(mesh)
     monkeypatch.setattr(discovery, "collect", material)
     monkeypatch.setattr(discovery, "_surface_signatures", signatures)
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="zzz")
     assert set(signed) == hashed
     color, outline, unrelated = analysis.components
     assert bool(outline.provenance.get("duplicate_outline_pass")) == excluded
@@ -218,7 +219,7 @@ def test_texture_lookup_retains_log_only_snapshots_and_dynamic_alternates(tmp_pa
     text += "000003 3DMigoto Dumping capture\\000003-o0=77777777.png -> deduped\\color.png\n"
     log.write_text(text, encoding="utf-8")
     Image.new("RGB", (16, 16), (200, 200, 200)).save(dump / "000099-ps-t0=66666666.png")
-    inv = Inventory(dump)
+    inv = Inventory(dump, capture_family="zzz")
     calls = parse_log(inv)
 
     class DrawLookups(dict):
@@ -243,7 +244,7 @@ def test_texture_lookup_retains_log_only_snapshots_and_dynamic_alternates(tmp_pa
 def test_draw_texture_candidates_use_verified_bindings_without_inventing_roles(tmp_path, monkeypatch, asset_type):
     dump = make_capture(tmp_path)
     log = dump / "log.txt"
-    text = log.read_text().replace("ZZMIv1", asset_type + "v1")
+    text = log.read_text()
     expected = set()
     for call, count in (("000002", 9), ("000003", 20)):
         bindings = []
@@ -265,7 +266,7 @@ def test_draw_texture_candidates_use_verified_bindings_without_inventing_roles(t
     log.write_text(text)
     monkeypatch.setattr("app.assets.extractor.textures._captured_roles", lambda *_args: ({}, 0))
     monkeypatch.setattr("app.assets.extractor.pixel_roles.apply_fallback", lambda *_args: None)
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family=asset_spec(asset_type).capture)
     component, = analysis.components
     part, = component.parts
     assert part.draws == ["000002", "000003"]
@@ -321,7 +322,7 @@ def test_draw_subset_uv_header_requires_complete_matching_payload(
     if trim:
         payload = header.with_suffix(".buf")
         payload.write_bytes(payload.read_bytes()[:-trim])
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="zzz")
     component, = analysis.components
     if expected == "included":
         package = extract(analysis)
@@ -369,7 +370,7 @@ def test_short_skinning_positions_require_complete_declared_layout(tmp_path, cas
     elif case == "nonfinite":
         payload = struct.pack("<f", float("nan")) + payload[4:]
     position.with_suffix(".buf").write_bytes(payload)
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="zzz")
     component, = analysis.components
     if expected:
         assert not component.default_included
@@ -417,7 +418,7 @@ def test_skinning_blend_declarations_resolve_equal_stride_uv_streams(tmp_path, s
     weights = [2.0 if case == "invalid_weights" else 1.0] + [0.0] * (influences - 1)
     blend.with_suffix(".buf").write_bytes(struct.pack(
         "<" + "f" * influences + "I" * influences, *weights, *([3] * influences)) * 4)
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="zzz")
     component, = analysis.components
     if case != "declared":
         assert not component.default_included
@@ -461,7 +462,7 @@ def test_secondary_uv_recovery_preserves_primary_geometry_through_export(
         struct.pack_into("<f", payload, 48 + 16 + 8 * channel, value)
     uv_header.with_suffix(".buf").write_bytes(payload)
     original = {p.name: digest(p) for p in dump.iterdir()}
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="zzz")
     component, = analysis.components
     if case in ("primary", "duplicate", "missing_primary", "invalid_primary"):
         assert component.status == "unsupported"
@@ -513,7 +514,7 @@ def test_direct_secondary_uv_recovery_uses_primary_from_position_stream(tmp_path
         uv.with_suffix(".buf").write_bytes(b"".join(
             struct.pack("<2e", float("nan") if i == 1 else 0.125, 0.375) for i in range(4)))
     original = {p.name: digest(p) for p in dump.iterdir()}
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="zzz")
     direct, = [c for c in analysis.components if c.provenance.get("geometry_kind") == "direct"]
     assert direct.status == "included"
     assert any("Omitted TEXCOORD1" in note for note in direct.diagnostics)
@@ -534,7 +535,7 @@ def test_direct_mesh_export_keeps_coordinates_and_nested_metadata(tmp_path):
     add_direct_mesh(dump)
     image = dump / "000004-ps-t0=66666666.png"
     Image.new("RGBA", (16, 16), (80, 120, 160, 255)).save(image)
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="zzz")
     skinned, direct = analysis.components
     assert direct.status == "included"
     assert direct.provenance["geometry_kind"] == "direct"
@@ -582,10 +583,9 @@ def test_unproven_direct_geometry_is_reported_but_requires_explicit_selection(li
     root, dump = library
     add_direct_mesh(dump)
     log = dump / "log.txt"
-    log.write_text(log.read_text(encoding="utf-8").replace("ZZMIv1", asset_type + "v1"), encoding="utf-8")
     monkeypatch.setattr(folders, "load_registry", lambda: [
         {"type": asset_type, "path": folders.normalize_path(root)}])
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family=asset_spec(asset_type).capture)
     skinned, direct = analysis.components
     assert direct.status == "included" and direct.vertex_count == 4
     assert direct.unproven_direct and direct.requires_review and not direct.default_included
@@ -629,7 +629,7 @@ def test_direct_repeated_draw_groups_complete_uv_payloads_without_hiding_invalid
     layout = dump / "000005-vb1=99999999.txt"
     layout.write_text(layout.read_text().replace("vertex count: 4", f"vertex count: {count}")
                       .replace("first vertex: 0", f"first vertex: {first}"))
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="zzz")
     direct = [c for c in analysis.components if c.provenance.get("geometry_kind") == "direct"]
     if merged:
         component, = direct
@@ -671,7 +671,7 @@ def test_direct_geometry_rejects_incomplete_or_shader_written_streams(tmp_path, 
        0: resource=0x60 hash=77777777
 000004 Dispatch(ThreadGroupCountX:1, ThreadGroupCountY:1, ThreadGroupCountZ:1)
 000004 IASetVertexBuffers"""), encoding="utf-8")
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="zzz")
     assert sum(c.status == "included" for c in analysis.components) == 1
     assert any(expected in c.reason or any(expected in note for note in c.diagnostics)
                for c in analysis.components)
@@ -686,7 +686,7 @@ def test_direct_geometry_rejects_incomplete_or_shader_written_streams(tmp_path, 
 def test_gimi_material_pass_exports_named_diffuse_and_loads_automatically(tmp_path, formats, diffuse_slot):
     dump = make_capture(tmp_path)
     log = dump / "log.txt"
-    text = log.read_text(encoding="utf-8").replace("ZZMIv1", "GIMIv8")
+    text = log.read_text(encoding="utf-8")
     bindings = []
     dumps = []
     for slot, fmt in enumerate(formats):
@@ -707,7 +707,7 @@ def test_gimi_material_pass_exports_named_diffuse_and_loads_automatically(tmp_pa
     # A later effect pass has more textures, but no recognized material signature.
     for slot in range(5, 10):
         Image.new("RGB", (16, 16)).save(dump / f"000003-ps-t{slot}=aaaaaaaa.png")
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="gimi")
     component, = analysis.components
     diffuse, = [t for t in component.parts[0].textures if t["role"] == "Diffuse"]
     assert diffuse["slot"] == diffuse_slot
@@ -735,7 +735,7 @@ def test_gimi_material_pass_exports_named_diffuse_and_loads_automatically(tmp_pa
                    options=ExportOptions(debug_assets=True))
     if report.omitted_texture_associations:
         assert list((Path(debug.output) / "11111111" / "assets").iterdir())
-    log.write_text(text.replace("GIMIv8", "Unrecognized"), encoding="utf-8")
+    # The log never selects a family: without an explicit family no captured roles are inferred.
     unrecognized = analyze(dump)
     assert all(t["role"].startswith("TextureSlot") for c in unrecognized.components
                for p in c.parts for t in p.textures)
@@ -765,7 +765,7 @@ def test_gimi_diffuse_signatures_reject_ambiguous_evidence(case):
 def test_gimi_complete_material_pass_precedes_larger_inherited_bindings(tmp_path):
     dump = make_capture(tmp_path)
     log = dump / "log.txt"
-    text = log.read_text(encoding="utf-8").replace("ZZMIv1", "GIMIv8")
+    text = log.read_text(encoding="utf-8")
     for call_id, entries in [
         ("000002", [(0, "BC7_UNORM_SRGB"), (1, "BC7_UNORM"), *[(slot, "BC7_UNORM") for slot in range(5, 10)]]),
         ("000003", [(0, "BC7_UNORM"), (1, "BC7_UNORM"), (2, "BC7_UNORM_SRGB")]),
@@ -784,7 +784,7 @@ def test_gimi_complete_material_pass_precedes_larger_inherited_bindings(tmp_path
         text = text.replace(f"{call_id} DrawIndexed", setup + f"{call_id} DrawIndexed")
         Image.new("RGB", (16, 16)).save(dump / f"{call_id}-o0=12345678.png")
     log.write_text(text, encoding="utf-8")
-    component, = analyze(dump).components
+    component, = analyze(dump, capture_family="gimi").components
     diffuse, = [t for t in component.parts[0].textures if t["role"] == "Diffuse"]
     assert diffuse["draw"] == "000003"
     assert diffuse["slot"] == 2
@@ -848,8 +848,8 @@ def test_gimi_layered_eye_requires_complete_bound_material_family(case):
 def test_gimi_layered_eye_diffuse_round_trip_precedes_inherited_primary_material(tmp_path):
     dump = make_capture(tmp_path)
     log = dump / "log.txt"
-    text = log.read_text().replace("ZZMIv1", "GIMIv8")
-    inherited = [dict(slot=i, width=128, height=128, format="BC7_UNORM_SRGB" if i == 2 else "BC7_UNORM",
+    text = log.read_text()
+    inherited =[dict(slot=i, width=128, height=128, format="BC7_UNORM_SRGB" if i == 2 else "BC7_UNORM",
                       hash=f"{i + 32:08x}", contaminated=False) for i in range(14)]
     for call, textures in (("000002", inherited), ("000003", _layered_eye_textures())):
         bindings, aliases = [], []
@@ -872,7 +872,7 @@ def test_gimi_layered_eye_diffuse_round_trip_precedes_inherited_primary_material
         text = text.replace(call + " DrawIndexed", setup + call + " DrawIndexed")
         Image.new("RGB", (16, 16)).save(dump / f"{call}-o0=aaaaaaaa.png")
     log.write_text(text)
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="gimi")
     component, = analysis.components
     diffuse, = [t for t in component.parts[0].textures if t["role"] == "Diffuse"]
     assert (diffuse["draw"], diffuse["slot"], diffuse["hash"]) == ("000003", 1, "00000011")
@@ -912,7 +912,7 @@ def test_hashless_texture_cannot_borrow_an_unproven_identity(tmp_path, evidence)
     log.write_text(log.read_text().replace(
         "000002 DrawIndexed", "000002 PSSetShaderResources(StartSlot:0, NumViews:1)\n"
         "       0: resource=0x60 hash=66666666\n" + alias + "000002 DrawIndexed"))
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="zzz")
     texture = next(t for t in analysis.components[0].parts[0].textures if t["file"] == name)
     assert texture["hash"] == "" and texture["resource"]["hash"] == "66666666"
     assert "hash_source" not in texture
@@ -926,8 +926,6 @@ def test_extract_update_and_rename_replace_entire_asset(library, monkeypatch, as
     monkeypatch.setattr(folders, "load_registry", lambda: [
         {"type": asset_type, "path": folders.normalize_path(root)}])
     log = dump / "log.txt"
-    log.write_text(log.read_text(encoding="utf-8").replace(
-        "000001 3DMigoto [ShaderRegex\\ZZMIv1\\EnableTextureOverrides]\n", ""), encoding="utf-8")
     with log.open("a", encoding="utf-8") as stream:
         stream.write("""000004 IASetVertexBuffers(StartSlot:0, NumBuffers:1)
        0: resource=0x60 hash=77777777
@@ -1036,7 +1034,7 @@ def test_extraction_rejects_unauthorized_or_invalid_targets(library, tmp_path, c
 
 
 def _facial_package(dump, morph_status="reversed_recognized"):
-    package = extract(analyze(dump), Selection("Asset_001"))
+    package = extract(analyze(dump, capture_family="zzz"), Selection("Asset_001"))
     template = package.meshes[0]
     images = []
     for number, color in enumerate(((30, 60, 90), (100, 120, 140), (170, 190, 210), (50, 80, 110)), 1):
@@ -1249,7 +1247,7 @@ def test_cancelled_nested_face_export_preserves_existing_output(library, tmp_pat
 
 def test_failed_export_permissions_preserve_existing_output(library, tmp_path, monkeypatch):
     _root, dump = library
-    package = extract(analyze(dump), Selection("Sample"))
+    package = extract(analyze(dump, capture_family="zzz"), Selection("Sample"))
     output = tmp_path / "output"
     output.mkdir()
     sentinel = output / "existing.bin"
@@ -1334,21 +1332,21 @@ def test_capture_budget_rejects_oversized_input_before_binary_allocation(tmp_pat
         return original(inv, name, **kwargs)
     monkeypatch.setattr(Inventory, "read_bytes", read)
     with pytest.raises(ResourceLimit, match="budget"):
-        analyze(dump, Context(budget=budget))
+        analyze(dump, Context(budget=budget), capture_family="zzz")
     assert allocated == []
 
 
 def test_geometry_budget_counts_indices_and_repeated_decoding(tmp_path):
     dump = make_capture(tmp_path)
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="zzz")
     component, = analysis.components
     budget = CaptureBudget()
-    inv = Inventory(dump, Context(budget=budget))
+    inv = Inventory(dump, Context(budget=budget), capture_family="zzz")
     mesh = decode_component(inv, component)
     assert len(mesh.vertices) == 4
     used = budget.decoded_bytes
     source_bytes = budget.source_bytes
-    Inventory(dump, Context(budget=budget))
+    Inventory(dump, Context(budget=budget), capture_family="zzz")
     assert budget.source_bytes == source_bytes
     budget.max_decoded_bytes = used * 2 - 1
     with pytest.raises(ResourceLimit, match="decoded geometry budget"):
@@ -1356,7 +1354,7 @@ def test_geometry_budget_counts_indices_and_repeated_decoding(tmp_path):
     # A tiny IB with an invented draw count must fail before expanding indices.
     component.parts[0].count = 2**32
     with pytest.raises(ResourceLimit, match="decoded geometry budget"):
-        decode_component(Inventory(dump), component)
+        decode_component(Inventory(dump, capture_family="zzz"), component)
     analysis._budget.max_decoded_bytes = analysis._budget.decoded_bytes + 1
     with pytest.raises(ResourceLimit, match="decoded geometry budget"):
         extract(analysis)
@@ -1364,7 +1362,7 @@ def test_geometry_budget_counts_indices_and_repeated_decoding(tmp_path):
 
 def test_capture_alias_lookup_detects_cycles_and_keeps_containment(tmp_path):
     dump = make_capture(tmp_path)
-    inv = Inventory(dump)
+    inv = Inventory(dump, capture_family="zzz")
     inv.targets.update({"alias-a": "alias-b", "alias-b": "alias-a"})
     with pytest.raises(ValueError, match="Cyclic capture resource alias"):
         inv.path("alias-a")
@@ -1392,7 +1390,7 @@ def test_malformed_copy_rows_do_not_leak_into_later_copy_events(tmp_path, bad_ha
        src: resource=0x50 hash=55555555
        dst: resource=0x60 hash=66666666
 """)
-    calls = parse_log(Inventory(dump))
+    calls = parse_log(Inventory(dump, capture_family="zzz"))
     copies = [c for c in calls if c.kind == "CopyResource"]
     assert len(copies) == 1
     assert copies[0].id == "000007"
@@ -1403,7 +1401,7 @@ def test_malformed_copy_rows_do_not_leak_into_later_copy_events(tmp_path, bad_ha
 
 def test_saved_report_paths_are_portable_but_api_paths_remain_absolute(tmp_path):
     dump = make_capture(tmp_path)
-    analysis = analyze(dump)
+    analysis = analyze(dump, capture_family="zzz")
     package = extract(analysis, Selection("Sample"))
     output = tmp_path / "exports"
     package.diagnostics.append(f"Source: {dump / 'missing.buf'}; output: {output}")
@@ -1430,8 +1428,8 @@ def test_saved_report_paths_are_portable_but_api_paths_remain_absolute(tmp_path)
 
 def test_geometry_growth_after_preflight_cannot_bypass_decoded_budget(tmp_path, monkeypatch):
     dump = make_capture(tmp_path)
-    component, = analyze(dump).components
-    inv = Inventory(dump)
+    component, = analyze(dump, capture_family="zzz").components
+    inv = Inventory(dump, capture_family="zzz")
     original = inv.read_bytes
     def grow(name, **kwargs):
         path = inv.path(name)

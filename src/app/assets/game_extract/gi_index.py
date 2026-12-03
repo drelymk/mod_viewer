@@ -22,8 +22,8 @@ import re
 from app.settings import config, paths
 from . import gi_runtime
 from .runtime import ExtractionCancelled, check_cancelled
-from .zzz_index import IndexRows, MAX_FILES, _file_table, _pack_files, _unpack_files, identity, scan_batches
-from .zzz_pipeline import _family
+from .unity_index import IndexRows, MAX_FILES, file_table, identity, pack_files, scan_batches, unpack_files
+from .unity_rig import family
 
 MAX_BYTES = 256 * 1024 * 1024
 FORMAT = 2
@@ -161,7 +161,7 @@ def read(folder):
         if (not isinstance(value, dict) or value.get("format") != FORMAT or not valid_rows(value.get("rows"))
                 or value.get("fingerprint") != fingerprint(folder)):
             return "stale", None, 0
-        rows = IndexRows(value["rows"], _unpack_files(value.get("files")))
+        rows = IndexRows(value["rows"], unpack_files(value.get("files")))
         return "ready", rows, sum(row["type"] == "Mesh" for row in rows)
     except FileNotFoundError:
         return "missing", None, 0
@@ -240,8 +240,8 @@ def _effect_clip(name, families, bare):
 def limit(client, rows, entries, material_textures, cancel):
     """Keep only the rows and file locations character extraction reads."""
     avatars = [row for row in rows if row["type"] == "Avatar"]
-    characters = [row for row in avatars if _family(row["name"])]
-    families = {_family(row["name"]) for row in characters}
+    characters = [row for row in avatars if family(row["name"])]
+    families = {family(row["name"]) for row in characters}
     # A family's last name token also names its skill objects (paired by name only).
     tokens = {family.rsplit("_", 1)[-1] for family in families}
     objects = [row for row in avatars if (match := SKILL_OBJECT.fullmatch(row["name"])) and match["token"] in tokens]
@@ -300,7 +300,7 @@ def limit(client, rows, entries, material_textures, cancel):
     kept = [entry for entry in entries if entry[3].casefold() in wanted]
     if len(kept) > MAX_FILES:
         raise ValueError("The Genshin Impact file table exceeds its limits.")
-    files = _file_table(kept)
+    files = file_table(kept)
     return IndexRows([*avatars, *meshes, *renderers, *controllers, *clips, *follows], files)
 
 
@@ -337,7 +337,7 @@ def build(client, folder, progress, cancel):
     rows = scan(client, folder, progress, cancel)
     if fingerprint(folder) != current:
         raise ValueError("The Genshin Impact installation changed during indexing. Retry after the game update finishes.")
-    payload = json.dumps(dict(format=FORMAT, fingerprint=current, rows=rows, files=_pack_files(rows.files)),
+    payload = json.dumps(dict(format=FORMAT, fingerprint=current, rows=rows, files=pack_files(rows.files)),
                          separators=(",", ":")).encode()
     if len(payload) > MAX_BYTES:
         raise ValueError("The Genshin Impact index exceeds its size limit.")

@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from app.assets.animations import read_clip
-from app.assets.game_extract import gi_pipeline, zzz_index
+from app.assets.game_extract import gi_pipeline, unity_index
 from app.assets.game_extract.pipeline import rest_worlds
 from app.assets.game_extract.wuwa_blueprint_props import poses
 
@@ -92,7 +92,7 @@ def scene(tmp_path, *, offset, placed, window=None, twin=True, sway=.2):
     (library / "clip01.json").write_text(json.dumps(metadata))
     entries, existing = {"clip01": dict(id="clip01", name="Clip", file="clip01.json", duration=1.0)}, {"clip01": metadata}
     mesh = dict(type="Mesh", name="Prop01", block="b", cab="CAB", offset=0, file_ordinal=0, path_id=1, shape=SHAPE)
-    prop["source"] = zzz_index.identity(mesh)
+    prop["source"] = unity_index.identity(mesh)
     return dict(rig=rig, rest=rest, points=points, upper=upper, order=order, truth=truth, deltas=deltas, chosen=chosen,
                 part=part, prop=prop, library=library, entries=entries, existing=existing, mesh=mesh)
 
@@ -167,7 +167,7 @@ def test_a_prop_authored_in_the_characters_own_space_needs_no_prefab(tmp_path):
 def test_props_that_are_not_clearly_one_captured_part_are_left_alone(tmp_path, twin, shape):
     world = scene(tmp_path, offset=[.4, 1.3, -.2], placed=True, twin=twin)
     world["mesh"]["shape"] = shape
-    world["prop"]["source"] = zzz_index.identity(world["mesh"])
+    world["prop"]["source"] = unity_index.identity(world["mesh"])
     (driven, skipped), props = run(world)
     # A different shape matches no part, and a shape two parts share is ambiguous: nothing changes.
     assert driven == [] and skipped == [] and props == [world["prop"]]

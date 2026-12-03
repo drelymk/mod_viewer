@@ -3,6 +3,7 @@
 from . import game_index, native, pipeline, runtime
 
 
+EXTRACTION = runtime.EXTRACTION
 validate_folder = runtime.find_paks
 index_status = game_index.status
 remove_index = game_index.remove

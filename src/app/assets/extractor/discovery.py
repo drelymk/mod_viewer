@@ -96,10 +96,10 @@ def morph_trace(position, producer, writers, inv):
     return {"dispatches": list(reversed(dispatches)), "copy_chain": [x.id for x in chain]}
 
 
-def analyze(dump, context=None):
+def analyze(dump, context=None, *, capture_family=None):
     ctx = context or Context()
     started = time.perf_counter()
-    inv = Inventory(dump, ctx)
+    inv = Inventory(dump, ctx, capture_family)
     calls = parse_log(inv, ctx)
     writers = {}
     grouped = {}
@@ -255,7 +255,7 @@ def analyze(dump, context=None):
         c.name = f"Component{i:03d}"
         try:
             mesh = decode_component(inv, c, ctx)
-            if inv.gimi_evidence and not inv.zzz_evidence and (
+            if inv.capture_family == "gimi" and (
                 c.provenance.get("geometry_kind") == "direct" or len(mesh.vertices) <= 4096
             ):
                 decoded_meshes[c.id] = mesh
@@ -268,7 +268,7 @@ def analyze(dump, context=None):
             c.diagnostics.append(str(error))
     if surface_ids:
         classify_surface_overlaps(outlines, colors, surface_signatures)
-    if inv.gimi_evidence and not inv.zzz_evidence:
+    if inv.capture_family == "gimi":
         from .profiles.gimi_faces import classify_faces, split_gated_shells
         from .profiles.gimi_placement import placement_resolver, record_placements
         split_gated_shells(components, decoded_meshes)
