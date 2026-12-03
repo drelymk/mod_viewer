@@ -13,10 +13,7 @@ export function setGameProfiles(value) {
 export function loadGameProfiles() {
   loading ??= bridgeReady()
     .then((api) => api.get_game_profiles())
-    .then((value) => {
-      setGameProfiles(value);
-      return value;
-    });
+    .then((value) => setGameProfiles(value));
   return loading;
 }
 
@@ -25,10 +22,6 @@ export function gameProfile(id) {
     .trim()
     .toLowerCase();
   return games.find((game) => game.id === key) || null;
-}
-
-export function gameProfileForAssetType(type) {
-  return games.find((game) => game.assetType && game.assetType === type) || null;
 }
 
 export function assetTypes() {

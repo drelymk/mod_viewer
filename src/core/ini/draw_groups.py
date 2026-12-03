@@ -5,6 +5,7 @@ import hashlib
 import json
 from dataclasses import replace
 
+from ..games.handlers import HANDLER_IDS
 from ..geometry.buffers import DEFAULT_UV_OFFSET, POSITION_STRIDE, _res_get
 from ..geometry.draw_call import AuthoredDrawCall, DrawCall
 from ..geometry.identity import DrawOccurrence
@@ -223,23 +224,20 @@ def _auto_families(section_info):
 def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=None,
                       gating_vars=None, animation_vars=None,
                       qualified_vars=None, *, section_info=None, resource_source=None,
-                      external_neutral=frozenset(), handlers=None):
+                      external_neutral=frozenset(), handlers=HANDLER_IDS):
     """Build resolved component groups while preserving authored draw snapshots.
 
     ``external_neutral`` holds qualified sibling-INI pixel/draw lists that
     skeleton proofs may treat as unable to change skinning state.  ``handlers``
-    limits the palette proofs to the enabled handler ids (None enables all).
+    limits the palette proofs to the enabled handler ids.
     """
     resources = ResourceTable.normalize(resources)
 
-    def enabled(handler):
-        return handlers is None or handler in handlers
-
     merged_layouts = (merged_skeleton_layouts(sections, external_neutral)
-                      if enabled("merged_skeleton_program") else {})
+                      if "merged_skeleton_program" in handlers else {})
     native_components, native_altered = (
         native_component_palettes(sections, external_neutral)
-        if enabled("native_component_skeleton") else ({}, frozenset()))
+        if "native_component_skeleton" in handlers else ({}, frozenset()))
     if seen is None:
         seen = {}
     if section_info is None:
@@ -254,16 +252,16 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
     resolve_vertex_info = resolved_buffers["resolve_vertex_info"]
     history_hashes, history_position_blends = (
         binding_history_palette_sources(sections, resources, section_info, resolve_vertex_info)
-        if enabled("binding_history_palette") else ({}, {}))
+        if "binding_history_palette" in handlers else ({}, {}))
     skin_pass_hashes, skin_pass_sections = (
         skin_pass_palette_sources(sections, resources, section_info)
-        if enabled("stock_skin_pass_palette") else ({}, set()))
+        if "stock_skin_pass_palette" in handlers else ({}, set()))
     skin_pass_positions = (
         skin_pass_position_hashes(section_info, skin_pass_sections, resolved_buffers["resolve_vertex_info"])
-        if enabled("stock_skin_pass_palette") else {})
+        if "stock_skin_pass_palette" in handlers else {})
     concat_proofs = (
         concat_palettes(sections, resources, resolve_vertex_info, _shader_reader(sections, resource_source))
-        if enabled("compute_concat_palette") else {})
+        if "compute_concat_palette" in handlers else {})
     component_buffers = resolved_buffers["component_buffers"]
     component_positions = resolved_buffers["component_positions"]
     component_texcoords = resolved_buffers["component_texcoords"]

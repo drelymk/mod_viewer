@@ -6,16 +6,15 @@ history proven in the INI, names the native palette of that draw's input hash.
 
 import re
 
-from ..games.formats import texture_helper_sections
+from ..games.formats import texture_check_sections, texture_helper_sections
 from ..geometry.skinning import normalize_skinning_source_file
-from .draw_scan import external_texture_checks
 from .skeleton_programs import _PIXEL_HELPERS, _commands
 
 
 def texture_helpers():
     """Stock helpers that only bind textures; they never touch vertex buffers."""
     return frozenset({
-        *external_texture_checks(), *texture_helper_sections(), *_PIXEL_HELPERS})
+        *texture_check_sections(), *texture_helper_sections(), *_PIXEL_HELPERS})
 
 
 _SHADER_BINDING = re.compile(r"(?:vs(?:-(?:cb|t)\d+)?|cs-cb\d+) = ")

@@ -348,9 +348,6 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
     groups = []
     toggle_keys, menu_slots, toggle_defaults, state_rules = {}, {}, {}, []
     present_infos, present_sources = [], []
-    game_evidence = []
-    runtime_evidence = []
-    texture_api_evidence = []
     animations = []
     animation_control_vars = set()
     resource_files = []
@@ -415,12 +412,11 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
     # Shared across every INI: duplicate generic component names are
     # disambiguated instead of one silently overwriting another.
     seen_labels = {}
-    # Detection runs once over every INI, so the enabled handlers are known before
-    # any per-INI analysis; each INI then reuses its own evidence.
-    record_evidence = {}
+    # Detection runs once over every INI before any per-INI analysis, so the
+    # enabled handlers are known before the first INI is analyzed.
+    game_evidence, runtime_evidence, texture_api_evidence = [], [], []
     for record in ini_records:
-        record_evidence[record["ini_path"]] = collect_game_evidence(record["sections"])
-    for game, runtime, texture_api in record_evidence.values():
+        game, runtime, texture_api = collect_game_evidence(record["sections"])
         game_evidence.extend(game)
         runtime_evidence.extend(runtime)
         texture_api_evidence.extend(texture_api)
@@ -440,8 +436,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
             extra_gating_vars=record["extra_gating_vars"],
             qualified_vars=qualified_vars,
             canonical_vars=record["canonical_vars"], resource_source=resource_source,
-            external_neutral=external_neutral, handlers=handlers,
-            evidence=record_evidence[ini_path])
+            external_neutral=external_neutral, handlers=handlers)
         compute = discover_compute_animations(
             secs, resources, mod_dir=folder_path, ini_path=ini_path,
             source=source, var_prefix=var_prefix,
@@ -455,7 +450,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
                        item, shape_sliders)]
         animation_control_vars.update(
             compute_animation_control_vars(compute, analysis.state_rules))
-        if handlers is None or "sparse_present_animation" in handlers:
+        if "sparse_present_animation" in handlers:
             sparse_compute = discover_sparse_present_animations(
                 secs, shape_sliders, mod_dir=folder_path, ini_path=ini_path,
                 source=source, var_prefix=var_prefix,

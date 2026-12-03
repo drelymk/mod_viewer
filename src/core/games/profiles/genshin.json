@@ -9,7 +9,6 @@
     "layout": "hash_components",
     "index_dialect": "gimi",
     "texture_api": "gimi",
-    "capture_skinning": true,
     "face_alignment": true,
     "weightless_attachment": true
   },

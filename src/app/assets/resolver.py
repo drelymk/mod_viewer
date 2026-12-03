@@ -90,16 +90,6 @@ class AssetResolutionSummary:
         }
 
 
-def _game_id(game):
-    value = getattr(game, "game", game)
-    return value.casefold() if isinstance(value, str) else value
-
-
-def _asset_type(game):
-    game_id = _game_id(game)
-    return asset_type_for_game(game_id) if isinstance(game_id, str) else None
-
-
 def _range_matches(item, geometry_match):
     if not isinstance(item, dict) or geometry_match.first_index is None:
         return False
@@ -242,7 +232,7 @@ def _indexes_for_game(game, asset_entries, *, availability=None):
     unknown game has no trustworthy type evidence, so it may use every
     enabled type, but only exact range matches are eligible for binding.
     """
-    asset_type = _asset_type(game)
+    asset_type = asset_type_for_game(game)
     if asset_type is not None:
         return asset_type, _load_enabled_indexes(
             asset_type, asset_entries, availability=availability)

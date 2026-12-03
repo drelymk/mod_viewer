@@ -14,7 +14,7 @@ from core.geometry.migoto_dump import parse_vertex_dump, parse_index_dump, pack_
 from core.geometry.skinning import wwmi_component_domain
 
 from . import paths
-from .layouts import capability, is_component_metadata, is_hash_components
+from core.games.registry import asset_capability, is_component_metadata, is_hash_components
 from .morph_vertex_match import CELL_SCALE, match_positions
 from .metadata import entries as metadata_entries
 
@@ -509,7 +509,7 @@ def resolve_game_rig(binding, source, bone_ids, enabled_roots, cache, *,
     if binding is not None and is_hash_components(binding.asset_type):
         # GIMI shares the hash-Asset palette proof; only ZZZ has a merged skeleton layout.
         return _resolve_hash_rig(binding, source, bone_ids, enabled_roots, cache, blend_sha256, captured_palette,
-                                merged_layout if capability(binding.asset_type, "merged_skeleton_layout") else (), positions, morph_signature,
+                                merged_layout if asset_capability(binding.asset_type, "merged_skeleton_layout") else (), positions, morph_signature,
                                 morph_topology)
     if binding is None or not is_component_metadata(binding.asset_type):
         return None
@@ -751,7 +751,7 @@ def _verified_hash_asset_palette(binding, enabled_roots, cache, strict):
 
 def game_attachment(binding, enabled_roots, cache):
     """Proven native weights for an Asset's own weightless GIMI capture, or None."""
-    if binding is None or not capability(binding.asset_type, "weightless_attachment"):
+    if binding is None or not asset_capability(binding.asset_type, "weightless_attachment"):
         return None
     try:
         found = _hash_asset_palette(binding, enabled_roots, cache)
@@ -764,7 +764,7 @@ def _resolve_hash_rig(binding, source, bone_ids, enabled_roots, cache, digest, c
                      positions, signature, topology):
     # Attachment weights exist only for an Asset's own weightless GIMI capture.
     attachment = source.bone_id_namespace == ATTACHMENT_NAMESPACE
-    if attachment and not (captured and capability(binding.asset_type, "weightless_attachment")):
+    if attachment and not (captured and asset_capability(binding.asset_type, "weightless_attachment")):
         return None
     try:
         found = _hash_asset_palette(binding, enabled_roots, cache, strict=attachment)

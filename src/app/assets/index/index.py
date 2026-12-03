@@ -12,7 +12,7 @@ from app.assets import folders as asset_folders
 from app.assets import paths as asset_paths
 from app.assets import shared_animations
 from app.settings import config, paths
-from core.games.registry import asset_spec, asset_types
+from core.games.registry import asset_spec, is_hash_components
 from core.geometry.identity import normalize_geometry_hash
 from app.assets.package_format import is_viewer_metadata
 from . import component_metadata, gimi, zzmi
@@ -347,8 +347,7 @@ def build_index(asset_type, root, *, exclude_paths=(), allow_empty=False):
     """Validate a registered root and build a metadata-only index in memory."""
     spec = asset_spec(asset_type)
     if spec is None:
-        raise AssetIndexError(
-            f"Asset Folder type must be one of {', '.join(asset_types())}.")
+        raise AssetIndexError(asset_folders.asset_type_message())
     root = asset_folders.normalize_path(root)
     if not root or not os.path.exists(root):
         raise AssetIndexError("Asset Folder path must be an existing directory.")
@@ -356,7 +355,7 @@ def build_index(asset_type, root, *, exclude_paths=(), allow_empty=False):
         raise AssetIndexError("Asset Folder path must be a directory.")
 
     warnings = []
-    hash_layout = spec.layout == "hash_components"
+    hash_layout = is_hash_components(asset_type)
     if hash_layout:
         parser = _HASH_INDEX_PARSERS[spec.index_dialect]
         if _individual_hash_asset(root, parser):

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from core.games.formats import enabled_handlers, format_profile, format_profiles, load_formats
+from core.games.handlers import HANDLER_IDS
 from core.games.registry import (
     PROFILE_DIRECTORY,
     GameProfileError,
@@ -260,8 +261,8 @@ _MINIMAL = {"schema": 1, "id": "examplegame", "label": "Example Game", "formats"
                                            "index_dialect": "gimi"}),
                  "asset.index_dialect", id="index-dialect-forbidden-for-component-metadata"),
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
-                                           "capture_skinning": True}),
-                 "asset.capture_skinning", id="hash-only-capability-on-component-metadata"),
+                                           "face_alignment": True}),
+                 "asset.face_alignment", id="hash-only-capability-on-component-metadata"),
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "hash_components",
                                            "index_dialect": "gimi", "face_alignment": "yes"}),
                  "asset.face_alignment", id="capability-not-boolean"),
@@ -358,7 +359,7 @@ def test_invalid_formats_are_rejected(tmp_path, mutate, fragment):
     pytest.param("wuwa", "wwmi", frozenset({"merged_skeleton_program",
                                             "native_component_skeleton",
                                             "sparse_present_animation"}), id="wuwa"),
-    pytest.param("unknown", "unknown", None, id="nothing-detected"),
+    pytest.param("unknown", "unknown", HANDLER_IDS, id="nothing-detected"),
     pytest.param("unknown", "zzmi", frozenset({"compute_concat_palette",
                                                "binding_history_palette"}),
                  id="runtime-only"),

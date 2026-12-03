@@ -1,6 +1,5 @@
 """Execution-order scanning of authored draw state."""
 
-import functools
 import re
 from dataclasses import replace
 
@@ -8,7 +7,8 @@ from .draw_arguments import immutable_draw_constants, resolve_drawindexed
 from .animation_clocks import frame_condition
 from .command_phases import parse_command_line, run_target_phases
 
-from ..games.formats import bone_offset_variables, texture_check_sections
+from ..games.formats import (
+    assignment_re, bone_offset_variables, texture_check_sections)
 from ..geometry.draw_call import AuthoredDrawCall, SlotTextureBinding
 from ..geometry.identity import (DrawOccurrence, GeometryMatch,
                                   normalize_geometry_hash)
@@ -30,26 +30,6 @@ from .sections import canonical_var_names, line_source
 _RUN_SKIP_PREFIXES = (
     "TextureOverride", "ShaderOverride", "Resource", "Present", "Key",
     "Constants")
-@functools.lru_cache(maxsize=8)
-def _bone_offset_pattern(names):
-    if not names:
-        return re.compile(r"(?!)")
-    alternation = "|".join(re.escape(name) for name in names)
-    return re.compile(rf"^(?:{alternation})\s*=\s*(\d+)\s*$", re.I)
-
-
-def _bone_offset_re():
-    """Return the bone-offset assignment pattern for the active format vocabulary."""
-    return _bone_offset_pattern(bone_offset_variables())
-
-
-def external_texture_checks():
-    """Return external texture-check entry points and their pixel slots.
-
-    A locally defined section always takes precedence over the external adapter.
-    """
-    return texture_check_sections()
-
 
 class _ScannedSections(dict):
     """Dict-compatible scan result carrying its one texture index."""
@@ -510,7 +490,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             if info["src"] is None:
                 info["src"] = line_source(raw)
             low = line.lower()
-            bone_offset = _bone_offset_re().match(line)
+            bone_offset = assignment_re(bone_offset_variables(), r"(\d+)").match(line)
             if bone_offset:
                 info["_cur_skinning_bone_offset"] = int(
                     bone_offset.group(1))
@@ -745,7 +725,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     visiting.discard(target_name)
                 elif target_name is None:
                     external = line.split("=", 1)[1].strip().replace("/", "\\").casefold()
-                    external_checks = external_texture_checks()
+                    external_checks = texture_check_sections()
                     if external in external_checks:
                         if command.phase is not None or phase == "pre":
                             record_texture_checks(

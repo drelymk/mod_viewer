@@ -6,7 +6,7 @@ import tempfile
 
 from . import index as asset_index
 from . import paths as asset_paths
-from .layouts import is_component_metadata
+from core.games.registry import is_component_metadata
 from .metadata import entries, texture_role, ROLE_LABELS, authored_roles
 from .texture_rows import (canonical_rows, is_extra, next_extra_label, role_label, row_role,
                            row_slot, set_role)

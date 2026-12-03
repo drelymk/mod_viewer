@@ -5,7 +5,7 @@ from .models import (AssetAdapterResult, AssetLoadError, AssetLoadResult,
 import logging
 import time
 
-from core.games.registry import asset_spec
+from core.games.registry import is_component_metadata, is_hash_components
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -33,13 +33,12 @@ def load_asset(asset_type, root, record, *, geometry, texture_source=None,
 def load_asset_parts(asset_type, root, record, *, texture_source=None,
                      part_filter=None):
     """Adapt one exact index record without packing its geometry payload."""
-    spec = asset_spec(asset_type)
-    if spec is not None and spec.layout == "hash_components":
+    if is_hash_components(asset_type):
         from .hash_asset import load_hash_asset
         adapted = load_hash_asset(
             asset_type, root, record, texture_source=texture_source,
             part_filter=part_filter)
-    elif spec is not None and spec.layout == "component_metadata":
+    elif is_component_metadata(asset_type):
         from .component_metadata import load_component_metadata_asset
         adapted = load_component_metadata_asset(
             asset_type, root, record, texture_source=texture_source,

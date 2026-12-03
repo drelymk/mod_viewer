@@ -76,11 +76,6 @@ class AssetFillPlan:
         }
 
 
-def _asset_type(game):
-    value = getattr(game, "game", game)
-    return asset_type_for_game(value) if isinstance(value, str) else None
-
-
 def _asset_parts(asset_type, root, asset):
     result = []
     for geometry in asset.get("geometry", ()):
@@ -223,7 +218,7 @@ def plan_missing_asset_parts(context):
         authored.extend(collect_component_overrides(sections, ini_path))
     detection = resolve_game_detection(
         game_evidence, runtime_evidence, texture_api_evidence)
-    asset_type = _asset_type(detection)
+    asset_type = asset_type_for_game(detection)
 
     roots = _enabled_asset_entries(asset_type, context.asset_folders)
     if not roots:

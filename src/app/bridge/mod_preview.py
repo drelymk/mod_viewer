@@ -677,10 +677,7 @@ class ModPreview:
         publication = server.active_texture_publication(folder_path)
         profile = texture_profile_for(
             publication.game_profile if publication else None)
-        transport_role = texture_role
-        if (texture_role == "normal_map"
-                and profile.normal_transport_role == "normal_data"):
-            transport_role = profile.normal_transport_role
+        transport_role = profile.transport_role(texture_role)
         encoded = encode_texture_file(
             folder_path, result[0], transport_role,
             texture_source=texture_source)

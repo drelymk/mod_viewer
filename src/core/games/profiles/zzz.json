@@ -9,7 +9,6 @@
     "layout": "hash_components",
     "index_dialect": "zzmi",
     "texture_api": "zzmi",
-    "capture_skinning": true,
     "merged_skeleton_layout": true,
     "rig_rest_positions": true,
     "clip_label_separator": "_Ani_"

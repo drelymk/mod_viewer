@@ -10,15 +10,15 @@ from core.textures import split_texture_key, texture_key
 from . import folders as asset_folders
 from . import paths as asset_paths
 from .component_texture_names import texture_component_ordinals
-from .layouts import is_component_metadata
+from core.games.registry import is_component_metadata
 
 
 IMAGE_EXTENSIONS = (".dds", ".png", ".jpg", ".jpeg")
 
 
-def component_texture_matches(filename, components, *, wwmi=False):
+def component_texture_matches(filename, components, *, component_metadata=False):
     """Associate names conservatively; an association supplies no role."""
-    if wwmi:
+    if component_metadata:
         ordinals = texture_component_ordinals(filename) or ()
         return {key for key, ordinal in components.items() if ordinal in ordinals}
     stem = os.path.splitext(str(filename).replace("\\", "/").rsplit("/", 1)[-1])[0].casefold()
@@ -48,14 +48,14 @@ def metadata_texture_file(reference, *, authored, ordinal, directory, asset_dir)
     if authored:
         return reference
     if (os.path.normcase(os.path.dirname(reference)) != os.path.normcase(directory)
-            or not component_texture_matches(reference, {0: ordinal}, wwmi=True)):
+            or not component_texture_matches(reference, {0: ordinal}, component_metadata=True)):
         return None
     return reference
 
 
-def component_texture_name(group, *, wwmi=False):
+def component_texture_name(group, *, component_metadata=False):
     name = group.get("display_name") or group.get("name") or ""
-    if not wwmi:
+    if not component_metadata:
         return name
     match = re.fullmatch(r"Component(\d+)(?:_\d+)?", str(name), re.I)
     return int(match.group(1)) if match else None

@@ -1024,8 +1024,7 @@ def test_new_asset_type_reuses_the_hash_layout_from_its_profile(tmp_path):
     _write_json(games / "examplegame.json", {
         "schema": 1, "id": "examplegame", "label": "Example Game", "order": 50,
         "formats": ["zzmi"],
-        "asset": {"type": "EXMI", "layout": "hash_components", "index_dialect": "zzmi",
-                  "capture_skinning": True}})
+        "asset": {"type": "EXMI", "layout": "hash_components", "index_dialect": "zzmi"}})
     root = tmp_path / "assets"
     asset = root / "Asset01"
     asset.mkdir(parents=True)

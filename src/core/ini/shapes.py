@@ -6,10 +6,9 @@ use their own framework conventions below. These narrow detectors do not
 execute HLSL or infer a general shape-key engine.
 """
 
-import functools
 import re
 
-from ..games.formats import shapekey_variables
+from ..games.formats import assignment_re, shapekey_variables
 from .sections import ResourceTable, canonical_var_names, first_source
 
 _SHAPE_BUFFER_RE = re.compile(r"^cs-t(50|51)\s*=\s*copy\s+(\S+)\s*$", re.I)
@@ -24,28 +23,14 @@ _REMAP_RE = re.compile(
 _SLIDER_RE = re.compile(r"^x87\s*=\s*\$(\w+)\s*\*\s*x87\s*$", re.I)
 _SLIDER_ANY_RE = re.compile(r"^x87\s*=.*\$(\w+)\s*$", re.I)
 
-@functools.lru_cache(maxsize=8)
-def _shape_id_pattern(names):
-    """Match a shape-key ID assignment for the declared ID variables."""
-    if not names:
-        return re.compile(r"(?!)")
-    alternation = "|".join(re.escape(name) for name in names)
-    return re.compile(rf"^(?:{alternation})\s*=\s*(\d+)\s*$", re.I)
-
-
-@functools.lru_cache(maxsize=8)
-def _shape_value_pattern(names):
-    """Match a shape-key value assignment for the declared value variables."""
-    if not names:
-        return re.compile(r"(?!)")
-    alternation = "|".join(re.escape(name) for name in names)
-    return re.compile(rf"^(?:{alternation})\s*=\s*\$(\w+)\s*$", re.I)
-
 
 def _shape_key_patterns():
+    """Match shape-key ID and value assignments for the declared variables."""
     pairs = shapekey_variables()
-    return (_shape_id_pattern(tuple(id_var for id_var, _value in pairs)),
-            _shape_value_pattern(tuple(value for _id, value in pairs)))
+    return (assignment_re(tuple(id_var for id_var, _value in pairs), r"(\d+)"),
+            assignment_re(tuple(value for _id, value in pairs), r"\$(\w+)"))
+
+
 _BIND_RE = re.compile(r"^(cs-t(?:0|1|6|33))\s*=\s*(?:copy\s+|ref\s+)?(\S+)\s*$", re.I)
 _VB0_RE = re.compile(r"^vb0\s*=\s*(?:ref\s+|copy\s+)?(\S+)$", re.I)
 _BATCH_OFFSET_RE = re.compile(

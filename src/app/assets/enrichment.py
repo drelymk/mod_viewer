@@ -14,7 +14,7 @@ from core.ini.dnf import DNF_TRUE, dnf_and, dnf_or
 from . import paths as asset_paths
 from . import textures as asset_textures
 from .package_format import FORMAT, is_viewer_metadata
-from .layouts import is_component_metadata
+from core.games.registry import asset_type_for_game, is_component_metadata
 from .metadata import entries as _entries, texture_role, authored_range, authored_role
 from .texture_rows import canonical_rows, row_role, row_slot
 
@@ -572,7 +572,7 @@ def _associate_textures(group, records, inventory, filename_matches,
                 continue
             filename = os.path.basename(path)
             matches = asset_textures.component_texture_matches(
-                filename, names, wwmi=wwmi)
+                filename, names, component_metadata=wwmi)
             if not wwmi and (any(value in filename.casefold() for value in hashes)
                     or any(_matches_original_texture(binding, item, path, require_component=True)
                            for item in evidence)):
@@ -596,12 +596,13 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
     inventory = (inventory if inventory is not None else
                  asset_textures.collect_texture_inventory(
                      mod_dir, bindings, source=source))
-    wwmi = str(getattr(game, "game", game) or "").casefold() == "wuwa"
-    names = {id(group): asset_textures.component_texture_name(group, wwmi=wwmi)
+    component_metadata = is_component_metadata(asset_type_for_game(game))
+    names = {id(group): asset_textures.component_texture_name(
+        group, component_metadata=component_metadata)
              for group in groups}
     filename_matches = {
         identity: asset_textures.component_texture_matches(
-            candidate["file"], names, wwmi=wwmi)
+            candidate["file"], names, component_metadata=component_metadata)
         for identity, candidate in inventory.items()
         if candidate["source"] == "mod"}
     asset_names = {}

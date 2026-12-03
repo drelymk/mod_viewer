@@ -12,7 +12,7 @@ from core.geometry.migoto_dump import (MigotoDumpError, pack_indices,
 from core.textures import normalize_texture_role
 
 from app.assets import paths as asset_paths
-from app.assets.layouts import capability
+from core.games.registry import asset_capability
 from app.assets.metadata import entries as _entries, texture_role
 from app.assets.skinning import capture_attachment, capture_dump_skinning
 from . import face_alignment as face_math
@@ -666,7 +666,7 @@ def load_hash_asset(asset_type, root, record, *, texture_source=None,
 
     face_alignment = None
     face_alignment_warning = False
-    if capability(asset_type, "face_alignment"):
+    if asset_capability(asset_type, "face_alignment"):
         for item, _ranges_for_output in selected_records:
             if "gimi_face_placement" not in item.entry:
                 continue
@@ -681,7 +681,7 @@ def load_hash_asset(asset_type, root, record, *, texture_source=None,
                 warnings.append(_warning(
                     item.component_name, None, "captured_face_placement_approximate",
                     "Captured face placement is approximate; check the face alignment."))
-    if (capability(asset_type, "face_alignment")
+    if (asset_capability(asset_type, "face_alignment")
             and any(_is_face_local_record(item)
                     for item, _ranges_for_output in selected_records)):
         try:
@@ -784,12 +784,11 @@ def load_hash_asset(asset_type, root, record, *, texture_source=None,
                 label = f"{label} {ordinal + 1}"
             key = (f"{asset_path}::{item.metadata_path}::"
                    f"{component or 'part'}::{geometry_hash}::{ordinal}")
-            skinning = (capture_dump_skinning(root, item.vb_file, vertex_dump.layout, used_vertices, _ib_file)
-                        if capability(asset_type, "capture_skinning") else None)
+            skinning = capture_dump_skinning(root, item.vb_file, vertex_dump.layout, used_vertices, _ib_file)
             # GIMI faces are drawn without Blend data; only an extracted rig's
             # attachment proof may later bind them through native weights.
             attachment = (capture_attachment(root, item.vb_file, vertex_dump.layout, used_vertices, _ib_file)
-                          if capability(asset_type, "weightless_attachment") and skinning is None else None)
+                          if asset_capability(asset_type, "weightless_attachment") and skinning is None else None)
             parts.append(AssetMeshPart(
                 key=key, label=label, asset_type=asset_type,
                 asset_path=asset_path, geometry_hash=geometry_hash,

@@ -829,6 +829,17 @@
       <h5 id="settings-game-folders-title" class="settings-option-title" data-i18n="settings.gameFolders">Game directory</h5>
       <p class="modal-field-hint" data-i18n="settings.gameFoldersHint">Saved folders prefill the game folder when extracting.</p>
       <div class="settings-game-rows"></div>
+      <template class="settings-game-row-template">
+        <div class="settings-game-row" data-game-kind="">
+          <span class="settings-game-name"></span>
+          <input class="settings-game-path" type="text" readonly aria-label="" placeholder="Not set">
+          <button class="ui-button settings-game-config" type="button" title="Game settings" aria-label="Game settings" data-i18n-title="settings.gameConfig" data-i18n-aria-label="settings.gameConfig"><svg class="ui-icon" aria-hidden="true"><use href="#icon-settings"></use></svg></button>
+          <button class="ui-button settings-game-index" type="button" hidden data-i18n-title="gameIndex.button" data-i18n-aria-label="gameIndex.button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-rebuild"></use></svg></button>
+          <button class="ui-button settings-game-select" type="button" title="Select folder" aria-label="Select folder" data-i18n-title="settings.selectFolder" data-i18n-aria-label="settings.selectFolder"><svg class="ui-icon" aria-hidden="true"><use href="#icon-library"></use></svg></button>
+          <button class="ui-button settings-game-clear" type="button" title="Clear" aria-label="Clear" data-i18n-title="settings.clearFolder" data-i18n-aria-label="settings.clearFolder" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg></button>
+        </div>
+        <p class="settings-game-index-status modal-field-hint" data-game-kind="" role="status" hidden></p>
+      </template>
       <p class="settings-game-error modal-field-hint" role="alert" hidden></p>
     </section>
     <p id="settings-hint" class="modal-field-hint" data-i18n="settings.hint">Changes are saved automatically.</p>

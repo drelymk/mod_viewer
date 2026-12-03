@@ -12,7 +12,6 @@ them can import this one without creating an import cycle.
 
 import contextlib
 import dataclasses
-import json
 import math
 from pathlib import Path
 import re
@@ -20,7 +19,8 @@ from types import MappingProxyType
 import typing
 
 from .formats import (
-    GameProfileError, evidence_codes, format_profiles, use_format_directory)
+    RESERVED_IDS, GameProfileError, _check_notes, _fail, _ID_RE, _is_int, _object,
+    evidence_codes, format_profiles, iter_json_documents, use_format_directory)
 from ..textures.profiles import TextureProfile
 from ..geometry.conventions import GeometryConvention
 from ..materials.profiles import ChannelRef, MaterialInterpretation
@@ -28,7 +28,6 @@ from ..materials.kind import MATERIAL_KINDS
 
 
 PROFILE_DIRECTORY = Path(__file__).resolve().parent / "profiles"
-RESERVED_IDS = frozenset({"unknown", "none"})
 # Asset layouts are code (indexing, loading, enrichment); a profile names one of
 # these families and may reuse an existing family for its own Asset type.
 ASSET_LAYOUTS = frozenset({"hash_components", "component_metadata"})
@@ -36,16 +35,13 @@ ASSET_INDEX_DIALECTS = frozenset({"gimi", "zzmi"})
 _ASSET_TYPE_RE = re.compile(r"[A-Z][A-Z0-9_]*")
 # Capabilities that only the hash-component family implements.
 _HASH_ONLY_CAPABILITIES = (
-    "capture_skinning", "face_alignment", "weightless_attachment",
-    "merged_skeleton_layout")
+    "face_alignment", "weightless_attachment", "merged_skeleton_layout")
 _ASSET_CAPABILITIES = _HASH_ONLY_CAPABILITIES + ("rig_rest_positions",)
 _VIEW_KEYS = frozenset({"upright_rotation", "initial_rotation_y_deg", "notes"})
 _ASSET_KEYS = frozenset({
     "type", "layout", "index_dialect", "texture_api", "clip_label_separator",
     "notes", *_ASSET_CAPABILITIES})
 
-_ID_RE = re.compile(r"[a-z][a-z0-9_]*")
-_API_RE = re.compile(r"[a-z][a-z0-9_]*")
 _TOP_LEVEL_KEYS = frozenset({
     "schema", "id", "label", "order", "asset", "view",
     "detection", "texture", "geometry", "materials", "notes", "formats",
@@ -81,7 +77,6 @@ class AssetSpec:
     layout: str  # one of ASSET_LAYOUTS
     index_dialect: str | None  # "gimi" | "zzmi" for hash_components, else None
     texture_api: str | None
-    capture_skinning: bool = False
     face_alignment: bool = False
     weightless_attachment: bool = False
     merged_skeleton_layout: bool = False
@@ -116,36 +111,6 @@ class GameProfile:
     def asset_type(self):
         return self.asset.type if self.asset is not None else None
 
-    @property
-    def asset_texture_api(self):
-        return self.asset.texture_api if self.asset is not None else None
-
-
-def _fail(source, path, message):
-    raise GameProfileError(f"{source}: {path}: {message}")
-
-
-def _is_int(value):
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _object(value, source, path, allowed):
-    if not isinstance(value, dict):
-        _fail(source, path, "must be an object")
-    for key in value:
-        if key not in allowed:
-            _fail(source, f"{path}.{key}", "unknown key")
-    return value
-
-
-def _check_notes(value, source, path):
-    """Notes record the evidence behind values; they never change behavior."""
-    if value is None:
-        return
-    if isinstance(value, str) or (
-            isinstance(value, list) and all(isinstance(item, str) for item in value)):
-        return
-    _fail(source, path, "must be a string or a list of strings")
 
 
 def _required(data, source, key):
@@ -236,7 +201,7 @@ def _parse_rule(item, source, path, profile_id):
     if raw_apis == "*":
         texture_apis = None
     elif (isinstance(raw_apis, list) and raw_apis
-          and all(isinstance(api, str) and _API_RE.fullmatch(api) for api in raw_apis)):
+          and all(isinstance(api, str) and _ID_RE.fullmatch(api) for api in raw_apis)):
         texture_apis = frozenset(raw_apis)
     else:
         _fail(source, f"{path}.texture_apis",
@@ -290,7 +255,7 @@ def _parse_asset(value, source):
 
     texture_api = asset.get("texture_api")
     if texture_api is not None and (
-            not isinstance(texture_api, str) or not _API_RE.fullmatch(texture_api)):
+            not isinstance(texture_api, str) or not _ID_RE.fullmatch(texture_api)):
         _fail(source, "asset.texture_api", "must be a texture API name")
 
     values = {}
@@ -446,17 +411,9 @@ def load_profiles(directory, formats=None):
     """
     if formats is None:
         formats = format_profiles()
-    loaded = []
-    for path in sorted(Path(directory).glob("*.json"), key=lambda item: item.name):
-        if not path.is_file():
-            continue
-        try:
-            with path.open("r", encoding="utf-8") as handle:
-                data = json.load(handle)
-        except ValueError as exc:
-            raise GameProfileError(f"{path.name}: invalid JSON: {exc}") from exc
-        loaded.append((path.name, parse_profile(
-            data, source=path.name, expected_id=path.stem, formats=formats)))
+    loaded = [(path.name, parse_profile(
+        data, source=path.name, expected_id=path.stem, formats=formats))
+        for path, data in iter_json_documents(directory)]
 
     ids, asset_types = {}, {}
     for name, profile in loaded:
@@ -527,24 +484,46 @@ def game_profile(game):
     return None
 
 
-def game_for_asset_type(asset_type):
-    """Return the profile id that owns an Asset type, exact and case-sensitive."""
-    if not isinstance(asset_type, str):
-        return None
-    for profile in game_profiles():
-        if profile.asset_type == asset_type:
-            return profile.id
-    return None
-
-
-def asset_spec(asset_type):
-    """Return the ``AssetSpec`` whose type id matches exactly, or None."""
+def _profile_for_asset_type(asset_type):
+    """Return the profile whose Asset type matches exactly, or None."""
     if not isinstance(asset_type, str):
         return None
     for profile in game_profiles():
         if profile.asset is not None and profile.asset.type == asset_type:
-            return profile.asset
+            return profile
     return None
+
+
+def game_for_asset_type(asset_type):
+    """Return the profile id that owns an Asset type, exact and case-sensitive."""
+    profile = _profile_for_asset_type(asset_type)
+    return profile.id if profile is not None else None
+
+
+def asset_spec(asset_type):
+    """Return the ``AssetSpec`` whose type id matches exactly, or None."""
+    profile = _profile_for_asset_type(asset_type)
+    return profile.asset if profile is not None else None
+
+
+def is_component_metadata(asset_type):
+    """Whether an Asset type uses the component-metadata layout."""
+    spec = asset_spec(asset_type)
+    return spec is not None and spec.layout == "component_metadata"
+
+
+def is_hash_components(asset_type):
+    """Whether an Asset type uses the hash-component layout."""
+    spec = asset_spec(asset_type)
+    return spec is not None and spec.layout == "hash_components"
+
+
+def asset_capability(asset_type, name):
+    """Whether an Asset type declares capability ``name``; False for unknown types."""
+    if name not in _ASSET_CAPABILITIES:
+        raise ValueError(f"unknown Asset capability {name!r}")
+    spec = asset_spec(asset_type)
+    return spec is not None and bool(getattr(spec, name))
 
 
 def asset_type_for_game(game):
@@ -561,9 +540,8 @@ def asset_types():
 
 
 __all__ = [
-    "ASSET_INDEX_DIALECTS", "ASSET_LAYOUTS", "AssetSpec", "GameProfile", "ViewSpec",
-    "GameProfileError", "MaterialRule", "PROFILE_DIRECTORY", "RESERVED_IDS",
-    "asset_spec", "asset_type_for_game", "asset_types", "game_for_asset_type",
-    "game_profile", "game_profiles",
-    "load_profiles", "parse_profile", "use_profile_directory",
+    "GameProfileError", "PROFILE_DIRECTORY", "asset_capability", "asset_spec",
+    "asset_type_for_game", "asset_types", "game_for_asset_type", "game_profile",
+    "game_profiles", "is_component_metadata", "is_hash_components", "load_profiles",
+    "use_profile_directory",
 ]

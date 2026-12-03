@@ -27,7 +27,7 @@ from .build_cache import (
     MeshGeometryCache, animation_geometry_key, draw_geometry_key,
 )
 from ..resource_paths import safe_resource_path
-from ..games.registry import asset_spec
+from ..games.registry import asset_capability
 from .animation_frames import (
     _animation_clock_dict,
     animation_draws,
@@ -225,8 +225,7 @@ def build_mesh_result(groups, mod_dir, max_draws=0, geometry=None,
             if draw.skinning_source is not None:
                 rest_positions, morph_signature, morph_topology = b"", (), ()
                 binding = draw.asset_binding
-                binding_spec = asset_spec(getattr(binding, "asset_type", None))
-                if binding_spec is not None and binding_spec.rig_rest_positions:
+                if asset_capability(getattr(binding, "asset_type", None), "rig_rest_positions"):
                     position_range = publication["pos"]
                     rest_positions = (bytes(geometry.data[position_range["offset"]:
                                       position_range["offset"] + position_range["length"]])

@@ -11,90 +11,6 @@ import { initGameSettingsDialog } from '../panels/game-settings-dialog.js';
 import { getDefaultAnimation, setDefaultAnimations } from '../app/default-animation.js';
 
 const $ = (id) => document.getElementById(id);
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-function svgIcon(name) {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', 'ui-icon');
-  svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#icon-${name}`);
-  svg.append(use);
-  return svg;
-}
-
-function gameButton(className, attributes, icon) {
-  const button = document.createElement('button');
-  button.className = `ui-button ${className}`;
-  button.type = 'button';
-  for (const [name, value] of Object.entries(attributes)) button.setAttribute(name, value);
-  button.append(svgIcon(icon));
-  return button;
-}
-
-// One Game Folder row and its index status paragraph, per Asset type from the game profiles.
-function createGameRow(kind) {
-  const row = document.createElement('div');
-  row.className = 'settings-game-row';
-  row.dataset.gameKind = kind;
-  const name = document.createElement('span');
-  name.className = 'settings-game-name';
-  name.textContent = kind;
-  const input = document.createElement('input');
-  input.className = 'settings-game-path';
-  input.type = 'text';
-  input.readOnly = true;
-  input.setAttribute('aria-label', `${kind} game directory`);
-  input.placeholder = 'Not set';
-  const config = gameButton(
-    'settings-game-config',
-    {
-      title: 'Game settings',
-      'aria-label': 'Game settings',
-      'data-i18n-title': 'settings.gameConfig',
-      'data-i18n-aria-label': 'settings.gameConfig',
-    },
-    'settings',
-  );
-  const index = gameButton(
-    'settings-game-index',
-    {
-      'data-i18n-title': 'gameIndex.button',
-      'data-i18n-aria-label': 'gameIndex.button',
-    },
-    'rebuild',
-  );
-  index.hidden = true;
-  const select = gameButton(
-    'settings-game-select',
-    {
-      title: 'Select folder',
-      'aria-label': 'Select folder',
-      'data-i18n-title': 'settings.selectFolder',
-      'data-i18n-aria-label': 'settings.selectFolder',
-    },
-    'library',
-  );
-  const clear = gameButton(
-    'settings-game-clear',
-    {
-      title: 'Clear',
-      'aria-label': 'Clear',
-      'data-i18n-title': 'settings.clearFolder',
-      'data-i18n-aria-label': 'settings.clearFolder',
-    },
-    'close',
-  );
-  clear.hidden = true;
-  row.append(name, input, config, index, select, clear);
-  const status = document.createElement('p');
-  status.className = 'settings-game-index-status modal-field-hint';
-  status.dataset.gameKind = kind;
-  status.setAttribute('role', 'status');
-  status.hidden = true;
-  return { row, status };
-}
-
 function initGameFolders(root) {
   const error = root.querySelector('.settings-game-error');
   if (!error) return;
@@ -182,9 +98,15 @@ function initGameFolders(root) {
   };
   const renderRows = () => {
     rows = [];
+    const template = root.querySelector('.settings-game-row-template');
     for (const kind of assetTypes()) {
-      const { row, status } = createGameRow(kind);
-      list.append(row, status);
+      const fragment = template.content.cloneNode(true);
+      const row = fragment.querySelector('.settings-game-row');
+      row.dataset.gameKind = kind;
+      row.querySelector('.settings-game-name').textContent = kind;
+      row.querySelector('.settings-game-path').setAttribute('aria-label', `${kind} game directory`);
+      fragment.querySelector('.settings-game-index-status').dataset.gameKind = kind;
+      list.append(fragment);
       row.querySelector('.settings-game-index').addEventListener('click', () => offerIndex(kind));
       row
         .querySelector('.settings-game-config')

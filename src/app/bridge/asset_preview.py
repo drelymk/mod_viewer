@@ -288,9 +288,7 @@ class AssetPreview:
             if publication is None:
                 return {"error": "The Asset preview is no longer active."}
             role = texture_role or "diffuse"
-            normal_role = texture_profile_for(game_for_asset_type(entry["type"])).normal_transport_role
-            if role == "normal_map" and normal_role == "normal_data":
-                role = "normal_data"
+            role = texture_profile_for(game_for_asset_type(entry["type"])).transport_role(role)
             from app.assets.loader.models import make_texture
             texture = make_texture(
                 entry["path"], safe, role,

@@ -35,6 +35,10 @@ class TextureProfile:
         """Alias useful to callers that treat a profile as game metadata."""
         return self.name
 
+    def transport_role(self, role):
+        """Return the role an authored texture of ``role`` is transported under."""
+        return self.normal_transport_role if role == "normal_map" else role
+
 # Unknown mods retain authored keys for inspection; the renderer only applies a
 # semantic packed-map response when a separate material profile justifies it.
 _UNKNOWN = TextureProfile("unknown", 1, False)
@@ -42,10 +46,6 @@ _UNKNOWN = TextureProfile("unknown", 1, False)
 
 def texture_profile_for(game=None):
     """Return a profile for a game id, detection object or metadata dict."""
-    if hasattr(game, "game"):
-        game = game.game
-    elif isinstance(game, dict):
-        game = game.get("id") or game.get("game")
     from ..games.registry import game_profile
-    profile = game_profile(str(game or "unknown"))
+    profile = game_profile(game)
     return profile.texture if profile else _UNKNOWN

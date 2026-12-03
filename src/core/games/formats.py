@@ -13,6 +13,7 @@ namespace precedence and the iteration order of the detection axes.
 
 import contextlib
 import dataclasses
+import functools
 import json
 from pathlib import Path
 import re
@@ -93,6 +94,28 @@ def _check_notes(value, source, path):
             isinstance(value, list) and all(isinstance(item, str) for item in value)):
         return
     _fail(source, path, "must be a string or a list of strings")
+
+
+def iter_json_documents(directory):
+    """Yield ``(path, data)`` for each ``*.json`` file in ``directory``, ordered by name."""
+    for path in sorted(Path(directory).glob("*.json"), key=lambda item: item.name):
+        if not path.is_file():
+            continue
+        try:
+            with path.open("r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except ValueError as exc:
+            raise GameProfileError(f"{path.name}: invalid JSON: {exc}") from exc
+        yield path, data
+
+
+@functools.lru_cache(maxsize=16)
+def assignment_re(names, value_pattern):
+    """Match ``<one of names> = <value_pattern>``; ``names`` is a tuple, none matches nothing."""
+    if not names:
+        return re.compile(r"(?!)")
+    alternation = "|".join(re.escape(name) for name in names)
+    return re.compile(rf"^(?:{alternation})\s*=\s*{value_pattern}\s*$", re.I)
 
 
 def _parse_namespace(value, source):
@@ -270,17 +293,8 @@ def evidence_codes(formats=None):
 
 def load_formats(directory):
     """Load every ``*.json`` format in ``directory``, ordered by ``(order, id)``."""
-    loaded = []
-    for path in sorted(Path(directory).glob("*.json"), key=lambda item: item.name):
-        if not path.is_file():
-            continue
-        try:
-            with path.open("r", encoding="utf-8") as handle:
-                data = json.load(handle)
-        except ValueError as exc:
-            raise GameProfileError(f"{path.name}: invalid JSON: {exc}") from exc
-        loaded.append((path.name, parse_format(
-            data, source=path.name, expected_id=path.stem)))
+    loaded = [(path.name, parse_format(data, source=path.name, expected_id=path.stem))
+              for path, data in iter_json_documents(directory)]
 
     vocabulary = evidence_codes([fmt for _name, fmt in loaded])
     ids, namespaces = {}, {}
@@ -306,6 +320,14 @@ def load_formats(directory):
 
 _active_directory = FORMAT_DIRECTORY
 _cache = None
+# Vocabularies derived from ``format_profiles()``; cleared wherever ``_cache`` is.
+_derived = {}
+
+
+def _memo(key, build):
+    if key not in _derived:
+        _derived[key] = build()
+    return _derived[key]
 
 
 def format_profiles():
@@ -323,11 +345,13 @@ def use_format_directory(directory=None):
     previous = _active_directory
     _active_directory = FORMAT_DIRECTORY if directory is None else Path(directory)
     _cache = None
+    _derived.clear()
     try:
         yield
     finally:
         _active_directory = previous
         _cache = None
+        _derived.clear()
 
 
 def has_emission_role(namespace):
@@ -341,7 +365,7 @@ def has_emission_role(namespace):
 def enabled_handlers(detection):
     """Handlers of the detected game's formats plus the detected runtime format.
 
-    None means every handler (nothing was detected, so no format can be excluded).
+    Nothing detected enables every handler, since no format can be excluded.
     """
     from .registry import game_profile
     format_ids = list(getattr(game_profile(detection.game), "formats", ()) or ())
@@ -349,7 +373,7 @@ def enabled_handlers(detection):
     if runtime is not None:
         format_ids.append(runtime.id)
     if not format_ids:
-        return None
+        return HANDLER_IDS
     return frozenset(handler for format_id in format_ids
                      for handler in format_profile(format_id).handlers)
 
@@ -364,33 +388,37 @@ def format_profile(format_id):
 
 def texture_namespaces():
     """Return the declared texture namespaces in format order."""
-    return tuple(fmt.texture_namespace for fmt in format_profiles()
-                 if fmt.texture_namespace is not None)
+    return _memo("texture_namespaces", lambda: tuple(
+        fmt.texture_namespace for fmt in format_profiles()
+        if fmt.texture_namespace is not None))
 
 
 def texture_check_sections():
     """Return entry-point section name -> pixel slots; earlier formats win ties."""
-    merged = {}
-    for fmt in format_profiles():
-        for name, slots in fmt.texture_check_sections.items():
-            merged.setdefault(name, slots)
-    return merged
+    def build():
+        merged = {}
+        for fmt in format_profiles():
+            for name, slots in fmt.texture_check_sections.items():
+                merged.setdefault(name, slots)
+        return MappingProxyType(merged)
+    return _memo("texture_check_sections", build)
 
 
 def texture_helper_sections():
     """Return the section names that only bind textures."""
-    return frozenset().union(*(fmt.texture_helper_sections for fmt in format_profiles()))
+    return _memo("texture_helper_sections", lambda: frozenset().union(
+        *(fmt.texture_helper_sections for fmt in format_profiles())))
 
 
 def bone_offset_variables():
     """Return every declared bone-offset variable, in format order."""
-    return tuple(dict.fromkeys(
+    return _memo("bone_offset_variables", lambda: tuple(dict.fromkeys(
         fmt.bone_offset_variable for fmt in format_profiles()
-        if fmt.bone_offset_variable))
+        if fmt.bone_offset_variable)))
 
 
 def shapekey_variables():
     """Return ``(id variable, value variable)`` pairs, in format order."""
-    return tuple(dict.fromkeys(
+    return _memo("shapekey_variables", lambda: tuple(dict.fromkeys(
         (fmt.shapekey_id_variable, fmt.shapekey_value_variable)
-        for fmt in format_profiles() if fmt.shapekey_id_variable))
+        for fmt in format_profiles() if fmt.shapekey_id_variable)))

@@ -113,7 +113,6 @@ def _observe(axes, code, section, line):
         strength = fmt.runtime_evidence.get(code)
         if strength:
             _add(runtime, fmt.id, strength, code, section, line)
-    for fmt in format_profiles():
         strength = fmt.texture_api_evidence.get(code)
         if strength:
             _add(texture_api, fmt.id, strength, code, section, line)
@@ -193,16 +192,6 @@ def _zzmi_texture_item(items):
         if direct_match and _resource_namespace(direct_match.group(1)) == "zzmi":
             return section, line, text
     return None
-
-
-def _add_settextures_evidence(axes, namespace, section, line):
-    """Add one command-list API observation across the relevant axes."""
-    _observe(axes, f"{namespace}_settextures", section, line)
-
-
-def _add_resource_namespace_evidence(axes, section, line, code):
-    """Add weak resource-namespace evidence on the axes its formats declare."""
-    _observe(axes, code, section, line)
 
 
 def collect_game_evidence(sections, resources=None):
@@ -301,7 +290,7 @@ def collect_game_evidence(sections, resources=None):
         if not namespace:
             continue
         line = next(iter(lines), section)
-        _add_settextures_evidence(axes, namespace, section, line)
+        _observe(axes, f"{namespace}_settextures", section, line)
 
     # Real mods normally invoke the command list from an override body rather
     # than exposing a section named CommandList\...\SetTextures.  Inspect the
@@ -312,7 +301,7 @@ def collect_game_evidence(sections, resources=None):
         if not match:
             continue
         namespace = match.group(1).lower()
-        _add_settextures_evidence(axes, namespace, section, line)
+        _observe(axes, f"{namespace}_settextures", section, line)
 
     # Texture role resource namespaces identify a binding API, but are weak
     # game evidence by design.  In particular, RabbitFX alone never forces
@@ -330,7 +319,7 @@ def collect_game_evidence(sections, resources=None):
         if namespace in seen_resource_namespaces:
             continue
         seen_resource_namespaces.add(namespace)
-        _add_resource_namespace_evidence(axes, section, line, code)
+        _observe(axes, code, section, line)
 
     direct_item = next(
         (item for item in items if _DIRECT_TEXTURE_RE.match(item[2])), None)
