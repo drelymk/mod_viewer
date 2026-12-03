@@ -1,4 +1,9 @@
-"""Conservative texture recipes for detected game profiles."""
+"""Conservative texture recipes for detected game profiles.
+
+The per-game values come from the bundled game profiles in ``core.games``;
+this module keeps only the role vocabulary, the profile shape and the
+fallback used for unknown mods.
+"""
 
 from dataclasses import dataclass
 
@@ -30,19 +35,9 @@ class TextureProfile:
         """Alias useful to callers that treat a profile as game metadata."""
         return self.name
 
-_PROFILES = {
-    "genshin": TextureProfile("genshin", -1, True),
-    "zzz": TextureProfile("zzz", -1, True),
-    "wuwa": TextureProfile(
-        "wuwa", -1, False, normal_transport_role="normal_data"),
-    # SRMI/HSR texture semantics are intentionally conservative until the
-    # runtime's packed normal/material layout is modeled explicitly.
-    "hsr": TextureProfile("hsr", 1, False),
-    # Unknown mods retain authored keys for inspection; the renderer only
-    # applies a semantic packed-map response when a separate material profile
-    # justifies it.
-    "unknown": TextureProfile("unknown", 1, False),
-}
+# Unknown mods retain authored keys for inspection; the renderer only applies a
+# semantic packed-map response when a separate material profile justifies it.
+_UNKNOWN = TextureProfile("unknown", 1, False)
 
 
 def texture_profile_for(game=None):
@@ -51,5 +46,6 @@ def texture_profile_for(game=None):
         game = game.game
     elif isinstance(game, dict):
         game = game.get("id") or game.get("game")
-    key = str(game or "unknown").lower()
-    return _PROFILES.get(key, _PROFILES["unknown"])
+    from ..games.registry import game_profile
+    profile = game_profile(str(game or "unknown"))
+    return profile.texture if profile else _UNKNOWN

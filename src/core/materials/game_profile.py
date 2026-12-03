@@ -5,7 +5,9 @@ module deliberately looks at the already parsed section projection rather than
 raw files: comments, filenames and folder names must not be able to identify a
 game.  Runtime, game and texture API are separate axes because WWMI and
 RabbitFX, for example, commonly appear together but describe different
-layers.
+layers.  Game-axis weights come from the bundled game profiles in
+``core.games``; the runtime and texture-API axes are fixed here.  Every
+observation is structural.
 """
 
 from collections import defaultdict
@@ -110,6 +112,15 @@ def _add(evidence, profile, strength, code, section, line):
         source=_source(section, line)))
 
 
+def _add_game(evidence, code, section, line):
+    """Weight one structural observation for every profile that scores it."""
+    from ..games.registry import game_profiles
+    for profile in game_profiles():
+        strength = profile.detection.get(code)
+        if strength:
+            _add(evidence, profile.id, strength, code, section, line)
+
+
 def _section_is(section, token):
     return token in str(section).lower()
 
@@ -188,15 +199,14 @@ def _zzmi_texture_item(items):
 def _add_settextures_evidence(game, runtime, texture_api, namespace,
                                section, line):
     """Add one command-list API observation across the relevant axes."""
+    _add_game(game, f"{namespace}_settextures", section, line)
     if namespace == "rabbitfx":
         _add(texture_api, "rabbitfx", 45, "rabbitfx_settextures", section, line)
     elif namespace == "gimi":
         _add(texture_api, "gimi", 45, "gimi_settextures", section, line)
-        _add(game, "genshin", 45, "gimi_settextures", section, line)
         _add(runtime, "gimi", 45, "gimi_settextures", section, line)
     elif namespace == "zzmi":
         _add(texture_api, "zzmi", 45, "zzmi_settextures", section, line)
-        _add(game, "zzz", 45, "zzmi_settextures", section, line)
         _add(runtime, "zzmi", 45, "zzmi_settextures", section, line)
     elif namespace == "wwmi":
         _add(texture_api, "raw", 20, "wwmi_settextures", section, line)
@@ -204,16 +214,15 @@ def _add_settextures_evidence(game, runtime, texture_api, namespace,
 
 def _add_resource_namespace_evidence(game, runtime, texture_api, namespace,
                                      section, line, code):
-    """Add weak resource-namespace evidence without assigning a game."""
+    """Add weak resource-namespace evidence; game weight is profile-owned."""
+    _add_game(game, code, section, line)
     if namespace == "rabbitfx":
         _add(texture_api, "rabbitfx", 30, code, section, line)
     elif namespace == "gimi":
         _add(texture_api, "gimi", 18, code, section, line)
-        _add(game, "genshin", 8, code, section, line)
         _add(runtime, "gimi", 8, code, section, line)
     elif namespace == "zzmi":
         _add(texture_api, "zzmi", 18, code, section, line)
-        _add(game, "zzz", 8, code, section, line)
         _add(runtime, "zzmi", 8, code, section, line)
     elif namespace == "wwmi":
         _add(texture_api, "raw", 12, code, section, line)
@@ -243,7 +252,7 @@ def collect_game_evidence(sections, resources=None):
                 break
     if wwmi_item:
         section, line, _text = wwmi_item
-        _add(game, "wuwa", 100, "wwmi_runtime_marker", section, line)
+        _add_game(game, "wwmi_runtime_marker", section, line)
         _add(runtime, "wwmi", 100, "wwmi_runtime_marker", section, line)
 
     # SRMI has an explicit namespace and runtime-owned buffer vocabulary. It
@@ -259,7 +268,7 @@ def collect_game_evidence(sections, resources=None):
                 break
     if srmi_item:
         section, line, _text = srmi_item
-        _add(game, "hsr", 100, "srmi_runtime_marker", section, line)
+        _add_game(game, "srmi_runtime_marker", section, line)
         _add(runtime, "srmi", 100, "srmi_runtime_marker", section, line)
         _add(texture_api, "raw", 20, "srmi_runtime_marker", section, line)
 
@@ -291,13 +300,16 @@ def collect_game_evidence(sections, resources=None):
     if (not srmi_item and draw_type_route_item and has_vb2_blend
             and check_ib_item and zzmi_texture_item):
         section, line, _text = draw_type_route_item
-        _add(game, "zzz", 90, "zzz_draw_type_vb2_blend", section, line)
+        _add_game(game, "zzz_draw_type_vb2_blend", section, line)
         _add(runtime, "zzmi", 80, "zzz_draw_type_vb2_blend", section, line)
         if vb2_item:
             _add(runtime, "zzmi", 80, "zzmi_vb2_blend_binding",
                  vb2_item[0], vb2_item[1])
+            _add_game(game, "zzmi_vb2_blend_binding", vb2_item[0], vb2_item[1])
         _add(runtime, "zzmi", 60, "zzz_draw_type_checktextureoverride",
              check_ib_item[0], check_ib_item[1])
+        _add_game(game, "zzz_draw_type_checktextureoverride",
+                  check_ib_item[0], check_ib_item[1])
 
     # Classic GIMI routing is the combination, not any one resource name:
     # Position/Blend/Texcoord sections with the blend buffer on vb1.
@@ -312,7 +324,7 @@ def collect_game_evidence(sections, resources=None):
         and has_vb1_blend)
     if classic_gimi_routing:
         section, line, _text = vb1_item
-        _add(game, "genshin", 75, "gimi_position_blend_texcoord", section, line)
+        _add_game(game, "gimi_position_blend_texcoord", section, line)
         _add(runtime, "gimi", 65, "gimi_position_blend_texcoord", section, line)
 
         legacy_texture_item = _legacy_direct_texture_item(items, sections)
@@ -320,6 +332,8 @@ def collect_game_evidence(sections, resources=None):
             _add(texture_api, "gimi", 32,
                  "gimi_classic_direct_textures",
                  legacy_texture_item[0], legacy_texture_item[1])
+            _add_game(game, "gimi_classic_direct_textures",
+                      legacy_texture_item[0], legacy_texture_item[1])
 
     # SetTextures sections are useful API evidence.  A command-list API is
     # stronger than a bare Resource namespace, but still does not use a
@@ -373,15 +387,23 @@ def collect_game_evidence(sections, resources=None):
             if namespace == "rabbitfx":
                 _add(texture_api, "rabbitfx", 30,
                      "rabbitfx_direct_binding", direct_item[0], direct_item[1])
+                _add_game(game, "rabbitfx_direct_binding",
+                          direct_item[0], direct_item[1])
             elif namespace == "gimi":
                 _add(texture_api, "gimi", 18,
                      "gimi_direct_binding", direct_item[0], direct_item[1])
+                _add_game(game, "gimi_direct_binding",
+                          direct_item[0], direct_item[1])
             elif namespace == "zzmi":
                 _add(texture_api, "zzmi", 18,
                      "zzmi_direct_binding", direct_item[0], direct_item[1])
+                _add_game(game, "zzmi_direct_binding",
+                          direct_item[0], direct_item[1])
     if direct_item and not texture_api:
         _add(texture_api, "raw", 15, "direct_ps_texture_binding",
              direct_item[0], direct_item[1])
+        _add_game(game, "direct_ps_texture_binding",
+                  direct_item[0], direct_item[1])
 
     return game, runtime, texture_api
 

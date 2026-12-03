@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "id": "zzz",
+  "label": "Zenless Zone Zero",
+  "order": 20,
+  "asset_type": "ZZMI",
+  "asset_texture_api": "zzmi",
+  "detection": {
+    "evidence": {
+      "zzz_draw_type_vb2_blend": 90,
+      "zzmi_settextures": 45,
+      "zzmi_resource_namespace": 8,
+      "zzmi_resource_assignment": 8
+    }
+  },
+  "texture": {
+    "normal_y_sign": -1,
+    "bind_normal_map": true,
+    "normal_transport_role": "normal_map"
+  },
+  "geometry": {
+    "reverse_winding": false
+  },
+  "materials": [
+    {
+      "texture_apis": [
+        "zzmi",
+        "rabbitfx"
+      ],
+      "fields": {
+        "normal_xy": [
+          "r",
+          "g"
+        ],
+        "material_id": "material_map.r",
+        "metalness": "light_map.g",
+        "specular": "material_map.b",
+        "shadow_threshold": 0.5,
+        "shadow_softness": 0.04,
+        "shadow_level": 0.35,
+        "shadow_influence": 0.45,
+        "direct_shadow_model": "zzz_toon"
+      },
+      "notes": [
+        "ZZZ toon diffuse uses N.L only. LightMap.G is the validated metallic input and must not be reused as a shadow mask without new evidence."
+      ]
+    }
+  ]
+}

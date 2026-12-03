@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 import os
 
+from core.games.registry import game_for_asset_type
 from core.materials.profiles import material_profile_for
 from core.geometry.identity import (
     DrawOccurrence, MeshIdentity, make_geometry_match, normalize_identity_source,
@@ -93,7 +94,9 @@ class AssetLoadResult:
 
 def _build_asset_payload(asset_type, root, record, parts, *, geometry,
                          warnings=(), asset_fill=False):
-    game = {"GIMI": "genshin", "ZZMI": "zzz", "WWMI": "wuwa"}[asset_type]
+    game = game_for_asset_type(asset_type)
+    if game is None:
+        raise KeyError(asset_type)
     root_id = os.path.normcase(os.path.abspath(root))
     identity_root = f"asset/{asset_root_id(root)}/{asset_type}"
     source = record.get("path", "") if isinstance(record, dict) else ""

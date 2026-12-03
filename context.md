@@ -44,6 +44,7 @@ documentation, comments and tests; use portable fixtures instead.
 | [asset-capture.md](context/asset-capture.md) | Add/Update Asset from frame dumps, capture texture roles, GIMI face placement, Manager captures |
 | [texture-save.md](context/texture-save.md) | color adjustment preview and Save to Texture |
 | [materials.md](context/materials.md) | renderer, TSL materials, game material channels, AO/shadows |
+| [game-profiles.md](context/game-profiles.md) | game profile JSON, registry, detection weights, per-game texture/material/geometry values, Asset type mapping |
 | [weight-rig.md](context/weight-rig.md) | Weight data, Rig.json, mod palette proofs, model rig, posing, Physics, humanoid controls |
 | [animation-playback.md](context/animation-playback.md) | game-clip catalogs, playback, sequences, root motion, secondary motion, shared libraries, props |
 | [game-extract.md](context/game-extract.md) | any game-folder extraction (shared runtime, trust, install rules) |

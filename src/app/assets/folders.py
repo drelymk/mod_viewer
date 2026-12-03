@@ -2,10 +2,11 @@
 
 import os
 
+from core.games.registry import asset_types
 from app.settings import config
 
 
-ASSET_TYPES = frozenset({"GIMI", "ZZMI", "WWMI"})
+ASSET_TYPES = frozenset(asset_types())
 
 
 class AssetFolderError(ValueError):

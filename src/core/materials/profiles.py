@@ -5,9 +5,11 @@ stock normal map.  Material interpretations are a separate concern: they
 describe which channels in an intact packed texture have a meaning for the
 viewer shader.  Keeping the two tables separate prevents a transport recipe
 from silently becoming a rendering assumption.
+
+The per-game rules come from the bundled game profiles in ``core.games``.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from .kind import MATERIAL_KINDS
 
@@ -179,107 +181,38 @@ class MaterialInterpretation:
         return result
 
 
-def _base_profile_for(game, texture_api):
-    if game == "zzz" and texture_api in ("zzmi", "rabbitfx"):
-        return MaterialInterpretation(
-            id=f"zzz:{texture_api}", game=game, texture_api=texture_api,
-            normal_xy=("r", "g"),
-            material_id=ChannelRef("material_map", "r"),
-            # ZZZ toon diffuse currently uses N·L only. LightMap.G remains
-            # the validated metallic input and must not be reused as a shadow
-            # mask without new evidence.
-            metalness=ChannelRef("light_map", "g"),
-            specular=ChannelRef("material_map", "b"),
-            shadow_threshold=0.5,
-            shadow_softness=0.04,
-            shadow_level=0.35,
-            shadow_influence=0.45,
-            direct_shadow_model="zzz_toon",
-        )
-    if game == "genshin" and texture_api in ("gimi", "rabbitfx"):
-        return MaterialInterpretation(
-            id=f"genshin:{texture_api}", game=game,
-            texture_api=texture_api,
-            normal_xy=("r", "g"),
-            # G is the validated first toon-shadow input. A classifies the
-            # authored material region and B gates the toon highlight area;
-            # both are read from this same intact packed texture.
-            shadow_mask=ChannelRef("light_map", "g"),
-            material_id=ChannelRef("light_map", "a"),
-            material_id_decoder="genshin_5_region",
-            metalness=ChannelRef("light_map", "r"),
-            # R remains the first-pass specular response. B controls the
-            # highlight threshold and is deliberately not an intensity map.
-            specular=ChannelRef("light_map", "r"),
-            specular_area=ChannelRef("light_map", "b"),
-            metalness_scale=0.08,
-            specular_scale=1.0,
-            specular_influence=0.15,
-            toon_specular_shininess=10.0,
-            toon_specular_threshold_bias=1.015,
-            toon_specular_softness=0.0,
-            toon_specular_metal_cutoff=0.90,
-            shadow_threshold=0.5,
-            shadow_softness=0.04,
-            shadow_level=0.35,
-            shadow_influence=0.45,
-            direct_shadow_model="genshin_toon",
-        )
-    if game == "wuwa":
-        # RabbitFX/WuWa's packed normal/material layout is retained for the
-        # shader adapter. The conservative base keeps B/A diagnostic-only;
-        # the exact reliable body specialization adds its own response refs.
-        kwargs = {
-            "normal_xy": ("r", "g"),
-            "normal_source": "normal_data",
-            "normal_data_b": ChannelRef("normal_data", "b"),
-            "normal_data_a": ChannelRef("normal_data", "a"),
-        }
-        if texture_api == "rabbitfx":
-            kwargs.update(
-                shadow_mask=ChannelRef("light_map", "g"),
-                direct_shadow_model="wuwa_base",
-                emission_source="emission_map_rgb",
-            )
-        return MaterialInterpretation(
-            id=f"wuwa:{texture_api}", game=game, texture_api=texture_api,
-            **kwargs,
-        )
-    return None
-
-
-def _specialized_profile_for(game, texture_api, material_kind):
-    """Return a validated kind-specific profile, when one exists.
-
-    Only reliable exact-kind selection reaches this hook.  The first
-    production specialization is intentionally limited to WuWa RabbitFX
-    body/cloth semantics; other kinds keep the conservative base profile.
-    """
-    if (game, texture_api, material_kind) != ("wuwa", "rabbitfx", "body"):
-        return None
-    base = _base_profile_for(game, texture_api)
-    if base is None:
-        return None
-    return replace(
-        base,
-        id="wuwa:rabbitfx:body",
-        material_kind="body",
-        toon_specular_mask=ChannelRef("normal_data", "b"),
-        metal_route=ChannelRef("normal_data", "a"),
-        direct_specular_model="wuwa_body",
-        wuwa_specular_power=1.0,
-        wuwa_toon_specular_cutoff=0.1,
-        wuwa_specular_mask_cutoff=0.5,
-    )
-
-
 def _profile_for(game, texture_api, material_kind="unknown"):
+    """Merge the bundled game profile's material rules for one texture API.
+
+    Matching kind-``unknown`` rules merge in file order into a base profile.
+    Only a reliable exact ``material_kind`` layers its own matching rules over
+    that base.  A game without a base rule for the API has no interpretation.
+    """
+    from ..games.registry import game_profile
+    profile = game_profile(game)
+    if profile is None:
+        return None
+    base = [rule for rule in profile.materials
+            if rule.material_kind == "unknown" and rule.matches(texture_api)]
+    if not base:
+        return None
+    fields, profile_id = {}, f"{profile.id}:{texture_api}"
+    for rule in base:
+        fields.update(rule.fields)
+        profile_id = rule.id or profile_id
+    kind = "unknown"
     if material_kind != "unknown":
-        specialized = _specialized_profile_for(
-            game, texture_api, material_kind)
-        if specialized is not None:
-            return specialized
-    return _base_profile_for(game, texture_api)
+        special = [rule for rule in profile.materials
+                   if rule.material_kind == material_kind and rule.matches(texture_api)]
+        if special:
+            kind, special_id = material_kind, f"{profile_id}:{material_kind}"
+            for rule in special:
+                fields.update(rule.fields)
+                special_id = rule.id or special_id
+            profile_id = special_id
+    return MaterialInterpretation(
+        id=profile_id, game=profile.id, texture_api=texture_api,
+        material_kind=kind, **fields)
 
 
 def material_profile_for(game=None, texture_api=None, material_kind="unknown"):
