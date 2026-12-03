@@ -494,9 +494,22 @@ def _convert_job(client, job, rig, avatar, morphs, companions=(), skinned=frozen
                 found.append((row, clip, paths))
         if sum(len(paths) for _row, _clip, paths in found) != len(frozenset().union(*(paths for _row, _clip, paths in found))):
             found = []
-        return zzz_animation.convert(body, client.work, rig, avatar, morphs, layer=skin, mask=job["mask"],
-                                     max_unresolved=job["unresolved"],
-                                     companions=[(clip, paths) for _row, clip, paths in found]), skin is not None, [row for row, _clip, _paths in found]
+
+        def convert():
+            return zzz_animation.convert(body, client.work, rig, avatar, morphs, layer=skin, mask=job["mask"],
+                                         max_unresolved=job["unresolved"],
+                                         companions=[(clip, paths) for _row, clip, paths in found])
+        result = convert()
+        if found:
+            # Only one of several outfits standing in one place is drawn, so those siblings are not added.
+            own = [{hash_to_bone[path] for path in paths} for _row, _clip, paths in found]
+            body_bones = set(result[5]).difference(*own)
+            apart = [item for item, bones in zip(found, own)
+                     if zzz_siblings.stands_apart(rig, result[0], result[1], body_bones, bones)]
+            if len(apart) != len(found):
+                found = apart
+                result = convert()
+        return result, skin is not None, [row for row, _clip, _paths in found]
     finally:
         # Sample buffers belong to a single clip.
         clear_samples(client.work)
@@ -552,13 +565,18 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     entries = preserve_library(asset, library, rig, previous, validated_morphs=validated_morphs)
     existing = {key: document(library / entry["file"]) for key, entry in entries.items()}
     facial = zzz_morphs.prepare(chosen, captured, index)
-    clips = [row for row in index if row["type"] == "AnimationClip" and row["name"].startswith(chosen["family"] + "_Ani_")]
+    # An install keeps outdated block copies of a clip beside the patched one the game plays.
+    outdated = zzz_index.outdated_copies(getattr(client, "root", None), [row for row in index if row["type"] == "AnimationClip"])
+    rows = [row for row in index if row["type"] != "AnimationClip" or zzz_index.identity(row) not in outdated]
+    for source in sorted(outdated):
+        _discard_clip(library, entries, existing, source)
+    clips = [row for row in rows if row["type"] == "AnimationClip" and row["name"].startswith(chosen["family"] + "_Ani_")]
     if not clips or len(clips) > 4096:
         raise ValueError("No bounded character animation set was found for the verified ZZZ Avatar.")
     # The controllers play body clips (often the base outfit's) under the family's masked skin
     # layer, so clips come from paired states first; family clips no state pairs convert on their own.
     controllers = _family_controllers(client, index, chosen["family"], cancel)
-    jobs, pair_states, skipped = _paired_jobs(controllers, index)
+    jobs, pair_states, skipped = _paired_jobs(controllers, rows)
     used = {zzz_index.identity(row) for job in jobs for row in (job["body"], job["skin"]) if row is not None}
     for row in clips:
         if zzz_index.identity(row) not in used:
@@ -568,7 +586,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     # A clip keying no bone any captured mesh is skinned to (a companion's own bones) moves nothing of the model.
     skinned = {bone for palette in rig["components"] for bone in palette["bone_map"].values()}
     # Sibling outfits of the prefab (another family's renderers on skeletons this family's clips never key).
-    companions = zzz_siblings.Companions(index, zzz_siblings.avatar_families(index, _family), chosen["family"],
+    companions = zzz_siblings.Companions(rows, zzz_siblings.avatar_families(rows, _family), chosen["family"],
                                          [rig["bones"][bone]["name"] for bone in sorted(skinned)])
     imported, provenance, seen, claimed = 0, [], {}, set()
     # (CAB casefold, PathID) -> the (clip key, duration) values of the converted clips a clip takes part in.

@@ -10,9 +10,17 @@ resolved bones and skinned bones show it complements the body clip
 
 import re
 
+import numpy as np
+
 from . import zzz_index
+from .pipeline import rest_worlds
+from .zzz_props import _GROUND_TOLERANCE, _local_matrices
 
 _PREFIX = r"Avatar_(?:(?:Female|Male)_)?(?:Size\d+|Type\d+)_"
+# Outfits of one prefab share the Avatar origin; the game draws a sibling beside the body only
+# where its character root stands at least this far (metres, along the ground) from the body's.
+# Coinciding outfits (dialogue, idle and city clips of a multi-form character) are alternatives.
+MIN_SEPARATION = .2
 
 
 def _stem(family):
@@ -77,3 +85,62 @@ class Companions:
             if len({(row["cab"].casefold(), row["path_id"]) for row in rows}) == 1:
                 found.append(min(rows, key=zzz_index.identity))
         return found
+
+
+def _main_root(parents, bones):
+    """The top bone of ``bones`` heading the most of them (lowest index on ties), or None."""
+    counts = {}
+    for bone in bones:
+        top = bone
+        while parents[top] in bones:
+            top = parents[top]
+        counts[top] = counts.get(top, 0) + 1
+    return min(counts, key=lambda top: (-counts[top], top)) if counts else None
+
+
+def stands_apart(rig, binary, frames, body_bones, sibling_bones):
+    """Whether a merged sibling's character stands apart from the body clip's character.
+
+    ``binary`` starts with the converted frame-major TQS table (``frames`` x rig bones x 10)
+    and ``body_bones``/``sibling_bones`` are the rig bones each clip writes. The sibling's
+    character root is the top of its bones heading most of them; the body's is the sibling of
+    that root (same parent) heading most body bones. The sibling stands apart when, in some
+    frame, its root is above the Avatar ground and at least ``MIN_SEPARATION`` along the ground
+    from the body's root. Without a body character beside it there is no evidence, so it stands.
+    """
+    bones = rig["bones"]
+    parents = [int(bone["parent"]) for bone in bones]
+    sibling = _main_root(parents, set(sibling_bones))
+    if sibling is None or parents[sibling] < 0:
+        return True
+    beside = {bone for bone in body_bones if bone not in sibling_bones}
+    tops = {}
+    for bone in beside:
+        top = bone
+        while top >= 0 and parents[top] != parents[sibling]:
+            top = parents[top]
+        if top >= 0 and top != sibling:
+            tops[top] = tops.get(top, 0) + 1
+    if not tops:
+        return True
+    body = min(tops, key=lambda top: (-tops[top], top))
+    chains = []
+    for bone in (sibling, body):
+        chain = []
+        while bone >= 0:
+            chain.append(bone)
+            bone = parents[bone]
+        chains.append(chain[::-1])
+    values = np.frombuffer(binary, "<f4", count=frames * len(bones) * 10).reshape(frames, len(bones), 10)
+    world = {}
+    for bone in dict.fromkeys(chains[0] + chains[1]):
+        local = _local_matrices(np.asarray(values[:, bone], dtype=float))
+        world[bone] = local if parents[bone] < 0 else world[parents[bone]] @ local
+    root = np.asarray(rest_worlds(bones, affine=True)[0], dtype=float)
+    normal = np.linalg.inv(root[:3, :3]).T @ np.array([0.0, 1.0, 0.0])
+    normal /= np.linalg.norm(normal)
+    position, other = world[sibling][:, :3, 3], world[body][:, :3, 3]
+    offset = position - other
+    along = np.linalg.norm(offset - np.outer(offset @ normal, normal), axis=1)
+    height = position @ normal - normal @ root[:3, 3]
+    return bool(np.any((height >= _GROUND_TOLERANCE) & (along >= MIN_SEPARATION)))

@@ -22,7 +22,7 @@ except ImportError:
     raise
 
 from app.bridge.api import ModViewerAPI
-from app.runtime import server, webview2
+from app.runtime import server, update_check, webview2
 
 __all__ = ["ModViewerAPI", "main", "parse_args"]
 
@@ -61,7 +61,7 @@ def main(argv=None):
         min_size=(900, 600),
     )
     api._window = window
-    webview.start()
+    webview.start(update_check.check_for_update, (window,))
     return 0
 
 
