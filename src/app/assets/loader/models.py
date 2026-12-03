@@ -100,6 +100,7 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
     root_id = os.path.normcase(os.path.abspath(root))
     identity_root = f"asset/{asset_root_id(root)}/{asset_type}"
     source = record.get("path", "") if isinstance(record, dict) else ""
+    # The Asset type id doubles as its texture API id (gimi, zzmi, wwmi).
     profile = material_profile_for(game, asset_type.lower())
     profiles = {profile.id: profile.to_metadata()}
     meshes = {}

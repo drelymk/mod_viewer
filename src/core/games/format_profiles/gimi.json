@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "id": "gimi",
+  "label": "GIMI",
+  "order": 20,
+  "handlers": [
+    "stock_skin_pass_palette",
+    "binding_history_palette"
+  ],
+  "texture_namespace": {
+    "name": "GIMI"
+  },
+  "detection": {
+    "runtime": {
+      "gimi_settextures": 45,
+      "gimi_resource_namespace": 8,
+      "gimi_resource_assignment": 8,
+      "gimi_position_blend_texcoord": 65
+    },
+    "texture_api": {
+      "gimi_settextures": 45,
+      "gimi_resource_namespace": 18,
+      "gimi_resource_assignment": 18,
+      "gimi_classic_direct_textures": 32,
+      "gimi_direct_binding": 18
+    }
+  },
+  "notes": "Older ZZMI exports keep the classic Position/Blend/Texcoord routing that detects as GIMI, yet prove their palette through a Blend pass binding history, so GIMI keeps the binding-history proof."
+}

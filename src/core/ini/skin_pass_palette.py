@@ -1,16 +1,16 @@
-"""Prove native GIMI palettes from a mod's stock skinning-pass Blend overrides.
+"""Prove native palettes from a stock skinning pass over the Blend stream.
 
-GIMI skins each model once, in a pass whose override binds the Blend stream at
-vb1, skips the original draw and issues ``draw = <vertices>, 0``. A Blend file
-bound only there, unchanged and unaliased, uses the native renderer palette of
-that pass's input hash.
+The stock skinning-pass structure GIMI-style mods emit: an override binds the
+Blend stream at vb1, skips the original draw and issues ``draw = <vertices>, 0``.
+A Blend file bound only there, unchanged and unaliased, uses the native renderer
+palette of that pass's input hash.
 """
 
 import re
 
 from ..geometry.skinning import normalize_skinning_source_file
-from .wwmi_skeleton import _commands
-from .zzz_skeleton import _TEXTURE_HELPERS, safe_call_sections
+from .skeleton_programs import _commands
+from .binding_history_palette import safe_call_sections, texture_helpers
 
 class _Helpers(frozenset):
     """Stock pixel helpers, including every entry point of the stock TexFx library.
@@ -25,8 +25,10 @@ class _Helpers(frozenset):
 
 # GIMI's stock pixel helpers, the counterparts of ZZMI's SetTextures: ORFix/NNFix
 # and GIMI texture binding only touch pixel-shader state.
-_HELPERS = _Helpers({*_TEXTURE_HELPERS, r"commandlist\global\orfix\orfix", r"commandlist\global\orfix\nnfix",
-                     r"commandlist\gimi\settextures"})
+def _helpers():
+    """Build GIMI's helper set at call time so format vocabulary overrides apply."""
+    return _Helpers({*texture_helpers(), r"commandlist\global\orfix\orfix",
+                     r"commandlist\global\orfix\nnfix", r"commandlist\gimi\settextures"})
 # Multi-variant mods take the vertex count from a variable; the pass is the same.
 _SKIN_DRAW = re.compile(r"draw = (?:\d+|\$[\w\\.]+) ?, ?0$")
 _BLEND_SLOT = 1
@@ -58,7 +60,7 @@ def _closure_texts(commands, name):
     return texts
 
 
-def stock_gimi_palette_sources(sections, resources, section_info):
+def skin_pass_palette_sources(sections, resources, section_info):
     """Retain native input hashes for file-backed, unremapped skinning-pass vb1 streams.
 
     Returns ``(blend_hashes, safe_sections)``: native hashes per Blend file and
@@ -68,7 +70,7 @@ def stock_gimi_palette_sources(sections, resources, section_info):
     commands = _commands(sections) if candidates else {}
     if not commands:
         return {}, set()
-    safe_sections = safe_call_sections(commands, _HELPERS)
+    safe_sections = safe_call_sections(commands, _helpers())
     # Any assignment to, or non-vb1 use of, a Blend resource can write through
     # the immutable file binding.
     written, referenced = set(), set()
@@ -102,7 +104,7 @@ def stock_gimi_palette_sources(sections, resources, section_info):
     return {file: tuple(sorted(values)) for file, values in hashes.items()}, safe_sections
 
 
-def stock_gimi_position_hashes(section_info, safe_sections, resolve_vertex_info):
+def skin_pass_position_hashes(section_info, safe_sections, resolve_vertex_info):
     """Native hashes of file-backed vb0 position streams bound by hash overrides without draws.
 
     A mod's Blend hash can be unknown to an extracted Asset (it changes with a game

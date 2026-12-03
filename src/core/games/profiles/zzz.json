@@ -2,9 +2,18 @@
   "schema": 1,
   "id": "zzz",
   "label": "Zenless Zone Zero",
+  "formats": ["zzmi"],
   "order": 20,
-  "asset_type": "ZZMI",
-  "asset_texture_api": "zzmi",
+  "asset": {
+    "type": "ZZMI",
+    "layout": "hash_components",
+    "index_dialect": "zzmi",
+    "texture_api": "zzmi",
+    "capture_skinning": true,
+    "merged_skeleton_layout": true,
+    "rig_rest_positions": true,
+    "clip_label_separator": "_Ani_"
+  },
   "detection": {
     "evidence": {
       "zzz_draw_type_vb2_blend": 90,

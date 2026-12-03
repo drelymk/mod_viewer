@@ -41,7 +41,8 @@ class IniAnalysis:
 
 def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
                 seen=None, extra_gating_vars=None, qualified_vars=None,
-                canonical_vars=None, resource_source=None, external_neutral=frozenset()):
+                canonical_vars=None, resource_source=None, external_neutral=frozenset(),
+                handlers=None, evidence=None):
     """Analyze ``sections`` once and return all derived semantic models.
 
     Extractors accept the shared canonical spelling map so a normal load does
@@ -49,13 +50,17 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
     receives the already-known gating set instead of rediscovering toggles,
     menu variables and state rules internally. The shared draw scan also keeps
     a resolved texture index for INIs that do not produce any geometry groups.
+
+    ``evidence`` is a precollected ``(game, runtime, texture_api)`` evidence
+    tuple; ``handlers`` limits the palette proofs (None enables all).
     """
     if canonical_vars is None:
         canonical_vars = canonical_var_names(sections)
     resources = (ResourceTable.normalize(resources) if resources is not None
                  else extract_resources(sections))
-    game_evidence, runtime_evidence, texture_api_evidence = \
-        collect_game_evidence(sections, resources)
+    if evidence is None:
+        evidence = collect_game_evidence(sections, resources)
+    game_evidence, runtime_evidence, texture_api_evidence = evidence
     toggles = extract_toggle_keys(
         sections, var_prefix=var_prefix, source=source,
         canonical_vars=canonical_vars)
@@ -122,7 +127,8 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
         seen=seen, gating_vars=scan_gating_vars,
         animation_vars=animation_analysis.frame_vars,
         qualified_vars=qualified_vars, section_info=section_info,
-        resource_source=resource_source, external_neutral=external_neutral)
+        resource_source=resource_source, external_neutral=external_neutral,
+        handlers=handlers)
     return IniAnalysis(
         sections=sections,
         canonical_vars=canonical_vars,

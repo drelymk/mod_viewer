@@ -266,7 +266,7 @@ def _explicit_textures(root, metadata_relative, component, ordinal, files, textu
     return textures
 
 
-def load_wwmi_asset(root, record, *, texture_source=None, part_filter=None):
+def load_component_metadata_asset(asset_type, root, record, *, texture_source=None, part_filter=None):
     parts = []
     warnings = []
     convention = geometry_convention_for("wuwa")
@@ -381,7 +381,7 @@ def load_wwmi_asset(root, record, *, texture_source=None, part_filter=None):
                     root, metadata_relative, component, ordinal, component_files, texture_source,
                     asset_paths.safe_asset_dir(root, record.get("path", "")), authored_only=raw.get("format") != FORMAT)
             parts.append(AssetMeshPart(
-                key=key, label=label, asset_type="WWMI", asset_path=source_path,
+                key=key, label=label, asset_type=asset_type, asset_path=source_path,
                 geometry_hash=geometry_hash, component_name=name,
                 classification=(str(component.get("classification"))
                                 if component.get("classification") else name),
@@ -395,4 +395,4 @@ def load_wwmi_asset(root, record, *, texture_source=None, part_filter=None):
     return AssetAdapterResult(tuple(parts), tuple(warnings))
 
 
-__all__ = ["load_wwmi_asset"]
+__all__ = ["load_component_metadata_asset"]

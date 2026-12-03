@@ -27,7 +27,7 @@ def enrich_mod_analysis(parsed, context):
     if asset_game and parsed.game.game != asset_game:
         texture_api = parsed.game.texture_api
         if texture_api in ("unknown", "raw"):
-            texture_api = game_profile(asset_game).asset_texture_api or texture_api
+            texture_api = game_profile(asset_game).asset.texture_api or texture_api
         parsed.game = replace(parsed.game, game=asset_game, texture_api=texture_api)
     complete_index = (
         availability.get("configured_roots", 0) > 0

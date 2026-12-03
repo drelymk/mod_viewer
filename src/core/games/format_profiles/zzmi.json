@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "id": "zzmi",
+  "label": "ZZMI",
+  "order": 30,
+  "handlers": ["compute_concat_palette", "binding_history_palette"],
+  "texture_namespace": {
+    "name": "ZZMI"
+  },
+  "detection": {
+    "runtime": {
+      "zzz_draw_type_vb2_blend": 80,
+      "zzmi_vb2_blend_binding": 80,
+      "zzz_draw_type_checktextureoverride": 60,
+      "zzmi_settextures": 45,
+      "zzmi_resource_namespace": 8,
+      "zzmi_resource_assignment": 8
+    },
+    "texture_api": {
+      "zzmi_settextures": 45,
+      "zzmi_resource_namespace": 18,
+      "zzmi_resource_assignment": 18,
+      "zzmi_direct_binding": 18
+    }
+  },
+  "vocabulary": {
+    "texture_check_sections": {
+      "commandlistskintexture": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      "commandlist\\zzmiv1\\skintexture": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    },
+    "texture_helper_sections": [
+      "commandlist\\zzmi\\settextures"
+    ],
+    "notes": "These runtime entry points check native pixel slots 1-10; a locally defined section takes precedence."
+  }
+}

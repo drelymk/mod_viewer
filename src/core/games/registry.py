@@ -18,7 +18,8 @@ import re
 from types import MappingProxyType
 import typing
 
-from .evidence import GAME_EVIDENCE_CODES
+from .formats import (
+    GameProfileError, evidence_codes, format_profiles, use_format_directory)
 from ..textures.profiles import TextureProfile
 from ..geometry.conventions import GeometryConvention
 from ..materials.profiles import ChannelRef, MaterialInterpretation
@@ -27,15 +28,25 @@ from ..materials.kind import MATERIAL_KINDS
 
 PROFILE_DIRECTORY = Path(__file__).resolve().parent / "profiles"
 RESERVED_IDS = frozenset({"unknown", "none"})
-# Asset layouts are still code (indexing, loading, enrichment); a profile may only
-# name one of the layouts that code implements.
-SUPPORTED_ASSET_TYPES = frozenset({"GIMI", "ZZMI", "WWMI"})
+# Asset layouts are code (indexing, loading, enrichment); a profile names one of
+# these families and may reuse an existing family for its own Asset type.
+ASSET_LAYOUTS = frozenset({"hash_components", "component_metadata"})
+ASSET_INDEX_DIALECTS = frozenset({"gimi", "zzmi"})
+_ASSET_TYPE_RE = re.compile(r"[A-Z][A-Z0-9_]*")
+# Capabilities that only the hash-component family implements.
+_HASH_ONLY_CAPABILITIES = (
+    "capture_skinning", "face_alignment", "weightless_attachment",
+    "merged_skeleton_layout")
+_ASSET_CAPABILITIES = _HASH_ONLY_CAPABILITIES + ("rig_rest_positions",)
+_ASSET_KEYS = frozenset({
+    "type", "layout", "index_dialect", "texture_api", "clip_label_separator",
+    "notes", *_ASSET_CAPABILITIES})
 
 _ID_RE = re.compile(r"[a-z][a-z0-9_]*")
 _API_RE = re.compile(r"[a-z][a-z0-9_]*")
 _TOP_LEVEL_KEYS = frozenset({
-    "schema", "id", "label", "order", "asset_type", "asset_texture_api",
-    "detection", "texture", "geometry", "materials", "notes",
+    "schema", "id", "label", "order", "asset",
+    "detection", "texture", "geometry", "materials", "notes", "formats",
 })
 _RULE_KEYS = frozenset({"texture_apis", "material_kind", "id", "fields", "notes"})
 _CHANNEL_KEYS = frozenset({"source", "channel", "invert"})
@@ -45,10 +56,6 @@ _CHANNEL_FIELDS = frozenset({
 })
 # Rule identity fields are owned by the profile loader, not by rule fields.
 _RULE_EXCLUDED_FIELDS = frozenset({"id", "game", "texture_api", "material_kind"})
-
-
-class GameProfileError(ValueError):
-    """A game profile file is unreadable or violates the profile schema."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -65,18 +72,42 @@ class MaterialRule:
 
 
 @dataclasses.dataclass(frozen=True)
+class AssetSpec:
+    """Validated Asset Folder layout that a game profile declares."""
+
+    type: str  # persisted Asset Folder type id
+    layout: str  # one of ASSET_LAYOUTS
+    index_dialect: str | None  # "gimi" | "zzmi" for hash_components, else None
+    texture_api: str | None
+    capture_skinning: bool = False
+    face_alignment: bool = False
+    weightless_attachment: bool = False
+    merged_skeleton_layout: bool = False
+    rig_rest_positions: bool = False
+    clip_label_separator: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
 class GameProfile:
     """Validated, immutable per-game values."""
 
     id: str
     label: str
     order: int
-    asset_type: str | None
-    asset_texture_api: str | None
+    asset: AssetSpec | None
     detection: MappingProxyType  # evidence code -> strength
     texture: TextureProfile
     geometry: GeometryConvention
     materials: tuple  # tuple[MaterialRule, ...]
+    formats: tuple = ()  # format ids this game uses; validated against loaded formats
+
+    @property
+    def asset_type(self):
+        return self.asset.type if self.asset is not None else None
+
+    @property
+    def asset_texture_api(self):
+        return self.asset.texture_api if self.asset is not None else None
 
 
 def _fail(source, path, message):
@@ -223,8 +254,68 @@ def _parse_rule(item, source, path, profile_id):
         fields=MappingProxyType(parsed))
 
 
-def parse_profile(data, source="<profile>", expected_id=None):
-    """Validate one decoded profile object and return a ``GameProfile``."""
+def _parse_asset(value, source):
+    """Validate the optional ``asset`` object and return an ``AssetSpec`` or None."""
+    if value is None:
+        return None
+    asset = _object(value, source, "asset", _ASSET_KEYS)
+    _check_notes(asset.get("notes"), source, "asset.notes")
+
+    asset_type = _required(asset, source, "type")
+    if not isinstance(asset_type, str) or not _ASSET_TYPE_RE.fullmatch(asset_type):
+        _fail(source, "asset.type", "must match ^[A-Z][A-Z0-9_]*$")
+
+    layout = _required(asset, source, "layout")
+    if not isinstance(layout, str) or layout not in ASSET_LAYOUTS:
+        _fail(source, "asset.layout", f"must be one of {sorted(ASSET_LAYOUTS)}")
+
+    index_dialect = asset.get("index_dialect")
+    if layout == "hash_components":
+        if not isinstance(index_dialect, str) or index_dialect not in ASSET_INDEX_DIALECTS:
+            _fail(source, "asset.index_dialect",
+                  f"required for hash_components; must be one of {sorted(ASSET_INDEX_DIALECTS)}")
+    elif "index_dialect" in asset:
+        _fail(source, "asset.index_dialect", "only allowed with hash_components")
+
+    texture_api = asset.get("texture_api")
+    if texture_api is not None and (
+            not isinstance(texture_api, str) or not _API_RE.fullmatch(texture_api)):
+        _fail(source, "asset.texture_api", "must be a texture API name")
+
+    values = {}
+    for name in _ASSET_CAPABILITIES:
+        if name not in asset:
+            continue
+        if not isinstance(asset[name], bool):
+            _fail(source, f"asset.{name}", "must be a boolean")
+        if name in _HASH_ONLY_CAPABILITIES and layout != "hash_components":
+            _fail(source, f"asset.{name}", "only allowed with hash_components")
+        values[name] = asset[name]
+
+    separator = asset.get("clip_label_separator")
+    if separator is not None and (not isinstance(separator, str) or not separator):
+        _fail(source, "asset.clip_label_separator", "must be null or a non-empty string")
+
+    return AssetSpec(
+        type=asset_type,
+        layout=layout,
+        index_dialect=index_dialect,
+        texture_api=texture_api,
+        clip_label_separator=separator,
+        **values,
+    )
+
+
+def parse_profile(data, source="<profile>", expected_id=None, *, formats=None):
+    """Validate one decoded profile object and return a ``GameProfile``.
+
+    ``formats`` are the loaded ``FormatProfile`` objects the profile may name
+    and whose evidence vocabulary it may weight; None uses the active formats.
+    """
+    if formats is None:
+        formats = format_profiles()
+    vocabulary = evidence_codes(formats)
+    known_formats = {fmt.id for fmt in formats}
     if not isinstance(data, dict):
         _fail(source, "profile", "must be a JSON object")
     for key in data:
@@ -248,22 +339,18 @@ def parse_profile(data, source="<profile>", expected_id=None):
     if not isinstance(label, str) or not label.strip():
         _fail(source, "label", "must be a non-empty string")
 
+    game_formats = _required(data, source, "formats")
+    if not isinstance(game_formats, list):
+        _fail(source, "formats", "must be a list of format ids")
+    for index, format_id in enumerate(game_formats):
+        if not isinstance(format_id, str) or format_id not in known_formats:
+            _fail(source, f"formats[{index}]", f"unknown format {format_id!r}")
+
     order = data.get("order", 100)
     if not _is_int(order):
         _fail(source, "order", "must be an integer")
 
-    asset_type = data.get("asset_type")
-    if asset_type is not None and (
-            not isinstance(asset_type, str)
-            or asset_type not in SUPPORTED_ASSET_TYPES):
-        _fail(source, "asset_type",
-              f"must be null or one of {sorted(SUPPORTED_ASSET_TYPES)}")
-
-    asset_texture_api = data.get("asset_texture_api")
-    if asset_texture_api is not None and (
-            not isinstance(asset_texture_api, str)
-            or not _API_RE.fullmatch(asset_texture_api)):
-        _fail(source, "asset_texture_api", "must be null or a texture API name")
+    asset = _parse_asset(data.get("asset"), source)
 
     detection = _object(data.get("detection", {}), source, "detection", ("evidence",))
     evidence = detection.get("evidence", {})
@@ -271,7 +358,7 @@ def parse_profile(data, source="<profile>", expected_id=None):
         _fail(source, "detection.evidence", "must be an object")
     strengths = {}
     for code, strength in evidence.items():
-        if code not in GAME_EVIDENCE_CODES:
+        if code not in vocabulary:
             _fail(source, f"detection.evidence.{code}", "unknown evidence code")
         if not _is_int(strength) or not 1 <= strength <= 100:
             _fail(source, f"detection.evidence.{code}",
@@ -314,17 +401,22 @@ def parse_profile(data, source="<profile>", expected_id=None):
         id=profile_id,
         label=label,
         order=order,
-        asset_type=asset_type,
-        asset_texture_api=asset_texture_api,
+        asset=asset,
         detection=MappingProxyType(strengths),
         texture=texture_profile,
         geometry=GeometryConvention(reverse_winding=reverse_winding),
         materials=materials,
+        formats=tuple(game_formats),
     )
 
 
-def load_profiles(directory):
-    """Load every ``*.json`` profile in ``directory``, ordered by ``(order, id)``."""
+def load_profiles(directory, formats=None):
+    """Load every ``*.json`` profile in ``directory``, ordered by ``(order, id)``.
+
+    Profiles are validated against ``formats`` (None means the active formats).
+    """
+    if formats is None:
+        formats = format_profiles()
     loaded = []
     for path in sorted(Path(directory).glob("*.json"), key=lambda item: item.name):
         if not path.is_file():
@@ -335,7 +427,7 @@ def load_profiles(directory):
         except ValueError as exc:
             raise GameProfileError(f"{path.name}: invalid JSON: {exc}") from exc
         loaded.append((path.name, parse_profile(
-            data, source=path.name, expected_id=path.stem)))
+            data, source=path.name, expected_id=path.stem, formats=formats)))
 
     ids, asset_types = {}, {}
     for name, profile in loaded:
@@ -343,11 +435,11 @@ def load_profiles(directory):
             raise GameProfileError(
                 f"{ids[profile.id]} and {name}: duplicate id {profile.id!r}")
         ids[profile.id] = name
-        if profile.asset_type is not None:
+        if profile.asset is not None:
             if profile.asset_type in asset_types:
                 raise GameProfileError(
                     f"{asset_types[profile.asset_type]} and {name}: "
-                    f"duplicate asset_type {profile.asset_type!r}")
+                    f"duplicate asset type {profile.asset_type!r}")
             asset_types[profile.asset_type] = name
     return tuple(sorted(
         (profile for _name, profile in loaded),
@@ -367,14 +459,20 @@ def game_profiles():
 
 
 @contextlib.contextmanager
-def use_profile_directory(directory):
-    """Temporarily load profiles from ``directory`` (tests and fixtures)."""
+def use_profile_directory(game_directory=None, format_directory=None):
+    """Temporarily load game and format profiles from the given directories.
+
+    A None directory keeps the bundled one.  The game cache is cleared on entry
+    and exit, so game profiles are always validated against the active formats.
+    """
     global _active_directory, _cache
     previous = _active_directory
-    _active_directory = Path(directory)
+    _active_directory = (
+        PROFILE_DIRECTORY if game_directory is None else Path(game_directory))
     _cache = None
     try:
-        yield
+        with use_format_directory(format_directory):
+            yield
     finally:
         _active_directory = previous
         _cache = None
@@ -410,6 +508,16 @@ def game_for_asset_type(asset_type):
     return None
 
 
+def asset_spec(asset_type):
+    """Return the ``AssetSpec`` whose type id matches exactly, or None."""
+    if not isinstance(asset_type, str):
+        return None
+    for profile in game_profiles():
+        if profile.asset is not None and profile.asset.type == asset_type:
+            return profile.asset
+    return None
+
+
 def asset_type_for_game(game):
     """Return the Asset type of a game profile, or None."""
     profile = game_profile(game)
@@ -424,8 +532,9 @@ def asset_types():
 
 
 __all__ = [
-    "GameProfile", "GameProfileError", "MaterialRule", "PROFILE_DIRECTORY",
-    "RESERVED_IDS", "SUPPORTED_ASSET_TYPES", "asset_type_for_game",
-    "asset_types", "game_for_asset_type", "game_profile", "game_profiles",
+    "ASSET_INDEX_DIALECTS", "ASSET_LAYOUTS", "AssetSpec", "GameProfile",
+    "GameProfileError", "MaterialRule", "PROFILE_DIRECTORY", "RESERVED_IDS",
+    "asset_spec", "asset_type_for_game", "asset_types", "game_for_asset_type",
+    "game_profile", "game_profiles",
     "load_profiles", "parse_profile", "use_profile_directory",
 ]

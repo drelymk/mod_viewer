@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "rabbitfx",
+  "label": "RabbitFX",
+  "order": 10,
+  "notes": "RabbitFX texture binding API; a RabbitFX resource line alone never identifies a game.",
+  "texture_namespace": {
+    "name": "RabbitFX",
+    "emission_role": true,
+    "notes": "Only RabbitFX owns GlowMap as a semantic texture binding."
+  },
+  "detection": {
+    "texture_api": {
+      "rabbitfx_settextures": 45,
+      "rabbitfx_resource_namespace": 30,
+      "rabbitfx_resource_assignment": 30,
+      "rabbitfx_direct_binding": 30
+    }
+  }
+}

@@ -2,9 +2,8 @@
   "schema": 1,
   "id": "hsr",
   "label": "Honkai: Star Rail",
+  "formats": ["srmi"],
   "order": 40,
-  "asset_type": null,
-  "asset_texture_api": null,
   "detection": {
     "evidence": {
       "srmi_runtime_marker": 100

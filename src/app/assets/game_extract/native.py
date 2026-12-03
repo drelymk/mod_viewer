@@ -10,7 +10,7 @@ import struct
 
 from core.geometry.migoto_format import parse_fmt
 from app.assets import paths
-from app.assets.loader.wwmi import _metadata_paths
+from app.assets.loader.component_metadata import _metadata_paths
 from app.assets.rig import validate_rig, _humanoid_controls as humanoid_hierarchy
 
 

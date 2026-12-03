@@ -14,6 +14,7 @@ from core.geometry.migoto_dump import parse_vertex_dump, parse_index_dump, pack_
 from core.geometry.skinning import wwmi_component_domain
 
 from . import paths
+from .layouts import capability, is_component_metadata, is_hash_components
 from .morph_vertex_match import CELL_SCALE, match_positions
 from .metadata import entries as metadata_entries
 
@@ -420,7 +421,7 @@ def _admitted_rig(binding, enabled_roots, cache):
         return None
     # A hash-Asset section without match_first_index has no range; its stream proof follows.
     if binding.range_status != "exact" and not (
-            binding.range_status == "unknown" and binding.first_index is None and binding.asset_type in ("ZZMI", "GIMI")):
+            binding.range_status == "unknown" and binding.first_index is None and is_hash_components(binding.asset_type)):
         return None
     directory = paths.safe_asset_dir(binding.root, binding.asset)
     filename = paths.safe_asset_path(directory, RIG_FILENAME) if directory else None
@@ -462,7 +463,7 @@ def _merged_family_bone_map(rig, family):
     return [bone for p in references for bone in p["bone_map"]]
 
 
-def _wwmi_reference_dir(binding, directory, palette, cache):
+def _component_reference_dir(binding, directory, palette, cache):
     """The Asset's captured-reference folder when the palette's reference geometry is unchanged, else None.
 
     Only the face-morph binding depends on it; a stale or missing reference never stops the rig.
@@ -505,12 +506,12 @@ def resolve_game_rig(binding, source, bone_ids, enabled_roots, cache, *,
     IDs; those are reported and stay at rest. Changed reference geometry only drops
     the morph binding. Authored weights are untouched.
     """
-    if binding is not None and binding.asset_type in ("ZZMI", "GIMI"):
+    if binding is not None and is_hash_components(binding.asset_type):
         # GIMI shares the hash-Asset palette proof; only ZZZ has a merged skeleton layout.
-        return _resolve_zzz_rig(binding, source, bone_ids, enabled_roots, cache, blend_sha256, captured_palette,
-                                merged_layout if binding.asset_type == "ZZMI" else (), positions, morph_signature,
+        return _resolve_hash_rig(binding, source, bone_ids, enabled_roots, cache, blend_sha256, captured_palette,
+                                merged_layout if capability(binding.asset_type, "merged_skeleton_layout") else (), positions, morph_signature,
                                 morph_topology)
-    if binding is None or binding.asset_type != "WWMI":
+    if binding is None or not is_component_metadata(binding.asset_type):
         return None
     try:
         admitted = _admitted_rig(binding, enabled_roots, cache)
@@ -561,7 +562,7 @@ def resolve_game_rig(binding, source, bone_ids, enabled_roots, cache, *,
         offset = 0 if merged_source else source.bone_id_offset
         mapping, unmapped = _game_bone_mapping(bone_map, bone_ids, offset)
         morph_binding = None
-        reference_dir = _wwmi_reference_dir(binding, directory, palette, cache)
+        reference_dir = _component_reference_dir(binding, directory, palette, cache)
         if reference_dir is not None:
             morph_binding = {key: palette[key] for key in ("vertex_sha256", "index_sha256")}
             if not captured_palette:
@@ -605,18 +606,18 @@ def _zzz_morph_reference(directory, palette, cache):
     return cache[key]
 
 
-def _zzz_metadata(directory, palette, cache):
+def _hash_metadata(directory, palette, cache):
     """Verified metadata entry of one captured ZZZ palette, or None."""
     # Every mesh scans every captured palette; verify each palette once per request.
     key = ("zzz-palette-metadata", directory, *(palette[name] for name in (
         "metadata_file", "metadata_sha256", "vertex_file", "vertex_sha256",
         "index_file", "index_sha256", "metadata_entry")))
     if key not in cache:
-        cache[key] = _verified_zzz_metadata(directory, palette, cache)
+        cache[key] = _verified_hash_metadata(directory, palette, cache)
     return cache[key]
 
 
-def _verified_zzz_metadata(directory, palette, cache):
+def _verified_hash_metadata(directory, palette, cache):
     for relative, fingerprint in ((palette["metadata_file"], palette["metadata_sha256"]),
                                   (palette["vertex_file"], palette["vertex_sha256"]),
                                   (palette["index_file"], palette["index_sha256"])):
@@ -669,7 +670,7 @@ def _zzz_captured_streams(rig, directory, cache):
         # Weightless attachments have no native Blend stream for a mod to share.
         if not palette.get("metadata_file") or "metadata_entry" not in palette or "attachment" in palette:
             continue
-        yield palette, _zzz_metadata(directory, palette, cache) or {}
+        yield palette, _hash_metadata(directory, palette, cache) or {}
 
 
 def _zzz_captured_hashes(rig, directory, hashes, cache):
@@ -737,20 +738,20 @@ def _verified_hash_asset_palette(binding, enabled_roots, cache, strict):
     palette = matches[0]
     if not strict:
         try:
-            return directory, rig, palette, _zzz_metadata(directory, palette, cache)
+            return directory, rig, palette, _hash_metadata(directory, palette, cache)
         except (OSError, ValueError, TypeError, KeyError, IndexError):
             return directory, rig, palette, None
     metadata = paths.safe_asset_path(binding.root, binding.metadata)
     expected = paths.safe_asset_path(directory, palette.get("metadata_file", ""))
     if not metadata or not expected or os.path.normcase(metadata) != os.path.normcase(expected):
         return None
-    component = _zzz_metadata(directory, palette, cache)
+    component = _hash_metadata(directory, palette, cache)
     return None if component is None else (directory, rig, palette, component)
 
 
 def game_attachment(binding, enabled_roots, cache):
     """Proven native weights for an Asset's own weightless GIMI capture, or None."""
-    if binding is None or binding.asset_type != "GIMI":
+    if binding is None or not capability(binding.asset_type, "weightless_attachment"):
         return None
     try:
         found = _hash_asset_palette(binding, enabled_roots, cache)
@@ -759,11 +760,11 @@ def game_attachment(binding, enabled_roots, cache):
         return None
 
 
-def _resolve_zzz_rig(binding, source, bone_ids, enabled_roots, cache, digest, captured, merged_layout,
+def _resolve_hash_rig(binding, source, bone_ids, enabled_roots, cache, digest, captured, merged_layout,
                      positions, signature, topology):
     # Attachment weights exist only for an Asset's own weightless GIMI capture.
     attachment = source.bone_id_namespace == ATTACHMENT_NAMESPACE
-    if attachment and not (captured and binding.asset_type == "GIMI"):
+    if attachment and not (captured and capability(binding.asset_type, "weightless_attachment")):
         return None
     try:
         found = _hash_asset_palette(binding, enabled_roots, cache, strict=attachment)

@@ -6,8 +6,10 @@ use their own framework conventions below. These narrow detectors do not
 execute HLSL or infer a general shape-key engine.
 """
 
+import functools
 import re
 
+from ..games.formats import shapekey_variables
 from .sections import ResourceTable, canonical_var_names, first_source
 
 _SHAPE_BUFFER_RE = re.compile(r"^cs-t(50|51)\s*=\s*copy\s+(\S+)\s*$", re.I)
@@ -21,9 +23,29 @@ _REMAP_RE = re.compile(
     r"^\$(\w+)\s*=\s*\(?\s*\$(\w+)\s*\*\s*2\s*-\s*1\s*\)?$", re.I)
 _SLIDER_RE = re.compile(r"^x87\s*=\s*\$(\w+)\s*\*\s*x87\s*$", re.I)
 _SLIDER_ANY_RE = re.compile(r"^x87\s*=.*\$(\w+)\s*$", re.I)
-_SHAPE_ID_RE = re.compile(r"^\$\\WWMIv1\\shapekey_id\s*=\s*(\d+)\s*$", re.I)
-_SHAPE_VALUE_RE = re.compile(
-    r"^\$\\WWMIv1\\shapekey_value\s*=\s*\$(\w+)\s*$", re.I)
+
+@functools.lru_cache(maxsize=8)
+def _shape_id_pattern(names):
+    """Match a shape-key ID assignment for the declared ID variables."""
+    if not names:
+        return re.compile(r"(?!)")
+    alternation = "|".join(re.escape(name) for name in names)
+    return re.compile(rf"^(?:{alternation})\s*=\s*(\d+)\s*$", re.I)
+
+
+@functools.lru_cache(maxsize=8)
+def _shape_value_pattern(names):
+    """Match a shape-key value assignment for the declared value variables."""
+    if not names:
+        return re.compile(r"(?!)")
+    alternation = "|".join(re.escape(name) for name in names)
+    return re.compile(rf"^(?:{alternation})\s*=\s*\$(\w+)\s*$", re.I)
+
+
+def _shape_key_patterns():
+    pairs = shapekey_variables()
+    return (_shape_id_pattern(tuple(id_var for id_var, _value in pairs)),
+            _shape_value_pattern(tuple(value for _id, value in pairs)))
 _BIND_RE = re.compile(r"^(cs-t(?:0|1|6|33))\s*=\s*(?:copy\s+|ref\s+)?(\S+)\s*$", re.I)
 _VB0_RE = re.compile(r"^vb0\s*=\s*(?:ref\s+|copy\s+)?(\S+)$", re.I)
 _BATCH_OFFSET_RE = re.compile(
@@ -270,6 +292,7 @@ def extract_shape_sliders(sections, resources, var_prefix=None, source=None,
                 str(raw).split(";", 1)[0].strip())
             if match:
                 batch_offsets[int(match.group(1))] = int(match.group(2))
+    shape_id_re, shape_value_re = _shape_key_patterns()
     for section, lines in sections.items():
         cleaned = [str(raw).split(";", 1)[0].strip() for raw in lines]
         if section.lower().startswith("commandlistdrawslider"):
@@ -281,11 +304,11 @@ def extract_shape_sliders(sections, resources, var_prefix=None, source=None,
                     break
         pending_id = None
         for line in cleaned:
-            match = _SHAPE_ID_RE.fullmatch(line)
+            match = shape_id_re.fullmatch(line)
             if match:
                 pending_id = int(match.group(1))
                 continue
-            match = _SHAPE_VALUE_RE.fullmatch(line)
+            match = shape_value_re.fullmatch(line)
             if match and pending_id is not None:
                 var = canon.get(match.group(1).lower(), match.group(1))
                 shape_ids[var.lower()] = pending_id

@@ -1,9 +1,9 @@
-"""Adapters for stock merge-status and paired blend/skeleton proxy programs."""
+"""Adapters for merge-status and paired blend/skeleton proxy skeleton programs."""
 
 import re
 from dataclasses import dataclass
 
-from .wwmi_skeleton import (
+from .skeleton_programs import (
     _API, _assignment, _control, _draw_body, _draw_lists, _local_flag, _match, _neutral_lists, _pixel_line,
     _MERGER, _OFFSET, _COUNT, _PIXEL_HELPERS, WwmiSkeletonProof,
 )
@@ -439,7 +439,7 @@ def _remap_program(plain, initializer, remapper, targets, blend, component_proxi
     return results
 
 
-def modern_wwmi_merged_layouts(commands, plain, external_neutral=frozenset()):
+def modern_merged_layouts(commands, plain, external_neutral=frozenset()):
     """Recognize complete current stock programs; leave custom programs unproven."""
     if any(name in commands for name in (_MERGER, _BLEND_REMAP, _SKELETON_REMAP, *_PIXEL_HELPERS)):
         return {}

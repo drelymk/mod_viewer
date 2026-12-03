@@ -44,6 +44,7 @@ from app.settings.paths import APP_VERSION
 ASSETS = os.path.join(HERE, "assets")
 WEB = os.path.join(HERE, "web")
 GAME_PROFILES = os.path.join(HERE, "core", "games", "profiles")
+GAME_FORMATS = os.path.join(HERE, "core", "games", "format_profiles")
 THIRD_PARTY_NOTICES = os.path.join(HERE, "..", "docs", "THIRD_PARTY_NOTICES.md")
 FEATURES_FILE = os.path.join(HERE, "features.ini")
 # Generated at build time from FEATURES_FILE and deleted again right after --
@@ -627,6 +628,8 @@ def build(onedir=False, console=False, python=None, *, distpath=None, workpath=N
             "--add-data", f"{WEB}{os.pathsep}web",
             # Bundled game profiles, read beside core.games.registry.
             "--add-data", f"{GAME_PROFILES}{os.pathsep}{os.path.join('core', 'games', 'profiles')}",
+            # Bundled format profiles, read beside core.games.formats.
+            "--add-data", f"{GAME_FORMATS}{os.pathsep}{os.path.join('core', 'games', 'format_profiles')}",
             # Pulled in dynamically by the WebView2 backend, so PyInstaller's static
             # analysis can miss them.
             "--hidden-import", "webview.platforms.edgechromium",

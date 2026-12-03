@@ -5,15 +5,17 @@ module deliberately looks at the already parsed section projection rather than
 raw files: comments, filenames and folder names must not be able to identify a
 game.  Runtime, game and texture API are separate axes because WWMI and
 RabbitFX, for example, commonly appear together but describe different
-layers.  Game-axis weights come from the bundled game profiles in
-``core.games``; the runtime and texture-API axes are fixed here.  Every
-observation is structural.
+layers.  Weights for all three axes come from the bundled game and format
+profiles in ``core.games``.  The composite structural rules (draw-type routing,
+classic GIMI routing, and the SRMI suppression of the draw-type rule) stay
+here, and every observation is structural.
 """
 
 from collections import defaultdict
 from dataclasses import dataclass
 import re
 
+from ..games.formats import format_profiles, has_emission_role, texture_namespaces
 from ..ini.sections import line_source
 from ..ini.texture_roles import _legacy_texture_evidence
 
@@ -63,31 +65,14 @@ _DRAW_TYPE_ROUTE_RE = re.compile(
 _VB_RE = re.compile(r"^vb([012])\s*=\s*(?:ref\s+)?(\S+)", re.I)
 _CHECK_IB_RE = re.compile(r"^checktextureoverride\s*=\s*ib\b", re.I)
 _DIRECT_TEXTURE_RE = re.compile(r"^ps-t\d+\s*=\s*(?:ref\s+)?(\S+)", re.I)
-_WWMI_MARKER_RE = re.compile(
-    r"(?:required[_\\]?wwmi[_\\]?version|object[_\\]?guid|"
-    r"\\wwmi(?:v\d+)?\\)", re.I)
-_SRMI_MARKER_RE = re.compile(
-    r"(?:resource[\\/]srmi(?:v\d+)?[\\/]"
-    r"(?:positionbuffer|blendbuffer|drawbuffer)\b|"
-    r"\$\s*[\\/]?srmi(?:v\d+)?[\\/]"
-    r"(?:vertex_count|vertcount)\b|"
-    r"\bnamespace\s*=\s*srmi(?:v\d+)?\b)", re.I)
 
 
-def _is_wwmi_structural(section, text):
-    """Ignore asset filenames when looking for WWMI markers."""
+def _is_marker_structural(section, text, patterns):
+    """Ignore asset filenames when looking for a format's runtime markers."""
     if re.match(r"filename\s*=", text, re.I):
         return False
-    return bool(_WWMI_MARKER_RE.search(text)
-                or _WWMI_MARKER_RE.search(str(section)))
-
-
-def _is_srmi_structural(section, text):
-    """Ignore asset filenames when looking for SRMI markers."""
-    if re.match(r"filename\s*=", text, re.I):
-        return False
-    return bool(_SRMI_MARKER_RE.search(text)
-                or _SRMI_MARKER_RE.search(str(section)))
+    return any(pattern.search(text) or pattern.search(str(section))
+               for pattern in patterns)
 
 
 def _source(section, line):
@@ -112,13 +97,26 @@ def _add(evidence, profile, strength, code, section, line):
         source=_source(section, line)))
 
 
-def _add_game(evidence, code, section, line):
-    """Weight one structural observation for every profile that scores it."""
+def _observe(axes, code, section, line):
+    """Weight one structural observation on every axis a profile declares it.
+
+    The game axis reads game profiles; the runtime and texture-API axes read
+    format profiles.  Per-axis evidence order follows the call order.
+    """
     from ..games.registry import game_profiles
+    game, runtime, texture_api = axes
     for profile in game_profiles():
         strength = profile.detection.get(code)
         if strength:
-            _add(evidence, profile.id, strength, code, section, line)
+            _add(game, profile.id, strength, code, section, line)
+    for fmt in format_profiles():
+        strength = fmt.runtime_evidence.get(code)
+        if strength:
+            _add(runtime, fmt.id, strength, code, section, line)
+    for fmt in format_profiles():
+        strength = fmt.texture_api_evidence.get(code)
+        if strength:
+            _add(texture_api, fmt.id, strength, code, section, line)
 
 
 def _section_is(section, token):
@@ -147,7 +145,7 @@ def _command_texture_namespace(section):
     lower = str(section).lower()
     if not lower.startswith("commandlist") or not _COMMAND_TEXTURE_RE.search(lower):
         return None
-    for namespace in ("rabbitfx", "gimi", "zzmi", "wwmi"):
+    for namespace in (ns.name.casefold() for ns in texture_namespaces()):
         if namespace in lower:
             return namespace
     return None
@@ -158,10 +156,11 @@ def _resource_namespace(value, pattern=_RESOURCE_ROLE_RE):
     if not match:
         return None
     namespace, role = match.groups()
-    # Only RabbitFX owns GlowMap as a semantic texture binding.
-    if role.lower() == "glowmap" and namespace.lower() != "rabbitfx":
+    namespace = namespace.lower()
+    # Only a namespace whose format declares an emission role owns GlowMap.
+    if role.lower() == "glowmap" and not has_emission_role(namespace):
         return None
-    return namespace.lower()
+    return namespace
 
 
 def _legacy_direct_texture_item(items, sections):
@@ -196,36 +195,14 @@ def _zzmi_texture_item(items):
     return None
 
 
-def _add_settextures_evidence(game, runtime, texture_api, namespace,
-                               section, line):
+def _add_settextures_evidence(axes, namespace, section, line):
     """Add one command-list API observation across the relevant axes."""
-    _add_game(game, f"{namespace}_settextures", section, line)
-    if namespace == "rabbitfx":
-        _add(texture_api, "rabbitfx", 45, "rabbitfx_settextures", section, line)
-    elif namespace == "gimi":
-        _add(texture_api, "gimi", 45, "gimi_settextures", section, line)
-        _add(runtime, "gimi", 45, "gimi_settextures", section, line)
-    elif namespace == "zzmi":
-        _add(texture_api, "zzmi", 45, "zzmi_settextures", section, line)
-        _add(runtime, "zzmi", 45, "zzmi_settextures", section, line)
-    elif namespace == "wwmi":
-        _add(texture_api, "raw", 20, "wwmi_settextures", section, line)
+    _observe(axes, f"{namespace}_settextures", section, line)
 
 
-def _add_resource_namespace_evidence(game, runtime, texture_api, namespace,
-                                     section, line, code):
-    """Add weak resource-namespace evidence; game weight is profile-owned."""
-    _add_game(game, code, section, line)
-    if namespace == "rabbitfx":
-        _add(texture_api, "rabbitfx", 30, code, section, line)
-    elif namespace == "gimi":
-        _add(texture_api, "gimi", 18, code, section, line)
-        _add(runtime, "gimi", 8, code, section, line)
-    elif namespace == "zzmi":
-        _add(texture_api, "zzmi", 18, code, section, line)
-        _add(runtime, "zzmi", 8, code, section, line)
-    elif namespace == "wwmi":
-        _add(texture_api, "raw", 12, code, section, line)
+def _add_resource_namespace_evidence(axes, section, line, code):
+    """Add weak resource-namespace evidence on the axes its formats declare."""
+    _observe(axes, code, section, line)
 
 
 def collect_game_evidence(sections, resources=None):
@@ -237,40 +214,29 @@ def collect_game_evidence(sections, resources=None):
     """
     del resources  # reserved for future structural resource metadata
     game, runtime, texture_api = [], [], []
+    axes = (game, runtime, texture_api)
     items = list(_iter_lines(sections))
 
-    # WWMI globals and registration variables are the strongest available
-    # runtime signal.  They identify the framework, and the supported corpus
-    # maps that runtime to WuWa without relying on names or filenames.
-    wwmi_item = next(
-        (item for item in items if _is_wwmi_structural(item[0], item[2])), None)
-    if wwmi_item is None:
-        for section, lines in (sections or {}).items():
-            if _WWMI_MARKER_RE.search(str(section)):
-                line = next(iter(lines), section)
-                wwmi_item = (section, line, str(line))
-                break
-    if wwmi_item:
-        section, line, _text = wwmi_item
-        _add_game(game, "wwmi_runtime_marker", section, line)
-        _add(runtime, "wwmi", 100, "wwmi_runtime_marker", section, line)
-
-    # SRMI has an explicit namespace and runtime-owned buffer vocabulary. It
-    # must be resolved before generic DRAW_TYPE/vb2 heuristics can be applied;
-    # otherwise modern HSR templates look like ZZZ mods.
-    srmi_item = next(
-        (item for item in items if _is_srmi_structural(item[0], item[2])), None)
-    if srmi_item is None:
-        for section, lines in (sections or {}).items():
-            if _SRMI_MARKER_RE.search(str(section)):
-                line = next(iter(lines), section)
-                srmi_item = (section, line, str(line))
-                break
-    if srmi_item:
-        section, line, _text = srmi_item
-        _add_game(game, "srmi_runtime_marker", section, line)
-        _add(runtime, "srmi", 100, "srmi_runtime_marker", section, line)
-        _add(texture_api, "raw", 20, "srmi_runtime_marker", section, line)
+    # Each format's runtime markers are the strongest available runtime signal.
+    # Formats are visited in format order, and the first structural line wins,
+    # else the first section whose name matches.  Filenames never count.
+    marker_items = {}
+    for fmt in format_profiles():
+        if not fmt.runtime_markers:
+            continue
+        item = next(
+            (item for item in items
+             if _is_marker_structural(item[0], item[2], fmt.runtime_markers)), None)
+        if item is None:
+            for section, lines in (sections or {}).items():
+                if any(pattern.search(str(section)) for pattern in fmt.runtime_markers):
+                    line = next(iter(lines), section)
+                    item = (section, line, str(line))
+                    break
+        if item:
+            marker_items[fmt.id] = item
+            section, line, _text = item
+            _observe(axes, f"{fmt.id}_runtime_marker", section, line)
 
     draw_type_route_item = next(
         (item for item in items if _DRAW_TYPE_ROUTE_RE.search(item[2])), None)
@@ -296,20 +262,16 @@ def collect_game_evidence(sections, resources=None):
     # DRAW_TYPE + vb2=Blend is shared by SRMI and other modern templates. A
     # ZZZ classification needs its 2/4 route plus the other ZZMI-specific
     # structure, including checktextureoverride and a ZZMI texture binding.
+    # The SRMI runtime marker suppresses this draw-type route rule.
     zzmi_texture_item = _zzmi_texture_item(items)
-    if (not srmi_item and draw_type_route_item and has_vb2_blend
+    if ("srmi" not in marker_items and draw_type_route_item and has_vb2_blend
             and check_ib_item and zzmi_texture_item):
         section, line, _text = draw_type_route_item
-        _add_game(game, "zzz_draw_type_vb2_blend", section, line)
-        _add(runtime, "zzmi", 80, "zzz_draw_type_vb2_blend", section, line)
+        _observe(axes, "zzz_draw_type_vb2_blend", section, line)
         if vb2_item:
-            _add(runtime, "zzmi", 80, "zzmi_vb2_blend_binding",
-                 vb2_item[0], vb2_item[1])
-            _add_game(game, "zzmi_vb2_blend_binding", vb2_item[0], vb2_item[1])
-        _add(runtime, "zzmi", 60, "zzz_draw_type_checktextureoverride",
-             check_ib_item[0], check_ib_item[1])
-        _add_game(game, "zzz_draw_type_checktextureoverride",
-                  check_ib_item[0], check_ib_item[1])
+            _observe(axes, "zzmi_vb2_blend_binding", vb2_item[0], vb2_item[1])
+        _observe(axes, "zzz_draw_type_checktextureoverride",
+                 check_ib_item[0], check_ib_item[1])
 
     # Classic GIMI routing is the combination, not any one resource name:
     # Position/Blend/Texcoord sections with the blend buffer on vb1.
@@ -324,16 +286,12 @@ def collect_game_evidence(sections, resources=None):
         and has_vb1_blend)
     if classic_gimi_routing:
         section, line, _text = vb1_item
-        _add_game(game, "gimi_position_blend_texcoord", section, line)
-        _add(runtime, "gimi", 65, "gimi_position_blend_texcoord", section, line)
+        _observe(axes, "gimi_position_blend_texcoord", section, line)
 
         legacy_texture_item = _legacy_direct_texture_item(items, sections)
         if legacy_texture_item:
-            _add(texture_api, "gimi", 32,
-                 "gimi_classic_direct_textures",
-                 legacy_texture_item[0], legacy_texture_item[1])
-            _add_game(game, "gimi_classic_direct_textures",
-                      legacy_texture_item[0], legacy_texture_item[1])
+            _observe(axes, "gimi_classic_direct_textures",
+                     legacy_texture_item[0], legacy_texture_item[1])
 
     # SetTextures sections are useful API evidence.  A command-list API is
     # stronger than a bare Resource namespace, but still does not use a
@@ -343,8 +301,7 @@ def collect_game_evidence(sections, resources=None):
         if not namespace:
             continue
         line = next(iter(lines), section)
-        _add_settextures_evidence(game, runtime, texture_api, namespace,
-                                  section, line)
+        _add_settextures_evidence(axes, namespace, section, line)
 
     # Real mods normally invoke the command list from an override body rather
     # than exposing a section named CommandList\...\SetTextures.  Inspect the
@@ -355,8 +312,7 @@ def collect_game_evidence(sections, resources=None):
         if not match:
             continue
         namespace = match.group(1).lower()
-        _add_settextures_evidence(game, runtime, texture_api, namespace,
-                                  section, line)
+        _add_settextures_evidence(axes, namespace, section, line)
 
     # Texture role resource namespaces identify a binding API, but are weak
     # game evidence by design.  In particular, RabbitFX alone never forces
@@ -374,8 +330,7 @@ def collect_game_evidence(sections, resources=None):
         if namespace in seen_resource_namespaces:
             continue
         seen_resource_namespaces.add(namespace)
-        _add_resource_namespace_evidence(
-            game, runtime, texture_api, namespace, section, line, code)
+        _add_resource_namespace_evidence(axes, section, line, code)
 
     direct_item = next(
         (item for item in items if _DIRECT_TEXTURE_RE.match(item[2])), None)
@@ -384,26 +339,11 @@ def collect_game_evidence(sections, resources=None):
         direct_value = direct_match.group(1) if direct_match else ""
         namespace = _resource_namespace(direct_value)
         if namespace:
-            if namespace == "rabbitfx":
-                _add(texture_api, "rabbitfx", 30,
-                     "rabbitfx_direct_binding", direct_item[0], direct_item[1])
-                _add_game(game, "rabbitfx_direct_binding",
-                          direct_item[0], direct_item[1])
-            elif namespace == "gimi":
-                _add(texture_api, "gimi", 18,
-                     "gimi_direct_binding", direct_item[0], direct_item[1])
-                _add_game(game, "gimi_direct_binding",
-                          direct_item[0], direct_item[1])
-            elif namespace == "zzmi":
-                _add(texture_api, "zzmi", 18,
-                     "zzmi_direct_binding", direct_item[0], direct_item[1])
-                _add_game(game, "zzmi_direct_binding",
-                          direct_item[0], direct_item[1])
+            _observe(axes, f"{namespace}_direct_binding",
+                     direct_item[0], direct_item[1])
     if direct_item and not texture_api:
-        _add(texture_api, "raw", 15, "direct_ps_texture_binding",
-             direct_item[0], direct_item[1])
-        _add_game(game, "direct_ps_texture_binding",
-                  direct_item[0], direct_item[1])
+        _observe(axes, "direct_ps_texture_binding",
+                 direct_item[0], direct_item[1])
 
     return game, runtime, texture_api
 

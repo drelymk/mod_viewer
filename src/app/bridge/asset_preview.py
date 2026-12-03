@@ -25,6 +25,8 @@ from app.runtime import server
 from app.session import edit as edit_session
 from app.settings import config
 from core.textures import split_texture_key
+from core.games.registry import game_for_asset_type
+from core.textures.profiles import texture_profile_for
 
 
 class AssetPreview:
@@ -286,7 +288,8 @@ class AssetPreview:
             if publication is None:
                 return {"error": "The Asset preview is no longer active."}
             role = texture_role or "diffuse"
-            if role == "normal_map" and entry["type"] == "WWMI":
+            normal_role = texture_profile_for(game_for_asset_type(entry["type"])).normal_transport_role
+            if role == "normal_map" and normal_role == "normal_data":
                 role = "normal_data"
             from app.assets.loader.models import make_texture
             texture = make_texture(

@@ -14,6 +14,7 @@ from core.ini.dnf import DNF_TRUE, dnf_and, dnf_or
 from . import paths as asset_paths
 from . import textures as asset_textures
 from .package_format import FORMAT, is_viewer_metadata
+from .layouts import is_component_metadata
 from .metadata import entries as _entries, texture_role, authored_range, authored_role
 from .texture_rows import canonical_rows, row_role, row_slot
 
@@ -91,7 +92,7 @@ def _texture_records(binding, raw):
         return []
     records = []
     compact = is_viewer_metadata(raw)
-    wwmi = binding.asset_type == "WWMI"
+    wwmi = is_component_metadata(binding.asset_type)
     native_wwmi = (isinstance(raw, dict) and wwmi and raw.get("vb0_hash")
                    and (compact or any(authored_range(entry, 0) for entry in _entries(raw)
                                        if isinstance(entry, dict))))
@@ -191,7 +192,7 @@ def _locate_texture(binding, evidence, candidates):
     asset_dir = _safe_asset_path(binding.root, binding.asset)
     if not asset_dir or not os.path.isdir(asset_dir):
         return None
-    wwmi = binding.asset_type == "WWMI"
+    wwmi = is_component_metadata(binding.asset_type)
     directories = asset_textures.texture_asset_directories(binding) if wwmi else ()
     paths = set()
     for candidate in candidates:
@@ -218,7 +219,7 @@ def _logical_key(binding, filename):
 def _hash_evidence(binding, cache):
     filename = _safe_asset_path(binding.root, binding.metadata)
     raw = _json(cache, filename) if filename else None
-    if binding.asset_type == "WWMI" and (
+    if is_component_metadata(binding.asset_type) and (
             not isinstance(raw, dict) or not raw.get("vb0_hash") or (
                 raw.get("format") != FORMAT and not any(
                     authored_range(entry, 0) for entry in _entries(raw) if isinstance(entry, dict)))):
@@ -226,7 +227,7 @@ def _hash_evidence(binding, cache):
     return _texture_records(binding, raw)
 
 
-def _wwmi_slot_evidence(binding, cache):
+def _component_slot_evidence(binding, cache):
     filename = _safe_asset_path(binding.root, binding.detail_metadata)
     raw = _json(cache, filename) if filename else None
     if not isinstance(raw, dict) or binding.component_ordinal is None:
@@ -550,7 +551,7 @@ def _associate_textures(group, records, inventory, filename_matches,
                 add_mod(replacement.file)
     associated_assets = set()
     for _draw, binding, evidence, _slots in exact_records:
-        wwmi = binding.asset_type == "WWMI"
+        wwmi = is_component_metadata(binding.asset_type)
         if binding in associated_assets:
             continue
         associated_assets.add(binding)
@@ -609,7 +610,7 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
     for group, group_bindings in zip(groups, bindings):
         for binding in group_bindings:
             if (asset_textures.exact_texture_binding(binding)
-                    and binding.asset_type != "WWMI"):
+                    and not is_component_metadata(binding.asset_type)):
                 asset_names.setdefault((binding.root, binding.asset), {})[id(group)] = (
                     binding.component_name or names[id(group)])
     # A texture-map hash several Asset components carry (dumps whose native
@@ -651,8 +652,8 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
         for draw, binding in zip(group.get("draws", ()), group_bindings):
             exact = asset_textures.exact_texture_binding(binding)
             evidence = evidence_by_binding.get(binding, [])
-            slots = (_wwmi_slot_evidence(binding, metadata_cache)
-                     if exact and binding.asset_type == "WWMI" else {})
+            slots = (_component_slot_evidence(binding, metadata_cache)
+                     if exact and is_component_metadata(binding.asset_type) else {})
             records.append((draw, binding, evidence, slots))
         _associate_textures(
             group, records, inventory, filename_matches, asset_names,
@@ -689,7 +690,7 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
                 if _has_mod_texture(draw, role):
                     draw.texture_provenance.setdefault(role, "mod_semantic")
 
-            if binding.asset_type == "WWMI":
+            if is_component_metadata(binding.asset_type):
                 for item in draw.slot_textures:
                     for usage in slots.get(item.slot, []):
                         slot_evidence = {"resource": item.resource, **usage}

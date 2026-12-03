@@ -5,7 +5,7 @@ import pytest
 from core.geometry.mesh_builder import build_mesh_result
 from core.ini.draw_groups import build_draw_groups
 from core.ini.sections import extract_resources, parse_sections
-from core.ini.wwmi_skeleton import stock_wwmi_merged_layouts
+from core.ini.skeleton_programs import merged_skeleton_layouts
 from tests.support.wwmi_skeleton import stock_merged_skeleton_ini
 from tests.support.wwmi_skeleton import hybrid_merged_skeleton_ini, modern_merged_skeleton_ini
 
@@ -15,13 +15,13 @@ def test_stock_layout_follows_direct_draws_and_survives_weight_changes(tmp_path)
 
     text = stock_merged_skeleton_ini()
     sections = parse_sections("source-01.ini", text=text)
-    layouts = stock_wwmi_merged_layouts(sections)
+    layouts = merged_skeleton_layouts(sections)
     expected = (("10101010", 12, 6, 0, 2), ("10101010", 18, 3, 2, 1))
     assert {value[1] for value in layouts.values()} == {expected}
     wider = parse_sections("source-01.ini", text=text.replace("vb4 = ResourceJoints", "vb4 = ResourceJoints\nvb6 = null"))
-    assert stock_wwmi_merged_layouts(wider) == layouts
+    assert merged_skeleton_layouts(wider) == layouts
     guarded = parse_sections("source-01.ini", text=text + "\n[TextureOverrideCallback]\nif ResourcePoseA !== null\nendif\n")
-    assert stock_wwmi_merged_layouts(guarded) == layouts
+    assert merged_skeleton_layouts(guarded) == layouts
     groups = build_draw_groups(sections, extract_resources(sections))
     draws = [draw for group in groups for draw in group["draws"]]
     assert len(draws) == 2
@@ -44,12 +44,12 @@ def test_proxy_assignments_may_follow_unconditional_pixel_setup_only():
     triple = ("ResourceProxyBlend = ref ResourcePartBlend\nResourceProxyA = ref ResourcePartA\n"
               "ResourceProxyB = ref ResourcePartB\n")
     assert triple in text
-    expected = stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=text))
+    expected = merged_skeleton_layouts(parse_sections("source-01.ini", text=text))
     assert expected
     pixels = "if $enabled\nResource\\RabbitFX\\Diffuse = ref ResourceEffect\nendif\nrun = CommandList\\RabbitFX\\SetTextures\n"
-    assert stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=text.replace(triple, pixels + triple))) == expected
+    assert merged_skeleton_layouts(parse_sections("source-01.ini", text=text.replace(triple, pixels + triple))) == expected
     conditional = text.replace(triple, "if $enabled\n" + triple + "endif\n")
-    assert stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=conditional)) == {}
+    assert merged_skeleton_layouts(parse_sections("source-01.ini", text=conditional)) == {}
 
 
 def _pixel_scratch_ini(remapped=True):
@@ -72,10 +72,10 @@ endif
 
 @pytest.mark.parametrize("remapped", [False, True])
 def test_pixel_save_restore_helpers_preserve_draw_palette_proof(remapped):
-    expected = stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=modern_merged_skeleton_ini(remapped=remapped)))
+    expected = merged_skeleton_layouts(parse_sections("source-01.ini", text=modern_merged_skeleton_ini(remapped=remapped)))
     text = _pixel_scratch_ini(remapped)
     sections = parse_sections("source-01.ini", text=text)
-    proofs = stock_wwmi_merged_layouts(sections)
+    proofs = merged_skeleton_layouts(sections)
     assert {key: value._replace(helpers=frozenset()) for key, value in proofs.items()} == expected
     draws = [draw for group in build_draw_groups(sections, extract_resources(sections)) for draw in group["draws"]]
     assert draws and all(draw.skinning_merged_layout == expected["textureoverridepart01"].layout for draw in draws)
@@ -83,7 +83,7 @@ def test_pixel_save_restore_helpers_preserve_draw_palette_proof(remapped):
     # The same pixel-only operations may be inline around a bound draw.
     inline = text.replace("run = CommandListPixelApply", "ResourcePixelSaved = ref ps-t60\nps-t60 = ResourceEffect")
     inline = inline.replace("run = CommandListPixelRestore", "ps-t60 = ref ResourcePixelSaved\nResourcePixelSaved = null")
-    assert stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=inline)) == proofs
+    assert merged_skeleton_layouts(parse_sections("source-01.ini", text=inline)) == proofs
 
 
 @pytest.mark.parametrize("anchor,remapped", [
@@ -97,7 +97,7 @@ def test_pixel_save_restore_helpers_preserve_draw_palette_proof(remapped):
 ])
 def test_pixel_only_work_is_irrelevant_throughout_the_skeleton_program(anchor, remapped):
     text = stock_merged_skeleton_ini() if remapped is None else modern_merged_skeleton_ini(remapped=remapped)
-    expected = stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=text))
+    expected = merged_skeleton_layouts(parse_sections("source-01.ini", text=text))
     pixel = "if $mode == 1\nrun = CommandListPixelOuter\nelse\nps-t60 = null\nendif\n"
     changed = text.replace(anchor, anchor + pixel, 1) + """
 [CommandListPixelOuter]
@@ -106,18 +106,18 @@ run = CommandListPixelInner
 Resource\\RabbitFX\\Diffuse = null
 run = CommandList\\RabbitFX\\SetTextures
 """
-    assert stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=changed)) == expected
+    assert merged_skeleton_layouts(parse_sections("source-01.ini", text=changed)) == expected
 
 
 def test_unrelated_ini_skips_skeleton_template_projection(monkeypatch):
-    from core.ini import wwmi_skeleton
+    from core.ini import skeleton_programs
 
     def unexpected(_commands):
         raise AssertionError("Unrelated INIs must not run skeleton template projection.")
 
-    monkeypatch.setattr(wwmi_skeleton, "_without_pixel_state", unexpected)
+    monkeypatch.setattr(skeleton_programs, "_without_pixel_state", unexpected)
     sections = parse_sections("source-01.ini", text="[TextureOverridePart01]\nhash = 10101010\ndrawindexed = 3, 0, 0\n")
-    assert stock_wwmi_merged_layouts(sections) == {}
+    assert merged_skeleton_layouts(sections) == {}
 
 
 @pytest.mark.parametrize("unsafe", [
@@ -128,7 +128,7 @@ def test_structural_projection_never_discards_non_pixel_helper_effects(unsafe):
     text = modern_merged_skeleton_ini(remapped=True)
     text = text.replace("[CommandListCleanup]\n", "[CommandListCleanup]\nrun = CommandListExtra\n")
     text += "\n[CommandListExtra]\nps-t60 = null\n" + unsafe + "\n"
-    assert stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=text)) == {}
+    assert merged_skeleton_layouts(parse_sections("source-01.ini", text=text)) == {}
 
 
 @pytest.mark.parametrize("before,after,extra", [
@@ -151,7 +151,7 @@ def test_pixel_scratch_role_rejects_non_pixel_or_protected_consumers(before, aft
     if before:
         assert before in text
         text = text.replace(before, after)
-    assert stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=text + extra)) == {}
+    assert merged_skeleton_layouts(parse_sections("source-01.ini", text=text + extra)) == {}
 
 
 @pytest.mark.parametrize("before,after", [
@@ -172,7 +172,7 @@ def test_pixel_scratch_role_rejects_non_pixel_or_protected_consumers(before, aft
 ])
 def test_unknown_or_changed_skeleton_pipeline_has_no_layout_proof(before, after):
     sections = parse_sections("source-01.ini", text=stock_merged_skeleton_ini().replace(before, after))
-    assert stock_wwmi_merged_layouts(sections) == {}
+    assert merged_skeleton_layouts(sections) == {}
 
 
 def test_local_external_overrides_sibling_inis_and_conflicting_dedup_drop_proof():
@@ -182,10 +182,10 @@ def test_local_external_overrides_sibling_inis_and_conflicting_dedup_drop_proof(
 
     text = stock_merged_skeleton_ini()
     for addition in (r"[CustomShader\WWMIv1\SkeletonMerger]", r"[CommandList\RabbitFX\Run]"):
-        assert stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=text + addition)) == {}
+        assert merged_skeleton_layouts(parse_sections("source-01.ini", text=text + addition)) == {}
     sections = parse_sections("source-01.ini", text=text)
     sections["ResourceJoints"] = [SrcLine(str(line), "source-02.ini", 1) for line in sections["ResourceJoints"]]
-    assert stock_wwmi_merged_layouts(sections) == {}
+    assert merged_skeleton_layouts(sections) == {}
     first = DrawCall(count=3, skinning_merged_layout=(("10101010", 0, 3, 0, 2),))
     second = DrawCall(count=3)
     for draws in ([first, second], [second, first]):
@@ -216,7 +216,7 @@ def test_merge_status_and_proxy_decode_lifecycle(tmp_path, remapped, influences,
         text = text.replace("[ResourceForward]\ntype = Buffer\nformat = R16_UINT",
                             "[ResourceForward]\ntype = Buffer\nformat = R32_UINT")
     sections = parse_sections("source-01.ini", text=text)
-    proofs = stock_wwmi_merged_layouts(sections)
+    proofs = merged_skeleton_layouts(sections)
     assert len(proofs) == 2
     groups = build_draw_groups(sections, extract_resources(sections))
     draws = [draw for group in groups for draw in group["draws"]]
@@ -305,10 +305,10 @@ def _variant(text, edits, extra=""):
 ])
 def test_exporter_variants_keep_the_exact_layout_proof(remapped, edits, extra):
     text = modern_merged_skeleton_ini(remapped=remapped)
-    expected = stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=text))
+    expected = merged_skeleton_layouts(parse_sections("source-01.ini", text=text))
     assert len(expected) == 2
     sections = parse_sections("source-01.ini", text=_variant(text, edits, extra))
-    proofs = stock_wwmi_merged_layouts(sections)
+    proofs = merged_skeleton_layouts(sections)
     assert {name: proof._replace(helpers=frozenset()) for name, proof in proofs.items()} == expected
     draws = [draw for group in build_draw_groups(sections, extract_resources(sections)) for draw in group["draws"]]
     assert draws and all(draw.skinning_merged_layout == expected["textureoverridepart01"].layout for draw in draws)
@@ -329,7 +329,7 @@ _TRIPLE = ("ResourceProxyBlend = ref ResourcePartBlend\nResourceProxyA = ref Res
 ])
 def test_consecutive_guarded_draw_blocks_share_one_component_proof(remapped, between, triple, proven):
     text = modern_merged_skeleton_ini(remapped=remapped)
-    expected = stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=text))
+    expected = merged_skeleton_layouts(parse_sections("source-01.ini", text=text))
     second = {"same": _TRIPLE if remapped else "", "none": "",
               "other": _TRIPLE.replace("ResourcePartA\n", "ResourcePartB\n", 1)}[triple]
     split = text.replace("drawindexed = 3, 0, 0\n", "drawindexed = 3, 0, 0\nrun = CommandListCleanup\nendif\n"
@@ -337,7 +337,7 @@ def test_consecutive_guarded_draw_blocks_share_one_component_proof(remapped, bet
                          "run = CommandListChecks\nrun = CommandListBind\n", 1)
     assert split != text
     sections = parse_sections("source-01.ini", text=split)
-    proofs = stock_wwmi_merged_layouts(sections)
+    proofs = merged_skeleton_layouts(sections)
     if not (proven if proven is not None else not remapped):
         assert proofs == {}
         return
@@ -355,12 +355,12 @@ def test_layout_past_the_u8_palette_keeps_its_exact_proof(template):
     text = template().replace("$\\WWMIv1\\vg_offset = 2\n$\\WWMIv1\\vg_count = 1",
                               "$\\WWMIv1\\vg_offset = 2\n$\\WWMIv1\\vg_count = 255")
     assert "vg_count = 255" in text and "array = 768" in text
-    proofs = stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=text))
+    proofs = merged_skeleton_layouts(parse_sections("source-01.ini", text=text))
     assert len(proofs) == 2
     assert {proof.layout[-1][3:] for proof in proofs.values()} == {(2, 255)}
     # Each component palette still has to fit one native 256-bone skeleton CB.
     oversized = text.replace("vg_count = 255", "vg_count = 257")
-    assert stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=oversized)) == {}
+    assert merged_skeleton_layouts(parse_sections("source-01.ini", text=oversized)) == {}
 
 
 @pytest.mark.parametrize("edits,extra", [
@@ -377,20 +377,20 @@ def test_layout_past_the_u8_palette_keeps_its_exact_proof(template):
 ])
 def test_unsafe_exporter_look_alikes_stay_unproven(edits, extra):
     text = _variant(modern_merged_skeleton_ini(), edits, extra)
-    assert stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=text)) == {}
+    assert merged_skeleton_layouts(parse_sections("source-01.ini", text=text)) == {}
 
 
 def test_remap_prepared_for_a_moved_component_is_ignored_unless_consumed():
     text = modern_merged_skeleton_ini(remapped=True)
     triple = ("ResourceProxyBlend = ref ResourcePartBlend\nResourceProxyA = ref ResourcePartA\n"
               "ResourceProxyB = ref ResourcePartB\n")
-    moved = stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=text.replace(triple, "")))
+    moved = merged_skeleton_layouts(parse_sections("source-01.ini", text=text.replace(triple, "")))
     assert moved and all(proof.remap is None for proof in moved.values())
     consumed = text.replace(triple, "ps-t5 = ResourcePartA\n")
-    assert stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=consumed)) == {}
+    assert merged_skeleton_layouts(parse_sections("source-01.ini", text=consumed)) == {}
     # A ref to never-declared resources leaves the proxy null in 3DMigoto.
     undeclared = text.replace(triple, triple.replace("ResourcePart", "ResourceGone"))
-    proofs = stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=undeclared))
+    proofs = merged_skeleton_layouts(parse_sections("source-01.ini", text=undeclared))
     assert proofs and all(proof.remap is None for proof in proofs.values())
 
 
@@ -410,13 +410,13 @@ def test_remap_prepared_for_a_moved_component_is_ignored_unless_consumed():
 def test_modified_merge_status_or_proxy_program_stays_unproven(before, after):
     text = modern_merged_skeleton_ini(remapped=True)
     assert before in text
-    assert stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=text.replace(before, after))) == {}
+    assert merged_skeleton_layouts(parse_sections("source-01.ini", text=text.replace(before, after))) == {}
 
 
 def test_frame_gated_merge_status_components_prove_the_same_layout():
     # The gate variables only time the merge; the proven layout is the literal
     # constants, identical to the ungated template however the gate is ordered.
-    expected = {name: proof.layout for name, proof in stock_wwmi_merged_layouts(
+    expected = {name: proof.layout for name, proof in merged_skeleton_layouts(
         parse_sections("source-01.ini", text=modern_merged_skeleton_ini())).items()}
     assert len(expected) == 2
     text = hybrid_merged_skeleton_ini()
@@ -426,7 +426,7 @@ def test_frame_gated_merge_status_components_prove_the_same_layout():
     assert reordered != text and no_reset != text
     for variant in (text, reordered, no_reset):
         sections = parse_sections("source-01.ini", text=variant)
-        proofs = stock_wwmi_merged_layouts(sections)
+        proofs = merged_skeleton_layouts(sections)
         assert {name: proof.layout for name, proof in proofs.items()} == expected
         draws = [draw for group in build_draw_groups(sections, extract_resources(sections)) for draw in group["draws"]]
         assert draws and all(draw.skinning_merged_layout == expected["textureoverridepart01"] for draw in draws)
@@ -450,7 +450,7 @@ def test_frame_gated_merge_status_components_prove_the_same_layout():
 def test_frame_gate_accepts_only_timing_scaffolding(before, after):
     text = hybrid_merged_skeleton_ini()
     assert before in text
-    assert stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=text.replace(before, after, 1))) == {}
+    assert merged_skeleton_layouts(parse_sections("source-01.ini", text=text.replace(before, after, 1))) == {}
 
 
 _NATIVE_INI = r"""[Constants]
@@ -515,9 +515,9 @@ def _native_sources(text):
 
 def test_native_component_palette_lifecycle():
     from core.geometry.skinning import skinning_source_descriptor, wwmi_component_domain
-    from core.ini.wwmi_skeleton import native_wwmi_component_palettes
+    from core.ini.skeleton_programs import native_component_palettes
 
-    components, altered = native_wwmi_component_palettes(parse_sections("source-01.ini", text=_NATIVE_INI))
+    components, altered = native_component_palettes(parse_sections("source-01.ini", text=_NATIVE_INI))
     assert components == {"textureoverridepart01": ("10101010", 0, 6),
                           "textureoverridepart02": ("10101010", 6, 3)}
     assert "resourcejoints" not in altered
@@ -596,7 +596,7 @@ vb0 = ResourceCube
     r"$\WWMIv1\vg_offset = 0", r"$\Main\merge_status = 0", r"run = CommandList\Elsewhere\Helper",
 ])
 def test_sibling_pixel_draw_lists_admit_only_pixel_work_and_draws(line):
-    from core.ini.wwmi_skeleton import pixel_draw_lists
+    from core.ini.skeleton_programs import pixel_draw_lists
 
     sections = parse_sections("sibling-01.ini", text=_SIBLING_INI)
     assert pixel_draw_lists(sections) == {"customshadershine", "commandlistshine"}
@@ -607,16 +607,16 @@ def test_sibling_pixel_draw_lists_admit_only_pixel_work_and_draws(line):
 
 
 def test_sibling_pixel_draw_call_keeps_merged_and_native_proofs():
-    from core.ini.wwmi_skeleton import native_wwmi_component_palettes
+    from core.ini.skeleton_programs import native_component_palettes
 
     call = r"run = CommandList\Sibling\Shine"
     external = frozenset({r"commandlist\sibling\shine"})
-    expected = stock_wwmi_merged_layouts(parse_sections("source-01.ini", text=stock_merged_skeleton_ini()))
+    expected = merged_skeleton_layouts(parse_sections("source-01.ini", text=stock_merged_skeleton_ini()))
     merged = stock_merged_skeleton_ini().replace("drawindexed = 3, 0, 0\n", f"drawindexed = 3, 0, 0\n{call}\n", 1)
     sections = parse_sections("source-01.ini", text=merged)
-    assert stock_wwmi_merged_layouts(sections) == {}
-    assert stock_wwmi_merged_layouts(sections, external) == expected
+    assert merged_skeleton_layouts(sections) == {}
+    assert merged_skeleton_layouts(sections, external) == expected
     native = parse_sections("source-01.ini", text=_NATIVE_INI.replace(
         "drawindexed = 3, 6, 0\n", f"drawindexed = 3, 6, 0\n{call}\n"))
-    assert native_wwmi_component_palettes(native)[0] == {}
-    assert len(native_wwmi_component_palettes(native, external)[0]) == 2
+    assert native_component_palettes(native)[0] == {}
+    assert len(native_component_palettes(native, external)[0]) == 2

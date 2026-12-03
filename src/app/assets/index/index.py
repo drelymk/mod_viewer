@@ -12,9 +12,10 @@ from app.assets import folders as asset_folders
 from app.assets import paths as asset_paths
 from app.assets import shared_animations
 from app.settings import config, paths
+from core.games.registry import asset_spec, asset_types
 from core.geometry.identity import normalize_geometry_hash
 from app.assets.package_format import is_viewer_metadata
-from . import gimi, wwmi, zzmi
+from . import component_metadata, gimi, zzmi
 from .models import AssetRecord
 
 
@@ -196,16 +197,16 @@ def _hash_candidates(root, warnings):
     return candidates, skipped
 
 
-def _wwmi_object_markers(path, root):
+def _component_object_markers(path, root):
     return [marker for _identity, marker in _geometry_object_markers(path, root, "Metadata.json")]
 
 
-def _wwmi_candidates(root):
+def _component_candidates(root):
     candidates = []
     skipped = []
     for child in _safe_child_dirs(root, root):
         direct = _safe_file(child, root, "Metadata.json")
-        objects = _wwmi_object_markers(child, root)
+        objects = _component_object_markers(child, root)
         if direct or objects:
             candidates.append((child, direct, objects))
             continue
@@ -214,7 +215,7 @@ def _wwmi_candidates(root):
         if _name(child) in _WWMI_GROUPS:
             for grandchild in _safe_child_dirs(child, root):
                 nested_direct = _safe_file(grandchild, root, "Metadata.json")
-                nested_objects = _wwmi_object_markers(grandchild, root)
+                nested_objects = _component_object_markers(grandchild, root)
                 if nested_direct or nested_objects:
                     nested.append((grandchild, nested_direct, nested_objects))
         if nested:
@@ -257,11 +258,11 @@ def _parse_hash_asset(asset_path, root, metadata_path, parser, *, objects=None, 
     return _merge_asset_records(records)[0]
 
 
-def _parse_wwmi_asset(asset_path, root, direct, objects):
+def _parse_component_metadata_asset(asset_path, root, direct, objects):
     if direct:
-        return wwmi.parse_metadata_file(
+        return component_metadata.parse_metadata_file(
             asset_path, root, direct, normalize_geometry_hash)
-    return wwmi.parse_object_asset(
+    return component_metadata.parse_object_asset(
         asset_path, root, objects, normalize_geometry_hash)
 
 
@@ -277,19 +278,19 @@ def _individual_hash_asset(root, parser):
     return True
 
 
-def _individual_wwmi_asset(root):
+def _individual_component_metadata_asset(root):
     direct = _safe_file(root, root, "Metadata.json")
     if direct:
         try:
-            _parse_wwmi_asset(root, root, direct, [])
+            _parse_component_metadata_asset(root, root, direct, [])
         except (OSError, ValueError, UnicodeError):
             return False
         return True
-    objects = _wwmi_object_markers(root, root)
+    objects = _component_object_markers(root, root)
     if not objects:
         return False
     try:
-        _parse_wwmi_asset(root, root, None, objects)
+        _parse_component_metadata_asset(root, root, None, objects)
     except (OSError, ValueError, UnicodeError):
         return False
     return True
@@ -339,10 +340,15 @@ def _merge_asset_records(records):
         value.casefold(), value)))
 
 
+_HASH_INDEX_PARSERS = {"gimi": gimi, "zzmi": zzmi}
+
+
 def build_index(asset_type, root, *, exclude_paths=(), allow_empty=False):
     """Validate a registered root and build a metadata-only index in memory."""
-    if asset_type not in asset_folders.ASSET_TYPES:
-        raise AssetIndexError("Asset Folder type must be GIMI, ZZMI or WWMI.")
+    spec = asset_spec(asset_type)
+    if spec is None:
+        raise AssetIndexError(
+            f"Asset Folder type must be one of {', '.join(asset_types())}.")
     root = asset_folders.normalize_path(root)
     if not root or not os.path.exists(root):
         raise AssetIndexError("Asset Folder path must be an existing directory.")
@@ -350,8 +356,9 @@ def build_index(asset_type, root, *, exclude_paths=(), allow_empty=False):
         raise AssetIndexError("Asset Folder path must be a directory.")
 
     warnings = []
-    if asset_type in ("GIMI", "ZZMI"):
-        parser = gimi if asset_type == "GIMI" else zzmi
+    hash_layout = spec.layout == "hash_components"
+    if hash_layout:
+        parser = _HASH_INDEX_PARSERS[spec.index_dialect]
         if _individual_hash_asset(root, parser):
             raise IndividualAssetError(
                 "This appears to be an individual character asset. "
@@ -359,12 +366,12 @@ def build_index(asset_type, root, *, exclude_paths=(), allow_empty=False):
         children = _safe_child_dirs(root, root)
         candidates, skipped_paths = _hash_candidates(root, warnings)
     else:
-        if _individual_wwmi_asset(root):
+        if _individual_component_metadata_asset(root):
             raise IndividualAssetError(
                 "This appears to be an individual character asset. "
                 "Select its parent folder containing the character asset folders.")
         children = _safe_child_dirs(root, root)
-        candidates, skipped_paths = _wwmi_candidates(root)
+        candidates, skipped_paths = _component_candidates(root)
     excluded = {asset_folders.normalize_path(path) for path in exclude_paths}
     children = [path for path in children
                 if asset_folders.normalize_path(path) not in excluded]
@@ -389,11 +396,11 @@ def build_index(asset_type, root, *, exclude_paths=(), allow_empty=False):
             continue
         seen.add(key)
         try:
-            if asset_type in ("GIMI", "ZZMI"):
+            if hash_layout:
                 record = _parse_hash_asset(
                     asset_path, root, candidate[1], parser, objects=candidate[2], warnings=warnings)
             else:
-                record = _parse_wwmi_asset(
+                record = _parse_component_metadata_asset(
                     asset_path, root, candidate[1], candidate[2])
             records.append(record)
         except (OSError, ValueError, UnicodeError) as error:

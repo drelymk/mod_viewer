@@ -2,9 +2,13 @@
   "schema": 1,
   "id": "wuwa",
   "label": "Wuthering Waves",
+  "formats": ["wwmi"],
   "order": 30,
-  "asset_type": "WWMI",
-  "asset_texture_api": null,
+  "asset": {
+    "type": "WWMI",
+    "layout": "component_metadata",
+    "rig_rest_positions": true
+  },
   "detection": {
     "evidence": {
       "wwmi_runtime_marker": 100

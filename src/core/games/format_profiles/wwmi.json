@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "wwmi",
+  "label": "WWMI",
+  "order": 40,
+  "handlers": ["merged_skeleton_program", "native_component_skeleton", "sparse_present_animation"],
+  "texture_namespace": {
+    "name": "WWMI"
+  },
+  "runtime_markers": [
+    "(?:required[_\\\\]?wwmi[_\\\\]?version|object[_\\\\]?guid|\\\\wwmi(?:v\\d+)?\\\\)"
+  ],
+  "detection": {
+    "runtime": {
+      "wwmi_runtime_marker": 100
+    }
+  },
+  "vocabulary": {
+    "bone_offset_variable": "$\\WWMIv1\\vg_offset",
+    "shapekey_id_variable": "$\\WWMIv1\\shapekey_id",
+    "shapekey_value_variable": "$\\WWMIv1\\shapekey_value"
+  }
+}

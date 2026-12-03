@@ -1,4 +1,4 @@
-"""Conservative Present/two-pass WWMI sparse animation discovery."""
+"""Conservative discovery of Present-driven two-pass sparse shape-key animations."""
 
 import hashlib
 import json
@@ -228,7 +228,7 @@ def _wwmi_resolve_shape_ids(candidates, template, shape_sliders, *, mod_dir,
     return resolved
 
 
-def discover_wwmi_sparse_animations(sections, shape_sliders, *, mod_dir=None,
+def discover_sparse_present_animations(sections, shape_sliders, *, mod_dir=None,
                                     ini_path=None, source=None,
                                     var_prefix=None, canonical_vars=None):
     """Discover the narrow WWMI sparse shape-key animation contract."""

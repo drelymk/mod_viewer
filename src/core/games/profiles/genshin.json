@@ -2,9 +2,17 @@
   "schema": 1,
   "id": "genshin",
   "label": "Genshin Impact",
+  "formats": ["gimi"],
   "order": 10,
-  "asset_type": "GIMI",
-  "asset_texture_api": "gimi",
+  "asset": {
+    "type": "GIMI",
+    "layout": "hash_components",
+    "index_dialect": "gimi",
+    "texture_api": "gimi",
+    "capture_skinning": true,
+    "face_alignment": true,
+    "weightless_attachment": true
+  },
   "detection": {
     "evidence": {
       "gimi_position_blend_texcoord": 75,

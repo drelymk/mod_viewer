@@ -9,7 +9,8 @@ from core.textures import split_texture_key, texture_key
 
 from . import folders as asset_folders
 from . import paths as asset_paths
-from .wuwa_texture_names import texture_component_ordinals
+from .component_texture_names import texture_component_ordinals
+from .layouts import is_component_metadata
 
 
 IMAGE_EXTENSIONS = (".dds", ".png", ".jpg", ".jpeg")
@@ -74,7 +75,7 @@ def texture_asset_directories(binding):
     metadata_directories = [
             os.path.dirname(value.replace("\\", "/")) or "."
             for value in (binding.metadata, binding.detail_metadata) if value]
-    relatives = (metadata_directories if binding.asset_type == "WWMI"
+    relatives = (metadata_directories if is_component_metadata(binding.asset_type)
                  else [binding.asset, *metadata_directories])
     for relative in relatives:
         directory = asset_paths.safe_asset_dir(binding.root, relative)
@@ -130,7 +131,7 @@ def collect_texture_inventory(mod_dir, bindings=(), *, source=None, resource_fil
                 # A metadata file at the registered root permits immediate
                 # siblings only, never a traversal of the global library.
                 # WWMI ordinals restart in each metadata object.
-                recursive = (binding.asset_type != "WWMI" and
+                recursive = (not is_component_metadata(binding.asset_type) and
                              os.path.normcase(os.path.realpath(binding.root)) != os.path.normcase(directory))
                 scanned.append((*cache_key, recursive))
                 for filename in texture_directory_files(directory, recursive=recursive):

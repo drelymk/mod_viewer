@@ -50,7 +50,6 @@ from .texture_roles import (
     TextureOverrideIndex,  # noqa: F401
     TextureReplacement,  # noqa: F401
     _LEGACY_TEXTURE_RESOURCE_RE,  # noqa: F401
-    _SEMANTIC_TEXTURE_RESOURCE_RE,  # noqa: F401
     _SEMANTIC_TEXTURE_ROLES,  # noqa: F401
     _TEXTURE_SOURCE_PRIORITY,  # noqa: F401
     _collect_slot_role_hints,  # noqa: F401

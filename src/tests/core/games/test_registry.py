@@ -1,11 +1,14 @@
 import json
 import shutil
+from types import SimpleNamespace
 
 import pytest
 
+from core.games.formats import enabled_handlers, format_profile, format_profiles, load_formats
 from core.games.registry import (
     PROFILE_DIRECTORY,
     GameProfileError,
+    asset_spec,
     asset_type_for_game,
     asset_types,
     game_for_asset_type,
@@ -15,9 +18,61 @@ from core.games.registry import (
     use_profile_directory,
 )
 from core.geometry.conventions import geometry_convention_for
+from core.ini.parser import extract_resources
+from core.ini.shapes import extract_shape_sliders
+from core.ini.sections import parse_sections
+from core.ini.texture_roles import _semantic_texture_role
 from core.materials.game_profile import detect_game
 from core.materials.profiles import material_profile_for
 from core.textures.profiles import texture_profile_for
+
+FORMAT_DIRECTORY = PROFILE_DIRECTORY.parent / "format_profiles"
+
+# The runtime-marker patterns the detector used before they moved into format files.
+OLD_WWMI_MARKER = (r"(?:required[_\\]?wwmi[_\\]?version|object[_\\]?guid|"
+                   r"\\wwmi(?:v\d+)?\\)")
+OLD_SRMI_MARKER = (r"(?:resource[\\/]srmi(?:v\d+)?[\\/]"
+                   r"(?:positionbuffer|blendbuffer|drawbuffer)\b|"
+                   r"\$\s*[\\/]?srmi(?:v\d+)?[\\/]"
+                   r"(?:vertex_count|vertcount)\b|"
+                   r"\bnamespace\s*=\s*srmi(?:v\d+)?\b)")
+
+
+def sections(text):
+    return parse_sections("shapes.ini", text=text)
+
+
+# A sparse shape key whose ID and value variables are the example namespace's.
+SPARSE_SHAPE_TEXT = r"""
+[Constants]
+global persist $shape01 = 0
+global $shapekey_vertex_offset_batch1 = 3
+
+[CommandListDrawSlider.Shape01]
+x87 = $shape01 * x87
+
+[CommandListSetshape01]
+$\ExampleNS\shapekey_id = 161
+$\ExampleNS\shapekey_value = $shape01
+
+[CommandListSetupShapeKeysBatch]
+cs-t33 = ResourceShapeKeyOffsetBuffer
+[CommandListLoadShapeKeysBatch]
+cs-t0 = ResourceShapeKeyVertexIdBuffer
+cs-t1 = ResourceShapeKeyVertexOffsetBuffer
+[CommandListApplyShapeKeys]
+cs-t6 = ResourcePositionBuffer
+
+[ResourcePositionBuffer]
+stride = 12
+filename = Meshes/Position.buf
+[ResourceShapeKeyOffsetBuffer]
+filename = Meshes/ShapeKeyOffset.buf
+[ResourceShapeKeyVertexIdBuffer]
+filename = Meshes/ShapeKeyVertexId.buf
+[ResourceShapeKeyVertexOffsetBuffer]
+filename = Meshes/ShapeKeyVertexOffset.buf
+"""
 
 
 def test_bundled_profiles_define_the_supported_games():
@@ -27,8 +82,95 @@ def test_bundled_profiles_define_the_supported_games():
     assert game_for_asset_type("WWMI") == "wuwa"
     assert asset_type_for_game("GENSHIN") == "GIMI"
     assert asset_type_for_game("hsr") is None
+    assert game_profile("genshin").asset.face_alignment is True
+    assert game_profile("zzz").asset.layout == "hash_components"
+    assert game_profile("zzz").asset.merged_skeleton_layout is True
+    assert game_profile("wuwa").asset.layout == "component_metadata"
+    assert asset_spec("WWMI").rig_rest_positions is True
+    assert asset_spec("GIMI").weightless_attachment is True
+    assert asset_spec("hsr") is None
     assert game_profile("unknown") is None
     assert game_profile(None) is None
+    assert [fmt.id for fmt in format_profiles()] == [
+        "rabbitfx", "gimi", "zzmi", "wwmi", "srmi", "raw"]
+    assert game_profile("zzz").formats == ("zzmi",)
+    assert format_profile("wwmi").handlers == frozenset(
+        {"merged_skeleton_program", "native_component_skeleton", "sparse_present_animation"})
+    assert [p.pattern for p in format_profile("wwmi").runtime_markers] == [OLD_WWMI_MARKER]
+    assert [p.pattern for p in format_profile("srmi").runtime_markers] == [OLD_SRMI_MARKER]
+
+
+def test_new_format_and_game_work_without_code(tmp_path):
+    game_dir = tmp_path / "games"
+    format_dir = tmp_path / "format_profiles"
+    game_dir.mkdir()
+    format_dir.mkdir()
+    for path in PROFILE_DIRECTORY.glob("*.json"):
+        shutil.copy(path, game_dir / path.name)
+    for path in FORMAT_DIRECTORY.glob("*.json"):
+        shutil.copy(path, format_dir / path.name)
+    example_format = {
+        "schema": 1,
+        "id": "exfmt",
+        "label": "Example Format",
+        "order": 70,
+        "texture_namespace": {"name": "ExampleNS"},
+        "runtime_markers": [r"\\examplens\\marker"],
+        "detection": {
+            "runtime": {"exfmt_runtime_marker": 100},
+            "texture_api": {"examplens_settextures": 45},
+        },
+        "vocabulary": {
+            "bone_offset_variable": "$\\ExampleNS\\vg_offset",
+            "shapekey_id_variable": "$\\ExampleNS\\shapekey_id",
+            "shapekey_value_variable": "$\\ExampleNS\\shapekey_value",
+        },
+    }
+    example_game = {
+        "schema": 1,
+        "id": "examplegame",
+        "label": "Example Game",
+        "order": 50,
+        "formats": ["exfmt"],
+        "detection": {"evidence": {"exfmt_runtime_marker": 100}},
+        "texture": {"normal_y_sign": -1, "bind_normal_map": True},
+        "geometry": {"reverse_winding": True},
+        "materials": [
+            {"texture_apis": ["rabbitfx"], "fields": {
+                "normal_xy": ["r", "g"],
+                "metalness": "light_map.b",
+                "metalness_scale": 0.5}},
+            {"texture_apis": ["rabbitfx"], "material_kind": "body", "fields": {
+                "specular": {"source": "material_map", "channel": "a",
+                             "invert": True}}},
+        ],
+    }
+    (format_dir / "exfmt.json").write_text(json.dumps(example_format), encoding="utf-8")
+    (game_dir / "examplegame.json").write_text(json.dumps(example_game), encoding="utf-8")
+
+    with use_profile_directory(game_dir, format_dir):
+        text_sections = {
+            r"Constants": [r"global \ExampleNS\marker = 1",
+                           r"global $shapekey_vertex_offset_batch1 = 3"],
+            r"CommandList\ExampleNS\SetTextures": ["ps-t0 = ResourceExampleDiffuse"],
+            r"CommandListDrawSlider.Shape01": [r"x87 = $shape01 * x87"],
+            r"CommandListSetshape01": [
+                r"$\ExampleNS\shapekey_id = 161",
+                r"$\ExampleNS\shapekey_value = $shape01"],
+        }
+        detection = detect_game(text_sections)
+        assert (detection.game, detection.runtime, detection.texture_api) == (
+            "examplegame", "exfmt", "exfmt")
+        assert _semantic_texture_role(r"Resource\ExampleNS\Diffuse") == "diffuse"
+
+        shape_sections = sections(SPARSE_SHAPE_TEXT)
+        sliders = extract_shape_sliders(
+            shape_sections, extract_resources(shape_sections), include_derived=True)
+        assert len(sliders) == 1
+        assert sliders[0].get("shape_id") == 161
+
+    assert game_profile("examplegame") is None
+    assert format_profile("exfmt") is None
 
 
 def test_new_profile_works_without_code(tmp_path):
@@ -39,7 +181,7 @@ def test_new_profile_works_without_code(tmp_path):
         "id": "examplegame",
         "label": "Example Game",
         "order": 50,
-        "asset_type": None,
+        "formats": ["rabbitfx"],
         "detection": {"evidence": {"rabbitfx_settextures": 60}},
         "texture": {"normal_y_sign": -1, "bind_normal_map": True},
         "geometry": {"reverse_winding": True},
@@ -82,7 +224,7 @@ def test_new_profile_works_without_code(tmp_path):
     assert game_profile("examplegame") is None
 
 
-_MINIMAL = {"schema": 1, "id": "examplegame", "label": "Example Game"}
+_MINIMAL = {"schema": 1, "id": "examplegame", "label": "Example Game", "formats": []}
 
 
 @pytest.mark.parametrize("mutate, fragment", [
@@ -91,13 +233,41 @@ _MINIMAL = {"schema": 1, "id": "examplegame", "label": "Example Game"}
     pytest.param(lambda d: d.update(notes=5), "notes", id="notes-not-text"),
     pytest.param(lambda d: d.update(id="unknown"), "reserved", id="reserved-id"),
     pytest.param(lambda d: d.update(id="other"), "file name stem", id="id-not-file-stem"),
+    pytest.param(lambda d: d.update(formats=["missing"]), "missing", id="unknown-format"),
     pytest.param(lambda d: d.update(detection={"evidence": {"not_a_code": 10}}),
                  "not_a_code", id="unknown-evidence-code"),
     pytest.param(lambda d: d.update(detection={"evidence": {"rabbitfx_settextures": True}}),
                  "rabbitfx_settextures", id="evidence-strength-bool"),
     pytest.param(lambda d: d.update(detection={"evidence": {"rabbitfx_settextures": 0}}),
                  "rabbitfx_settextures", id="evidence-strength-zero"),
-    pytest.param(lambda d: d.update(asset_type="XXMI"), "asset_type", id="unknown-asset-type"),
+    pytest.param(lambda d: d.update(asset_type="XXMI"), "asset_type", id="legacy-asset-type-key"),
+    pytest.param(lambda d: d.update(asset=[]), "asset", id="asset-not-object"),
+    pytest.param(lambda d: d.update(asset={"type": "xmi", "layout": "component_metadata"}),
+                 "asset.type", id="asset-type-bad-pattern"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "unknown_layout"}),
+                 "asset.layout", id="unknown-layout"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": ["hash_components"]}),
+                 "asset.layout", id="layout-not-text"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "hash_components"}),
+                 "asset.index_dialect", id="index-dialect-missing-for-hash-layout"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "hash_components",
+                                           "index_dialect": "bogus"}),
+                 "asset.index_dialect", id="unknown-index-dialect"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           "index_dialect": "gimi"}),
+                 "asset.index_dialect", id="index-dialect-forbidden-for-component-metadata"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           "capture_skinning": True}),
+                 "asset.capture_skinning", id="hash-only-capability-on-component-metadata"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "hash_components",
+                                           "index_dialect": "gimi", "face_alignment": "yes"}),
+                 "asset.face_alignment", id="capability-not-boolean"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           "clip_label_separator": ""}),
+                 "asset.clip_label_separator", id="empty-clip-label-separator"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           "bogus": 1}),
+                 "asset.bogus", id="unknown-asset-key"),
     pytest.param(lambda d: d.update(texture={"normal_y_sign": 0}),
                  "normal_y_sign", id="normal-y-sign-zero"),
     pytest.param(lambda d: d.update(texture={"bogus": 1}), "texture.bogus",
@@ -132,11 +302,73 @@ def test_invalid_profiles_are_rejected(tmp_path, mutate, fragment):
 
 def test_duplicate_asset_type_names_both_files(tmp_path):
     for stem in ("alpha", "beta"):
-        data = {"schema": 1, "id": stem, "label": stem.title(), "asset_type": "GIMI"}
+        data = {"schema": 1, "id": stem, "label": stem.title(), "formats": [],
+                "asset": {"type": "GIMI", "layout": "component_metadata"}}
         (tmp_path / f"{stem}.json").write_text(json.dumps(data), encoding="utf-8")
 
     with pytest.raises(GameProfileError) as excinfo:
         load_profiles(tmp_path)
+
+    message = str(excinfo.value)
+    assert "alpha.json" in message and "beta.json" in message
+
+
+_MINIMAL_FORMAT = {"schema": 1, "id": "exfmt", "label": "Example Format"}
+
+
+@pytest.mark.parametrize("mutate, fragment", [
+    pytest.param(lambda d: d.update(bogus=1), "bogus", id="unknown-format-key"),
+    pytest.param(lambda d: d.update(runtime_markers=["("]), "runtime_markers[0]",
+                 id="bad-runtime-marker-regex"),
+    pytest.param(lambda d: d.update(detection={"runtime": {"not_a_code": 10}}),
+                 "not_a_code", id="detection-code-outside-vocabulary"),
+    pytest.param(lambda d: d.update(vocabulary={"bone_offset_variable": ""}),
+                 "bone_offset_variable", id="empty-vocabulary-variable"),
+    pytest.param(lambda d: d.update(handlers=["made_up_handler"]), "made_up_handler",
+                 id="unknown-handler-id"),
+    pytest.param(lambda d: d.update(handlers=["stock_skin_pass_palette"] * 2), "duplicate",
+                 id="duplicate-handler-id"),
+])
+def test_invalid_formats_are_rejected(tmp_path, mutate, fragment):
+    data = dict(_MINIMAL_FORMAT)
+    mutate(data)
+    (tmp_path / "exfmt.json").write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(GameProfileError) as excinfo:
+        load_formats(tmp_path)
+
+    message = str(excinfo.value)
+    assert "exfmt.json" in message
+    assert fragment in message
+
+
+@pytest.mark.parametrize("game, runtime, expected", [
+    pytest.param("genshin", "gimi", frozenset({"stock_skin_pass_palette",
+                                               "binding_history_palette"}), id="genshin"),
+    pytest.param("zzz", "zzmi", frozenset({"compute_concat_palette", "binding_history_palette"}),
+                 id="zzz"),
+    pytest.param("wuwa", "wwmi", frozenset({"merged_skeleton_program",
+                                            "native_component_skeleton",
+                                            "sparse_present_animation"}), id="wuwa"),
+    pytest.param("unknown", "unknown", None, id="nothing-detected"),
+    pytest.param("unknown", "zzmi", frozenset({"compute_concat_palette",
+                                               "binding_history_palette"}),
+                 id="runtime-only"),
+    pytest.param("hsr", "srmi", frozenset({"binding_history_palette"}), id="hsr"),
+    pytest.param("unknown", "rabbitfx", frozenset(), id="format-without-handlers"),
+])
+def test_enabled_handlers_follow_detected_formats(game, runtime, expected):
+    assert enabled_handlers(SimpleNamespace(game=game, runtime=runtime)) == expected
+
+
+def test_duplicate_texture_namespace_names_both_formats(tmp_path):
+    for stem in ("alpha", "beta"):
+        data = {"schema": 1, "id": stem, "label": stem.title(),
+                "texture_namespace": {"name": "SharedNS"}}
+        (tmp_path / f"{stem}.json").write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(GameProfileError) as excinfo:
+        load_formats(tmp_path)
 
     message = str(excinfo.value)
     assert "alpha.json" in message and "beta.json" in message

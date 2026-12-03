@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "srmi",
+  "label": "SRMI",
+  "order": 50,
+  "handlers": [
+    "binding_history_palette"
+  ],
+  "runtime_markers": [
+    "(?:resource[\\\\/]srmi(?:v\\d+)?[\\\\/](?:positionbuffer|blendbuffer|drawbuffer)\\b|\\$\\s*[\\\\/]?srmi(?:v\\d+)?[\\\\/](?:vertex_count|vertcount)\\b|\\bnamespace\\s*=\\s*srmi(?:v\\d+)?\\b)"
+  ],
+  "detection": {
+    "runtime": {
+      "srmi_runtime_marker": 100
+    }
+  },
+  "notes": "SRMI templates share the DRAW_TYPE/vb2 Blend-pass structure, so SRMI palettes can be proven by the binding-history proof."
+}

@@ -1,5 +1,6 @@
 """Execution-order scanning of authored draw state."""
 
+import functools
 import re
 from dataclasses import replace
 
@@ -7,6 +8,7 @@ from .draw_arguments import immutable_draw_constants, resolve_drawindexed
 from .animation_clocks import frame_condition
 from .command_phases import parse_command_line, run_target_phases
 
+from ..games.formats import bone_offset_variables, texture_check_sections
 from ..geometry.draw_call import AuthoredDrawCall, SlotTextureBinding
 from ..geometry.identity import (DrawOccurrence, GeometryMatch,
                                   normalize_geometry_hash)
@@ -18,7 +20,7 @@ from .toggles import extract_toggle_var_names
 from .texture_roles import (
     _collect_structural_slot_role_hints, _collect_texture_override_index,
     _effective_role_assignments, _legacy_texture_evidence,
-    _semantic_texture_role,
+    _semantic_texture_role, semantic_texture_assignment_re,
     _condition_difference, _condition_group_is_consistent,
     _freeze_dnf,
 )
@@ -28,14 +30,25 @@ from .sections import canonical_var_names, line_source
 _RUN_SKIP_PREFIXES = (
     "TextureOverride", "ShaderOverride", "Resource", "Present", "Key",
     "Constants")
-_WWMI_BONE_OFFSET_RE = re.compile(
-    r"^\$\\WWMIv1\\vg_offset\s*=\s*(\d+)\s*$", re.I)
-# These runtime entry points check native pixel texture slots 1 through 10.
-# A locally defined section always takes precedence over the external adapter.
-_EXTERNAL_TEXTURE_CHECKS = {
-    "commandlistskintexture": tuple(range(1, 11)),
-    r"commandlist\zzmiv1\skintexture": tuple(range(1, 11)),
-}
+@functools.lru_cache(maxsize=8)
+def _bone_offset_pattern(names):
+    if not names:
+        return re.compile(r"(?!)")
+    alternation = "|".join(re.escape(name) for name in names)
+    return re.compile(rf"^(?:{alternation})\s*=\s*(\d+)\s*$", re.I)
+
+
+def _bone_offset_re():
+    """Return the bone-offset assignment pattern for the active format vocabulary."""
+    return _bone_offset_pattern(bone_offset_variables())
+
+
+def external_texture_checks():
+    """Return external texture-check entry points and their pixel slots.
+
+    A locally defined section always takes precedence over the external adapter.
+    """
+    return texture_check_sections()
 
 
 class _ScannedSections(dict):
@@ -497,7 +510,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             if info["src"] is None:
                 info["src"] = line_source(raw)
             low = line.lower()
-            bone_offset = _WWMI_BONE_OFFSET_RE.match(line)
+            bone_offset = _bone_offset_re().match(line)
             if bone_offset:
                 info["_cur_skinning_bone_offset"] = int(
                     bone_offset.group(1))
@@ -712,11 +725,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 info["auto_draws" if automatic else "draws"].extend(_index_draws_at_join(
                     authored, info["index_binding_history"], visibility_vars,
                     info["vertex_binding_history"], public_animation_vars))
-            semantic = re.match(
-                r"^(Resource[\\/]"
-                r"(?:GIMI|ZZMI|RabbitFX|WWMI)[\\/]"
-                r"(?:Diffuse|NormalMap|LightMap|MaterialMap|GlowMap))"
-                r"\s*=\s*(?:ref\s+)?(\S+)", line, re.I)
+            semantic = semantic_texture_assignment_re().match(line)
             if semantic:
                 role = _semantic_texture_role(semantic.group(1))
                 if role:
@@ -736,10 +745,11 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     visiting.discard(target_name)
                 elif target_name is None:
                     external = line.split("=", 1)[1].strip().replace("/", "\\").casefold()
-                    if external in _EXTERNAL_TEXTURE_CHECKS:
+                    external_checks = external_texture_checks()
+                    if external in external_checks:
                         if command.phase is not None or phase == "pre":
                             record_texture_checks(
-                                info, _EXTERNAL_TEXTURE_CHECKS[external], cond_stack)
+                                info, external_checks[external], cond_stack)
                     elif external.startswith(("commandlist", "customshader",
                                               "builtincommandlist", "builtincustomshader")):
                         # Unknown runtime helpers may perform checks outside the

@@ -17,7 +17,7 @@ from core.geometry.mesh_builder import GeometryBlob
 from core.geometry.component_coverage import ComponentCoverageKey
 from tests.support.extraction_data import make_attribute_capture
 from tests.support.dds_data import dx10_dds
-from app.assets.wuwa_texture_names import texture_component_ordinals
+from app.assets.component_texture_names import texture_component_ordinals
 
 
 @pytest.mark.parametrize("influences", [4, 8])

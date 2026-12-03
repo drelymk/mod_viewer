@@ -4,7 +4,7 @@ import struct
 
 import pytest
 
-from app.assets.loader.gimi_face_alignment import (
+from app.assets.loader.face_alignment import (
     AlignmentMesh, _fit_eye_surface_offset, _nearest_squared, _point_tree,
     solve, transform_normal_bytes,
     transform_point, transform_position_bytes)
@@ -191,7 +191,7 @@ def test_spatial_eye_search_matches_exhaustive_nearest_points(shape):
 
 
 def test_surface_fit_preserves_exhaustive_search_result(monkeypatch):
-    from app.assets.loader import gimi_face_alignment as alignment
+    from app.assets.loader import face_alignment as alignment
 
     body = _dense_body_eyes((-0.75, 2, 3), (0.75, 2, 3))
     face = _face_mesh_with_offset_surface(((4, -2, 6.25), (4, -2, 7.75)))

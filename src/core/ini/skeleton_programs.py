@@ -1,8 +1,9 @@
-"""Prove which WWMI skeleton palette one INI's component draws skin against.
+"""Prove which skeleton program one INI's component draws skin against.
 
-Either the stock R8 merged-skeleton template (see ``wwmi_skeleton_modern``) or
-WWMI's native per-component skeleton left untouched by the INI. These are
-bounded INI proofs, not shader execution or numeric palette guessing.
+Either a merged-skeleton program, the stock R8 template that WWMI-style mods emit
+(see ``skeleton_programs_modern``), or a per-component skeleton left untouched by
+the INI. These are bounded INI proofs, not shader execution or numeric palette
+guessing.
 """
 
 import re
@@ -287,7 +288,7 @@ def pixel_draw_lists(sections, own_resources=True):
     return frozenset(result)
 
 
-def native_wwmi_component_palettes(sections, external_neutral=frozenset()):
+def native_component_palettes(sections, external_neutral=frozenset()):
     """Return ``(root section -> (hash, first, count), altered resources)``.
 
     WWMI keeps the game's per-component skeleton bound in ``vs-cb3``/``vs-cb4``
@@ -336,7 +337,7 @@ def native_wwmi_component_palettes(sections, external_neutral=frozenset()):
     return components, frozenset(altered)
 
 
-def stock_wwmi_merged_layouts(sections, external_neutral=frozenset()):
+def merged_skeleton_layouts(sections, external_neutral=frozenset()):
     """Return root-section -> (Blend resource, full component layout) proofs.
 
     ``external_neutral`` names sibling-INI pixel/draw lists (see
@@ -347,7 +348,7 @@ def stock_wwmi_merged_layouts(sections, external_neutral=frozenset()):
         return {}
     if not any(line == f"run = {_MERGER}" for lines in commands.values() for _phase, line in lines):
         return {}
-    from .wwmi_skeleton_modern import modern_wwmi_merged_layouts
+    from .skeleton_programs_modern import modern_merged_layouts
 
     plain = _without_pixel_state(commands)
-    return modern_wwmi_merged_layouts(commands, plain, external_neutral)
+    return modern_merged_layouts(commands, plain, external_neutral)
