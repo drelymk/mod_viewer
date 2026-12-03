@@ -859,7 +859,7 @@ body.focus-mode #view-gizmo { top: 12px; right: 12px; }
 .settings-game-row .ui-button { flex-shrink: 0; width: 28px; height: 28px; min-height: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .settings-game-row .ui-button[hidden] { display: none; }
 .settings-game-index-status { margin: -2px 0 6px 52px; }
-#asset-folder-modal-backdrop .modal, #asset-extract-backdrop .modal, #rig-extract-backdrop .modal { width: 360px; }
+#asset-folder-modal-backdrop .modal, #asset-extract-backdrop .modal, #rig-extract-backdrop .modal, #game-index-backdrop .modal { width: 360px; }
 .texture-bake-modal { width: min(520px, calc(100vw - 40px)); }
 .texture-bake-title-row {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
@@ -896,11 +896,11 @@ body.focus-mode #view-gizmo { top: 12px; right: 12px; }
 #tm-save { background: var(--panel-fill-success); color: #fff; border-color: rgba(240,246,252,.15); }
 #tm-save:hover:not(:disabled) { background: var(--panel-fill-success-hover); }
 #tm-save:disabled { opacity: .6; cursor: default; }
-#afm-cancel, #asset-extract-cancel, #rig-extract-cancel, #game-settings-cancel { background: var(--panel-fill-control); color: var(--text); }
-#afm-cancel:hover, #asset-extract-cancel:hover:not(:disabled), #rig-extract-cancel:hover:not(:disabled), #game-settings-cancel:hover:not(:disabled) { background: var(--panel-fill-border); }
-#afm-save, #asset-extract-ok, #rig-extract-ok, #game-settings-save { background: var(--panel-fill-success); color: #fff; border-color: rgba(240,246,252,.15); }
-#afm-save:hover:not(:disabled), #asset-extract-ok:hover:not(:disabled), #rig-extract-ok:hover:not(:disabled), #game-settings-save:hover:not(:disabled) { background: var(--panel-fill-success-hover); }
-#afm-save:disabled, #asset-extract-ok:disabled, #rig-extract-ok:disabled, #game-settings-save:disabled { opacity: .6; cursor: default; }
+#afm-cancel, #asset-extract-cancel, #rig-extract-cancel, #game-settings-cancel, #game-index-cancel { background: var(--panel-fill-control); color: var(--text); }
+#afm-cancel:hover, #asset-extract-cancel:hover:not(:disabled), #rig-extract-cancel:hover:not(:disabled), #game-settings-cancel:hover:not(:disabled), #game-index-cancel:hover:not(:disabled) { background: var(--panel-fill-border); }
+#afm-save, #asset-extract-ok, #rig-extract-ok, #game-settings-save, #game-index-ok { background: var(--panel-fill-success); color: #fff; border-color: rgba(240,246,252,.15); }
+#afm-save:hover:not(:disabled), #asset-extract-ok:hover:not(:disabled), #rig-extract-ok:hover:not(:disabled), #game-settings-save:hover:not(:disabled), #game-index-ok:hover:not(:disabled) { background: var(--panel-fill-success-hover); }
+#afm-save:disabled, #asset-extract-ok:disabled, #rig-extract-ok:disabled, #game-settings-save:disabled, #game-index-ok:disabled { opacity: .6; cursor: default; }
 #pm-cancel { background: var(--panel-fill-control); color: var(--text); }
 #pm-cancel:hover { background: var(--panel-fill-border); }
 #pm-save { background: var(--panel-fill-success); color: #fff; border-color: rgba(240,246,252,.15); }
@@ -1041,8 +1041,9 @@ body.focus-mode #view-gizmo { top: 12px; right: 12px; }
 }
 .dialog-range-input:invalid { border-color: var(--danger); }
 .dialog-range-hint { color: var(--text-muted); font-size: 10px; }
-#dialog-cancel { background: var(--panel-fill-control); color: var(--text); }
-#dialog-cancel:hover { background: var(--panel-fill-border); }
+#dialog-cancel, #dialog-extra { background: var(--panel-fill-control); color: var(--text); }
+#dialog-cancel:hover, #dialog-extra:hover { background: var(--panel-fill-border); }
+.dialog-box .modal-actions { flex-wrap: wrap; }
 #dialog-ok { background: var(--panel-fill-success); color: #fff; border-color: rgba(240,246,252,.15); }
 #dialog-ok:hover { background: var(--panel-fill-success-hover); }
 

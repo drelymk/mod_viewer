@@ -24,6 +24,7 @@ import { refreshMeshTexture } from './mesh/mesh-factory.js';
 import { initSelection } from './scene/selection.js';
 import { initModFolderPanel } from './panels/mod-folder-panel.js';
 import { bridgeReady } from './app/bridge.js';
+import { checkForUpdate } from './app/update-check.js';
 import { initAssetFolderPanel } from './panels/asset-folder-panel.js';
 import { initLeftDock, setLeftDockTab } from './panels/left-dock.js';
 import { getMaterialDebugMode, setMaterialDebugMode } from './mesh/material-profile.js';
@@ -470,5 +471,5 @@ rendererReady.then(async (ready) => {
     getOutlineState: (index) => getMeshOutlineState(activeMeshes[index]),
     getCurrentSource: () => (viewerState.currentSource ? { ...viewerState.currentSource } : null),
   };
-  void openStartupMod();
+  void openStartupMod().then(checkForUpdate);
 });

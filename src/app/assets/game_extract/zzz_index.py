@@ -52,6 +52,27 @@ def block_time(root, row):
         return None
 
 
+def outdated_copies(root, rows):
+    """Identities of the ``rows`` that an install keeps beside a newer copy of the same object.
+
+    Copies of one object (type, case-folded CAB and PathID) in several blocks are versions of
+    it; the copy in the uniquely most recently written block is the one the game uses. Objects
+    with an unreadable or tied block time keep every copy.
+    """
+    objects = {}
+    for row in rows:
+        objects.setdefault((row["type"], row["cab"].casefold(), row["path_id"]), []).append(row)
+    outdated = set()
+    for copies in objects.values():
+        if len(copies) < 2:
+            continue
+        times = [block_time(root, row) for row in copies]
+        if None in times or times.count(max(times)) != 1:
+            continue
+        outdated.update(identity(row) for row, time in zip(copies, times) if time != max(times))
+    return outdated
+
+
 def references(lookup, owner, reference, kind):
     """Identities of the `kind` rows an external Unity pointer from `owner` names."""
     if not isinstance(reference, dict) or not isinstance(reference.get("cab"), str):

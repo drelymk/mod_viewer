@@ -148,6 +148,24 @@ def equivalent_copies(first, second):
     return True
 
 
+def same_copy(known, encoded, bone_map, placement, tolerance, encode_at):
+    """Whether a candidate is another native copy of the ``known`` prop (row, parts, mesh, bone map, placement).
+
+    Copies may differ by float serialization noise (see :func:`equivalent_copies`) and their
+    bind poses by more than that, which moves the whole encoded mesh. Copies of the same bones
+    whose proven placements agree within the placement ``tolerance`` cannot be told apart by
+    the proof, so they are the same prop when the candidate, encoded at the known placement
+    by ``encode_at``, is equivalent.
+    """
+    _row, parts, _mesh, known_map, known_placement = known
+    if equivalent_copies(parts, encoded):
+        return True
+    if list(known_map) != list(bone_map) or not np.all(np.abs(known_placement - placement) <= tolerance):
+        return False
+    again = encode_at(known_placement)
+    return again is not None and equivalent_copies(parts, again)
+
+
 def filter_contexts(windows_by_prop, drawn, played):
     """Each prop's clip windows without the clips that only non-prop-drawing contexts play.
 
@@ -385,11 +403,14 @@ def extract(client, chosen, rig, index, library, cancel, mesh_hint, captured_par
             skipped.append(dict(source=zzz_index.identity(row), name=row["name"], reason=reason))
             continue
         copies = found.setdefault(row["name"], [])
+
+        def encode_at(at, mesh=mesh, bone_map=bone_map):
+            return encode_parts(mesh, np.asarray(bone_map) + 1, root @ at, reference, captured_bones)[0]
         # Copies are read in identity order, so the first of equivalent copies is the one kept.
-        if not any(equivalent_copies(known[1], encoded) for known in copies):
-            copies.append((row, encoded, mesh))
+        if not any(same_copy(known, encoded, bone_map, placement, placement_tolerance, encode_at) for known in copies):
+            copies.append((row, encoded, mesh, bone_map, placement))
     shared = zzz_prop_textures.Reader(client, index, cancel, (textures or {}).get("route"))
-    single = {name: copies[0] for name, copies in found.items() if len(copies) == 1}
+    single = {name: copies[0][:3] for name, copies in found.items() if len(copies) == 1}
     dropped = zzz_prop_textures.alternates(
         shared, chosen, [(name, mesh, zzz_index.identity(row)) for name, (row, _parts, mesh) in sorted(single.items())]
     ) if alternates else {}

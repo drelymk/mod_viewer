@@ -7,31 +7,36 @@ const $ = (id) => document.getElementById(id);
 let resolveActive = null;
 let activeHasInput = false;
 let activeRange = null;
+let activeChoice = null;
+
+// data-i18n stays in step so a language switch retranslates the buttons too.
+function setLabel(id, key) {
+  $(id).dataset.i18n = key;
+  $(id).textContent = t(key);
+}
 
 function syncActiveLabels() {
   if (!$('dialog-backdrop').classList.contains('show')) return;
-  const button = $('dialog-ok');
-  button.textContent = activeRange
-    ? t(activeRange.okKey || 'common.ok')
-    : activeHasInput
-      ? t('common.yes')
-      : t('common.ok');
-  button.dataset.i18n = activeRange ? activeRange.okKey || 'common.ok' : activeHasInput ? 'common.yes' : 'dialog.ok';
+  const okKey = activeRange ? activeRange.okKey || 'common.ok' : activeHasInput ? 'common.yes' : 'dialog.ok';
+  setLabel('dialog-ok', activeChoice?.okKey || okKey);
+  setLabel('dialog-cancel', activeChoice?.cancelKey || 'dialog.cancel');
+  if (activeChoice) setLabel('dialog-extra', activeChoice.extraKey);
 }
 
 function close(result) {
   $('dialog-backdrop').classList.remove('show');
   $('dialog-input').style.display = 'none';
   $('dialog-range-field').style.display = 'none';
+  $('dialog-extra').style.display = 'none';
   const resolve = resolveActive;
   resolveActive = null;
   activeHasInput = false;
   activeRange = null;
-  $('dialog-ok').dataset.i18n = 'dialog.ok';
+  activeChoice = null;
   if (resolve) resolve(result);
 }
 
-function open(message, { cancelable, inputValue, range } = {}) {
+function open(message, { cancelable, inputValue, range, choice } = {}) {
   return new Promise((resolve) => {
     resolveActive = resolve;
     $('dialog-message').textContent = message;
@@ -40,6 +45,8 @@ function open(message, { cancelable, inputValue, range } = {}) {
     const hasInput = inputValue !== undefined;
     activeHasInput = hasInput;
     activeRange = range || null;
+    activeChoice = choice || null;
+    $('dialog-extra').style.display = activeChoice ? '' : 'none';
     input.style.display = hasInput ? 'block' : 'none';
     input.value = hasInput ? inputValue : '';
     const rangeField = $('dialog-range-field');
@@ -86,6 +93,16 @@ export function confirmDialog(message) {
   return open(message, { cancelable: true });
 }
 
+/**
+ * Three-way choice (primary / secondary / dismiss). Resolves 'ok', 'extra' or
+ * null; Escape and a backdrop click dismiss.
+ */
+export function choiceDialog(message, { okKey, extraKey, cancelKey }) {
+  return open(message, { cancelable: true, choice: { okKey, extraKey, cancelKey } }).then((result) =>
+    result === true ? 'ok' : result === 'extra' ? 'extra' : null,
+  );
+}
+
 /** Confirm with an editable name; resolves the trimmed name or null. */
 export function inputConfirmDialog(message, value) {
   return open(message, { cancelable: true, inputValue: value }).then((confirmed) =>
@@ -106,6 +123,7 @@ export function rangeInputDialog(
 
 $('dialog-ok').addEventListener('click', confirmActive);
 $('dialog-cancel').addEventListener('click', () => close(false));
+$('dialog-extra').addEventListener('click', () => close('extra'));
 $('dialog-range-input').addEventListener('keydown', (event) => {
   if (event.key !== 'Enter') return;
   event.preventDefault();

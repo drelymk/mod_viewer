@@ -82,8 +82,12 @@ function syncSummary() {
   if (!element) return;
   const { shown = 0, total = 0 } = lastCounts || {};
   if (total === 0) element.textContent = '';
-  else if (isMeshPanelFilterActive()) element.textContent = t('mesh.filterCount', { shown, total });
-  else element.textContent = t('mesh.totalCount', { total });
+  else {
+    const form = total === 1 ? 'one' : 'many';
+    element.textContent = isMeshPanelFilterActive()
+      ? t(`mesh.filterCount.${form}`, { shown, total })
+      : t(`mesh.totalCount.${form}`, { total });
+  }
 }
 
 function applyFilter() {

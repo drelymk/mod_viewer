@@ -13,6 +13,7 @@ import traceback
 import webview
 
 from app.assets.game_extract import backends
+from app.runtime.update_check import UpdateCheck
 from app.settings import game_folders
 from app.bridge.access import FolderAccess
 from app.bridge.asset_preview import AssetPreview
@@ -48,6 +49,7 @@ class ModViewerAPI:
                     "path": path,
                     "disabled_ini": bool(startup_disabled_ini),
                 }
+        self._update_check = UpdateCheck()
         self._mod_preview = ModPreview(self._access)
         self._asset_preview = AssetPreview(self._access)
         self._rig_extraction = RigExtraction(self._asset_preview._asset_selection)
@@ -60,6 +62,17 @@ class ModViewerAPI:
         request = self._startup_request
         self._startup_request = None
         return request
+
+    # -- startup update check ----------------------------------------------
+
+    def check_for_update(self):
+        return self._update_check.check()
+
+    def open_update_page(self):
+        return self._update_check.open_page()
+
+    def skip_update_version(self):
+        return self._update_check.skip()
 
     # -- native folder pickers ---------------------------------------------
 

@@ -14,6 +14,12 @@
   localhost blob, with no base64 round trip or internal builder keys in payloads.
   MCP inspection uses the viewer's lazy texture publications with absolute
   localhost URLs and its own lifetime.
+- The startup update check is one backend request for the latest GitHub release,
+  off the load path and silent on any failure. The UI shows the localized dialog
+  but never supplies a URL or version: Python opens only this project's own
+  release pages and skips only the release it offered. A skipped version is
+  stored as top-level `skippedUpdateVersion` via the config transaction; only a
+  newer release prompts again.
 - One canonical analysis per INI feeds controls, draws, shapes and resources.
   Never share discovery state across sibling INIs or repeat semantic stages on
   the normal load path.

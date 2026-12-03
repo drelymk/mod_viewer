@@ -817,6 +817,29 @@ def test_zzz_prop_copies_in_different_blocks_match_only_up_to_float_noise(change
     assert zzz_props.equivalent_copies(first, other) is same
 
 
+@pytest.mark.parametrize("change, same", [
+    ("bind_noise", True), ("placement", False), ("bones", False), ("geometry", False)])
+def test_zzz_prop_copies_whose_placements_the_proof_cannot_tell_apart_are_one_prop(change, same):
+    from app.assets.animations import pack_prop
+
+    def encode(shift=0.0, weight=1.0):
+        positions = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], dtype=float) + shift
+        payload = pack_prop(positions, np.tile([0, 0, 1], (3, 1)), np.zeros((3, 2)), np.full((3, 4), 1),
+                            np.tile([weight, 0, 0, 0], (3, 1)), [(0, 1, 2)])
+        return payload, 3, 3
+
+    known = ("row", [encode()], "mesh", [0, 1], np.eye(4))
+    # Bind poses a little beyond serialization noise move the whole encoded copy.
+    candidate = [encode(shift=5e-5)]
+    assert not zzz_props.equivalent_copies(known[1], candidate)
+    placement = np.eye(4) + (1e-3 if change == "placement" else 5e-5)
+    bones = [1, 0] if change == "bones" else [0, 1]
+
+    def encode_at(_at):
+        return [encode(weight=.9 if change == "geometry" else 1.0)]
+    assert zzz_props.same_copy(known, candidate, bones, placement, 2e-4, encode_at) is same
+
+
 def test_zzz_meshes_named_for_another_stem_are_found_through_the_avatar_renderers(tmp_path):
     root, _asset, record, _avatar, mesh, rows, client = fixture(tmp_path)
     # The Avatar is named for the game's public name while its meshes keep an internal stem.
@@ -1607,6 +1630,44 @@ def test_zzz_sibling_outfit_clip_drives_only_unkeyed_skinned_bones_of_an_equal_l
     assert result[5] == [2] and not layered and used == []
 
 
+@pytest.mark.parametrize("sibling, apart", [
+    ([[.05, 1, 0], [.1, 1, 0]], False),      # stands where the body character stands
+    ([[.5, 1, 0], [.6, 1, 0]], True),        # stands beside it
+    ([[.05, 1, 0], [.6, 1, 0]], True),       # steps aside during the clip
+    ([[.5, -1, 0], [.6, -1, 0]], False),     # parked under the ground
+    ([[0, 3, 0], [0, 5, 0]], False)])        # only above the body: no distance along the ground
+def test_zzz_sibling_stands_apart_only_above_the_ground_away_from_the_body_character(sibling, apart):
+    rest = dict(translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1])
+    # Basis root, Avatar root, the body character's root, the sibling's root and its child.
+    rig = dict(bones=[{**rest, "parent": parent} for parent in (-1, 0, 1, 1, 3)])
+    table = np.zeros((2, 5, 10), dtype="<f4")
+    table[..., 6] = table[..., 7:10] = 1
+    table[:, 2, :3] = [[0, 1, 0], [0, 1, 0]]
+    table[:, 3, :3] = sibling
+    assert zzz_siblings.stands_apart(rig, table.tobytes(), 2, {1, 2}, {3, 4}) is apart
+    # Without a body character beside the sibling there is no evidence against it.
+    assert zzz_siblings.stands_apart(rig, table.tobytes(), 2, {1}, {3, 4}) is True
+
+
+def test_zzz_sibling_clip_standing_where_the_body_character_stands_is_not_merged(tmp_path):
+    _root, _asset, _record, avatar, _mesh, _rows, client = fixture(tmp_path)
+    rest = dict(translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1])
+    rig = dict(bones=[{**rest, "parent": parent} for parent in (-1, 0, 1, 1)])
+    avatar["bones"].append(dict(path="Root/Sibling01", hash=200, parent=0, **rest))
+    body = _native_clip(client.work, "body", [_translation(100)], [[0, 1, 0], [0, 1, 0]])
+    job = dict(body=body, skin=None, mask=frozenset(), unresolved=None)
+    reader = type("Reader", (), dict(work=client.work, read=staticmethod(lambda row: row)))
+    beside = _native_clip(client.work, "beside", [_translation(200)], [[1, 1, 0], [1, 1, 0]])
+    result, _layered, used = zzz_pipeline._convert_job(reader, job, rig, avatar, None, [beside], {3})
+    assert result[5] == [2, 3] and used == [beside]
+    # The same outfit in the body character's place is an alternative form, converted without it.
+    job["body"] = _native_clip(client.work, "body", [_translation(100)], [[0, 1, 0], [0, 1, 0]])
+    alike = _native_clip(client.work, "alike", [_translation(200)], [[0, 1, 0], [0, 1, 0]])
+    result, _layered, used = zzz_pipeline._convert_job(reader, job, rig, avatar, None, [alike], {3})
+    poses = np.frombuffer(result[0], "<f4", count=result[1] * 40).reshape(-1, 4, 10)
+    assert result[5] == [2] and used == [] and poses[:, 3, :3] == pytest.approx(np.zeros((result[1], 3)))
+
+
 def test_zzz_sibling_outfit_clips_are_discovered_from_renderers_skinned_beyond_the_familys_own_bones():
     def renderer(path, avatar, bones, cab="CAB-prefab"):
         return dict(type="SkinnedMeshRenderer", cab=cab, path_id=1,
@@ -1771,6 +1832,49 @@ def test_zzz_extraction_plays_skin_layer_clips_over_their_controllers_body_clips
     # Neither is the skin clip exported on its own as a skirt-only clip.
     with pytest.raises(ValueError, match="No compatible ZZZ animation clips"):
         zzz_pipeline.build(client, root, record, tmp_path / "unpaired", "Character01", lambda *_: None, cancel, rows)
+
+
+def test_zzz_outdated_block_copies_of_a_clip_yield_to_the_newest_block(tmp_path):
+    root, asset, record, _avatar, _mesh, rows, client = fixture(tmp_path)
+    original, patched = rows[-1], {**rows[-1], "block": "ZenlessZoneZero_Data/Persistent/Blocks/2.blk"}
+    rows.append(patched)
+    native = client.read
+
+    def read(row):
+        metadata = native(row)
+        if row["block"] == patched["block"]:
+            # The patched copy converts differently from the original one.
+            file = client.work / metadata["file"]
+            values = np.frombuffer(file.read_bytes(), dtype="<f4").reshape(2, -1).copy()
+            values[:, :3] *= 2
+            file.write_bytes(values.tobytes())
+        return metadata
+    client.read = read
+    cancel = threading.Event()
+    # Without readable block times both copies stay, as separate clips.
+    first = tmp_path / "first"
+    assert zzz_pipeline.build(client, root, record, first, "Character01", lambda *_: None, cancel, rows)[0]["clips"] == 2
+    _install_output(first, asset)
+    game = tmp_path / "game"
+    for row, stamp in ((original, 1_000), (patched, 2_000)):
+        file = game / row["block"]
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b"block")
+        os.utime(file, ns=(stamp * 10**9, stamp * 10**9))
+    assert zzz_index.outdated_copies(game, rows) == {zzz_index.identity(original)}
+    # The game plays the copy in the newest block; the outdated copy's earlier clip leaves the library.
+    client.root = game
+    output = tmp_path / "output"
+    report, _ = zzz_pipeline.build(client, root, record, output, "Character01", lambda *_: None, cancel, rows)
+    assert report["clips"] == report["imported"] == 1
+    manifest = json.loads((output / "Animation/manifest.json").read_text())
+    (entry,) = manifest["clips"]
+    assert json.loads((output / "Animation" / entry["file"]).read_text())["source"] == zzz_index.identity(patched)
+    assert len(list((output / "Animation").glob("*.bin"))) == 1
+    # Tied or unreadable block times prove nothing.
+    os.utime(game / patched["block"], ns=(1_000 * 10**9, 1_000 * 10**9))
+    assert zzz_index.outdated_copies(game, rows) == set()
+    assert zzz_index.outdated_copies(None, rows) == set()
 
 
 def test_zzz_extraction_skips_clips_that_move_no_bone_a_captured_mesh_uses(tmp_path):

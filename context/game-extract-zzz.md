@@ -105,8 +105,8 @@ Shared rules: [game-extract.md](game-extract.md). ZZMI mod palette proof is in
   or part-weight layers pair nothing. A controller-paired body clip may leave half
   its transform tracks unresolved (the parent outfit's bones; another skeleton
   resolves almost none); an unpaired family clip keeps the 10% limit. A skin clip a
-  controller overlays is never exported alone; block copies converting differently
-  stay separate clips and leave their states out of sequences. A clip replaces its
+  controller overlays is never exported alone; remaining block copies (see Block copies)
+  converting differently stay separate clips. A clip replaces its
   earlier skin-only clip by the skin clip's source. A clip keying no bone a captured
   mesh is skinned to (a companion's own bones; its controller's states cannot be
   paired with body clips) is skipped and reported, and an earlier extraction's clip
@@ -118,7 +118,13 @@ Shared rules: [game-extract.md](game-extract.md). ZZMI mod palette proof is in
   the family's own renderers never use, the clip has the same suffix and exactly one
   clip object, lasts as long as the body clip, mostly drives bones the body clip leaves
   unkeyed, and drives a captured-skinned one. It writes only those bones; overlapping
-  siblings are ambiguous and add nothing.
+  siblings are ambiguous and add nothing. Outfits share the Avatar origin, so a sibling
+  whose character root never stands above the ground at least 0.2 m (along it) from the
+  body character's root is an alternative form, not drawn with it, and adds nothing.
+- Block copies: copies of one clip object (case-folded CAB + PathID) in several blocks
+  are versions; only the copy in the uniquely most recently written block converts and an
+  earlier extraction's clips of outdated copies are dropped. Unreadable or tied times keep
+  every copy (separate clips, their states out of sequences).
 - Root motion: keep a clip's complete Animator `MotionT`/`MotionQ` muscle set (an
   incomplete set stays an omitted channel) as the optional root-motion track.
 
@@ -130,7 +136,9 @@ Shared rules: [game-extract.md](game-extract.md). ZZMI mod palette proof is in
   Names only discover; hair shadows, outfit variants and meshes driven by captured
   bones never qualify; static effect meshes are ignored. Geometry goes to asset
   space through the rig root and placement, with UVs and triangle order following
-  captured conventions. Different native copies under one name are skipped.
+  captured conventions. Different native copies under one name are skipped; copies of the
+  same bones whose proven placements agree within the placement tolerance (bind poses can
+  differ beyond float noise) are one prop when encoding one at the other's placement agrees.
 - Name exception: candidates compete only when they route (by complete bone-path
   tuples) to the same verified-Avatar renderers; then, per renderer GameObject name,
   the best match stays (exact name over a legacy `..._Model_<name>` copy; ties all
