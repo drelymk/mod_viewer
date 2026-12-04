@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from core.games.registry import extraction_profile
 from . import unity_runtime
 
 EXTRACTION = "zzz"  # game-folder extraction id; also the persisted report `game`
@@ -10,11 +11,15 @@ INDEX_VERSION = "zzz-4-" + unity_runtime.PARSER_COMMIT[:12]
 BLOCK_DIRS = ("ZenlessZoneZero_Data/StreamingAssets/Blocks", "ZenlessZoneZero_Data/Persistent/Blocks")
 
 
+def label():
+    return extraction_profile(EXTRACTION).label
+
+
 def validate_folder(folder):
     requested = Path(folder).absolute()
     root = requested.resolve()
     if root != requested or not (root / BLOCK_DIRS[0]).is_dir():
-        raise ValueError("Choose the Zenless Zone Zero game folder containing ZenlessZoneZero_Data/StreamingAssets/Blocks.")
+        raise ValueError(f"Choose the {label()} game folder containing {BLOCK_DIRS[0]}.")
     archives(root)
     return root
 
@@ -36,7 +41,7 @@ def archives(root):
                 raise ValueError("Game archives must remain inside the selected game folder.")
             files.append(file)
     if not files:
-        raise ValueError("The selected ZZZ installation contains no block archives.")
+        raise ValueError(f"The selected {label()} installation contains no block archives.")
     return sorted(files)
 
 

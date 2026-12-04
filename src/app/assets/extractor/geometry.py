@@ -90,7 +90,7 @@ def stream_layout(inv, name, slot, role, vertex_count=None):
             elements = [Element("BLENDWEIGHTS", 0, prefix + "_FLOAT", 0),
                         Element("BLENDINDICES", 0, prefix + "_UINT", stride // 2)]
         else:
-            raise Unsupported(f"Unsupported ZZZ blend stride {stride}")
+            raise Unsupported(f"Unsupported blend stride {stride}")
     else:
         for e in raw:
             if int(e.get("InputSlot", -1)) == slot and e.get("InputSlotClass") == "per-vertex":

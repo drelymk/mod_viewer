@@ -1831,7 +1831,7 @@ def test_zzz_extraction_plays_skin_layer_clips_over_their_controllers_body_clips
                                             [[1, 0, 0, 1, 0, 0], [2, 0, 0, 2, 0, 0]])
                                if row["type"] == "AnimationClip" and row["path_id"] == 70 else read_body(row))
     # Neither is the skin clip exported on its own as a skirt-only clip.
-    with pytest.raises(ValueError, match="No compatible ZZZ animation clips"):
+    with pytest.raises(ValueError, match="No compatible Zenless Zone Zero animation clips"):
         zzz_pipeline.build(client, root, record, tmp_path / "unpaired", "Character01", lambda *_: None, cancel, rows)
 
 

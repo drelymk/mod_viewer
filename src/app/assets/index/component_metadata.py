@@ -117,7 +117,7 @@ def parse_object_asset(asset_path, root, metadata_paths, normalize_hash):
                 metadata_paths,
             )
     if not geometry:
-        raise MetadataError("No valid WWMI geometry metadata was found.")
+        raise MetadataError("No valid component-metadata geometry was found.")
     return AssetRecord(
         _relative(asset_path, root),
         tuple(geometry[key] for key in sorted(geometry)),

@@ -8,6 +8,7 @@ from stat import S_ISREG
 import subprocess
 import time
 
+from core.games.registry import extraction_profile
 from .bundle import runtime_directory
 
 
@@ -94,7 +95,7 @@ def find_paks(game_folder):
                 raise ValueError("Game archives must remain inside the selected game folder.")
             if archives:
                 return candidate
-    raise ValueError("Choose the Wuthering Waves game folder containing Client/Content/Paks, or the Paks folder itself.")
+    raise ValueError(f"Choose the {extraction_profile(EXTRACTION).label} game folder containing Client/Content/Paks, or the Paks folder itself.")
 
 
 class Client:

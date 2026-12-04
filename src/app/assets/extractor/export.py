@@ -12,7 +12,7 @@ from .geometry import decode_component, codec
 from .textures import digest
 from . import __version__
 from core.games.registry import is_component_metadata
-from ..package_format import FORMAT, WWMI_METADATA
+from ..package_format import FORMAT, COMPONENT_METADATA
 from ..permissions import inherit_directory_permissions
 from ..texture_rows import captured_row
 
@@ -123,7 +123,7 @@ def _texture_candidate(texture):
             or texture.get("binding_verified", False))
 
 
-def _texture_plan(meshes, name, options, *, wwmi=False, folders=None):
+def _texture_plan(meshes, name, options, *, component_metadata=False, folders=None):
     """Keep importer role/hash schema intact while sharing unambiguous payloads."""
     folders = _component_folders(meshes) if folders is None else folders
     refs, omitted, hash_contents = {}, [], {}
@@ -141,10 +141,10 @@ def _texture_plan(meshes, name, options, *, wwmi=False, folders=None):
                     raise Unsupported("Invalid texture identity or role in analysis")
                 if ext not in (".dds", ".png", ".jpg", ".jpeg"):
                     raise Unsupported("Unsupported texture extension in analysis")
-                if not wwmi:
+                if not component_metadata:
                     hash_contents.setdefault((folders.get(c.id, ""), t["hash"], ext), set()).add(t["sha256"])
                 refs[(c.id, i, t["file"])] = (ext, selected)
-    if wwmi:
+    if component_metadata:
         from .wwmi_export import texture_plan
         return texture_plan(meshes, refs, folders), omitted
     result, shared = {}, {}
@@ -311,14 +311,14 @@ def export(package, output, context=None, *, options=None):
     inv = Inventory(source or dump, ctx)
     # Restore only recorded, capture-relative dedup paths; no log rescan required.
     inv.targets.update(package.analysis.metrics.get("dedup_targets", {}))
-    wwmi = is_component_metadata(options.asset_type) or (
+    component_metadata = is_component_metadata(options.asset_type) or (
         options.asset_type is None and any(
             m.component.provenance.get("geometry_kind") == "attribute_skinning"
             for m in package.meshes))
-    metadata_name = WWMI_METADATA if wwmi else "hash.json"
+    metadata_name = COMPONENT_METADATA if component_metadata else "hash.json"
     component_folders = _component_folders(package.meshes)
     texture_plan, omitted = _texture_plan(package.meshes, package.name, options,
-                                         wwmi=wwmi, folders=component_folders)
+                                         component_metadata=component_metadata, folders=component_folders)
     for mesh in package.meshes:
         safe_name(mesh.component.name)
         for h in (mesh.component.ib, mesh.component.streams["position"]["hash"]):
@@ -326,8 +326,8 @@ def export(package, output, context=None, *, options=None):
                 raise Unsupported("Invalid geometry identity in analysis")
     stage = Path(tempfile.mkdtemp(prefix=".xxmi-stage-", dir=output))
     metadata, sources, part_count = {"": []}, [], 0
-    wwmi_usage = {}
-    wwmi_objects = {}
+    component_usage = {}
+    component_objects = {}
     payload_groups = {}
     textures, texture_names, checked_sources = set(), set(), {}
     associations = 0
@@ -345,7 +345,7 @@ def export(package, output, context=None, *, options=None):
             mesh_directory = stage / folder
             mesh_directory.mkdir(exist_ok=True)
             classes = [_part_label(i) for i in range(len(c.parts))]
-            if not wwmi:
+            if not component_metadata:
                 meta = dict(component_name=c.name, root_vs=c.provenance["root_vs"], draw_vb=c.provenance["draw_vb"],
                             position_vb=c.streams["position"]["hash"], blend_vb=c.streams.get("blend", {}).get("hash", ""),
                             texcoord_vb=c.streams["texcoord"]["hash"], ib=c.ib,
@@ -368,7 +368,7 @@ def export(package, output, context=None, *, options=None):
             main_vb = None
             for part_index, (part, label, indices) in enumerate(zip(c.parts, classes, mesh.indices)):
                 ctx.tick("Writing part " + c.name + label)
-                if wwmi:
+                if component_metadata:
                     from .wwmi_export import write_component, texture_usage
                     ordinal = len(metadata.setdefault(folder, []))
                     native_files, vertex_count = write_component(mesh_directory, ordinal, mesh, part, indices, ctx)
@@ -378,9 +378,9 @@ def export(package, output, context=None, *, options=None):
                     native = dict(component_name=component_name, index_offset=part.first,
                                   index_count=part.count, vertex_count=vertex_count, ib_hash=c.ib)
                     metadata[folder].append(native)
-                    wwmi_objects.setdefault(folder, dict(vb0_hash=c.streams["position"]["hash"],
+                    component_objects.setdefault(folder, dict(vb0_hash=c.streams["position"]["hash"],
                                                         vertex_count=c.vertex_count, index_count=0))["index_count"] += part.count
-                    wwmi_usage.setdefault(folder, {})[f"Component {ordinal}"] = texture_usage(c, part)
+                    component_usage.setdefault(folder, {})[f"Component {ordinal}"] = texture_usage(c, part)
                 else:
                     prefix = package.name + c.name + label
                     vbprefix = package.name + c.name if options.layout == "compact" else prefix
@@ -417,19 +417,19 @@ def export(package, output, context=None, *, options=None):
                     payloads.texture(source, texname, identity)
                     if _texture_candidate(texture):
                         reference = os.path.relpath(stage / texname, mesh_directory).replace(os.sep, "/")
-                        texmeta.append(captured_row(texture, source.suffix, reference) if wwmi else
+                        texmeta.append(captured_row(texture, source.suffix, reference) if component_metadata else
                                        [texture["role"], source.suffix, texture["hash"], reference])
                     mappings.append(dict(output=texname, **texture))
                     associations += 1
                     textures.add(identity)
                     texture_names.add(texname)
-                if wwmi:
+                if component_metadata:
                     native["texture_hashes"] = [texmeta]
                 else:
                     meta["texture_hashes"].append(texmeta)
                 sources.append(dict(component=c.id, part=label, metadata=prefix_folder + metadata_name,
                                     vb=vbname, ib=ibname, original_range=asdict(part), textures=mappings))
-            if not wwmi:
+            if not component_metadata:
                 metadata.setdefault(folder, []).append(meta)
             if options.debug_assets and mesh.morph_status != "not_detected":
                 (mesh_directory / "source_geometry").mkdir(exist_ok=True)
@@ -438,12 +438,12 @@ def export(package, output, context=None, *, options=None):
             if not components:
                 continue
             document = {"format": FORMAT, "components": components}
-            if not wwmi and folder:
+            if not component_metadata and folder:
                 document.update(layout="geometry-objects", position_vb=folder)
-            if wwmi:
-                document.update(wwmi_objects[folder])
+            if component_metadata:
+                document.update(component_objects[folder])
                 (stage / folder / "TextureUsage.json").write_text(json.dumps(
-                    wwmi_usage[folder], indent=2), encoding="utf-8")
+                    component_usage[folder], indent=2), encoding="utf-8")
             (stage / folder / metadata_name).write_text(json.dumps(
                 document, indent=2), encoding="utf-8")
         if options.debug_assets:

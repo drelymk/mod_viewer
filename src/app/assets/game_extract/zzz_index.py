@@ -19,7 +19,7 @@ from app.settings import config, paths
 from . import unity_rig
 from .unity_index import (IndexRows, MAX_FILES, block_time, file_table, identity, pack_files, scan_batches,
                           unpack_files)
-from .zzz_runtime import INDEX_VERSION, archives, validate_folder
+from .zzz_runtime import INDEX_VERSION, archives, label, validate_folder
 
 MAX_BYTES = 256 * 1024 * 1024
 MAX_BONE_REFERENCES = 16 * 1024 * 1024
@@ -124,19 +124,19 @@ def _bone_lists(rows):
     total = 0
     for row in rows:
         if not isinstance(row, dict):
-            raise ValueError("The ZZZ metadata index is incomplete.")
+            raise ValueError(f"The {label()} metadata index is incomplete.")
         renderer = row.get("renderer") if row.get("type") == "SkinnedMeshRenderer" else None
         if isinstance(renderer, dict) and "bone_path_ids" in renderer:
-            raise ValueError("The ZZZ renderer bone paths are invalid.")
+            raise ValueError(f"The {label()} renderer bone paths are invalid.")
         if not isinstance(renderer, dict) or "bone_paths" not in renderer:
             continue
         bones = renderer["bone_paths"]
         if (not isinstance(bones, list) or len(bones) > 4096
                 or any(bone is not None and (not isinstance(bone, str) or len(bone) > MAX_BONE_PATH_LENGTH) for bone in bones)):
-            raise ValueError("The ZZZ renderer bone paths are invalid.")
+            raise ValueError(f"The {label()} renderer bone paths are invalid.")
         total += len(bones)
         if total > MAX_BONE_REFERENCES:
-            raise ValueError("The ZZZ renderer bone paths exceed their limits.")
+            raise ValueError(f"The {label()} renderer bone paths exceed their limits.")
         yield renderer, bones
 
 
@@ -150,7 +150,7 @@ def _pack_rows(rows):
         for bone in bones:
             if bone not in lookup:
                 if len(strings) >= MAX_BONE_PATHS:
-                    raise ValueError("The ZZZ renderer bone paths exceed their limits.")
+                    raise ValueError(f"The {label()} renderer bone paths exceed their limits.")
                 lookup[bone] = len(strings)
                 strings.append(bone)
             ids.append(lookup[bone])
@@ -164,14 +164,14 @@ def _unpack_rows(value):
     if "bone_paths" not in value:
         # Existing unpooled format-3 indexes remain reusable without a rescan.
         if any("bone_path_ids" in row.get("renderer", {}) for row in rows if isinstance(row.get("renderer"), dict)):
-            raise ValueError("The ZZZ renderer path table is missing.")
+            raise ValueError(f"The {label()} renderer path table is missing.")
         for _renderer, _bones in _bone_lists(rows):
             pass
         return rows
     strings = value["bone_paths"]
     if (not isinstance(strings, list) or len(strings) > MAX_BONE_PATHS
             or any(bone is not None and (not isinstance(bone, str) or len(bone) > MAX_BONE_PATH_LENGTH) for bone in strings)):
-        raise ValueError("The ZZZ renderer path table is invalid.")
+        raise ValueError(f"The {label()} renderer path table is invalid.")
     total = 0
     for row in rows:
         renderer = row.get("renderer")
@@ -180,10 +180,10 @@ def _unpack_rows(value):
         ids = renderer["bone_path_ids"]
         if (row["type"] != "SkinnedMeshRenderer" or "bone_paths" in renderer or not isinstance(ids, list) or len(ids) > 4096
                 or any(type(i) is not int or not 0 <= i < len(strings) for i in ids)):
-            raise ValueError("The ZZZ renderer path references are invalid.")
+            raise ValueError(f"The {label()} renderer path references are invalid.")
         total += len(ids)
         if total > MAX_BONE_REFERENCES:
-            raise ValueError("The ZZZ renderer bone paths exceed their limits.")
+            raise ValueError(f"The {label()} renderer bone paths exceed their limits.")
         renderer["bone_paths"] = [strings[i] for i in ids]
         del renderer["bone_path_ids"]
     for _renderer, _bones in _bone_lists(rows):
@@ -233,21 +233,21 @@ def scan(client, folder, progress, cancel):
         nonlocal references
         entries.extend((row["block"], row["offset"], row["file_ordinal"], row["cab"]) for row in batch if row["type"] == "File")
         if len(entries) > MAX_FILES:
-            raise ValueError("The ZZZ file table exceeds its limits.")
+            raise ValueError(f"The {label()} file table exceeds its limits.")
         batch = [row for row in batch if row["type"] != "File"]
         for renderer, bones in _bone_lists(batch):
             references += len(bones)
             if references > MAX_BONE_REFERENCES:
-                raise ValueError("The ZZZ renderer bone paths exceed their limits.")
+                raise ValueError(f"The {label()} renderer bone paths exceed their limits.")
             renderer["bone_paths"] = [strings.setdefault(bone, bone) for bone in bones]
             if len(strings) > MAX_BONE_PATHS:
-                raise ValueError("The ZZZ renderer bone paths exceed their limits.")
+                raise ValueError(f"The {label()} renderer bone paths exceed their limits.")
         rows.extend(batch)
 
     scan_batches(client, files, progress, cancel, consume)
     progress("index", len(files), len(files))
     if not valid_rows(rows):
-        raise ValueError("The ZZZ metadata index is incomplete or ambiguous.")
+        raise ValueError(f"The {label()} metadata index is incomplete or ambiguous.")
     return limit(IndexRows(rows, file_table(entries)))
 
 
@@ -255,12 +255,12 @@ def build(client, folder, progress, cancel):
     current = fingerprint(folder)
     rows = scan(client, folder, progress, cancel)
     if fingerprint(folder) != current:
-        raise ValueError("The ZZZ installation changed during indexing. Retry after the game update finishes.")
+        raise ValueError(f"The {label()} installation changed during indexing. Retry after the game update finishes.")
     packed, strings = _pack_rows(rows)
     payload = json.dumps(dict(format=FORMAT, fingerprint=current, rows=packed, bone_paths=strings,
                               files=pack_files(rows.files)), separators=(",", ":")).encode()
     if len(payload) > MAX_BYTES:
-        raise ValueError("The ZZZ index exceeds its size limit.")
+        raise ValueError(f"The {label()} index exceeds its size limit.")
     file = index_path(folder)
     file.parent.mkdir(parents=True, exist_ok=True)
     config.write_bytes_atomic(str(file), payload)

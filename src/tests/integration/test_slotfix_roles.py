@@ -316,3 +316,50 @@ ps-t0 = ResourceMapped""",
     assert mapped.slot_textures[0].role_hint == "diffuse"
     assert opaque.slot_textures[0].role_hint is None
     assert opaque.texture_default("diffuse") is None
+
+
+_FILTER_SECTIONS = (
+    "[FilterBodyDiffuse]\nmatch_dhash = 0000000000000001\n\n"
+    "[FilterBodyNormalMap]\nmatch_dhash = 0000000000000002\n\n"
+    "[FilterBodyLightMap]\nmatch_dhash = 0000000000000003\n\n"
+    "[FilterBodyMaterialMap]\nmatch_dhash = 0000000000000004\n\n"
+    "[FilterBodyTexture]\nmatch_dhash = 0000000000000005\n\n"
+    "[SlotBodyDiffuse]\nmatch_dhash = 0000000000000006\n")
+_FILTER_RESOURCES = {
+    "ResourceBody.Fair": "fair.dds", "ResourceBody.Tan": "tan.dds",
+    "ResourceBody.Normal": "normal.dds", "ResourceBody.Light": "light.dds",
+    "ResourceBody.Material": "material.dds",
+}
+
+
+def test_named_filter_slots_recover_roles_in_execution_order(tmp_path):
+    draw = _draw(
+        tmp_path,
+        "ps-t[FilterBodyDiffuse] = ref ResourceBody.Tan\n"
+        "ps-t[FilterBodyDiffuse] = ref ResourceBody.Fair\n"
+        "ps-t[FilterBodyNormalMap] = ref ResourceBody.Normal\n"
+        "ps-t[FilterBodyLightMap] = ResourceBody.Light\n"
+        "ps-t[FilterBodyMaterialMap] = ref ResourceBody.Material",
+        _FILTER_RESOURCES, prefix=_FILTER_SECTIONS)
+
+    assert draw.texture_default("diffuse") == "fair.dds"
+    assert draw.texture_default("normal_map") == "normal.dds"
+    assert draw.texture_default("light_map") == "light.dds"
+    assert draw.texture_default("material_map") == "material.dds"
+    assert set(draw.texture_provenance.values()) == {"mod_slot_legacy"}
+    # Named slots are not numeric slot evidence.
+    assert draw.slot_textures == []
+
+
+@pytest.mark.parametrize("assignment", [
+    "ps-t[FilterUndeclaredDiffuse] = ref ResourceBody.Fair",
+    "ps-t[FilterBodyTexture] = ref ResourceBody.Fair",
+    "ps-t[SlotBodyDiffuse] = ref ResourceBody.Fair",
+], ids=["undeclared-section", "no-role-marker", "not-a-filter-section"])
+def test_named_slots_without_declared_role_evidence_stay_unresolved(
+        tmp_path, assignment):
+    draw = _draw(tmp_path, assignment, _FILTER_RESOURCES,
+                 prefix=_FILTER_SECTIONS)
+
+    assert draw.texture_default("diffuse") is None
+    assert draw.texture_provenance == {}

@@ -188,7 +188,7 @@ def _names(value):
 def _clip_files(client, controllers, cancel):
     """CABs of every clip the character controllers point to."""
     if len(controllers) > MAX_CONTROLLERS:
-        raise ValueError("The Genshin Impact installation has too many character controllers to index.")
+        raise ValueError(f"The {gi_runtime.label()} installation has too many character controllers to index.")
     cabs = set()
     for row in controllers:
         check_cancelled(cancel)
@@ -299,7 +299,7 @@ def limit(client, rows, entries, material_textures, cancel):
         wanted |= material_textures.get(cab, set())
     kept = [entry for entry in entries if entry[3].casefold() in wanted]
     if len(kept) > MAX_FILES:
-        raise ValueError("The Genshin Impact file table exceeds its limits.")
+        raise ValueError(f"The {gi_runtime.label()} file table exceeds its limits.")
     files = file_table(kept)
     return IndexRows([*avatars, *meshes, *renderers, *controllers, *clips, *follows], files)
 
@@ -315,20 +315,20 @@ def scan(client, folder, progress, cancel):
             if kind == "File":
                 entries.append((row["block"], row["offset"], row["file_ordinal"], row["cab"]))
                 if len(entries) > SCAN_FILES:
-                    raise ValueError("The Genshin Impact file table exceeds its limits.")
+                    raise ValueError(f"The {gi_runtime.label()} file table exceeds its limits.")
             elif kind == "Material":
                 # Every material of a referenced file counts; unreadable ones add nothing.
                 material_textures.setdefault(row["cab"].casefold(), set()).update(_names(row.get("textures")))
             elif kind in TYPES:
                 rows.append(row)
             else:
-                raise ValueError("The Genshin Impact metadata index is incomplete or ambiguous.")
+                raise ValueError(f"The {gi_runtime.label()} metadata index is incomplete or ambiguous.")
 
     scan_batches(client, files, progress, cancel, consume)
     progress("index", len(files), len(files))
     rows = limit(client, rows, entries, material_textures, cancel)
     if not valid_rows(rows):
-        raise ValueError("The Genshin Impact metadata index is incomplete or ambiguous.")
+        raise ValueError(f"The {gi_runtime.label()} metadata index is incomplete or ambiguous.")
     return rows
 
 
@@ -336,11 +336,11 @@ def build(client, folder, progress, cancel):
     current = fingerprint(folder)
     rows = scan(client, folder, progress, cancel)
     if fingerprint(folder) != current:
-        raise ValueError("The Genshin Impact installation changed during indexing. Retry after the game update finishes.")
+        raise ValueError(f"The {gi_runtime.label()} installation changed during indexing. Retry after the game update finishes.")
     payload = json.dumps(dict(format=FORMAT, fingerprint=current, rows=rows, files=pack_files(rows.files)),
                          separators=(",", ":")).encode()
     if len(payload) > MAX_BYTES:
-        raise ValueError("The Genshin Impact index exceeds its size limit.")
+        raise ValueError(f"The {gi_runtime.label()} index exceeds its size limit.")
     file = index_path(folder)
     file.parent.mkdir(parents=True, exist_ok=True)
     config.write_bytes_atomic(str(file), payload)

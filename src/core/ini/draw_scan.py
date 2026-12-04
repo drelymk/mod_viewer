@@ -19,7 +19,8 @@ from .state import extract_state_rules
 from .toggles import extract_toggle_var_names
 from .texture_roles import (
     _collect_structural_slot_role_hints, _collect_texture_override_index,
-    _effective_role_assignments, _legacy_texture_evidence,
+    _effective_role_assignments, _filter_slot_assignment,
+    _legacy_texture_evidence,
     _semantic_texture_role, semantic_texture_assignment_re,
     _condition_difference, _condition_group_is_consistent,
     _freeze_dnf,
@@ -570,6 +571,17 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                         record_texture_assignment(
                             info, next(iter(roles)), "null", cond_stack,
                             source="slot" if structural_slot_roles.get(slot) else "legacy_slot")
+            named = _filter_slot_assignment(line, section_lookup)
+            if named:
+                role, resource = named
+                if resource.lower() != "null":
+                    info["referenced_textures"].setdefault(
+                        resource.casefold(), resource)
+                if (resource.lower() == "null"
+                        or _semantic_texture_role(resource) is None):
+                    record_texture_assignment(
+                        info, role, resource if resource.lower() != "null"
+                        else "null", cond_stack, source="legacy_slot")
             match = re.match(
                 r"cs-t(\d+)\s*=\s*(?:(?:ref|copy)\s+)?(\S+)",
                 line, re.I)

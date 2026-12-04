@@ -13,7 +13,7 @@ import re
 
 import numpy as np
 
-from . import gi_index
+from . import gi_index, gi_runtime
 from .mecanim import LAST, TDOF
 from .unity_animation import dimension, has_curves, sample_channels, timing
 
@@ -37,7 +37,7 @@ def controller_row(rows, family):
         base = COSTUME.sub("", family)
         matches = [row for row in controllers if row["name"] == base]
     if len(matches) != 1:
-        raise ValueError("The Genshin Impact animation controller is missing or ambiguous.")
+        raise ValueError(f"The {gi_runtime.label()} animation controller is missing or ambiguous.")
     return matches[0]
 
 
@@ -50,13 +50,13 @@ def layers(controller):
     """
     entries = controller.get("layers")
     if not isinstance(entries, list) or not entries:
-        raise ValueError("The Genshin Impact animation controller has no layers.")
+        raise ValueError(f"The {gi_runtime.label()} animation controller has no layers.")
     base = entries[0]
     if base.get("state_machine") != 0 or base.get("motion_set") != 0:
-        raise ValueError("The Genshin Impact animation controller has no base body layer.")
+        raise ValueError(f"The {gi_runtime.label()} animation controller has no base body layer.")
     streamers = [layer for layer in synced_layers(controller) if layer.get("blend_mode") == 0]
     if len(streamers) > 1:
-        raise ValueError("The Genshin Impact animation controller has ambiguous streamer layers.")
+        raise ValueError(f"The {gi_runtime.label()} animation controller has ambiguous streamer layers.")
     return base, streamers[0] if streamers else None
 
 
@@ -71,7 +71,7 @@ def state_pairs(controller, rows):
     _base, streamer = layers(controller)
     states = controller.get("states")
     if not isinstance(states, list) or len(states) > MAX_STATES:
-        raise ValueError("The Genshin Impact animation controller has too many states.")
+        raise ValueError(f"The {gi_runtime.label()} animation controller has too many states.")
     cabs = gi_index.by_cab(rows)
     pairs, skipped, seen = [], [], {}
     for number, state in enumerate(states):

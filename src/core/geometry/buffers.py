@@ -59,8 +59,35 @@ def _uv_candidate_score(pairs, sampled, uv_off, fmt, *, signed=False, balanced=F
     return (both_live, round(sum(spreads), 3), in_range, uv_off, fmt)
 
 
+# ZZMI shape-key Texcoord records are 48 bytes: a Float32 vec4 (vertex data
+# that varies per vertex and also resembles UVs), then the Float32 UV pair, so
+# offset-0/4 detection would read scrambled coordinates.
+_STRIDE_UV_LAYOUTS = {48: (16, "<ff")}
+
+
+def _stride_layout_uv(data, stride, step):
+    """Return the stride-keyed UV layout when its samples are credible UVs."""
+    layout = _STRIDE_UV_LAYOUTS.get(stride)
+    if layout is None:
+        return None
+    uv_off, fmt = layout
+    size = len(data)
+    pairs, sampled = [], 0
+    for offset in range(uv_off, size - struct.calcsize(fmt) + 1,
+                        step * stride):
+        sampled += 1
+        u, v = struct.unpack_from(fmt, data, offset)
+        if -0.01 <= u <= 2.0 and -0.01 <= v <= 2.0:
+            pairs.append((u, v))
+    score = _uv_candidate_score(pairs, sampled, uv_off, fmt)
+    return layout if score is not None and score[0] else None
+
+
 def _detect_uv_best(tc_path, stride, n=4096, data=None):
     """Detect half/float UV pairs at offset 0 or 4 from distributed samples.
+
+    A stride with a known layout (``_STRIDE_UV_LAYOUTS``) wins when its UV pair
+    is credible; otherwise the generic detection below applies.
 
     Preserve credible nonnegative layouts. When none varies on both axes, try
     signed coordinates with robust axis spreads, then finite layouts without a
@@ -76,6 +103,9 @@ def _detect_uv_best(tc_path, stride, n=4096, data=None):
     if not total:
         return (DEFAULT_UV_OFFSET, "<ee")
     step = max(1, total // n)
+    known = _stride_layout_uv(data, stride, step)
+    if known is not None:
+        return known
     scored = []
     candidates = []
     for uv_off in (0, 4):

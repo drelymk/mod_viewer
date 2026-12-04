@@ -193,3 +193,47 @@ def test_buffer_store_prefers_staged_override(tmp_path):
     path.write_bytes(b"disk")
     assert buffers.BufferStore(overrides={str(path): b"staged"}).raw(
         str(path)) == b"staged"
+
+
+def _shape_key_texcoords(pairs, *, uv_offset=16):
+    data = bytearray()
+    for index, pair in enumerate(pairs):
+        record = bytearray(48)
+        # Varying vec4 before the UV pair also looks like plausible UVs.
+        struct.pack_into("<4f", record, 0, .5 + .45 * math.sin(index * .7),
+                         .5 + .45 * math.cos(index * .3), 0., 1.)
+        struct.pack_into("<2f", record, uv_offset, *pair)
+        struct.pack_into("<2f", record, 24, math.sin(index), math.cos(index))
+        struct.pack_into("<4f", record, 32, .5, .875, 0., 0.)
+        data.extend(record)
+    return bytes(data)
+
+
+def test_stride_48_texcoords_read_uvs_after_the_leading_vec4(tmp_path):
+    from core.geometry.mesh_builder import build_mesh_result
+
+    pairs = [(.05 + index % 17 * .055, .05 + index // 17 * .055)
+             for index in range(289)]
+    data = _shape_key_texcoords(pairs)
+    assert buffers._detect_uv_best(None, 48, data=data) == (16, "<ff")
+    # The same bytes under another stride keep the generic detector.
+    assert buffers._detect_uv_best(None, 24, data=data[:len(data) // 24 * 24]
+                                   )[0] != 16
+    for filename, payload in triangle_geometry().items():
+        (tmp_path / filename).write_bytes(payload)
+    (tmp_path / "t.buf").write_bytes(data)
+    built = build_mesh_result([{
+        "name": "Component01", "position_file": "p.buf", "position_stride": 12,
+        "texcoord_file": "t.buf", "texcoord_stride": 48,
+        "ib_file": "i.buf", "index_size": 4,
+        "draws": [{"label": "Component01-1", "count": 3, "start": 0, "base": 0}],
+    }], str(tmp_path))
+    uv = built.meshes["Component01-1"]["uv"]
+    assert struct.unpack_from("<6f", built.geometry.data, uv["offset"]) == (
+        pytest.approx(struct.unpack("<6f", struct.pack("<6f", *(
+            value for pair in pairs[:3] for value in (pair[0], 1 - pair[1]))))))
+
+
+def test_stride_48_without_credible_uvs_uses_generic_detection():
+    flat = _shape_key_texcoords([(.5, .5)] * 289)
+    assert buffers._detect_uv_best(None, 48, data=flat) != (16, "<ff")

@@ -239,7 +239,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         _discard_clip(library, entries, existing, source)
     clips = [row for row in rows if row["type"] == "AnimationClip" and row["name"].startswith(chosen["family"] + "_Ani_")]
     if not clips or len(clips) > 4096:
-        raise ValueError("No bounded character animation set was found for the verified ZZZ Avatar.")
+        raise ValueError(f"No bounded character animation set was found for the verified {zzz_runtime.label()} Avatar.")
     # The controllers play body clips (often the base outfit's) under the family's masked skin
     # layer, so clips come from paired states first; family clips no state pairs convert on their own.
     controllers = _family_controllers(client, index, chosen["family"], cancel)
@@ -249,7 +249,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         if unity_index.identity(row) not in used:
             jobs.append(dict(body=row, skin=None, mask=frozenset(), unresolved=None, states=[]))
     if len(jobs) > 4096:
-        raise ValueError("No bounded character animation set was found for the verified ZZZ Avatar.")
+        raise ValueError(f"No bounded character animation set was found for the verified {zzz_runtime.label()} Avatar.")
     # A clip keying no bone any captured mesh is skinned to (a companion's own bones) moves nothing of the model.
     skinned = {bone for palette in rig["components"] for bone in palette["bone_map"].values()}
     # Sibling outfits of the prefab (another family's renderers on skeletons this family's clips never key).
@@ -332,7 +332,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         for position, state in job["states"]:
             pair_states[position].setdefault(state, set()).add(value)
     if not imported:
-        raise ValueError("No compatible ZZZ animation clips could be converted. Existing Asset files were preserved.")
+        raise ValueError(f"No compatible {zzz_runtime.label()} animation clips could be converted. Existing Asset files were preserved.")
     sequences = _sequences(controllers, pair_states)
     # Weapons the capture never drew; a failure leaves the clips unaffected.
     props, skipped_props, prop_error = [], [], None
