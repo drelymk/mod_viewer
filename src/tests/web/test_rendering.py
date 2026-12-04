@@ -201,7 +201,7 @@ def test_asset_gpu_skinning_preserves_weights_normals_parts_and_release(module_p
       renderer.render(scene,camera);
       const retainedBuffers=renderer.info.memory.storageAttributes+renderer.info.memory.attributes;
       scene.add(mesh);renderer.render(scene,camera);
-      const expected=[],actual=[];
+      const expected=[],actual=[];let held=false;
       const read=async attribute=>[...new Float32Array(await renderer.getArrayBufferAsync(attribute.data))];
       for (const angle of [.2,.4,.8]) {
         const rotation=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,0,1),angle);
@@ -227,6 +227,9 @@ def test_asset_gpu_skinning_preserves_weights_normals_parts_and_release(module_p
           state.poseRotations,state.poseActiveVertices);
         expected.push({positions:[...positions],normals:[...normals]});
         skin.applyDeformation(mesh,state,{gpu:true,invalidateShadow:false});
+        // The first dispatch waits for its pipeline; the mesh keeps its own buffers meanwhile.
+        if (!actual.length) held=!geometry.attributes.position.isInterleavedBufferAttribute;
+        await gpu.animationComputeSettled();
         gpu.withAnimationGpuAccess(()=>renderer.render(scene,camera));
         actual.push({positions:await read(geometry.attributes.position),normals:await read(geometry.attributes.normal)});
       }
@@ -242,7 +245,7 @@ def test_asset_gpu_skinning_preserves_weights_normals_parts_and_release(module_p
       await renderer.backend.device.queue.onSubmittedWorkDone();
       const buffers=renderer.info.memory.storageAttributes+renderer.info.memory.attributes;
       renderer.dispose();gpu.setAnimationComputeRenderer(null);
-      return {expected,actual,lazy,shared,mirror,restored,released,errors,buffers,retainedBuffers};
+      return {expected,actual,held,lazy,shared,mirror,restored,released,errors,buffers,retainedBuffers};
     }''', {'influences': influences, 'morph': morph})
     if result.get('unavailable'):
         pytest.skip('GPU skinning requires a compatible WebGPU device')
@@ -250,7 +253,7 @@ def test_asset_gpu_skinning_preserves_weights_normals_parts_and_release(module_p
     for expected, actual in zip(result['expected'], result['actual'], strict=True):
         assert actual['positions'] == pytest.approx(expected['positions'], abs=2e-5)
         assert actual['normals'] == pytest.approx(expected['normals'], abs=2e-5)
-    assert result['lazy'] and result['shared'] and result['released']
+    assert result['held'] and result['lazy'] and result['shared'] and result['released']
     assert result['mirror']['positions'] == pytest.approx(result['expected'][-1]['positions'])
     assert result['mirror']['normals'] == pytest.approx(result['expected'][-1]['normals'])
     assert result['restored'] == [0,0,0,1,0,0,0,1,0,1,1,0]

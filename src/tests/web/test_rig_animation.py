@@ -409,13 +409,19 @@ def test_animation_interpolation_playback_and_stale_selection_lifecycle(module_p
         loadClip:()=>new Promise(r=>{resolve=r;}),applyPose:p=>{latest=p;if(!p)filtered=false;},
         suspendPhysics:v=>{suspended=v;},prepare:()=>{
           prepared++;filtered=true;if(failPrepare)throw new Error('Fixture preparation failed');
-        },notify:()=>{}});
+        },notify:()=>{},waitForPose:()=>poseGate||Promise.resolve()});
+      let poseGate=null;
       const response={status:'ok',clip:{...clip,data:{url,length:values.byteLength}}};
       const first = runtime.select('clip01');
       runtime.stop(); resolve(response); await first;
       const stale = !runtime.snapshot().selected && latest===null && !suspended && prepared===0;
-      const second = runtime.select('clip01');resolve(response);await second;
-      const started=runtime.snapshot().playing&&suspended&&prepared===1;
+      // The clock starts only once the first pose is on screen.
+      let releasePose;poseGate=new Promise(r=>{releasePose=r;});
+      const second = runtime.select('clip01');resolve(response);
+      for (let tries=0;tries<200&&!(latest instanceof Map);tries++) await new Promise(r=>setTimeout(r,5));
+      const awaitingPose=latest instanceof Map&&!runtime.snapshot().playing&&scheduled===null;
+      poseGate=null;releasePose();await second;
+      const started=awaitingPose&&runtime.snapshot().playing&&suspended&&prepared===1;
       scheduled(16.6);
       const firstFrame=runtime.snapshot().time;
       scheduled(33.4);
@@ -1420,9 +1426,12 @@ def test_game_props_load_once_skin_by_rig_deltas_and_exist_only_while_a_clip_is_
       new Float32Array(buffer, 120, 12).set([1,0,0,0, 1,0,0,0, 1,0,0,0]);
       new Uint32Array(buffer, 168, 3).set([0,1,2]);
       const url = URL.createObjectURL(new Blob([buffer]));
-      let loads = 0, released = 0;
+      let loads = 0, released = 0, readyMeshes = 0, ready;
+      const readyGate = new Promise(r => { ready = r; });
       const scene = new T.Scene();
       const props = createAnimationProps({
+        // Built props stay out of the scene until they are ready to draw.
+        whenReady: meshes => { readyMeshes = meshes.length; return readyGate; },
         loadProps: async token => { loads++; return {status:'ok', props:[{id:'prop-01', name:'Prop01',
           layout:'prop-v1', vertex_count:3, index_count:3, data:{url, length:buffer.byteLength},
           textures:{diffuse:'/texture/prop01.dds'}}]}; },
@@ -1440,8 +1449,13 @@ def test_game_props_load_once_skin_by_rig_deltas_and_exist_only_while_a_clip_is_
       props.prepare(rig, reference);
       props.prepare(rig, reference);
       await new Promise(r => setTimeout(r, 50));
-      const hiddenAtRest = scene.children.length;
       const delta = new T.Matrix4().makeTranslation(0, 0, 2);
+      props.apply(new Map([[0, new T.Matrix4()], [1, new T.Matrix4()], [2, delta]]));
+      const heldUntilReady = readyMeshes === 1 && scene.children.length === 0;
+      props.hide();
+      ready();
+      await new Promise(r => setTimeout(r, 0));
+      const hiddenAtRest = scene.children.length;
       props.apply(new Map([[0, new T.Matrix4()], [1, new T.Matrix4()], [2, delta]]));
       const mesh = scene.children[0];
       scene.updateMatrixWorld();
@@ -1452,12 +1466,12 @@ def test_game_props_load_once_skin_by_rig_deltas_and_exist_only_while_a_clip_is_
       const afterStop = scene.children.length;
       props.dispose();
       URL.revokeObjectURL(url);
-      return {loads, hiddenAtRest, shown: mesh.isSkinnedMesh, bones: mesh.skeleton.bones.length,
+      return {loads, heldUntilReady, hiddenAtRest, shown: mesh.isSkinnedMesh, bones: mesh.skeleton.bones.length,
               skinned: skinned.toArray(), world: world.toArray(), afterStop, bound: mesh.userData.bound,
               basic: mesh.material.isMeshBasicMaterial, released};
     }''')
     assert result['loads'] == 1 and result['hiddenAtRest'] == 0 and result['afterStop'] == 0
-    assert result['shown'] and result['bones'] == 1
+    assert result['heldUntilReady'] and result['shown'] and result['bones'] == 1
     assert result['basic'] and result['bound'] == ['/texture/prop01.dds', True, 'session01'] and result['released'] == 1
     assert result['skinned'] == [0, 0, 3]
     # The prop follows the body mesh's model transform.

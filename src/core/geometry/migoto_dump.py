@@ -89,6 +89,13 @@ _INDEX_HEADER_RE = re.compile(
     re.I)
 _TOPOLOGY_RE = re.compile(r"^\s*topology\s*[:=]\s*(\S+)", re.I)
 _FORMAT_HEADER_RE = re.compile(r"^\s*format\s*[:=]\s*(\S+)", re.I)
+# Canonical 3DMigoto rows (``vb0[12]+024 NORMAL: x, y, z`` and ``0 1 2``)
+# take a single-match fast path; anything else uses the tolerant readers.
+_CANONICAL_VERTEX_ROW_RE = re.compile(
+    r"vb\d+\[(\d+)\]\+\d+ ([A-Za-z]+)(\d*): (.*)", re.A)
+_CANONICAL_INDEX_ROW_RE = re.compile(r"\d+(?: \d+)*", re.A)
+_DUMP_SEMANTICS = frozenset(
+    ("POSITION", "NORMAL", "TEXCOORD", "BLENDWEIGHT", "BLENDWEIGHTS", "BLENDINDICES"))
 _INDEX_ROW_PREFIX_RE = re.compile(
     r"^(?:\d+|index\s*\d+|ib\d*\s*\[\s*\d+\s*\]"
     r"(?:\s*\+\s*\d+)?)\s*$", re.I)
@@ -117,6 +124,17 @@ def _semantic_from_line(line):
 
 
 def _float_values(text):
+    # A plain comma list parses directly. float() also accepts digit-group
+    # underscores, which the tolerant reader splits, so those stay on it.
+    if "_" not in text:
+        try:
+            values = [float(value) for value in text.split(",")]
+        except ValueError:
+            pass
+        else:
+            if not all(map(math.isfinite, values)):
+                raise MigotoDumpError("Dump contains a non-finite vertex value.")
+            return values
     values = []
     for value in _NUMBER_RE.findall(text):
         try:
@@ -226,13 +244,20 @@ def parse_vertex_dump(path, *, max_vertices=MAX_VERTEX_COUNT, include_skinning=F
                 line = raw_line.strip()
                 if not line or line.startswith(("#", ";", "//")):
                     continue
-                vertex = _vertex_index(line)
-                if vertex is None:
-                    _layout_declaration(line, declarations, state)
-                    continue
+                canonical = _CANONICAL_VERTEX_ROW_RE.fullmatch(line)
+                if canonical:
+                    vertex = int(canonical.group(1))
+                    name = canonical.group(2).upper()
+                    semantic = ((name, int(canonical.group(3) or 0))
+                                if name in _DUMP_SEMANTICS else None)
+                else:
+                    vertex = _vertex_index(line)
+                    if vertex is None:
+                        _layout_declaration(line, declarations, state)
+                        continue
+                    semantic = _semantic_from_line(line)
                 if "element" in state:
                     _finish_layout_element(declarations, state)
-                semantic = _semantic_from_line(line)
                 if not semantic:
                     continue
                 name, index = semantic
@@ -240,7 +265,10 @@ def parse_vertex_dump(path, *, max_vertices=MAX_VERTEX_COUNT, include_skinning=F
                     continue
                 if skinning_only and not name.startswith("BLEND"):
                     continue
-                text = line.split(":", 1)[1] if ":" in line else line
+                if canonical:
+                    text = canonical.group(4)
+                else:
+                    text = line.split(":", 1)[1] if ":" in line else line
                 parsed = _float_values(text)
                 needed = 1 if name.startswith("BLEND") else 2 if name == "TEXCOORD" else 3
                 if len(parsed) < needed:
@@ -339,6 +367,12 @@ def parse_index_dump(path, *, vertex_count=None, max_indices=MAX_INDEX_COUNT):
                         f"Index dump line {line_number} exceeds the safety limit.")
                 line = raw_line.strip()
                 if not line or line.startswith(("#", ";", "//")):
+                    continue
+                if _CANONICAL_INDEX_ROW_RE.fullmatch(line):
+                    # Unsigned rows: no header matches a leading digit.
+                    values.extend(map(int, line.split()))
+                    if len(values) > max_indices:
+                        raise MigotoDumpError("Index count exceeds the safety limit.")
                     continue
                 topology_match = _TOPOLOGY_RE.match(line)
                 if topology_match:

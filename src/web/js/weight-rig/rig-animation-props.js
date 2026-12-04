@@ -219,7 +219,15 @@ function poseTrack(prop, track, socket, time) {
 
 // `materialFor(descriptor, reference, session)` may return {material, bind(mesh), dispose()}
 // for a prop with textures; null keeps the untextured material.
-export function createAnimationProps({ loadProps, getScene, requestRender, materialFor = () => null }) {
+// `whenReady(meshes, isCurrent)` resolves once built props can be drawn without
+// flashing untextured or stalling on their first frame.
+export function createAnimationProps({
+  loadProps,
+  getScene,
+  requestRender,
+  materialFor = () => null,
+  whenReady = () => Promise.resolve(),
+}) {
   let rig = null;
   let generation = 0;
   let props = [];
@@ -333,6 +341,12 @@ export function createAnimationProps({ loadProps, getScene, requestRender, mater
       .map((result) => result.value);
     // An abandoned or failed load releases everything it built.
     const failure = results.find((result) => result.status === 'rejected');
+    if (!failure && current === generation) {
+      await whenReady(
+        loaded.map((prop) => prop.mesh),
+        () => current === generation,
+      );
+    }
     if (failure || current !== generation) {
       loaded.forEach(disposeProp);
       throw failure ? failure.reason : new Error('The prop load was superseded.');

@@ -89,6 +89,11 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
   transition. Guard delayed reads by originating path and fill epoch; stale
   responses roll back without touching the new scene. Automatic restoration shows
   no dialogs or status messages; manual restoration explains errors.
+- Restored parts keep `visible` (playback and texture requests key off it) but
+  stay out of every render layer until their requested textures settle and their
+  shaders are precompiled; automatic restoration also waits for the auto-played
+  default clip's first pose (or for it to be known that none will play). Stale or
+  rolled-back holds never reveal.
 
 ## Legacy GIMI face alignment
 

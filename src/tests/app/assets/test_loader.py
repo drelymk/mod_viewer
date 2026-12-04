@@ -348,6 +348,38 @@ def test_migoto_multiline_skin_layout_requires_proven_rigid_format(
     assert struct.unpack("<2f", parsed.uvs) == (.25, .25)
 
 
+@pytest.mark.parametrize("position,normal,uv", [
+    # Canonical rows take the fast path; the rest use the tolerant reader.
+    ("vb0[0]+000 POSITION: 1.5, -2, 3e-1", "vb0[0]+012 NORMAL: 0, 0, 1",
+     "vb0[0]+024 TEXCOORD: .25, .75"),
+    ("vb0[0] + 000 POSITION: 1.5, -2, 3e-1", "vb0[0]+012 NORMAL:0,0,1",
+     "vb0[0]+024 TEXCOORD: .25 .75"),
+    ("vb0[0]+000  POSITION: 1.5, -2, 0.3", "vb0[0]+012 normal: 0, 0, 1,",
+     "vb0[0]+024 TEXCOORD: 0.25, 0.75 // uv"),
+])
+def test_migoto_vertex_rows_parse_alike_on_fast_and_tolerant_paths(
+        tmp_path, position, normal, uv):
+    path = tmp_path / "rows.txt"
+    path.write_text("\n".join(
+        ["stride: 32", "vertex count: 1", "vertex-data:", position, normal, uv,
+         "vb0[0]+012 TANGENT: 1, 0, 0, 1"]) + "\n", encoding="utf-8")
+
+    parsed = parse_vertex_dump(path)
+
+    assert struct.unpack("<3f", parsed.positions) == pytest.approx((1.5, -2, .3))
+    assert struct.unpack("<3f", parsed.normals) == (0, 0, 1)
+    assert struct.unpack("<2f", parsed.uvs) == (.25, .25)
+
+
+@pytest.mark.parametrize("value", ["nan", "-inf", "Infinity"])
+def test_migoto_vertex_dump_rejects_non_finite_canonical_values(tmp_path, value):
+    path = tmp_path / "rows.txt"
+    path.write_text(f"vertex count: 1\nvb0[0]+000 POSITION: 0, {value}, 0\n",
+                    encoding="utf-8")
+    with pytest.raises(MigotoDumpError, match="non-finite"):
+        parse_vertex_dump(path)
+
+
 def test_migoto_index_dump_separates_headers_from_index_rows(tmp_path):
     path = tmp_path / "range.txt"
     path.write_text(

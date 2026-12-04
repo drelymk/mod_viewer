@@ -136,3 +136,6 @@
 - Borrow ready model textures without disposing them. Release parsed DDS levels
   once Three.js reports upload; a later upload refetches (never reuses released
   levels) and must not override a newer reload. Evict disposed DDS textures.
+- 3DMigoto text dump readers take a single-match fast path only for canonical
+  rows (`vb0[i]+off NAME: a, b, c`, unsigned `i j k`); every other spelling falls
+  back to the tolerant reader, and both must yield identical results and errors.

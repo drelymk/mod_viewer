@@ -60,6 +60,11 @@ and props as the viewer plays them. How each game produces them is in the
   Switching clips freezes the displayed pose until the replacement is ready, then
   starts at zero, keeping only active and incoming clips; failures still release
   ownership and restore the baseline.
+- Clip GPU skinning compiles its compute pipeline (and warms the main-pass render
+  shaders on an undrawn stand-in) asynchronously; meshes keep their own buffers
+  until every pending pipeline is ready, then all bind and dispatch together. A
+  selected clip's clock starts only after that first pose (`animationComputeSettled`).
+  Shadow-pass shaders are still built by the first animated frame.
 - The Weight/Rig tab's Weight, Rig and Animation sections start collapsed on every
   model, are never persisted and load only when expanded (a replaced model collapses
   them again). Expanding one decodes the shared weights (then one ready paint) and

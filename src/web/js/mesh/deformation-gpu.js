@@ -5,9 +5,35 @@ import { getLooseParts } from './loose-parts.js';
 
 let renderer = null;
 let gpuAccess = false;
+let onDeferredFlush = null;
+let precompileRender = null;
+// Sessions created with deferUntilCompiled keep their mesh's own buffers until
+// their compute pipeline has compiled asynchronously. All of them then bind and
+// dispatch in the same task, so a starting clip appears on every mesh at once
+// instead of stalling the GPU queue with synchronous pipeline creation.
+const compiling = new Set();
+const deferred = new Set();
+let settledWaiters = [];
 
-export function setAnimationComputeRenderer(value) {
+export function setAnimationComputeRenderer(value, { onFlush = null, precompile = null } = {}) {
   renderer = value;
+  onDeferredFlush = onFlush;
+  precompileRender = precompile;
+}
+
+function flushDeferred() {
+  if (compiling.size) return;
+  const ready = [...deferred];
+  deferred.clear();
+  for (const flush of ready) flush();
+  if (ready.length) onDeferredFlush?.();
+  settledWaiters.splice(0).forEach((resolve) => resolve());
+}
+
+/** Resolves once no deferred deformation is waiting for its compute pipeline. */
+export function animationComputeSettled() {
+  if (!compiling.size && !deferred.size) return Promise.resolve();
+  return new Promise((resolve) => settledWaiters.push(resolve));
 }
 
 export function withAnimationGpuAccess(callback) {
@@ -24,7 +50,10 @@ export function gpuDeformationSupported(sizes) {
   return renderer && sizes.every((bytes) => bytes <= renderer.backend.device.limits.maxStorageBufferBindingSize);
 }
 
-export function createGpuDeformation(mesh, { normal = true, canMirror = () => true, materialize }) {
+export function createGpuDeformation(
+  mesh,
+  { normal = true, canMirror = () => true, materialize, deferUntilCompiled = false },
+) {
   if (!renderer) return null;
   const computeRenderer = renderer;
   const inputs = [];
@@ -33,6 +62,9 @@ export function createGpuDeformation(mesh, { normal = true, canMirror = () => tr
   let mirroring = false;
   let compute = null;
   let disposed = false;
+  let bound = false;
+  let ready = !deferUntilCompiled;
+  let queued = null;
   function mirror() {
     if (gpuAccess || mirroring || !pending) return;
     const snapshot = pending;
@@ -69,19 +101,88 @@ export function createGpuDeformation(mesh, { normal = true, canMirror = () => tr
     // A draw may upload this buffer before its first compute dispatch.
     attribute.isStorageBufferAttribute = true;
     const node = storage(data, 'float', array.length);
-    mesh.geometry.setAttribute(name, attribute);
-    for (const part of getLooseParts(mesh)) {
-      if (part.geometry.attributes[name] === original) part.geometry.setAttribute(name, attribute);
-    }
     outputs.set(name, { original, attribute, version: data.version });
     return node;
   };
   const position = writeBuffer('position');
   const normalBuffer = normal ? writeBuffer('normal') : null;
+  function bind() {
+    if (bound) return;
+    bound = true;
+    for (const [name, { original, attribute }] of outputs) {
+      mesh.geometry.setAttribute(name, attribute);
+      for (const part of getLooseParts(mesh)) {
+        if (part.geometry.attributes[name] === original) part.geometry.setAttribute(name, attribute);
+      }
+    }
+  }
+  if (!deferUntilCompiled) bind();
+  function run(node, snapshot) {
+    compute = node;
+    withAnimationGpuAccess(() => computeRenderer.compute(compute));
+    pending = snapshot;
+    // Rig/shape edits can leave a CPU upload pending in the vertex binding.
+    // Mirror once on ownership changes so that upload agrees with this pose.
+    for (const output of outputs.values()) {
+      const current = output.attribute.data.version;
+      if (current !== output.version) mirror();
+      output.version = current;
+    }
+  }
+  function flush() {
+    if (disposed || !queued) return;
+    const { node, snapshot } = queued;
+    queued = null;
+    bind();
+    run(node, snapshot);
+  }
+  function unqueue() {
+    queued = null;
+    deferred.delete(flush);
+    flushDeferred();
+  }
+  // Render shaders are cached by material and buffer layout, so an undrawn stand-in
+  // with the storage buffers warms what the mesh draws once it binds them. Its
+  // geometry shares the mesh's buffers and is never disposed for that reason.
+  function standIn() {
+    const source = mesh.geometry;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setIndex(source.index);
+    for (const [name, attribute] of Object.entries(source.attributes)) {
+      geometry.setAttribute(name, outputs.get(name)?.attribute || attribute);
+    }
+    geometry.morphAttributes = source.morphAttributes;
+    geometry.morphTargetsRelative = source.morphTargetsRelative;
+    geometry.groups = source.groups;
+    geometry.drawRange = source.drawRange;
+    const object = new THREE.Mesh(geometry, mesh.material);
+    object.layers.mask = mesh.layers.mask;
+    object.castShadow = mesh.castShadow;
+    object.receiveShadow = mesh.receiveShadow;
+    object.renderOrder = mesh.renderOrder;
+    object.frustumCulled = false;
+    return object;
+  }
+  function compile(node) {
+    compiling.add(flush);
+    // A failed precompile only falls back to building the pipeline on dispatch.
+    new Promise((resolve) => resolve(withAnimationGpuAccess(() => computeRenderer.compileComputeAsync(node))))
+      .then(() => {
+        if (!disposed && precompileRender) return precompileRender(standIn());
+      })
+      .catch((error) => console.warn('Could not precompile GPU deformation:', error))
+      .then(() => {
+        ready = true;
+        compiling.delete(flush);
+        flushDeferred();
+      });
+  }
   function dispose() {
     if (disposed) return;
     disposed = true;
     pending = null;
+    compiling.delete(flush);
+    unqueue();
     compute?.dispose();
     // Pinned Three has no BufferAttribute.dispose(). Its attribute manager
     // releases both backend buffers and the render/compute cache entries.
@@ -90,6 +191,7 @@ export function createGpuDeformation(mesh, { normal = true, canMirror = () => tr
       computeRenderer._attributes.delete(attribute);
       computeRenderer._attributes.delete(attribute.data);
       Object.defineProperty(attribute.data, 'array', { value: original.array, writable: true, configurable: true });
+      if (!bound) continue;
       original.needsUpdate = true;
       mesh.geometry.setAttribute(name, original);
       for (const part of getLooseParts(mesh)) {
@@ -107,17 +209,22 @@ export function createGpuDeformation(mesh, { normal = true, canMirror = () => tr
     dispose,
     discard() {
       pending = null;
+      if (queued) unqueue();
     },
     dispatch(node, snapshot) {
-      compute = node;
-      withAnimationGpuAccess(() => computeRenderer.compute(compute));
-      pending = snapshot;
-      // Rig/shape edits can leave a CPU upload pending in the vertex binding.
-      // Mirror once on ownership changes so that upload agrees with this pose.
-      for (const output of outputs.values()) {
-        const current = output.attribute.data.version;
-        if (current !== output.version) mirror();
-        output.version = current;
+      if (ready && !queued) {
+        bind();
+        run(node, snapshot);
+        return;
+      }
+      // Until every deferred pipeline is ready the mesh keeps showing its own
+      // buffers; only the latest requested pose is dispatched. A session always
+      // dispatches the same node, which settling flushes.
+      queued = { node, snapshot };
+      deferred.add(flush);
+      if (!compute) {
+        compute = node;
+        compile(node);
       }
     },
   };

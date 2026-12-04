@@ -8,7 +8,12 @@ import {
   initializeAssetTextureExport,
   stageAssetSectionRemoval,
 } from './asset-texture-export.js';
-import { loadMissingAssetParts, resetAssetFillState, updateAssetFillButton } from './asset-fill.js';
+import {
+  loadMissingAssetParts,
+  resetAssetFillState,
+  revealMissingAssetParts,
+  updateAssetFillButton,
+} from './asset-fill.js';
 import { getAutoLoadSections, shouldAutoRestoreMissingAssetParts } from '../ui/settings.js';
 import { fitTo, isRendererAvailable, setBloomSuppressedByDebug } from '../scene/scene.js';
 import { requestRender } from '../scene/render-scheduler.js';
@@ -449,9 +454,14 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false) {
       samePath(viewerState.currentModPath, path) &&
       viewerState.assetFill.available
     ) {
-      await loadMissingAssetParts({ automatic: true });
+      await loadMissingAssetParts({ automatic: true, deferReveal: true });
     }
-    await autoLoadWeightRig(source);
+    // Restored parts appear with the first animated pose rather than in bind pose.
+    try {
+      await autoLoadWeightRig(source);
+    } finally {
+      void revealMissingAssetParts();
+    }
   });
   return true;
 }
@@ -494,6 +504,8 @@ async function loadAssetAt(path, entry = {}, handlers = {}) {
   return true;
 }
 
+// Resolves once the default clip has posed the model (or none will play); Rig and
+// Physics keep loading after that.
 async function autoLoadWeightRig(source) {
   try {
     const isCurrent = () => viewerState.currentSource === source;
@@ -507,14 +519,17 @@ async function autoLoadWeightRig(source) {
     // Animation expands in its own request so the default clip starts without waiting
     // for the Rig or Physics; the requests share the weight decode.
     const others = names.filter((name) => name !== 'animation');
-    const rest = others.length ? feature.expandWeightRigSections(others) : null;
+    if (others.length) {
+      feature
+        .expandWeightRigSections(others)
+        .catch((error) => console.error('Automatic Weight/Rig loading failed:', error));
+    }
     if (auto.animation) {
       const { animation, stale } = await feature.expandWeightRigSections(['animation']);
       if (isCurrent() && !stale && animation?.clips?.length && !animation.selected) {
         await feature.selectRigAnimation(findDefaultAnimationId(animation) ?? animation.clips[0].id);
       }
     }
-    await rest;
   } catch (error) {
     console.error('Automatic Weight/Rig loading failed:', error);
   }
