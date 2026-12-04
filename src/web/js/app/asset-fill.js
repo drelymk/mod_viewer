@@ -1,7 +1,7 @@
 // Session-scoped Asset-fill transaction and its toolbar state.
 
 import { viewerState, samePath } from './state.js';
-import { adoptModelMeshes, fitTo } from '../scene/scene.js';
+import { adoptModelMeshes, fitTo, invalidateCharacterShadowVisibility, prepareToDraw } from '../scene/scene.js';
 import { requestRender } from '../scene/render-scheduler.js';
 import { addTexture, removeTextures } from '../mesh/mesh-factory.js';
 import { buildPayloadMeshes } from '../mesh/mesh-model-builder.js';
@@ -14,6 +14,52 @@ import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
 import { getLoadedWeightRigFeature } from '../weight-rig/weight-rig-feature.js';
 
 const $ = (id) => document.getElementById(id);
+
+// Restored parts join the scene, playback and texture loading at once but stay out
+// of every render layer until their textures settle and their shaders are built
+// (and, for automatic restoration, until the default clip has posed them), so they
+// appear in one step instead of flashing untextured, stalling the viewport or
+// showing their bind pose. `visible` is left alone because playback and texture
+// requests key off it.
+let heldFill = null;
+
+function holdFillMeshes(meshes, operation, path) {
+  const masks = new Map();
+  meshes.forEach((mesh) =>
+    mesh.traverse((object) => {
+      masks.set(object, object.layers.mask);
+      object.layers.mask = 0;
+    }),
+  );
+  heldFill = { operation, path, masks, prepared: null };
+}
+
+function heldFillIsCurrent(held) {
+  return heldFill === held && assetFillOperationIsCurrent(held.operation, held.path);
+}
+
+// Started once per hold; failures never keep the parts hidden.
+function prepareHeldFill(held) {
+  held.prepared ??= prepareToDraw(held.masks, () => heldFillIsCurrent(held)).catch((error) =>
+    console.warn('Could not prepare restored Asset parts:', error),
+  );
+  return held.prepared;
+}
+
+/** Show restored parts held back by loadMissingAssetParts once they are ready to draw. */
+export async function revealMissingAssetParts() {
+  const held = heldFill;
+  if (!held) return false;
+  await prepareHeldFill(held);
+  if (!heldFillIsCurrent(held)) return false;
+  heldFill = null;
+  held.masks.forEach((mask, object) => {
+    object.layers.mask = mask;
+  });
+  invalidateCharacterShadowVisibility({ request: false });
+  requestRender();
+  return true;
+}
 
 export function updateAssetFillButton() {
   const button = $('asset-fill-btn');
@@ -43,6 +89,7 @@ export function resetAssetFillState() {
   const { assetFill } = viewerState;
   removeTextures(assetFill.textureKeys);
   assetFill.textureKeys = new Set();
+  heldFill = null;
   assetFill.fillId = null;
   assetFill.available = false;
   assetFill.loaded = false;
@@ -58,6 +105,7 @@ function assetFillOperationIsCurrent(operation, path) {
 }
 
 function rollbackAssetFillFrontend(addedMeshes, textureKeys) {
+  heldFill = null;
   const targetMeshes = [...new Set(addedMeshes || [])];
   const removedFromPanel = removeAssetFillMeshPanel(targetMeshes);
   const remaining = targetMeshes.filter((mesh) => activeMeshes.includes(mesh));
@@ -96,7 +144,8 @@ async function rollbackAssetFill(path, operation, fillId, addedMeshes, textureKe
   await releaseBackendAssetFill(path, fillId);
 }
 
-export async function loadMissingAssetParts({ automatic = false } = {}) {
+// With deferReveal the restored parts stay held until revealMissingAssetParts().
+export async function loadMissingAssetParts({ automatic = false, deferReveal = false } = {}) {
   const state = viewerState;
   if (
     !state.currentModPath ||
@@ -189,6 +238,7 @@ export async function loadMissingAssetParts({ automatic = false } = {}) {
       });
     } finally {
       addedMeshes = activeMeshes.filter((mesh) => !before.has(mesh));
+      holdFillMeshes(addedMeshes, operation, path);
     }
     adoptModelMeshes(addedMeshes);
     if (!assetFillOperationIsCurrent(operation, path)) {
@@ -209,6 +259,11 @@ export async function loadMissingAssetParts({ automatic = false } = {}) {
       preserveHomeView: true,
     });
     requestRender();
+    if (deferReveal) {
+      if (heldFill) void prepareHeldFill(heldFill);
+    } else {
+      await revealMissingAssetParts();
+    }
     return true;
   } catch (error) {
     await rollback();

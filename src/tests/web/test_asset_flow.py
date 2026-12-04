@@ -165,6 +165,8 @@ def test_missing_asset_parts_are_explicit_transient_and_removed_on_reload(viewer
     page.wait_for_function('window.modViewer.activeMeshes.length === 2 && document.querySelector("#asset-fill-btn").dataset.state === "remove"')
     assert bridge_calls(page, 'fill') == [['fixture-01']]
     assert page.evaluate('window.modViewer.activeMeshes.filter(mesh => mesh.userData.assetFill).length') == 1
+    # A manual fill is drawable (out of its held layers) once the button settles.
+    assert page.evaluate('window.modViewer.activeMeshes.every(mesh => mesh.layers.mask !== 0)')
     page.locator('#asset-fill-btn').click()
     page.wait_for_function('window.modViewer.activeMeshes.length === 1 && document.querySelector("#asset-fill-btn").dataset.state === "load"')
     page.locator('#asset-fill-btn').click()
@@ -220,6 +222,8 @@ def test_settings_auto_restore_lifecycle_is_persistent_and_preview_only(viewer):
     wait_loaded(page, 2)
     assert bridge_calls(page, 'fill') == [['fixture-01'], ['fixture-01']]
     assert page.evaluate('window.modViewer.activeMeshes.filter(mesh => mesh.userData.assetFill).length') == 1
+    # Automatic fills are held out of every layer only until they are ready to draw.
+    page.wait_for_function('window.modViewer.activeMeshes.every(mesh => mesh.layers.mask !== 0)')
     assert page.locator('#export-btn').is_disabled()
     assert not page.evaluate('window.__bridge.pending["fixture-01"] || false')
     assert bridge_calls(page, 'export') == []

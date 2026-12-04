@@ -37,6 +37,7 @@ export function createAnimationSkinningGpu(mesh, state) {
   const slots = new Map(bones.map((bone, index) => [Number(bone), index + 1]));
   const gpu = createGpuDeformation(mesh, {
     normal: !!state.baselineNormals,
+    deferUntilCompiled: true,
     materialize({ values, vertices }) {
       const transforms = new Map();
       const rotations = new Map();

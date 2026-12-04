@@ -14,6 +14,7 @@ import { createViewGizmoController } from './view-gizmo-controller.js';
 import { createPhysicsDragController } from './physics-drag-controller.js';
 import { t } from '../i18n/index.js';
 import { setMaxTextureDimension } from '../textures/gpu-limits.js';
+import { waitForModelTextures } from '../mesh/mesh-factory.js';
 import { setAnimationComputeRenderer, withAnimationGpuAccess } from '../mesh/deformation-gpu.js';
 
 const container = document.getElementById('canvas-container');
@@ -244,7 +245,11 @@ export const rendererReady = initializeRenderer()
     if (!isRendererAvailable()) {
       throw new Error('The renderer is not using the required WebGPU core backend.');
     }
-    setAnimationComputeRenderer(renderer);
+    // Deferred GPU deformations bind their buffers after the requesting frame.
+    setAnimationComputeRenderer(renderer, {
+      onFlush: () => invalidateCharacterShadowGeometry(),
+      precompile: precompileObject,
+    });
     requestRender();
     openButton.disabled = !isRendererAvailable();
     void environmentController.prepare().catch((error) => {
@@ -520,6 +525,32 @@ export function rotateModelHorizontalQuarterTurn(meshes = []) {
   viewportRenderPipeline.invalidateGeometry();
   notifyModelTransformChanged(changedMeshes, 'rotate-x');
   requestRender();
+}
+
+// Build one object's shaders and pipelines without drawing it. `layersMask` is the
+// mask it will render with; a held object is projected under it only for the
+// synchronous start of compileAsync, which then builds nodes in yielding steps.
+export async function precompileObject(object, layersMask = object.layers.mask) {
+  if (!isRendererAvailable()) return;
+  const previous = object.layers.mask;
+  object.layers.mask = layersMask;
+  let pending;
+  try {
+    pending = renderer.compileAsync(object, camera, scene);
+  } finally {
+    object.layers.mask = previous;
+  }
+  await pending;
+}
+
+// Wait for requested textures, then precompile each [object, layers mask] entry so
+// it first appears textured and without a shader-build stall.
+export async function prepareToDraw(entries, isCurrent) {
+  await waitForModelTextures(isCurrent);
+  for (const [object, mask] of entries) {
+    if (!isCurrent()) return;
+    if (object.isMesh && mask) await precompileObject(object, mask);
+  }
 }
 
 export function getRenderCount() {

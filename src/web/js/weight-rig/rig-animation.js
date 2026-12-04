@@ -225,6 +225,8 @@ export function createRigAnimation({
   prepare,
   notify,
   hasCharacters = () => false,
+  // Resolves once the first pose is on screen; the clock starts only then.
+  waitForPose = () => Promise.resolve(),
   sequenceCacheBytes = SEQUENCE_CACHE_BYTES,
 }) {
   let generation = 0;
@@ -680,6 +682,8 @@ export function createRigAnimation({
       prepare();
       suspendPhysics(true);
       pose({ finalize: false });
+      await waitForPose();
+      if (current !== generation) return;
       setPlaying(true);
     } catch (failure) {
       fail(failure, current);

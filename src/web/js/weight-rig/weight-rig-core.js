@@ -8,6 +8,7 @@ import {
   controls,
   getModelTransformState,
   invalidateCharacterShadowGeometry,
+  prepareToDraw,
   renderer,
   scene,
   setCharacterGroundAnchor,
@@ -17,6 +18,7 @@ import { requestRender } from '../scene/render-scheduler.js';
 import { rebuildModelRestFrames, rebuildSourceRigRestFrames } from './weight-rig-frames.js';
 import { buildModelRigCooperative, sourceBoneKey } from './weight-rig-reconcile.js';
 import { createRigAnimation } from './rig-animation.js';
+import { animationComputeSettled } from '../mesh/deformation-gpu.js';
 import { buildAnimationMeshBinding, createAnimationMeshSession } from './rig-animation-meshes.js';
 import { createAnimationProps } from './rig-animation-props.js';
 import { createGameMaterial } from '../mesh/material-profile.js';
@@ -380,6 +382,12 @@ const animationProps = createAnimationProps({
   getScene: () => scene,
   requestRender,
   materialFor: propMaterial,
+  // A prop that cannot precompile is simply built by its first visible frame.
+  whenReady: (meshes, isCurrent) =>
+    prepareToDraw(
+      meshes.map((mesh) => [mesh, mesh.layers.mask]),
+      isCurrent,
+    ).catch(() => {}),
 });
 const rigAnimation = createRigAnimation({
   // Clips exist for the viewer only once the Animation section published its library.
@@ -401,6 +409,7 @@ const rigAnimation = createRigAnimation({
   },
   suspendPhysics: (value) => rigPoseRuntime.setHumanoidEditPhysicsSuspended(value),
   hasCharacters: () => animationMeshes.hasCharacters(getAnimationBinding()),
+  waitForPose: animationComputeSettled,
   applyPose: (transforms, { finalize = false, morphs = null, playback = null, keyed = null } = {}) => {
     animationMeshes.setMorphs(getAnimationBinding(), morphs);
     if (!transforms) {
