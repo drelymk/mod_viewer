@@ -574,14 +574,16 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             named = _filter_slot_assignment(line, section_lookup)
             if named:
                 role, resource = named
-                if resource.lower() != "null":
+                if resource.lower() == "null":
+                    record_texture_assignment(
+                        info, role, "null", cond_stack, source="legacy_slot")
+                else:
                     info["referenced_textures"].setdefault(
                         resource.casefold(), resource)
-                if (resource.lower() == "null"
-                        or _semantic_texture_role(resource) is None):
-                    record_texture_assignment(
-                        info, role, resource if resource.lower() != "null"
-                        else "null", cond_stack, source="legacy_slot")
+                    if _semantic_texture_role(resource) is None:
+                        record_texture_assignment(
+                            info, role, resource, cond_stack,
+                            source="legacy_slot")
             match = re.match(
                 r"cs-t(\d+)\s*=\s*(?:(?:ref|copy)\s+)?(\S+)",
                 line, re.I)

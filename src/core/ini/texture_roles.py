@@ -209,7 +209,7 @@ _FILTER_SLOT_ASSIGNMENT_RE = re.compile(
     r"^ps-t\[\s*(?P<name>[^\]\s]+)\s*\]\s*=\s*(?:ref\s+)?(?P<resource>\S+)",
     re.I)
 _FILTER_SLOT_ROLE_RE = re.compile(
-    r"^Filter.*?(?P<role>Diffuse|NormalMap|LightMap|MaterialMap)$", re.I)
+    r"Filter.*?(?P<role>Diffuse|NormalMap|LightMap|MaterialMap)", re.I)
 
 
 def _filter_slot_assignment(line, section_lookup):
