@@ -205,6 +205,35 @@ def _legacy_texture_evidence(resource, sections, section_lookup):
     return role, family.casefold()
 
 
+_FILTER_SLOT_ASSIGNMENT_RE = re.compile(
+    r"^ps-t\[\s*(?P<name>[^\]\s]+)\s*\]\s*=\s*(?:ref\s+)?(?P<resource>\S+)",
+    re.I)
+_FILTER_SLOT_ROLE_RE = re.compile(
+    r"Filter.*?(?P<role>Diffuse|NormalMap|LightMap|MaterialMap)", re.I)
+
+
+def _filter_slot_assignment(line, section_lookup):
+    """Parse ``ps-t[FilterName] = resource`` into ``(role, resource)``.
+
+    A named slot is a declared ``[Filter...]`` section that selects the bound
+    texture by hash/format instead of a slot number. Its role comes only from
+    the declared section name's trailing role marker, the same name-derived
+    evidence level as a legacy resource name. Undeclared names and names with
+    no role marker return ``None`` and stay unresolved.
+    """
+    match = _FILTER_SLOT_ASSIGNMENT_RE.match(line)
+    if not match:
+        return None
+    name = match.group("name")
+    if section_lookup.get(name.casefold()) is None:
+        return None
+    marker = _FILTER_SLOT_ROLE_RE.fullmatch(name)
+    if not marker:
+        return None
+    return (_SEMANTIC_TEXTURE_ROLES[marker.group("role").casefold()],
+            match.group("resource"))
+
+
 def _legacy_texture_role(resource, sections, section_lookup):
     """Compatibility view returning only the constrained legacy role."""
     evidence = _legacy_texture_evidence(resource, sections, section_lookup)

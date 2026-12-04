@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from core.games.registry import extraction_profile
 from . import unity_runtime
 
 EXTRACTION = "gi"  # game-folder extraction id; also the persisted report `game`
@@ -18,15 +19,19 @@ BLOCK_DIRS = (DATA + "/StreamingAssets/AssetBundles/blocks", DATA + "/Persistent
 INDEX_VERSION = "gi-10-" + unity_runtime.PARSER_COMMIT[:12]
 
 
+def label():
+    return extraction_profile(EXTRACTION).label
+
+
 def validate_folder(folder):
     requested = Path(folder).absolute()
     root = requested.resolve()
     if root != requested:
-        raise ValueError("Choose the Genshin Impact game folder containing GenshinImpact_Data/StreamingAssets/AssetBundles/blocks.")
+        raise ValueError(f"Choose the {label()} game folder containing {BLOCK_DIRS[0]}.")
     if not (root / BLOCK_DIRS[0]).is_dir():
         if (root / "YuanShen_Data").is_dir():
-            raise ValueError("Only the global Genshin Impact client layout (GenshinImpact_Data) is supported.")
-        raise ValueError("Choose the Genshin Impact game folder containing GenshinImpact_Data/StreamingAssets/AssetBundles/blocks.")
+            raise ValueError(f"Only the global {label()} client layout ({DATA}) is supported.")
+        raise ValueError(f"Choose the {label()} game folder containing {BLOCK_DIRS[0]}.")
     archives(root)
     return root
 
@@ -54,7 +59,7 @@ def archives(root):
                 # Persistent files are processed last and replace StreamingAssets entries with the same relative path.
                 effective[file.relative_to(directory).as_posix().casefold()] = file
     if not effective:
-        raise ValueError("The selected Genshin Impact installation contains no block archives.")
+        raise ValueError(f"The selected {label()} installation contains no block archives.")
     return sorted(effective.values())
 
 

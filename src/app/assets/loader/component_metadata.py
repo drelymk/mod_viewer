@@ -120,10 +120,10 @@ def _decode_positions(data, count, stride, element):
     for index in range(count):
         source = index * stride + element.offset
         if source + width > len(data):
-            raise AssetLoadError("WWMI position stream is truncated.")
+            raise AssetLoadError("Component-metadata position stream is truncated.")
         values = struct.unpack_from(unpack, data, source)[:3]
         if not all(math.isfinite(value) for value in values):
-            raise AssetLoadError("WWMI position stream contains non-finite values.")
+            raise AssetLoadError("Component-metadata position stream contains non-finite values.")
         struct.pack_into("<fff", result, index * 12, *values)
     return bytes(result)
 
@@ -158,10 +158,10 @@ def _decode_uvs(data, count, stride, element):
     for index in range(count):
         source = index * stride + element.offset
         if source + width > len(data):
-            raise AssetLoadError("WWMI texture-coordinate stream is truncated.")
+            raise AssetLoadError("Component-metadata texture-coordinate stream is truncated.")
         values = struct.unpack_from(unpack, data, source)
         if not all(math.isfinite(value) for value in values):
-            raise AssetLoadError("WWMI texture-coordinate stream is invalid.")
+            raise AssetLoadError("Component-metadata texture-coordinate stream is invalid.")
         struct.pack_into("<ff", result, index * 8, *values)
     return canonicalize_uvs(result)
 
@@ -173,12 +173,12 @@ def _decode_indices(data, index_format):
     elif fmt == "R32_UINT":
         size, unpack = 4, "I"
     else:
-        raise AssetLoadError(f"Unsupported WWMI index format: {index_format}.")
+        raise AssetLoadError(f"Unsupported component-metadata index format: {index_format}.")
     if len(data) < size or len(data) % size:
-        raise AssetLoadError("WWMI index stream is truncated.")
+        raise AssetLoadError("Component-metadata index stream is truncated.")
     count = len(data) // size
     if count > _MAX_INDEX_COUNT:
-        raise AssetLoadError("WWMI index count exceeds the safety limit.")
+        raise AssetLoadError("Component-metadata index count exceeds the safety limit.")
     return list(struct.unpack_from(f"<{count}{unpack}", data, 0))
 
 
@@ -196,7 +196,7 @@ def _remap(positions, normals, uvs, indices, vertex_count):
                 unique.append(item)
         remapped.extend(mapping[item] for item in triangle)
     if not remapped:
-        raise AssetLoadError("WWMI Asset contains no complete valid triangles.")
+        raise AssetLoadError("Component-metadata Asset contains no complete valid triangles.")
 
     def select(data, width):
         if data is None:
@@ -274,7 +274,7 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
     texture = texture_profile_for(game)
     metadata_paths = _metadata_paths(record)
     if not metadata_paths:
-        raise AssetLoadError("WWMI Asset has no indexed Metadata.json.")
+        raise AssetLoadError("Component-metadata Asset has no indexed Metadata.json.")
 
     for metadata_relative in metadata_paths:
         try:
@@ -330,20 +330,20 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                 continue
             try:
                 layout = parse_fmt(files["fmt"])
-                vertex_data = _read_binary(files["vb"], "WWMI vertex")
-                index_data = _read_binary(files["ib"], "WWMI index")
+                vertex_data = _read_binary(files["vb"], "Component-metadata vertex")
+                index_data = _read_binary(files["ib"], "Component-metadata index")
                 stride = layout.stride
                 vertex_count = _integer(component.get("vertex_count"))
                 if vertex_count is None and len(components) == 1:
                     vertex_count = _integer(raw.get("vertex_count"))
                 vertex_count = vertex_count or len(vertex_data) // stride
                 if not vertex_count or vertex_count > _MAX_VERTEX_COUNT:
-                    raise AssetLoadError("WWMI vertex count exceeds the safety limit.")
+                    raise AssetLoadError("Component-metadata vertex count exceeds the safety limit.")
                 if len(vertex_data) < vertex_count * stride:
-                    raise AssetLoadError("WWMI vertex stream is truncated.")
+                    raise AssetLoadError("Component-metadata vertex stream is truncated.")
                 positions_element = layout.semantic("POSITION", 0)
                 if positions_element is None:
-                    raise AssetLoadError("WWMI .fmt has no POSITION0 element.")
+                    raise AssetLoadError("Component-metadata vertex .fmt has no POSITION0 element.")
                 positions = _decode_positions(
                     vertex_data, vertex_count, stride, positions_element)
                 normal_element = layout.semantic("NORMAL", 0)
@@ -358,7 +358,7 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                 expected_count = _integer(component.get("index_count"))
                 if expected_count is not None and len(indices) != expected_count:
                     raise AssetLoadError(
-                        f"WWMI index count is {len(indices)}, expected {expected_count}.")
+                        f"Component-metadata index count is {len(indices)}, expected {expected_count}.")
                 if convention.reverse_winding:
                     for position in range(0, len(indices) - 2, 3):
                         indices[position + 1], indices[position + 2] = \
@@ -394,7 +394,7 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                 metadata_path=metadata_relative, metadata_entry=ordinal,
                 skinning=capture_skinning(root, files["vb"], layout, used_vertices)))
     if not parts:
-        raise AssetLoadError("WWMI Asset contains no renderable components.")
+        raise AssetLoadError("Component-metadata Asset contains no renderable components.")
     return AssetAdapterResult(tuple(parts), tuple(warnings))
 
 

@@ -25,7 +25,7 @@ _ROLE_SUFFIXES = {
     "light_map": "LightMap",
     "material_map": "MaterialMap",
 }
-_WWMI_TEXTURE_RE = re.compile(
+_COMPONENT_TEXTURE_RE = re.compile(
     r"^(?P<texture>[0-9a-f]{8})-vs=(?P<vs>[0-9a-f]+)-ps=(?P<ps>[0-9a-f]+)$",
     re.I,
 )
@@ -92,15 +92,15 @@ def _texture_records(binding, raw):
         return []
     records = []
     compact = is_viewer_metadata(raw)
-    wwmi = is_component_metadata(binding.asset_type)
-    native_wwmi = (isinstance(raw, dict) and wwmi and raw.get("vb0_hash")
+    component_metadata = is_component_metadata(binding.asset_type)
+    native_component = (isinstance(raw, dict) and component_metadata and raw.get("vb0_hash")
                    and (compact or any(authored_range(entry, 0) for entry in _entries(raw)
                                        if isinstance(entry, dict))))
     for entry in _entries(raw):
         if not isinstance(entry, dict):
             continue
         geometry_hash = normalize_geometry_hash(
-            (raw.get("vb0_hash") if native_wwmi else None)
+            (raw.get("vb0_hash") if native_component else None)
             or entry.get("ib") or entry.get("ib_hash")
             or entry.get("geometry_hash") or entry.get("geometryHash"))
         if geometry_hash != binding.geometry_hash:
@@ -111,7 +111,7 @@ def _texture_records(binding, raw):
         classifications = _values(entry, (
             "object_classifications", "objectClassifications",
             "classifications"))
-        if native_wwmi:
+        if native_component:
             first_values = [entry.get("index_offset", 0)]
             classifications = [entry.get("component_name") or entry.get("componentName") or entry.get("name")]
         positions = [
@@ -125,7 +125,7 @@ def _texture_records(binding, raw):
             continue
         position = positions[0]
         component_name = entry.get("component_name") or entry.get(
-            "componentName") or (entry.get("name") if native_wwmi else None)
+            "componentName") or (entry.get("name") if native_component else None)
         classification = (
             classifications[position]
             if position < len(classifications)
@@ -133,13 +133,13 @@ def _texture_records(binding, raw):
         textures = entry.get("texture_hashes", entry.get("textureHashes"))
         if not isinstance(textures, list) or position >= len(textures):
             continue
-        row = canonical_rows(textures[position]) if wwmi else textures[position] or []
+        row = canonical_rows(textures[position]) if component_metadata else textures[position] or []
         for item in row:
             if not isinstance(item, list) or len(item) < 3:
                 continue
-            native_role = row_role(item) if wwmi else texture_role(item[0])
+            native_role = row_role(item) if component_metadata else texture_role(item[0])
             authored = authored_role(entry, position, native_role)
-            if native_wwmi and not compact and not authored:
+            if native_component and not compact and not authored:
                 continue
             role = "normal_map" if native_role == "normal_data" else native_role
             texture_hash = normalize_geometry_hash(item[2])
@@ -160,7 +160,7 @@ def _texture_records(binding, raw):
                     role, texture_hash or "", extension,
                     component_name=component_name,
                     classification=classification, file_reference=file_reference, authored=authored,
-                    slot=row_slot(item) if native_wwmi else None))
+                    slot=row_slot(item) if native_component else None))
         if records:
             return records
     return records
@@ -192,8 +192,8 @@ def _locate_texture(binding, evidence, candidates):
     asset_dir = _safe_asset_path(binding.root, binding.asset)
     if not asset_dir or not os.path.isdir(asset_dir):
         return None
-    wwmi = is_component_metadata(binding.asset_type)
-    directories = asset_textures.texture_asset_directories(binding) if wwmi else ()
+    component_metadata = is_component_metadata(binding.asset_type)
+    directories = asset_textures.texture_asset_directories(binding) if component_metadata else ()
     paths = set()
     for candidate in candidates:
         if candidate["source"] != "asset":
@@ -203,7 +203,7 @@ def _locate_texture(binding, evidence, candidates):
             continue
         # The group pool is shared by sibling draws, so selection applies the
         # same Metadata rule as direct Asset loading (ordinal and directory).
-        if wwmi and not any(asset_textures.metadata_texture_file(
+        if component_metadata and not any(asset_textures.metadata_texture_file(
                 path, authored=evidence.authored, ordinal=binding.component_ordinal,
                 directory=directory, asset_dir=asset_dir) for directory in directories):
             continue
@@ -242,7 +242,7 @@ def _component_slot_evidence(binding, cache):
             continue
         parsed = []
         for value in values:
-            item = _WWMI_TEXTURE_RE.match(str(value))
+            item = _COMPONENT_TEXTURE_RE.match(str(value))
             if item:
                 parsed.append({
                     "slot": int(match.group(1)),
@@ -551,12 +551,12 @@ def _associate_textures(group, records, inventory, filename_matches,
                 add_mod(replacement.file)
     associated_assets = set()
     for _draw, binding, evidence, _slots in exact_records:
-        wwmi = is_component_metadata(binding.asset_type)
+        component_metadata = is_component_metadata(binding.asset_type)
         if binding in associated_assets:
             continue
         associated_assets.add(binding)
         directories = asset_textures.texture_asset_directories(binding)
-        names = ({id(group): binding.component_ordinal} if wwmi else
+        names = ({id(group): binding.component_ordinal} if component_metadata else
                  asset_names.get((binding.root, binding.asset), {}))
         for identity, candidate in inventory.items():
             if candidate["source"] != "asset":
@@ -567,13 +567,13 @@ def _associate_textures(group, records, inventory, filename_matches,
                     asset_textures.asset_logical_key(binding.root, path)):
                 continue
             if not any((os.path.normcase(os.path.dirname(path)) == os.path.normcase(directory)
-                        if wwmi else os.path.commonpath((directory, path)) == directory)
+                        if component_metadata else os.path.commonpath((directory, path)) == directory)
                        for directory in directories):
                 continue
             filename = os.path.basename(path)
             matches = asset_textures.component_texture_matches(
-                filename, names, component_metadata=wwmi)
-            if not wwmi and (any(value in filename.casefold() for value in hashes)
+                filename, names, component_metadata=component_metadata)
+            if not component_metadata and (any(value in filename.casefold() for value in hashes)
                     or any(_matches_original_texture(binding, item, path, require_component=True)
                            for item in evidence)):
                 matches.add(id(group))

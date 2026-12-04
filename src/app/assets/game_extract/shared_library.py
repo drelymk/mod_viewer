@@ -131,7 +131,7 @@ def _convert(client, plan, output, progress, done, total, cancel):
 def _shared_root(root):
     root = Path(root)
     if not root.is_dir() or root.is_symlink():
-        raise ValueError("A WWMI Asset Folder is unavailable.")
+        raise ValueError("An Asset Folder is unavailable.")
     shared = root / shared_animations.DIRECTORY
     if shared.is_symlink() or (shared.exists() and not shared.is_dir()):
         raise ValueError("The shared animation path must be an ordinary directory.")
@@ -183,7 +183,7 @@ def _retire_outdated(shared, current):
 
 
 def build(client, roots, progress, cancel):
-    """Extract every body-type set once and install it into each WWMI Asset Folder root."""
+    """Extract every body-type set once and install it into each Asset Folder root of the game's Asset type."""
     shared_dirs = [_shared_root(root) for root in roots]
     if not shared_dirs:
         return

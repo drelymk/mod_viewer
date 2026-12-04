@@ -11,6 +11,11 @@
   shapes, unsupported layouts and malformed data take the scalar path. Read
   through the shared ModSource/BufferStore and resolver; never weld by position or
   let array views outlive their load-owned bytes.
+- UV detection tries Float16/Float32 pairs at offsets 0 and 4, except strides with
+  a known layout (`_STRIDE_UV_LAYOUTS`): 48-byte shape-key Texcoord records keep
+  the Float32 UV at offset 16 after a varying vec4 that would otherwise win.
+  A known layout applies only when its pair is a credible UV; add layouts only
+  with evidence from real buffers.
 - Initialize OpenBLAS with one worker before lazy NumPy imports (decoders use no
   BLAS; idle worker stacks inflate memory commitment).
 - Keep authored normals; reconstruct only as fallback and never weld for

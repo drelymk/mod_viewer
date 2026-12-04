@@ -341,7 +341,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         if len(entries) > 1024 or sum(file.stat().st_size for file in library.rglob("*") if file.is_file()) > MAX_LIBRARY_BYTES:
             raise ValueError("The extracted animation library exceeds its size limit.")
     if not imported:
-        raise ValueError("No compatible Genshin Impact animation clips could be converted. Existing Asset files were preserved.")
+        raise ValueError(f"No compatible {gi_runtime.label()} animation clips could be converted. Existing Asset files were preserved.")
     sequences = animator_sequences.derive(controller, state_clips, animator_sequences.NORMALIZED_TIME, release=True)
     props, skipped_props, prop_error, object_error = _props(client, chosen, rig, index, library, cancel, captured,
                                                             root, record, body_clips, sequences, entries)

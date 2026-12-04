@@ -46,6 +46,11 @@
   INIs keep compatibility; unused helpers never create a checking scope. An unknown
   native slot may match Asset hashes; an explicitly assigned resource without a
   verified hash cannot activate unrelated replacements.
+- A named slot `ps-t[FilterName]` binds by a declared `[Filter...]` section, not a slot
+  number. Only a declared section whose name ends in a role marker (`Diffuse`,
+  `NormalMap`, `LightMap`, `MaterialMap`) assigns that role, at legacy-slot
+  precedence; it never creates numeric slot evidence. Undeclared or marker-less
+  names stay unresolved.
 - Ordered, conditional slot writes are kept separately from material roles. Only
   semantic or unambiguous component hash evidence promotes them to role rules; an
   ambiguous numeric slot stays a manual choice. The one exception is the

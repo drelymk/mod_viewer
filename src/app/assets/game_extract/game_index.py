@@ -149,7 +149,7 @@ def ensure(client, game_folder, progress, cancel, rebuild=False, roots=()):
 
 
 def shared_roots():
-    """Enabled WWMI Asset Folder roots that receive the shared animation libraries."""
+    """Enabled Asset Folder roots of the game's Asset type that receive the shared animation libraries."""
     try:
         entries = asset_folders.enabled_entries_for_type(asset_folders.load_registry(), _kind())
     except ValueError:

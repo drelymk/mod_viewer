@@ -75,13 +75,13 @@ def unpack_files(value):
     blocks, entries = (value.get("blocks"), value.get("entries")) if isinstance(value, dict) else (None, None)
     if (not isinstance(blocks, list) or not isinstance(entries, list) or len(entries) > MAX_FILES
             or any(not isinstance(block, str) or len(block) > 1024 for block in blocks)):
-        raise ValueError("The ZZZ file table is invalid.")
+        raise ValueError("The game file table is invalid.")
     files = []
     for entry in entries:
         if (not isinstance(entry, list) or len(entry) != 4 or type(entry[0]) is not int or not 0 <= entry[0] < len(blocks)
                 or type(entry[1]) is not int or entry[1] < 0 or type(entry[2]) is not int or not 0 <= entry[2] < 4096
                 or not isinstance(entry[3], str) or not 0 < len(entry[3]) <= 256):
-            raise ValueError("The ZZZ file table is invalid.")
+            raise ValueError("The game file table is invalid.")
         files.append((blocks[entry[0]], entry[1], entry[2], entry[3]))
     return file_table(files)
 

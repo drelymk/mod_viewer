@@ -135,7 +135,7 @@ class ModViewerAPI:
             return {"error": str(error), "value": {}}
 
     def select_game_directory(self, kind):
-        """Pick and persist one tool's game folder (GIMI, ZZMI or WWMI)."""
+        """Pick and persist the game folder of one game kind from the game profiles."""
         try:
             if kind not in game_folders.GAME_KINDS:
                 raise ValueError("Unknown game folder.")

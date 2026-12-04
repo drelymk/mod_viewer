@@ -47,7 +47,7 @@ _WEAPON_GROUPS = frozenset({
     "polearms",
     "swords",
 })
-_WWMI_GROUPS = frozenset({"playercharacterdata"})
+_COMPONENT_GROUPS = frozenset({"playercharacterdata"})
 
 
 class AssetIndexError(ValueError):
@@ -212,7 +212,7 @@ def _component_candidates(root):
             continue
 
         nested = []
-        if _name(child) in _WWMI_GROUPS:
+        if _name(child) in _COMPONENT_GROUPS:
             for grandchild in _safe_child_dirs(child, root):
                 nested_direct = _safe_file(grandchild, root, "Metadata.json")
                 nested_objects = _component_object_markers(grandchild, root)

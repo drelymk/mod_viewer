@@ -1,7 +1,7 @@
 """Identity of viewer-generated Asset metadata, independent of game layout."""
 
 FORMAT = "mod-viewer"
-WWMI_METADATA = "Metadata.json"
+COMPONENT_METADATA = "Metadata.json"
 
 
 def is_viewer_metadata(value):

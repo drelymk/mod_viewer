@@ -59,8 +59,17 @@ def _uv_candidate_score(pairs, sampled, uv_off, fmt, *, signed=False, balanced=F
     return (both_live, round(sum(spreads), 3), in_range, uv_off, fmt)
 
 
+# ZZMI shape-key Texcoord records are 48 bytes: a Float32 vec4 (vertex data
+# that varies per vertex and also resembles UVs), then the Float32 UV pair, so
+# offset-0/4 detection would read scrambled coordinates.
+_STRIDE_UV_LAYOUTS = {48: (16, "<ff")}
+
+
 def _detect_uv_best(tc_path, stride, n=4096, data=None):
     """Detect half/float UV pairs at offset 0 or 4 from distributed samples.
+
+    A stride with a known layout (``_STRIDE_UV_LAYOUTS``) wins when its UV pair
+    is credible; otherwise the generic detection below applies.
 
     Preserve credible nonnegative layouts. When none varies on both axes, try
     signed coordinates with robust axis spreads, then finite layouts without a
@@ -76,31 +85,38 @@ def _detect_uv_best(tc_path, stride, n=4096, data=None):
     if not total:
         return (DEFAULT_UV_OFFSET, "<ee")
     step = max(1, total // n)
+    known = _STRIDE_UV_LAYOUTS.get(stride)
+    layouts = [known] if known else []
+    layouts += [(uv_off, fmt) for uv_off in (0, 4) for fmt in ("<ee", "<ff")]
     scored = []
     candidates = []
-    for uv_off in (0, 4):
-        for fmt in ("<ee", "<ff"):
-            fmtsize = struct.calcsize(fmt)
-            if uv_off + fmtsize > stride:
-                continue
-            pairs, finite_pairs, sampled = [], [], 0
-            for index in range(0, total, step):
-                offset = index * stride + uv_off
-                if offset + fmtsize > size:
-                    break
-                u, v = struct.unpack_from(fmt, data, offset)
-                sampled += 1
-                if math.isfinite(u) and math.isfinite(v):
-                    finite_pairs.append((u, v))
-                # Bounded positive comparisons also exclude NaN and infinity.
-                if -2.0 <= u <= 2.0 and -2.0 <= v <= 2.0:
-                    pairs.append((u, v))
-            candidates.append((pairs, sampled, uv_off, fmt, finite_pairs))
-            nonnegative = [(u, v) for u, v in pairs
-                           if u >= -0.01 and v >= -0.01]
-            score = _uv_candidate_score(nonnegative, sampled, uv_off, fmt)
-            if score is not None:
-                scored.append(score)
+    for uv_off, fmt in layouts:
+        fmtsize = struct.calcsize(fmt)
+        if uv_off + fmtsize > stride:
+            continue
+        pairs, finite_pairs, sampled = [], [], 0
+        for index in range(0, total, step):
+            offset = index * stride + uv_off
+            if offset + fmtsize > size:
+                break
+            u, v = struct.unpack_from(fmt, data, offset)
+            sampled += 1
+            if math.isfinite(u) and math.isfinite(v):
+                finite_pairs.append((u, v))
+            # Bounded positive comparisons also exclude NaN and infinity.
+            if -2.0 <= u <= 2.0 and -2.0 <= v <= 2.0:
+                pairs.append((u, v))
+        nonnegative = [(u, v) for u, v in pairs
+                       if u >= -0.01 and v >= -0.01]
+        score = _uv_candidate_score(nonnegative, sampled, uv_off, fmt)
+        if (uv_off, fmt) == known:
+            # A known layout wins outright or stays out of generic ranking.
+            if score is not None and score[0]:
+                return known
+            continue
+        candidates.append((pairs, sampled, uv_off, fmt, finite_pairs))
+        if score is not None:
+            scored.append(score)
     best = max(scored) if scored else None
     if best is not None and best[0]:
         return best[-2:]
