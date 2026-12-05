@@ -8,7 +8,7 @@ from ..geometry.vertex_attributes import VertexAttributeSource
 from .draw_scan import (_reachable_execution_sections, _run_target_name)
 from .sections import ResourceTable
 from .command_phases import parse_command_line, phase_commands
-from .pool_skin import pool_name
+from .pool_skin import POOL_VERTEX_STRIDE, pool_name
 
 
 @dataclass
@@ -494,7 +494,7 @@ def _resolve_component_buffers(section_info, resources, resource_copy_sources,
             return {}
         pool = pool_vertices and pool_vertices.get(pool_name(resource_name))
         if pool:
-            return {"filename": pool.position_file, "stride": pool.stride}
+            return {"filename": pool.position_file, "stride": POOL_VERTEX_STRIDE}
         cache_key = resource_name
         if cache_key in vertex_info_cache:
             return vertex_info_cache[cache_key]

@@ -46,7 +46,6 @@ class PoolSkinProof:
 
     position_file: str
     blend_file: str
-    stride: int = POOL_VERTEX_STRIDE
     # ``(native Blend hash, first pool bone, bone count)``; empty when the palette is unproven.
     layout: tuple = ()
 
@@ -95,15 +94,14 @@ def _single(bound, key):
     return items[0][1] if len(items) == 1 and not items[0][0] else None
 
 
-def _kernel_sections(sections, commands, read_shader):
+def _kernel_sections(declared, commands, read_shader):
     """``{custom shader section: (kernel kind, bindings)}`` for reference kernels."""
     found = {}
     for section, rows in commands.items():
         if not section.startswith("customshader"):
             continue
-        raw = next((lines for key, lines in sections.items() if key.casefold() == section), ())
         paths = []
-        for line in raw:
+        for line in declared.get(section, ()):
             key, sep, value = parse_command_line(line).text.partition("=")
             if sep and key.strip().casefold() == "cs":
                 paths.append(value.strip())
@@ -162,14 +160,13 @@ def pool_skin_outputs(sections, resources, read_shader):
     commands = _commands(sections)
     if not commands:
         return {}
-    shaders = _kernel_sections(sections, commands, read_shader)
     declared = {key.casefold(): lines for key, lines in sections.items()}
+    shaders = _kernel_sections(declared, commands, read_shader)
     result = {}
     for section, (kind, bound) in shaders.items():
         if kind != "skin":
             continue
-        outputs = bound.get("cs-u0", [])
-        pool = pool_name(outputs[0][1]) if len(outputs) == 1 and not outputs[0][0] else None
+        pool = pool_name(_single(bound, "cs-u0"))
         inputs = [_single(bound, key) for key in ("cs-t1", "cs-t2")]
         files = [_res_get(resources, name or "").get("filename") for name in inputs]
         if (pool is None or not all(files) or pool in result
@@ -225,12 +222,12 @@ def _palette_layout(commands, declared, shaders, skin):
     """``((native Blend hash, first bone, count), ...)`` when the whole palette chain is proven."""
     def writers(kind, resource):
         return [name for name, (found_kind, bound) in shaders.items()
-                if found_kind == kind and pool_name(_single(bound, "cs-u0") or "") == resource]
+                if found_kind == kind and pool_name(_single(bound, "cs-u0")) == resource]
 
     def slot(section, key):
-        return pool_name(_single(shaders[section][1], key) or "") if section else None
+        return pool_name(_single(shaders[section][1], key)) if section else None
 
-    palette_resource = pool_name(_single(skin, "cs-t0") or "")
+    palette_resource = pool_name(_single(skin, "cs-t0"))
     palettes = writers("palette", palette_resource) if palette_resource else []
     palette = palettes[0] if len(palettes) == 1 else None
     pool = slot(palette, "cs-t0")
@@ -252,7 +249,7 @@ def _palette_layout(commands, declared, shaders, skin):
         return None
     words = _words(declared, components)
     drawn_params = _words(declared, slot(palette, "cs-t2"))
-    skin_params = _words(declared, pool_name(_single(skin, "cs-t3") or ""))
+    skin_params = _words(declared, pool_name(_single(skin, "cs-t3")))
     if not words or len(words) % 8 or not drawn_params or len(drawn_params) != 4 or skin_params is None or len(skin_params) != 4:
         return None
     if tuple(skin_params[1:]) != _BLEND_32_PARAMS:
@@ -284,17 +281,17 @@ def _native_tables(commands, importer, input_resource):
     """
     callers = [name for name, rows in commands.items()
                if name.startswith("commandlist") and any(not phase and text == f"run = {importer}" for phase, text in rows)]
-    flat = _flatten(commands, callers[0]) if len(callers) == 1 and input_resource else None
+    caller = callers[0] if len(callers) == 1 else None
+    flat = _flatten(commands, caller) if caller and input_resource else None
     runs = [i for i, row in enumerate(flat or ()) if row[2] == f"run = {importer}"]
     if len(runs) != 1:
         return None
     table_writes = [row for row in flat[:runs[0]] if row[2].partition(" = ")[0] == "z0"]
     # Earlier helpers (slot claiming) may save and restore the parameters; the import sees the last write.
     last = table_writes[-1] if table_writes else None
-    variable = last[2].partition(" = ")[2] if last and not last[1] and last[0][0] == callers[0] else ""
+    variable = last[2].partition(" = ")[2] if last and not last[1] and last[0][0] == caller else ""
     if not re.fullmatch(r"\$\w+", variable):
         return None
-    caller = callers[0]
     keys = (variable, input_resource)
     writes = {(section, index) for section, rows in commands.items() for index, (_phase, text) in enumerate(rows)
               if text.partition(" = ")[0] in keys}

@@ -73,20 +73,26 @@ def extract_toggle_keys(sections, var_prefix=None, source=None,
         if commands and ktype in (None, "activate"):
             command_keys[name] = (key_combo, back_combo, src)
         if ktype == "cycle" and cvars:
-            label = name[3:] if name[:3].lower() == "key" else name
-            keys[f"{var_prefix}{name}" if var_prefix else name] = {
-                "name": label,
-                "key": key_combo or "",
-                "back": back_combo or "",
-                "key_display": _format_key_combo(key_combo) if key_combo else "",
-                "vars": cvars,
-                "source": source,
-                "ini_path": (src or {}).get("ini_path"),
-                "section": name,
-            }
+            keys[f"{var_prefix}{name}" if var_prefix else name] = _toggle_entry(
+                name, key_combo, back_combo, cvars, source, src)
     if command_keys:
         _add_command_cycles(keys, sections, command_keys, canon, var_prefix, source)
     return keys
+
+
+def _toggle_entry(name, key_combo, back_combo, cvars, source, src, **extra):
+    label = name[3:] if name[:3].lower() == "key" else name
+    return {
+        "name": label,
+        "key": key_combo or "",
+        "back": back_combo or "",
+        "key_display": _format_key_combo(key_combo) if key_combo else "",
+        "vars": cvars,
+        "source": source,
+        "ini_path": (src or {}).get("ini_path"),
+        "section": name,
+        **extra,
+    }
 
 
 def _add_command_cycles(keys, sections, command_keys, canon, var_prefix, source):
@@ -103,18 +109,8 @@ def _add_command_cycles(keys, sections, command_keys, canon, var_prefix, source)
         for var, values in cycles:
             var = canon.get(var.lower(), var)
             cvars[f"{var_prefix}{var}" if var_prefix else var] = values
-        label = name[3:] if name[:3].lower() == "key" else name
-        keys[f"{var_prefix}{name}" if var_prefix else name] = {
-            "name": label,
-            "key": key_combo or "",
-            "back": back_combo or "",
-            "key_display": _format_key_combo(key_combo) if key_combo else "",
-            "vars": cvars,
-            "source": source,
-            "ini_path": (src or {}).get("ini_path"),
-            "section": name,
-            "readonly": True,
-        }
+        keys[f"{var_prefix}{name}" if var_prefix else name] = _toggle_entry(
+            name, key_combo, back_combo, cvars, source, src, readonly=True)
 
 
 def extract_toggle_var_names(sections, var_prefix=None, toggle_keys=None,

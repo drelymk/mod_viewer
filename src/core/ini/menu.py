@@ -328,50 +328,13 @@ def _negate(guard):
     return None if not guard else {**guard, "op": _NEGATED_OP[guard["op"]]}
 
 
-def _literal_cycle(block):
-    branches = block["branches"]
-    if len(branches) < 2 or branches[-1]["condition"] is not None:
-        return None
-    variable, transitions, outputs = None, {}, []
-    for branch in branches:
-        body = [node for node in branch["body"] if node != ""]
-        assignment = _ASSIGN_RE.fullmatch(body[0]) if len(body) == 1 and isinstance(body[0], str) else None
-        if not assignment:
-            return None
-        name, value = assignment.groups()
-        value = _integer_value(value)
-        variable = variable or name
-        if value is None or not _same_var(name, variable):
-            return None
-        outputs.append(str(value))
-        if branch["condition"] is not None:
-            guard = _guard(branch["condition"])
-            if not guard or guard["op"] != "==" or not _same_var(guard["var"], variable):
-                return None
-            state = _integer_value(guard["value"])
-            if state is None or str(state) in transitions:
-                return None
-            transitions[str(state)] = outputs[-1]
-    missing = set(outputs) - transitions.keys()
-    if len(missing) != 1 or len(set(outputs)) != len(branches):
-        return None
-    transitions[missing.pop()] = outputs[-1]
-    values, current = [], min(transitions, key=int)
-    while current not in values and current in transitions:
-        values.append(current)
-        current = transitions[current]
-    if len(values) != len(transitions) or current != values[0]:
-        return None
-    return variable, values
-
-
-def _tuple_cycle(block):
+def _aligned_cycle(block):
     """Aligned cycle of a literal chain that assigns the same variables in every branch.
 
     `if $a == 0 && $b == 0 / $a = 1 / $b = 0 / elif ... / else ...` steps one
-    state tuple per press. Like `_literal_cycle`, the final `else` stands for the
-    one state no earlier branch names, and the transitions must form a single
-    loop. Returns [(variable, values), ...] with equal-length value lists.
+    state tuple per press. The final `else` stands for the one state no earlier
+    branch names, and the transitions must form a single loop. Returns
+    [(variable, values), ...] with equal-length value lists.
     """
     branches = block["branches"]
     if len(branches) < 2 or branches[-1]["condition"] is not None:
@@ -390,7 +353,7 @@ def _tuple_cycle(block):
         if names is None:
             names = list(assigned)
             spelling = {key: assigned[key][0] for key in names}
-        if len(names) < 2 or set(assigned) != set(names):
+        if not names or set(assigned) != set(names):
             return None
         outputs.append(tuple(assigned[key][1] for key in names))
         if branch["condition"] is None:
@@ -436,9 +399,9 @@ def _parse_branch(body, numeric_defaults=None, require_finite=False, *, nodes=No
         nodes = parsed[1] if parsed is not None else []
     meaningful = [node for node in nodes if node != ""]
     if len(meaningful) == 1 and isinstance(meaningful[0], dict):
-        literal = _literal_cycle(meaningful[0])
-        if literal:
-            return *literal, []
+        literal = _aligned_cycle(meaningful[0])
+        if literal and len(literal) == 1:
+            return *literal[0], []
     var, values, effects = None, None, []
     cycle_kind, finite, decrement = None, False, False
     stack = []                    # {guard, branches, body} per open `if`
@@ -642,9 +605,10 @@ def _resolve_actions(nodes, blocks, defaults, *, allow_effects=False,
     writers = {match.group(1).casefold() for match in assignments if match}
     cycle_vars = {match.group(1).casefold() for match in assignments if match
                   and re.search(rf'\${re.escape(match.group(1))}\b', match.group(2), re.I)}
-    cycle_vars.update(cycle[0].casefold()
+    cycle_vars.update(cycle[0][0].casefold()
                       for body in _conditional_bodies(nodes) for node in body
-                      if isinstance(node, dict) and (cycle := _literal_cycle(node)))
+                      if isinstance(node, dict) and (cycle := _aligned_cycle(node))
+                      and len(cycle) == 1)
     syntax = all(match or line.lower().startswith(("if ", "elif ", "else if "))
                  or line.lower() in ("else", "endif")
                  for line, match in zip(lines, assignments))
@@ -687,11 +651,8 @@ def _resolve_actions(nodes, blocks, defaults, *, allow_effects=False,
                                        active=(*active, target), budget=budget,
                                        helper_context=True, flow=flow, section=target)
         else:
-            literal = _literal_cycle(node)
-            aligned = None if literal else _tuple_cycle(node)
-            if literal:
-                actions = [(*literal, [])]
-            elif aligned:
+            aligned = _aligned_cycle(node)
+            if aligned:
                 actions = [(var, values, []) for var, values in aligned]
             elif len(node["branches"]) == 1:
                 branch = node["branches"][0]
