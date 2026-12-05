@@ -47,6 +47,8 @@
 - Namespaced globals are cross-INI and read-only; Toggle CRUD targets only plain
   variables declared in that INI. Existing unwired utility keys stay hidden; newly
   added unwired keys show only while session-pending and block Export.
+- Command-driven toggles (`readonly`) are previewed but never edited, deleted or
+  recorded: `find_cycle_section` rejects sections without `type = cycle`.
 - Toggle identity is its `[Key...]` section plus its complete variable tuple,
   never one variable; duplicate tuples resolve to their last cycle position.
   `[KeyModViewerPresent]` is one aligned mod-wide cycle with atomic fan-out;

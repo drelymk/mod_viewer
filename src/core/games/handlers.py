@@ -7,6 +7,7 @@ its detected formats.
 
 HANDLER_IDS = frozenset({
     "compute_concat_palette",     # palettes concatenated by a proven compute kernel
+    "compute_pool_skin",          # vertex pool written only by the proven skinning kernel
     "binding_history_palette",    # native palette proven from a Blend pass's binding history
     "stock_skin_pass_palette",    # native palette proven from a stock vb1 skinning pass
     "merged_skeleton_program",    # stock merged-skeleton program (merge-status / proxy adapters)

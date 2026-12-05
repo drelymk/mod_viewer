@@ -15,6 +15,15 @@
 - Follow explicit `Resource = copy ...` and compute UAV copy/ref chains for
   geometry and animation sources, keeping ordered alternatives and stopping
   cycles; never infer a source through an unsupported shader operation.
+- A compute-written `RWByteAddressBuffer` pool bound as `vb0` gets geometry only from
+  the `compute_pool_skin` proof (`core.ini.pool_skin`): the exact reference skinning
+  kernel with file-backed `cs-t1` Position and `cs-t2` Blend, one unconditional `cs-u0`
+  output, a dispatched shader and no other writer. The pool then stands for its Position
+  file at rest; the runtime palette is never evaluated. Its merged `(native Blend hash,
+  first bone, count)` layout is proven only when the import, gather, palette and clear
+  stages are also exact reference kernels with sole writers and a static component table,
+  and each hash's Blend pass (`DRAW_TYPE == 1`) alone writes the import input and table
+  index; otherwise the draw keeps its geometry without a merged palette.
 - A direct root INI anchors bounded depth/count discovery; never merge unrelated
   library/category folders. Resolve resources relative to the declaring INI but
   publish identities relative to the selected mod root.
@@ -24,6 +33,14 @@
 - Menu recognition needs nested self-assignment structure and outer guards;
   never guess structure. Increment/modulo cycles expose all `0..N-1` positions.
   Unsupported `&&` forms may weaken a guard rather than hide geometry.
+- A `[Key...]` without `type = cycle` (absent/`activate` type only) is a read-only
+  toggle when its inline or bounded-helper commands resolve to finite, side-effect-free,
+  equal-length cycles via the shared menu action resolver, never by section name.
+  Single-branch guards on only namespaced globals are opened; hold/toggle types stay out.
+  A literal if/elif/else chain assigning the same variables in every branch is one
+  aligned tuple cycle (single loop required). Unconditional constant assignments to
+  variables no TextureOverride/ShaderOverride-reachable section reads (UI highlight
+  state such as a last-clicked slot or time) are ignored; conditional writes never are.
 - Slot and mouse menus share action resolution and artwork matching. Local helper
   calls are bounded and need proven finite cycles; latched buttons need matching
   press/release hit regions; keep paired button actions. Hit testing and drawing

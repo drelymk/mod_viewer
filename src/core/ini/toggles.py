@@ -22,6 +22,10 @@ def _format_key_combo(combo):
     return "+".join(mods + [key_part])
 
 
+# A Key line that runs commands: a helper call, an assignment or a conditional.
+_COMMAND_LINE_RE = re.compile(r"(?:run\s*=|\$\w+\s*=|if\s)", re.I)
+
+
 def extract_toggle_keys(sections, var_prefix=None, source=None,
                         canonical_vars=None):
     """Return {group: {name, key, key_display, vars, source}} for cycle-type
@@ -37,14 +41,18 @@ def extract_toggle_keys(sections, var_prefix=None, source=None,
     keys = {}
     canon = (canonical_vars if canonical_vars is not None
              else canonical_var_names(sections))
+    command_keys = {}
     for name, lines in sections.items():
         if not name.lower().startswith("key"):
             continue
         key_combo, back_combo, ktype, cvars = None, None, None, {}
         src = None
+        commands = False
         for line in lines:
             if src is None:
                 src = line_source(line)
+            if _COMMAND_LINE_RE.match(line.split(";", 1)[0].strip()):
+                commands = True
             if "=" not in line:
                 continue
             k, _, v = line.partition("=")
@@ -62,6 +70,8 @@ def extract_toggle_keys(sections, var_prefix=None, source=None,
                 values = [p.strip() for p in v.split(",") if p.strip()]
                 if var and values:
                     cvars[f"{var_prefix}{var}" if var_prefix else var] = values
+        if commands and ktype in (None, "activate"):
+            command_keys[name] = (key_combo, back_combo, src)
         if ktype == "cycle" and cvars:
             label = name[3:] if name[:3].lower() == "key" else name
             keys[f"{var_prefix}{name}" if var_prefix else name] = {
@@ -74,7 +84,37 @@ def extract_toggle_keys(sections, var_prefix=None, source=None,
                 "ini_path": (src or {}).get("ini_path"),
                 "section": name,
             }
+    if command_keys:
+        _add_command_cycles(keys, sections, command_keys, canon, var_prefix, source)
     return keys
+
+
+def _add_command_cycles(keys, sections, command_keys, canon, var_prefix, source):
+    """Add keys whose cycle is carried by commands instead of `type = cycle`.
+
+    The result is read-only: the cycle lives in command lists, so the Toggle
+    editor cannot rewrite it and Record has no `$var = a,b` line to replace.
+    """
+    from .menu import resolve_key_cycles  # menu analysis is only needed here
+
+    for name, cycles in resolve_key_cycles(sections, command_keys).items():
+        key_combo, back_combo, src = command_keys[name]
+        cvars = {}
+        for var, values in cycles:
+            var = canon.get(var.lower(), var)
+            cvars[f"{var_prefix}{var}" if var_prefix else var] = values
+        label = name[3:] if name[:3].lower() == "key" else name
+        keys[f"{var_prefix}{name}" if var_prefix else name] = {
+            "name": label,
+            "key": key_combo or "",
+            "back": back_combo or "",
+            "key_display": _format_key_combo(key_combo) if key_combo else "",
+            "vars": cvars,
+            "source": source,
+            "ini_path": (src or {}).get("ini_path"),
+            "section": name,
+            "readonly": True,
+        }
 
 
 def extract_toggle_var_names(sections, var_prefix=None, toggle_keys=None,

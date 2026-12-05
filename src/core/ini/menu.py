@@ -365,6 +365,64 @@ def _literal_cycle(block):
     return variable, values
 
 
+def _tuple_cycle(block):
+    """Aligned cycle of a literal chain that assigns the same variables in every branch.
+
+    `if $a == 0 && $b == 0 / $a = 1 / $b = 0 / elif ... / else ...` steps one
+    state tuple per press. Like `_literal_cycle`, the final `else` stands for the
+    one state no earlier branch names, and the transitions must form a single
+    loop. Returns [(variable, values), ...] with equal-length value lists.
+    """
+    branches = block["branches"]
+    if len(branches) < 2 or branches[-1]["condition"] is not None:
+        return None
+    names, outputs, transitions = None, [], {}
+    for branch in branches:
+        assigned = {}
+        for node in branch["body"]:
+            if node == "":
+                continue
+            match = _ASSIGN_RE.fullmatch(node) if isinstance(node, str) else None
+            value = _integer_value(match.group(2)) if match else None
+            if value is None or match.group(1).casefold() in assigned:
+                return None
+            assigned[match.group(1).casefold()] = (match.group(1), value)
+        if names is None:
+            names = list(assigned)
+            spelling = {key: assigned[key][0] for key in names}
+        if len(names) < 2 or set(assigned) != set(names):
+            return None
+        outputs.append(tuple(assigned[key][1] for key in names))
+        if branch["condition"] is None:
+            continue
+        terms = {}
+        for term in branch["condition"].split("&&"):
+            guard = _guard(term)
+            state = _integer_value(guard["value"]) if guard else None
+            key = guard["var"].casefold() if guard else None
+            if state is None or guard["op"] != "==" or key not in names or key in terms:
+                return None
+            terms[key] = state
+        if set(terms) != set(names):
+            return None
+        source = tuple(terms[key] for key in names)
+        if source in transitions:
+            return None
+        transitions[source] = outputs[-1]
+    missing = set(outputs) - transitions.keys()
+    if len(missing) != 1 or len(set(outputs)) != len(branches):
+        return None
+    transitions[missing.pop()] = outputs[-1]
+    states, current = [], min(transitions)
+    while current not in states and current in transitions:
+        states.append(current)
+        current = transitions[current]
+    if len(states) != len(transitions) or current != states[0]:
+        return None
+    return [(spelling[key], [str(state[index]) for state in states])
+            for index, key in enumerate(names)]
+
+
 def _parse_branch(body, numeric_defaults=None, require_finite=False, *, nodes=None,
                   strict=False):
     """Return (var, values, effects) for one slot, or None if it cycles nothing.
@@ -630,8 +688,11 @@ def _resolve_actions(nodes, blocks, defaults, *, allow_effects=False,
                                        helper_context=True, flow=flow, section=target)
         else:
             literal = _literal_cycle(node)
+            aligned = None if literal else _tuple_cycle(node)
             if literal:
                 actions = [(*literal, [])]
+            elif aligned:
+                actions = [(var, values, []) for var, values in aligned]
             elif len(node["branches"]) == 1:
                 branch = node["branches"][0]
                 try:
@@ -1165,6 +1226,119 @@ def extract_menu_toggles(sections, var_prefix=None, source=None,
         if len(candidates) == 1 and None not in candidates:
             info['image_file'] = candidates.pop()
     return menu
+
+
+def _external_only(text):
+    """Whether a guard reads only variables owned by another INI's namespace."""
+    try:
+        names = condition.parse(text).variables()
+    except condition.ConditionError:
+        return False
+    return bool(names) and all(condition.is_namespaced(name) for name in names)
+
+
+def _open_external_guards(nodes):
+    """Inline single-branch guards that depend only on another INI's globals.
+
+    A namespace-qualified selector (a backslash-separated global such as a
+    master INI's swap variable) is owned by the file that selects this mod; it
+    decides whether the mod is active, not what its own cycles contain.
+    Branches with alternatives stay untouched.
+    """
+    result = []
+    for node in nodes:
+        if isinstance(node, str):
+            result.append(node)
+            continue
+        branches = node["branches"]
+        if (len(branches) == 1 and branches[0]["condition"]
+                and _external_only(branches[0]["condition"])):
+            result.extend(_open_external_guards(branches[0]["body"]))
+            continue
+        result.append({**node, "branches": [
+            {**branch, "body": _open_external_guards(branch["body"])}
+            for branch in branches]})
+    return result
+
+
+_KEY_ACTION_RE = re.compile(r'(?:run\s*=\s*CommandList.+|\$\w+\s*=.+)$', re.I)
+_DRAW_ROOTS = ("textureoverride", "shaderoverride", "shaderregex")
+
+
+def _draw_read_vars(sections):
+    """Variables read anywhere a draw override can reach, as casefolded names."""
+    from .draw_scan import _reachable_execution_sections  # draw_scan imports this module
+
+    lookup = {name.casefold(): name for name in sections}
+    reads = set()
+    for root in sections:
+        if not root.casefold().startswith(_DRAW_ROOTS):
+            continue
+        for name in _reachable_execution_sections(sections, root, lookup):
+            for raw in sections[name]:
+                line = _clean_line(raw)
+                assign = _ASSIGN_RE.fullmatch(line)
+                # A plain write is not a read; its right-hand side is.
+                reads.update(var.casefold() for var in re.findall(
+                    r'\$(\w+)', assign.group(2) if assign else line))
+    return reads
+
+
+def _without_bookkeeping(nodes, draw_reads):
+    """Drop unconditional constant assignments to variables no draw override reads.
+
+    A press handler often also records UI state (`$last_slot = 3`,
+    `$last_click = time`) for the on-screen menu to highlight. That cannot change
+    which geometry draws, so it must not stop the real cycle from resolving.
+    """
+    result = []
+    for node in nodes:
+        assign = _ASSIGN_RE.fullmatch(node) if isinstance(node, str) else None
+        if (assign and "$" not in assign.group(2)
+                and assign.group(1).casefold() not in draw_reads):
+            continue
+        result.append(node)
+    return result
+
+
+def resolve_key_cycles(sections, key_sections):
+    """Resolve what pressing each named Key section does to local variables.
+
+    Returns ``{section: [(variable, values), ...]}`` only for keys whose
+    commands (inline, or through bounded local CommandList helpers) advance
+    variables through proven finite cycles with no side effects. The result
+    is independent of how the helpers are named or where they live, so any
+    exporter that expresses a cycle with the shared increment, wrap, flip or
+    literal if/elif forms is recognised. Anything unproven is left out.
+    """
+    draw_reads = _draw_read_vars(sections)
+
+    def prepare(nodes):
+        return _without_bookkeeping(_open_external_guards(nodes), draw_reads)
+
+    blocks = {}
+    for name, lines in sections.items():
+        if name.casefold().startswith("commandlist"):
+            parsed = _conditional_blocks(lines)
+            if parsed is not None:
+                blocks[name.casefold()] = (parsed[0], prepare(parsed[1]))
+    defaults = _static_numeric_defaults(sections)
+    found = {}
+    for name in key_sections:
+        parsed = _conditional_blocks(sections[name])
+        if parsed is None:
+            continue
+        nodes = [node for node in prepare(parsed[1])
+                 if not isinstance(node, str) or _KEY_ACTION_RE.fullmatch(node)]
+        actions = _resolve_actions(nodes, blocks, defaults, require_finite=True)
+        if not actions or any(effects for _var, _values, effects in actions):
+            continue
+        # Presses advance every variable together; unequal lengths would drift
+        # out of the aligned tuple a Toggle row represents.
+        if len({len(values) for _var, values, _effects in actions}) != 1:
+            continue
+        found[name] = [(var, values) for var, values, _effects in actions]
+    return found
 
 
 def extract_menu_var_names(sections, var_prefix=None, menu=None,

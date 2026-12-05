@@ -23,6 +23,7 @@ from .draw_scan import _buffer_resource_at_draw, _scan_sections_for_draws
 from .sections import ResourceTable, first_source
 from .skeleton_programs import native_component_palettes, merged_skeleton_layouts
 from .concat_palette import concat_palettes
+from .pool_skin import pool_skin_outputs
 from .skin_pass_palette import skin_pass_palette_sources, skin_pass_position_hashes
 from .binding_history_palette import binding_history_palette_sources
 from .texture_roles import (TextureOverrideIndex, _condition_group_is_consistent,
@@ -245,9 +246,15 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
             sections, var_prefix, gating_vars, animation_vars, qualified_vars,
             resources=resources)
     resource_copy_sources = _collect_resource_copy_sources(sections, resources)
+    pool_vertices = (
+        pool_skin_outputs(sections, resources, _shader_reader(
+            sections, resource_source or DirectoryModSource(".")))
+        if "compute_pool_skin" in handlers else {})
+    pool_layouts = {normalize_skinning_source_file(proof.position_file): proof
+                    for proof in pool_vertices.values() if proof.layout}
     resolved_buffers = _resolve_component_buffers(
         section_info, resources, resource_copy_sources, sections=sections,
-        resource_source=resource_source)
+        resource_source=resource_source, pool_vertices=pool_vertices)
     resource_source = resource_source or DirectoryModSource(".")
     resolve_vertex_info = resolved_buffers["resolve_vertex_info"]
     history_hashes, history_position_blends = (
@@ -660,13 +667,20 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                 skinning_source, skinning_error = SkinningSource(concat_proof.blend_file, 32, 4, "gimi_f32_u32_4"), None
                 skinning_resolution["resolution_source"] = "verified_zzz_merged"
                 draw.skinning_merged_layout = concat_proof.layout
+            elif pool_proof := pool_layouts.get(normalize_skinning_source_file(draw.position_file)):
+                # The draw renders a proven skinned pool: its Blend IDs are absolute slots of
+                # the merged bone pool, whose segments name the native palettes.
+                skinning_source, skinning_error = SkinningSource(
+                    normalize_skinning_source_file(pool_proof.blend_file), 32, 4, "gimi_f32_u32_4"), None
+                skinning_resolution["resolution_source"] = "verified_zzz_merged"
+                draw.skinning_merged_layout = pool_proof.layout
             elif skinning_source is None and skinning_error is None and 2 not in vertex_resources:
                 blends = history_position_blends.get(normalize_skinning_source_file(draw.position_file), ())
                 if len(blends) == 1:
                     skinning_source = SkinningSource(next(iter(blends)), 32, 4, "gimi_f32_u32_4")
                     skinning_resolution["resolution_source"] = "verified_zzz"
             draw.skinning_source = skinning_source
-            if (skinning_source is not None and not concat_proof
+            if (skinning_source is not None and not concat_proof and not draw.skinning_merged_layout
                     and not skinning_source.bone_id_offset and not skinning_source.blend_remap
                     and not skinning_source.vertex_vg_file):
                 # The skinning pass proves the palette. The drawing override runs only
