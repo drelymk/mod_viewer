@@ -8,6 +8,7 @@ from ..geometry.vertex_attributes import VertexAttributeSource
 from .draw_scan import (_reachable_execution_sections, _run_target_name)
 from .sections import ResourceTable
 from .command_phases import parse_command_line, phase_commands
+from .pool_skin import POOL_VERTEX_STRIDE, pool_name
 
 
 @dataclass
@@ -428,8 +429,13 @@ def _component_roles_for_sections(section_info):
 
 
 def _resolve_component_buffers(section_info, resources, resource_copy_sources,
-                               sections=None, resource_source=None):
-    """Resolve component, hash, and WWMI global buffer bindings."""
+                               sections=None, resource_source=None, *,
+                               pool_vertices=None):
+    """Resolve component, hash, and WWMI global buffer bindings.
+
+    ``pool_vertices`` maps a proven compute-skinned pool to its static position
+    file and stride; the pool then resolves like that file-backed resource.
+    """
     resources = ResourceTable.normalize(resources)
     vertex_info_cache = {}
     descriptor_sources = _collect_resource_descriptor_sources(sections or {})
@@ -486,6 +492,9 @@ def _resolve_component_buffers(section_info, resources, resource_copy_sources,
     def resolve_vertex_info(resource_name, visiting=None):
         if not resource_name:
             return {}
+        pool = pool_vertices and pool_vertices.get(pool_name(resource_name))
+        if pool:
+            return {"filename": pool.position_file, "stride": POOL_VERTEX_STRIDE}
         cache_key = resource_name
         if cache_key in vertex_info_cache:
             return vertex_info_cache[cache_key]

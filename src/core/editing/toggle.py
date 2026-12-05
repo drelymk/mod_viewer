@@ -42,6 +42,10 @@ def find_cycle_section(doc, section_name):
     sec = doc.section(section_name)
     if sec is None:
         raise ToggleEditError(f"no section named {section_name!r}")
+    if not is_cycle_section(sec):
+        raise ToggleEditError(
+            f"{section_name!r} is not a `type = cycle` toggle; its cycle is driven "
+            "by commands and can only be edited in the INI")
     return sec
 
 

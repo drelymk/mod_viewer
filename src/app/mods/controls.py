@@ -87,6 +87,8 @@ def build_toggle_panel(toggle_keys, toggle_defaults, gating_vars, mod_dir=None,
             ),
             "section": info.get("section"),
             "wired": wired,
+            # Command-list cycles are shown and previewed but never rewritten.
+            "readonly": bool(info.get("readonly")),
             "vars": [
                 {
                     "var": var,

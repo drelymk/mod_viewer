@@ -3,7 +3,7 @@
   "id": "zzmi",
   "label": "ZZMI",
   "order": 30,
-  "handlers": ["compute_concat_palette", "binding_history_palette"],
+  "handlers": ["compute_concat_palette", "compute_pool_skin", "binding_history_palette"],
   "texture_namespace": {
     "name": "ZZMI"
   },

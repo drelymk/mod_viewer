@@ -185,7 +185,9 @@ function buildToggleItem(info, ctx) {
   const actions = document.createElement('span');
   actions.className = 'toggle-actions';
   actions.appendChild(moreBtn);
-  row.appendChild(actions);
+  // Command-list cycles are not `type = cycle` sections, so Edit/Delete/Record
+  // have nothing to rewrite.
+  if (!info.readonly) row.appendChild(actions);
 
   item.appendChild(row);
 
