@@ -7,6 +7,11 @@
   unique across active INIs and distinct from UI display names.
 - Recognize `elif` and `else if`. Draw DNF keeps contradictions and treats empty
   DNF as true; only state-rule DNF may drop contradictory groups.
+- Guards on untracked variables do not hide draws, except where the root's own
+  execution already assigned finite values (`core.ini.path_values`): branches no
+  combination of them reaches execute nothing, guards narrow values inside their
+  branch, and branches join. Each root starts unknown; unscanned or recursive calls
+  forget values, callee locals never leak, and viewer controls stay symbolic.
 - Draw discovery selects generic `pre`/`post` phases before handling bindings or
   draws. Plain CommandList calls follow the caller's phase; explicit phase calls
   and CustomShader calls run both phases. Keep authored draw/call ordinals.
@@ -15,6 +20,11 @@
 - Follow explicit `Resource = copy ...` and compute UAV copy/ref chains for
   geometry and animation sources, keeping ordered alternatives and stopping
   cycles; never infer a source through an unsupported shader operation.
+  A skinning dispatch may also fill a scratch `cs-u0 = copy X` copied back by
+  `Y = copy cs-u0`; guarded `cs-t1` inputs stay ordered alternatives.
+  With the `compute_copy_skin` handler, a draw rendering such a `Y` without its own
+  Blend is skinned by the dispatch's one file-backed 32-byte `cs-t2` Blend; several
+  distinct Blends writing `Y` prove nothing.
 - A compute-written `RWByteAddressBuffer` pool bound as `vb0` gets geometry only from
   the `compute_pool_skin` proof (`core.ini.pool_skin`): the exact reference skinning
   kernel with file-backed `cs-t1` Position and `cs-t2` Blend, one unconditional `cs-u0`
@@ -24,6 +34,15 @@
   stages are also exact reference kernels with sole writers and a static component table,
   and each hash's Blend pass (`DRAW_TYPE == 1`) alone writes the import input and table
   index; otherwise the draw keeps its geometry without a merged palette.
+- A draw section that no name, hash or global pairing resolves takes a stream set only
+  from data (`core.ini.stream_sets`): non-drawing overrides' file-backed Position and
+  Texcoord (`vb1`; a non-Blend `vb2` only without one) grouped by exact vertex count,
+  one file per role, and the section's highest index must be that count minus one.
+  Merely fitting proves nothing; the Position's co-bound Blend feeds skinning.
+- The latest `ib` binding in the draw's own or an enclosing branch (same phase) is the
+  draw's IB even when guards on internal variables defeat DNF proof. A declared IB
+  without a file (runtime-built or saved native `ib`) leaves its draw unresolved; the
+  group's file never stands in.
 - A direct root INI anchors bounded depth/count discovery; never merge unrelated
   library/category folders. Resolve resources relative to the declaring INI but
   publish identities relative to the selected mod root.
