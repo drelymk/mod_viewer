@@ -94,6 +94,9 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
   shaders are precompiled; automatic restoration also waits for the auto-played
   default clip's first pose (or for it to be known that none will play). Stale or
   rolled-back holds never reveal.
+- A fill texture key the mod already registers (same role and file) shares the mod's
+  live texture: the fill neither replaces nor owns it, so filling cannot dispose a
+  texture the mod's materials sample and removal leaves it registered.
 
 ## Legacy GIMI face alignment
 

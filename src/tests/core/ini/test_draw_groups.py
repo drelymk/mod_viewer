@@ -988,3 +988,346 @@ def test_shared_auto_draw_pairs_blend_with_its_rendered_variant(layout):
     assert (draw.ib_file, draw.position_file) == ("part-base.ib", "position-base.buf")
     assert draw.skinning_source.file == "blend-base.buf"
     assert draw.skinning_resolution["resolution_source"] == "legacy_component"
+
+
+_STREAM_SET_INI = """
+[TextureOverride001]
+hash = 11111111
+vb0 = ref Resource001
+vb2 = ref Resource002
+handling = skip
+draw = 4, 0
+
+[TextureOverride002]
+hash = 22222222
+vb1 = ref Resource003
+
+[TextureOverride003]
+hash = 33333333
+vb0 = ref Resource011
+vb2 = ref Resource012
+handling = skip
+draw = 5, 0
+
+[TextureOverride004]
+hash = 44444444
+vb1 = ref Resource013
+
+[TextureOverride005]
+hash = 55555555
+handling = skip
+ib = ref Resource004
+drawindexed = 3, 0, 0
+ib = ref Resource005
+drawindexed = 3, 0, 0
+
+[TextureOverride006]
+hash = 66666666
+handling = skip
+ib = ref Resource014
+drawindexed = 3, 0, 0
+
+[Resource001]
+stride = 40
+filename = a-position.buf
+[Resource002]
+stride = 32
+filename = a-blend.buf
+[Resource003]
+stride = 20
+filename = a-texcoord.buf
+[Resource004]
+format = DXGI_FORMAT_R32_UINT
+filename = a-part-one.buf
+[Resource005]
+format = DXGI_FORMAT_R32_UINT
+filename = a-part-two.buf
+[Resource011]
+stride = 40
+filename = b-position.buf
+[Resource012]
+stride = 8
+filename = b-blend.buf
+[Resource013]
+stride = 20
+filename = b-texcoord.buf
+[Resource014]
+format = DXGI_FORMAT_R32_UINT
+filename = b-index.buf
+"""
+
+
+@pytest.mark.parametrize("change,expected", [
+    # Each IB section's highest index ends exactly at one set's last vertex;
+    # the 8-byte packed Blend at vb2 is not a second Texcoord candidate.
+    ("stock", {"a": "a-position.buf", "b": "b-position.buf"}),
+    # Indices that merely fit a set prove nothing.
+    ("loose_fit", {"b": "b-position.buf"}),
+    # A second Position file with the same vertex count makes it ambiguous.
+    ("ambiguous_position", {"b": "b-position.buf"}),
+])
+def test_streamless_ib_sections_take_the_stream_set_their_indices_prove(
+        tmp_path, change, expected):
+    from core.mod_source import DirectoryModSource
+
+    text = _STREAM_SET_INI
+    files = {
+        "a-position.buf": 4 * 40, "a-blend.buf": 4 * 32, "a-texcoord.buf": 4 * 20,
+        "b-position.buf": 5 * 40, "b-blend.buf": 5 * 8, "b-texcoord.buf": 5 * 20,
+    }
+    indices = {"a-part-one.buf": (0, 1, 2), "a-part-two.buf": (1, 2, 3),
+               "b-index.buf": (0, 2, 4)}
+    if change == "loose_fit":
+        indices["a-part-two.buf"] = (0, 1, 2)
+    elif change == "ambiguous_position":
+        text += ("[TextureOverride007]\nhash = 77777777\nvb0 = ref Resource021\n"
+                 "[Resource021]\nstride = 40\nfilename = other-position.buf\n")
+        files["other-position.buf"] = 4 * 40
+    for name, size in files.items():
+        (tmp_path / name).write_bytes(bytes(size))
+    for name, values in indices.items():
+        (tmp_path / name).write_bytes(b"".join(
+            value.to_bytes(4, "little") for value in values))
+    sections = parse_sections(str(tmp_path / "source-01.ini"), text=text)
+    groups = build_draw_groups(sections, extract_resources(sections),
+                               resource_source=DirectoryModSource(tmp_path))
+
+    resolved = {group["name"]: group["draws"] for group in groups}
+    sections_by_set = {"a": "005", "b": "006"}
+    assert set(resolved) == {sections_by_set[key] for key in expected}
+    for key, position in expected.items():
+        draws = resolved[sections_by_set[key]]
+        assert {draw.position_file for draw in draws} == {position}
+        assert {draw.texcoord_file for draw in draws} == {f"{key}-texcoord.buf"}
+    if "a" in expected:
+        draws = resolved["005"]
+        assert [draw.ib_file for draw in draws] == ["a-part-one.buf", "a-part-two.buf"]
+        # The Blend bound with the proven Position skins the inferred draws.
+        assert {draw.skinning_source.file for draw in draws} == {"a-blend.buf"}
+
+
+_COMPUTE_SKIN_INI = """
+[TextureOverride001]
+hash = 11111111
+run = CommandListSkin
+
+[CommandListSkin]
+cs-t0 = copy vs-t0
+cs-t1 = copy Resource001
+cs-t2 = copy Resource002
+cs-u0 = copy Resource003
+run = CustomShaderSkin
+Resource003 = copy cs-u0
+cs-u0 = null
+
+[TextureOverride002]
+hash = 22222222
+handling = skip
+vb0 = Resource003
+vb1 = Resource004
+ib = Resource005
+drawindexed = 3, 0, 0
+
+[Resource001]
+stride = 40
+filename = position.buf
+[Resource002]
+stride = 32
+filename = blend.buf
+[Resource003]
+type = Buffer
+stride = 40
+[Resource004]
+stride = 20
+filename = texcoord.buf
+[Resource005]
+format = DXGI_FORMAT_R32_UINT
+filename = index.buf
+[Resource006]
+stride = 32
+filename = other-blend.buf
+"""
+
+
+@pytest.mark.parametrize("change,expected", [
+    # The draw renders the dispatch's copied-back UAV: the dispatch's Blend skins it.
+    ("stock", "blend.buf"),
+    # Two dispatches with different Blends write the same output: nothing is proven.
+    ("two_blends", None),
+    # Without the format's handler the compute edge proves no skinning.
+    ("handler_off", None),
+])
+def test_compute_skinned_draw_takes_its_dispatch_blend(tmp_path, change, expected):
+    from core.games.handlers import HANDLER_IDS
+    from core.mod_source import DirectoryModSource
+
+    text = _COMPUTE_SKIN_INI
+    if change == "two_blends":
+        text += ("[CommandListSkinAlt]\ncs-t1 = copy Resource001\ncs-t2 = copy Resource006\n"
+                 "cs-u0 = copy Resource003\nrun = CustomShaderSkin\nResource003 = copy cs-u0\n")
+    handlers = HANDLER_IDS - {"compute_copy_skin"} if change == "handler_off" else HANDLER_IDS
+    for name in ("position.buf", "blend.buf", "texcoord.buf", "index.buf", "other-blend.buf"):
+        (tmp_path / name).write_bytes(bytes(96))
+    sections = parse_sections(str(tmp_path / "source-01.ini"), text=text)
+    groups = build_draw_groups(sections, extract_resources(sections),
+                               resource_source=DirectoryModSource(tmp_path), handlers=handlers)
+
+    [draw] = [draw for group in groups for draw in group["draws"]]
+    assert draw.position_file == "position.buf"
+    assert getattr(draw.skinning_source, "file", None) == expected
+
+
+def test_branches_dead_under_path_assigned_values_draw_nothing():
+    """Values the execution path assigned prove branches dead; unknowns never do."""
+    sections = parse_sections("source-01.ini", text="""
+[TextureOverride001]
+hash = 11111111
+$mode = 0
+run = CommandListPick
+
+[TextureOverride002]
+hash = 22222222
+$mode = 3
+if $runtime == 1
+    $mode = 0
+endif
+run = CommandListPick
+
+[TextureOverride003]
+hash = 33333333
+$mode = 0
+run = CommandList\\external\\helper
+run = CommandListPick
+
+[TextureOverride004]
+hash = 44444444
+$mode = 1
+run = CommandListLocal
+run = CommandListPick
+
+[TextureOverride005]
+hash = 55555555
+if $runtime == 1
+    $mode = 3
+else
+    $mode = 0
+endif
+if $mode == 3
+    run = CommandListPick
+endif
+
+[CommandListLocal]
+local $mode = 3
+
+[CommandListPick]
+if $mode == 3
+    drawindexed = 3, 0, 0
+elif $mode == 0
+    drawindexed = 3, 3, 0
+else
+    drawindexed = 3, 6, 0
+endif
+""")
+    scanned = _scan_sections_for_draws(sections)
+
+    starts = {name[-3:]: [draw.start for draw in info["draws"]]
+              for name, info in scanned.items() if name.startswith("TextureOverride")}
+    assert starts == {
+        "001": [3],  # a known value selects one branch
+        "002": [0, 3],  # joined {3, 0}: the else branch is dead
+        "003": [0, 3, 6],  # an unscanned call may write any variable
+        "004": [6],  # a callee's local does not leak into the caller
+        "005": [0],  # the guard narrows the value inside its branch
+    }
+
+
+def test_runtime_index_buffers_stay_unresolved_beside_a_file_backed_one(tmp_path):
+    """A dominating ``ib`` binding proves the draw's IB despite runtime guards."""
+    from core.mod_source import DirectoryModSource
+
+    text = _STREAM_SET_INI.replace("""[TextureOverride006]
+hash = 66666666
+handling = skip
+ib = ref Resource014
+drawindexed = 3, 0, 0
+""", """[TextureOverride006]
+hash = 66666666
+handling = skip
+ib = ref ResourceRuntimeIB
+drawindexed = 3, 0, 0
+local $derived = $first == 2 && !$second
+if (($first == 1) || ($third && ($second == 1))) || $derived
+    if (($first == 1) || ($third && ($second == 1)))
+        run = CommandListPart
+    endif
+endif
+
+[CommandListPart]
+if $third
+    ResourceSavedIB = ref ib
+    ib = ref ResourceRuntimeIB
+    drawindexed = 3, 6, 0
+    ib = ref ResourceSavedIB
+else
+    ib = ref Resource014
+    drawindexed = 3, 0, 0
+endif
+
+[ResourceSavedIB]
+[ResourceRuntimeIB]
+type = RWBuffer
+format = R32_UINT
+array = 64
+""")
+    for name, size in {"a-position.buf": 160, "a-blend.buf": 128,
+                       "a-texcoord.buf": 80, "b-position.buf": 200,
+                       "b-blend.buf": 40, "b-texcoord.buf": 100}.items():
+        (tmp_path / name).write_bytes(bytes(size))
+    for name, values in {"a-part-one.buf": (0, 1, 2), "a-part-two.buf": (1, 2, 3),
+                         "b-index.buf": (0, 2, 4)}.items():
+        (tmp_path / name).write_bytes(b"".join(
+            value.to_bytes(4, "little") for value in values))
+    sections = parse_sections(str(tmp_path / "source-01.ini"), text=text)
+    scanned = _scan_sections_for_draws(sections)["TextureOverride006"]["draws"]
+    groups = build_draw_groups(sections, extract_resources(sections),
+                               resource_source=DirectoryModSource(tmp_path))
+
+    assert [(draw.start, draw.index_resource) for draw in scanned] == [
+        (0, "ResourceRuntimeIB"), (6, "ResourceRuntimeIB"), (0, "Resource014")]
+    draws = next(group["draws"] for group in groups if group["name"] == "006")
+    assert [(draw.ib_file, draw.position_file) for draw in draws] == [
+        ("b-index.buf", "b-position.buf")]
+
+
+@pytest.mark.parametrize("prefix", ["", "ref "])
+def test_index_buffer_assignment_accepts_the_optional_ref_keyword(prefix):
+    sections = parse_sections("source-01.ini", text=f"""
+[TextureOverrideWholePosition]
+vb0 = ResourceWholePosition
+
+[TextureOverrideWholeTexcoord]
+vb1 = ResourceWholeTexcoord
+
+[TextureOverrideWholeIB]
+hash = 33333333
+ib = {prefix}ResourceWholeIB
+drawindexed = 3, 0, 0
+
+[ResourceWholePosition]
+type = Buffer
+stride = 40
+filename = whole-position.buf
+
+[ResourceWholeTexcoord]
+type = Buffer
+stride = 20
+filename = whole-texcoord.buf
+
+[ResourceWholeIB]
+format = DXGI_FORMAT_R32_UINT
+filename = whole-index.buf
+""")
+    groups = build_draw_groups(sections, extract_resources(sections))
+
+    assert [draw.ib_file for group in groups for draw in group["draws"]] == [
+        "whole-index.buf"]

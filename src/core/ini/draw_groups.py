@@ -24,6 +24,7 @@ from .sections import ResourceTable, first_source
 from .skeleton_programs import native_component_palettes, merged_skeleton_layouts
 from .concat_palette import concat_palettes
 from .pool_skin import pool_skin_outputs
+from .stream_sets import stream_set_lookup
 from .skin_pass_palette import skin_pass_palette_sources, skin_pass_position_hashes
 from .binding_history_palette import binding_history_palette_sources
 from .texture_roles import (TextureOverrideIndex, _condition_group_is_consistent,
@@ -245,7 +246,10 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
         section_info = _scan_sections_for_draws(
             sections, var_prefix, gating_vars, animation_vars, qualified_vars,
             resources=resources)
-    resource_copy_sources = _collect_resource_copy_sources(sections, resources)
+    compute_skin_blends = {}
+    resource_copy_sources = _collect_resource_copy_sources(
+        sections, resources,
+        compute_skin_blends if "compute_copy_skin" in handlers else None)
     pool_vertices = (
         pool_skin_outputs(sections, resources, _shader_reader(
             sections, resource_source or DirectoryModSource(".")))
@@ -299,6 +303,9 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
         getattr(section_info, "global_compute_resources", {}) or {})
     if not draw_sections:
         return []
+    stream_set_for = stream_set_lookup(
+        section_info, draw_sections, resources, resolve_vertex_info,
+        resource_source)
 
     # Hash-wide references are manual choices for each same-INI/hash part.
     family_references = {}
@@ -376,6 +383,14 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                  else f"{display_name}_{seen[display_name]}")
 
         ib_resource = info["ib"] or global_ib
+        if (ib_resource and ib_resource.casefold() != "null"
+                and not resolve_ib_file(ib_resource)):
+            # A runtime-built first IB cannot render; the group defaults to the
+            # first file-backed IB its draws bind, which they then override.
+            # A literal null still disables the component.
+            ib_resource = next((
+                binding["resource"] for binding in info["index_binding_history"]
+                if resolve_ib_file(binding["resource"])), ib_resource)
         component = _ib_res_to_component(ib_resource)
         group_vertex_resources = {
             slot: resource
@@ -403,6 +418,10 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                        or lookup_hash_buffers(ib_resource))
         if not buffers and global_position and global_texcoord:
             buffers = {"position": global_position, "texcoord": global_texcoord}
+        # Only a section no authored name, hash or global pairing resolves
+        # falls back to the stream set its own index data proves.
+        stream_set = None if buffers else stream_set_for(section_name, info)
+        buffers = buffers or stream_set
         if not buffers:
             continue
 
@@ -565,6 +584,12 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
             if (info.get("index_binding_history") and authored.index_resource is None
                     and authored.count is not None):
                 continue
+            # A declared IB without a file (runtime-built, or the saved native
+            # ``ib``) is unresolved; the group's file must not stand in for it.
+            if (authored.index_resource and authored.index_resource != ib_resource
+                    and authored.index_resource.casefold() != "null"
+                    and not resolve_ib_file(authored.index_resource)):
+                continue
             draw, effective_position_resource, histories = resolve_geometry(authored)
             draw = replace(draw,
                 label=f"{label}-{number}", count=authored.count,
@@ -643,8 +668,9 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                     slot: _buffer_resource_at_draw(
                         [item for item in histories.get("blend", []) if item["slot"] == slot],
                         blend_conditions, resource)
-                    for slot, resource in lookup_component_blend_vertex_resources(
-                        _ib_res_to_component(effective_ib), effective_ib).items()
+                    for slot, resource in (lookup_component_blend_vertex_resources(
+                        _ib_res_to_component(effective_ib), effective_ib)
+                        or (stream_set or {}).get("vertex_resources", {})).items()
                     if slot not in occupied_slots
                 }
                 skinning_resolution[
@@ -679,6 +705,15 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                 if len(blends) == 1:
                     skinning_source = SkinningSource(next(iter(blends)), 32, 4, "gimi_f32_u32_4")
                     skinning_resolution["resolution_source"] = "verified_zzz"
+            if (skinning_source is None and skinning_error is None and 2 not in vertex_resources
+                    and effective_position_resource):
+                # The draw renders a skinning dispatch's copied-back UAV: the
+                # dispatch's one 32-byte Blend weights those vertices.
+                blends = {normalize_skinning_source_file(_res_get(resources, blend).get("filename"))
+                          for blend in compute_skin_blends.get(effective_position_resource.lower(), ())}
+                if len(blends) == 1:
+                    skinning_source = SkinningSource(next(iter(blends)), 32, 4, "gimi_f32_u32_4")
+                    skinning_resolution["resolution_source"] = "verified_zzz_compute"
             draw.skinning_source = skinning_source
             if (skinning_source is not None and not concat_proof and not draw.skinning_merged_layout
                     and not skinning_source.bone_id_offset and not skinning_source.blend_remap

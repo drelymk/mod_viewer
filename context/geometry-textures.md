@@ -28,6 +28,9 @@
   field explicitly as render identity, visibility or provenance, never
   reflectively. Keep numeric VB slots and the untouched-vs-explicit-null
   distinction; VB changes need no IB change.
+  Texture fields compare as the viewer resolves them: the last unconditional rule
+  replaces the default and every earlier rule (a lone unconditional diffuse
+  variant is unpublished, so its default decides); authored rules stay unchanged.
 - One `DrawCall` representation (with its external mapping contract).
   `build_mesh_result` always owns a binary blob and transport uses offset/length
   references only. Direct `load_mod` publishes geometry; callers passing a blob

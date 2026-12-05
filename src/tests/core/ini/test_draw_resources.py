@@ -199,6 +199,55 @@ filename = Position.buf
     }
 
 
+@pytest.mark.parametrize("blend_stride,expected", [
+    # Guarded Position inputs stay ordered alternatives behind the copied-back
+    # scratch UAV; the UAV's initial copy of the output adds no data edge.
+    (32, ["ResourcePositionA", "ResourcePositionB"]),
+    # Without a 32-byte Blend input the dispatch is not a skinning pass.
+    (20, None),
+])
+def test_copied_skinning_uav_resolves_to_its_position_inputs(blend_stride, expected):
+    sections = parse_sections("source-01.ini", text=f"""
+[CommandListSkin]
+cs-t0 = copy vs-t0
+if $shape == 0
+    cs-t1 = copy ResourcePositionA
+else
+    cs-t1 = copy ResourcePositionB
+endif
+cs-t2 = copy ResourceBlend
+cs-u0 = copy ResourcePosed
+run = CustomShaderSkin
+ResourcePosed = copy cs-u0
+cs-u0 = null
+
+[ResourcePosed]
+type = Buffer
+stride = 40
+array = 4
+
+[ResourcePositionA]
+stride = 40
+filename = position-a.buf
+
+[ResourcePositionB]
+stride = 40
+filename = position-b.buf
+
+[ResourceBlend]
+stride = {blend_stride}
+filename = blend.buf
+""")
+    resources = extract_resources(sections)
+    copy_sources = _collect_resource_copy_sources(sections, resources)
+    resolved = _resolve_component_buffers(
+        _scan_sections_for_draws(sections), resources, copy_sources)
+
+    assert copy_sources.get("resourceposed") == expected
+    assert resolved["resolve_vertex_info"]("ResourcePosed").get("filename") == (
+        "position-a.buf" if expected else None)
+
+
 def test_uav_null_clears_the_tracked_resource_source():
     sections = parse_sections("source-01.ini", text="""
 [CustomShader]

@@ -229,8 +229,31 @@ class DrawCall(MutableMapping):
             raise TypeError(
                 "DrawCall identity classification is incomplete "
                 f"(unclassified: {missing}; stale: {stale})")
-        return _freeze(tuple(
-            getattr(self, name) for name in self._RENDER_IDENTITY_FIELDS))
+        values = {name: getattr(self, name) for name in self._RENDER_IDENTITY_FIELDS}
+        values.update(self._resolved_texture_state())
+        return _freeze(tuple(values[name] for name in self._RENDER_IDENTITY_FIELDS))
+
+    def _resolved_texture_state(self):
+        """Texture fields reduced to the textures the viewer can resolve.
+
+        The viewer applies the last satisfied variant, so an unconditional one
+        replaces the default and every earlier variant. A lone unconditional
+        diffuse variant is not published, leaving the default in force.
+        """
+        state = {}
+        for role, prefix in self._TEXTURE_PREFIX.items():
+            default, rules = f"{prefix}_default_file", self.texture_rules(role)
+            if role == "diffuse" and not (len(rules) > 1 or (rules and rules[0].get("conditions"))):
+                rules = []
+            last = next((index for index in range(len(rules) - 1, -1, -1)
+                         if not rules[index].get("conditions")), None)
+            if last is None:
+                continue
+            state[default] = rules[last].get("file")
+            state[f"{prefix}_variants"] = list(rules[last + 1:])
+            if role == "diffuse":
+                state["texture_assignments"] = []
+        return state
 
     def set_texture_default(self, role, path):
         prefix = self._TEXTURE_PREFIX[role]

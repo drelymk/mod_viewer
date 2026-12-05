@@ -3,7 +3,7 @@
 import { viewerState, samePath } from './state.js';
 import { adoptModelMeshes, fitTo, invalidateCharacterShadowVisibility, prepareToDraw } from '../scene/scene.js';
 import { requestRender } from '../scene/render-scheduler.js';
-import { addTexture, removeTextures } from '../mesh/mesh-factory.js';
+import { addTexture, hasTexture, removeTextures } from '../mesh/mesh-factory.js';
 import { buildPayloadMeshes } from '../mesh/mesh-model-builder.js';
 import { activeMeshes, removeMesh } from '../mesh/visibility.js';
 import { appendMeshPanel, removeAssetFillMeshPanel } from '../panels/mesh-panel.js';
@@ -214,6 +214,10 @@ export async function loadMissingAssetParts({ automatic = false, deferReveal = f
       setGeometryBlob(blob);
     }
     for (const [key, uri] of Object.entries(payload.textures || {})) {
+      // A key the mod already shows is the same role and file: share its live
+      // texture. Replacing it would dispose a texture the mod's materials still
+      // sample, and a later fill removal would take it from them.
+      if (hasTexture(key)) continue;
       if (addTexture(key, uri)) {
         state.assetFill.textureKeys.add(key);
         transactionTextureKeys.add(key);
