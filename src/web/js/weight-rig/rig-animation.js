@@ -550,6 +550,11 @@ export function createRigAnimation({
     suspendPhysics(false);
     changed();
   }
+  // The clip ids the shown clip or sequence can play: the props they show load on demand.
+  function playingClips() {
+    if (sequence) return [...new Set(sequence.steps.map((step) => step.clip))];
+    return clip ? [clip.id] : [];
+  }
   // Download and validate one catalog clip; null when the selection went stale.
   async function loadEntry(rig, id, current) {
     const response = await loadClip(rig.animation_session, id);
@@ -679,7 +684,7 @@ export function createRigAnimation({
       idleTime = 0;
       loading = false;
       secondary.reset();
-      prepare();
+      prepare(playingClips());
       suspendPhysics(true);
       pose({ finalize: false });
       await waitForPose();
@@ -695,7 +700,7 @@ export function createRigAnimation({
   function rebind() {
     if (!clip || loading) return;
     applyPose(null);
-    prepare();
+    prepare(playingClips());
     suspendPhysics(true);
     pose();
   }

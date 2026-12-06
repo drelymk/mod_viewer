@@ -1730,3 +1730,77 @@ def test_viewport_dock_marks_name_paired_sequences_and_toggles_every_prop(viewer
     marked = page.evaluate('''() => [...document.querySelectorAll('#animation-options .animation-option')]
       .map(node => [node.dataset.value, !!node.querySelector('.animation-by-name-mark'), !!node.title])''')
     assert [item for item in marked if item[1] or item[2]] == [['sequence02', True, True]]
+
+
+def test_props_load_per_clip_reuse_held_props_and_isolate_a_failed_download(module_page):
+    result = module_page.evaluate('''async () => {
+      const T = await import('three');
+      const {createAnimationProps} = await import('./js/weight-rig/rig-animation-props.js');
+      // One triangle skinned to rig bone 0; layout prop-v1.
+      const geometry = new ArrayBuffer(3 * 56 + 12);
+      new Float32Array(geometry, 0, 24).set([0,0,1, 0,0,1, 0,0,  1,0,1, 0,0,1, 1,0,  0,1,1, 0,0,1, 0,1]);
+      new Uint16Array(geometry, 96, 12).set([0,0,0,0, 0,0,0,0, 0,0,0,0]);
+      new Float32Array(geometry, 120, 12).set([1,0,0,0, 1,0,0,0, 1,0,0,0]);
+      new Uint32Array(geometry, 168, 3).set([0,1,2]);
+      const geometryUrl = URL.createObjectURL(new Blob([geometry]));
+      const descriptor = (id, extra = {}) => ({id, name:id, layout:'prop-v1', vertex_count:3, index_count:3,
+        data:{url:geometryUrl, length:geometry.byteLength}, textures:{}, ...extra});
+      const calls = [];
+      let failing = true;
+      const answers = {
+        clipA: [descriptor('prop-01', {visible:{clipA:[[0, 1]]}})],
+        // The held prop arrives without geometry, only with the new clip's windows.
+        clipB: [{id:'prop-01', name:'prop-01', layout:'prop-v1', vertex_count:3, index_count:3, visible:{clipB:[[0, 2]]}}],
+        clipC: [descriptor('prop-02', {visible:{clipC:[[0, 5]]}}),
+                descriptor('prop-03', {visible:{clipC:[[0, 5]]}, data:{url:'/geometry/refused', length:geometry.byteLength}})],
+      };
+      const scene = new T.Scene();
+      const props = createAnimationProps({
+        loadProps: async (token, clips, held) => {
+          calls.push([token, clips && [...clips], [...held]]);
+          const key = clips?.[0];
+          if (key === 'clipC' && !failing) return {status:'ok', props:[descriptor('prop-03', {visible:{clipC:[[0, 5]]}})]};
+          return {status:'ok', props:answers[key] || []};
+        },
+        getScene: () => scene, requestRender: () => {},
+      });
+      const rig = {id:'rig01', bones:[{}], animation_session:'session01', animation_props:[{}, {}, {}]};
+      const tick = () => new Promise(r => setTimeout(r, 60));
+      const transforms = new Map([[0, new T.Matrix4()]]);
+      const shown = (clip, time) => {
+        props.apply(transforms, {clip, time});
+        return scene.children.map(mesh => mesh.name).sort();
+      };
+      props.prepare(rig, null, ['clipA']);
+      props.prepare(rig, null, ['clipA']);
+      await tick();
+      const first = shown('clipA', .5);
+      const mesh = scene.children[0];
+      // A later clip reuses the held prop (same mesh object) and only adds its windows.
+      props.prepare({...rig}, null, ['clipB']);
+      await tick();
+      const second = [shown('clipB', 1.5), scene.children[0] === mesh, shown('clipA', 1.5)];
+      // One refused download drops only that prop; the clip is requested again afterwards.
+      props.prepare(rig, null, ['clipC']);
+      await tick();
+      const third = shown('clipC', 1);
+      failing = false;
+      props.prepare(rig, null, ['clipC']);
+      await tick();
+      const retried = shown('clipC', 1);
+      props.prepare(rig, null, ['clipC', 'clipA']);
+      await tick();
+      props.dispose();
+      URL.revokeObjectURL(geometryUrl);
+      return {calls, first, second, third, retried};
+    }''')
+    assert result['calls'] == [
+        ['session01', ['clipA'], []],
+        ['session01', ['clipB'], ['prop-01']],
+        ['session01', ['clipC'], ['prop-01']],
+        ['session01', ['clipC'], ['prop-01', 'prop-02']],
+    ]
+    assert result['first'] == ['prop-01']
+    assert result['second'] == [['prop-01'], True, []]
+    assert result['third'] == ['prop-02']
+    assert result['retried'] == ['prop-02', 'prop-03']

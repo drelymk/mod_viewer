@@ -529,9 +529,17 @@ def _idle_face(session):
         return None
 
 
+def _id_list(value, message, limit):
+    """``value`` itself when it is a list or tuple of at most ``limit`` strings, else ValueError."""
+    if not isinstance(value, (list, tuple)) or len(value) > limit or not all(isinstance(item, str) for item in value):
+        raise ValueError(message)
+    return value
+
+
 class AnimationSessions:
     def __init__(self):
         self._lock = RLock()
+        self._props_lock = RLock()
         self._sessions = {}
 
     def __contains__(self, token):
@@ -620,58 +628,76 @@ class AnimationSessions:
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             return empty
 
-    def load_props(self, token):
-        """Publish the session's props: fresh single-use geometry (and animated props'
-        track) URLs on each call, and textures through one session texture publication
-        released with the session. An animated prop without a track for any of the
-        session's clips is left out. A rig prop with clip windows is left out when none of
-        the session's clips shows it."""
+    def load_props(self, token, clips=None, loaded=None):
+        """Publish the props that show in the requested clips.
+
+        ``clips`` (at most 64 clip IDs) limits the call to those session clips; unknown IDs are
+        dropped. ``None`` means every session clip. ``loaded`` (at most 64 prop IDs) names props
+        the caller already holds geometry for: those are published with their track and windows
+        only, without ``data`` or ``textures``. ``None`` means none are held. Each call publishes
+        fresh single-use URLs and releases the previous call's, so calls are serialized. Textures
+        go through one session texture publication released with the session. An animated prop
+        without a track for any requested clip is left out. A rig prop with clip windows is left
+        out when no requested clip shows it."""
         try:
-            with self._lock:
-                session = self._sessions.get(token) if isinstance(token, str) else None
-                if not session or not session["is_current"]():
-                    raise ValueError("The animation preview is no longer active.")
-                props = list(session["props"].values())
-                clips = set(session["entries"])
-            loaded = []
-            for prop in props:
-                tracks = _read_prop_tracks(session["directory"], prop, clips) if "tracks" in prop else None
-                if tracks is not None and not tracks[1]:
-                    continue
-                windows = None
-                if "visible" in prop:
-                    windows = {clip: value for clip, value in prop["visible"].items() if clip in clips}
-                    if not windows:
+            with self._props_lock:
+                with self._lock:
+                    session = self._sessions.get(token) if isinstance(token, str) else None
+                    if not session or not session["is_current"]():
+                        raise ValueError("The animation preview is no longer active.")
+                    props = list(session["props"].values())
+                    available = set(session["entries"])
+                    requested = available if clips is None else set(
+                        _id_list(clips, "Choose animations from the current Asset.", 64)) & available
+                    held = set() if loaded is None else {
+                        prop_id for prop_id in _id_list(loaded, "Invalid loaded props.", MAX_PROPS)
+                        if prop_id in session["props"]}
+                items = []
+                for prop in props:
+                    tracks = _read_prop_tracks(session["directory"], prop, requested) if "tracks" in prop else None
+                    if tracks is not None and not tracks[1]:
                         continue
-                loaded.append((prop, _read_prop(session["directory"], prop, len(session["rig"]["bones"])),
-                               _prop_textures(session["directory"], prop), tracks, windows))
-            with self._lock:
-                if self._sessions.get(token) is not session or not session["is_current"]():
-                    raise ValueError("The animation preview is no longer active.")
-                if session["prop_textures"] is None and any(textures for _prop, _data, textures, _tracks, _windows in loaded):
-                    publication = server.begin_texture_publication()
-                    publication.commit(replace=False)
-                    session["prop_textures"] = publication
-                for url in session["prop_urls"]:
-                    server.release_geometry(url)
-                session["prop_urls"] = []
-                result = []
-                for prop, data, textures, tracks, windows in loaded:
-                    url = server.publish_geometry(data, replace=False)
-                    session["prop_urls"].append(url)
-                    urls = {role: session["prop_textures"].register(path, role) for role, path in textures.items()}
-                    item = {"id": prop["id"], "name": prop["name"], "layout": PROP_LAYOUT,
-                            "vertex_count": prop["vertex_count"], "index_count": prop["index_count"],
-                            "data": {"url": url, "length": len(data)},
-                            "textures": {role: url for role, url in urls.items() if url}}
-                    if windows is not None:
-                        item["visible"] = windows
-                    if tracks is not None:
-                        track_url = server.publish_geometry(tracks[0], replace=False)
-                        session["prop_urls"].append(track_url)
-                        item.update(socket=prop["socket"], bone_count=prop["bone_count"], tracks={
-                            "layout": prop["track_layout"], "url": track_url, "length": len(tracks[0]), "clips": tracks[1]})
-                    result.append(item)
+                    windows = None
+                    if "visible" in prop:
+                        windows = {clip: value for clip, value in prop["visible"].items() if clip in requested}
+                        if not windows:
+                            continue
+                    if prop["id"] in held:
+                        if tracks is None and windows is None:
+                            continue
+                        geometry, textures = None, {}
+                    else:
+                        geometry = _read_prop(session["directory"], prop, len(session["rig"]["bones"]))
+                        textures = _prop_textures(session["directory"], prop)
+                    items.append((prop, geometry, textures, tracks, windows))
+                with self._lock:
+                    if self._sessions.get(token) is not session or not session["is_current"]():
+                        raise ValueError("The animation preview is no longer active.")
+                    if session["prop_textures"] is None and any(textures for _prop, _data, textures, _tracks, _windows in items):
+                        publication = server.begin_texture_publication()
+                        publication.commit(replace=False)
+                        session["prop_textures"] = publication
+                    for url in session["prop_urls"]:
+                        server.release_geometry(url)
+                    session["prop_urls"] = []
+                    result = []
+                    for prop, geometry, textures, tracks, windows in items:
+                        item = {"id": prop["id"], "name": prop["name"], "layout": PROP_LAYOUT,
+                                "vertex_count": prop["vertex_count"], "index_count": prop["index_count"]}
+                        if geometry is not None:
+                            url = server.publish_geometry(geometry, replace=False)
+                            session["prop_urls"].append(url)
+                            urls = {role: session["prop_textures"].register(path, role) for role, path in textures.items()}
+                            item["data"] = {"url": url, "length": len(geometry)}
+                            item["textures"] = {role: url for role, url in urls.items() if url}
+                        if windows is not None:
+                            item["visible"] = windows
+                        if tracks is not None:
+                            track_url = server.publish_geometry(tracks[0], replace=False)
+                            session["prop_urls"].append(track_url)
+                            item.update(socket=prop["socket"], bone_count=prop["bone_count"], tracks={
+                                "layout": prop["track_layout"], "url": track_url, "length": len(tracks[0]), "clips": tracks[1]})
+                        result.append(item)
             return {"status": "ok", "props": result}
         except (OSError, ValueError, TypeError, KeyError) as error:
             return {"status": "error", "error": str(error)}

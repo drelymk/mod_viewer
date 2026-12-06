@@ -539,6 +539,12 @@ def test_zzz_extraction_adds_textured_props_driven_only_by_uncaptured_bones(tmp_
     second = sessions.load_props(token)["props"][0]
     assert second["data"]["url"] == "/geometry/2" and released == ["/geometry/1"]
     assert second["textures"] == first["textures"] and published.count(data) == 2
+    # A held prop publishes only its clip's windows, without geometry or textures.
+    held = sessions.load_props(token, [clip["id"]], [entry["id"]])["props"][0]
+    assert held["visible"] == expected_visible and "data" not in held and "textures" not in held
+    assert sessions.load_props(token, ["unknown-clip"])["props"] == []
+    assert sessions.load_props(token, "x")["status"] == "error"
+    assert sessions.load_props(token, [clip["id"]], "x")["status"] == "error"
     sessions.clear()
     assert "/geometry/2" in released
     tampered = bytearray(data)

@@ -120,10 +120,11 @@ const atmosphereAccent = (atmosphere) => ({
  * - ibl: environment intensity and the lighter fill used once IBL is active.
  * - floor: in model-size units, so tiny and huge mods share one composition.
  *   `surface` picks the procedural material (polished tile, varnished wood
- *   boards or packed dirt); `soak` darkens it where puddles wet it.
+ *   boards or packed dirt); `soak` darkens it where puddles wet it. A preset
+ *   with `mirror: true` and no floor uses Default's faded model mirror instead.
  * - backdrop: room key spill, daylight wash, optional horizon `glows` and an
- *   optional `night` sky (star brightness, moon colour; the moon sits toward
- *   the key light).
+ *   optional `night` sky (star brightness, moon colour and direction, placed
+ *   behind and above the model inside the home view).
  * - capture: the room baked into PMREM for indoor presets. Dark capture walls
  *   leave metals and shadow-facing surfaces almost black, so rooms carry broad
  *   bounce as well as softbox highlights.
@@ -250,9 +251,9 @@ const PRESET_DEFINITIONS = deepFreeze({
       glint: 2,
     },
   },
-  // Moonlit wet street: a dark violet backdrop, a cool backlight and neon
-  // panels in the reflection capture, so glossy and emissive parts have
-  // something to catch while the inspection key still lights the front.
+  // Moonlit night: a dark violet backdrop, a cool backlight and neon panels in
+  // the reflection capture, so glossy and emissive parts have something to
+  // catch while the inspection key still lights the front.
   night: {
     palette: {
       zenith: 0x0a0e1c,
@@ -274,20 +275,12 @@ const PRESET_DEFINITIONS = deepFreeze({
         { toward: [-5.5, -2.5], color: 0xff3fb4, strength: 0.42, sharpness: 40 },
         { toward: [5.5, -3.5], color: 0x2fd6ff, strength: 0.42, sharpness: 40 },
       ],
-      night: { stars: 1, moon: 0xe6ecff },
+      // About 22 degrees up and 11 degrees left of straight behind the model:
+      // clear of the floating side docks, with its top edge under the header.
+      night: { stars: 1, moon: 0xe6ecff, moonDirection: [-0.18, 0.369, -0.911] },
     },
-    floor: {
-      surface: 'tile',
-      base: 0.42,
-      pool: 0.6,
-      poolRadius: 1.0,
-      gloss: 0.35,
-      puddles: 0.55,
-      soak: 0.35,
-      patch: 1.2,
-      haze: 3.5,
-      glint: 1.5,
-    },
+    // No procedural floor: the model is grounded by Default's faded mirror.
+    mirror: true,
     capture: {
       room: { color: 0x1c2030, size: [18, 10, 18], y: 2 },
       floorY: -2.95,
@@ -342,7 +335,7 @@ const DEFAULT_BACKDROP = freeze({ center: 0x1c232d, edge: 0x090c10 });
 // Default has no procedural floor, so a faded planar mirror of the model
 // grounds it. Fade distances are in model diagonals from the model's base:
 // reflections of a tall model's upper body land well in front of it.
-const MIRROR = freeze({ strength: 0.35, fadeStart: 1.2, fadeEnd: 4, resolutionScale: 0.5 });
+const MIRROR = freeze({ strength: 0.35, skyStrength: 1, fadeStart: 1.2, fadeEnd: 4, resolutionScale: 0.5 });
 // Depth beyond this is the reflection pass's clear value: nothing reflected.
 const MIRROR_EMPTY_DEPTH = 0.99999;
 
@@ -389,13 +382,21 @@ function createMirrorFloor(floor) {
     }
   };
 
-  function compose(backdrop, direction) {
+  /**
+   * `sky`, when given, is a direction-only backdrop (room presets) reflected
+   * about the ground plane under the model's reflection with the same fade.
+   */
+  function compose(backdrop, direction, sky = null) {
     const { down, visible, point } = floorRay(direction, floor);
     const fade = smoothstep(MIRROR.fadeStart, MIRROR.fadeEnd, length(point)).oneMinus();
     // Stronger toward grazing angles, like a polished floor.
     const grazing = down.oneMinus().pow(2).mul(0.6).add(0.4);
     const covered = step(reflectedDepth.x, MIRROR_EMPTY_DEPTH);
-    return mix(backdrop, reflection.rgb, strength.mul(visible).mul(fade).mul(grazing).mul(covered));
+    const weight = strength.mul(visible).mul(fade).mul(grazing);
+    const ground = sky
+      ? mix(backdrop, sky(vec3(direction.x, direction.y.negate(), direction.z)), weight.mul(MIRROR.skyStrength))
+      : backdrop;
+    return mix(ground, reflection.rgb, weight.mul(covered));
   }
 
   /** Follow the locked ground frame; with none there is nothing to reflect. */
@@ -487,22 +488,24 @@ function starLayer(direction, cells, chance, brightness) {
   return tint.mul(core.mul(shine).mul(step(pick, chance)).mul(brightness));
 }
 
-// Night sky: stars thickening along a faint galactic band, and a moon that
-// sits toward the preset's key light so it reads as the moonlight source.
-function nightSky(direction, lightDirection, { stars, moon }) {
+// Night sky: stars thickening along a faint galactic band, and a moon. The home
+// view looks level toward -z with a 45 degree vertical field, so the moon sits
+// behind and above the model, left of centre, and the band rises behind it to
+// the right; both stay inside that default frame.
+function nightSky(direction, { stars, moon, moonDirection }) {
   const band = exp(
     direction
-      .dot(normalize(vec3(0.35, 0.55, 0.75)))
+      .dot(normalize(vec3(-0.5, 0.8, 0.3)))
       .div(0.22)
       .pow(2)
       .negate(),
   );
   const dust = mx_fractal_noise_float(direction.mul(4), 4, 2, 0.5).mul(0.5).add(0.5);
-  const galaxy = color(0x6a6fb0).mul(band.mul(dust.pow(2)).mul(0.16));
+  const galaxy = color(0x6a6fb0).mul(band.mul(dust.pow(2)).mul(0.3));
   const starfield = starLayer(direction, 70, band.mul(0.04).add(0.025), 1.1).add(
     starLayer(direction, 180, band.mul(0.05).add(0.018), 0.55),
   );
-  const toward = vec3(...lightDirection);
+  const toward = vec3(...new THREE.Vector3(...moonDirection).normalize());
   const offset = direction.sub(toward);
   const chord = length(offset);
   const radius = 0.03;
@@ -540,7 +543,7 @@ function createRoomBackdrop({ palette, lightDirection, backdrop: { spill, daylig
       .mul(keySpill)
       .add(daylightWash);
     const lit = glows.reduce((total, glow) => total.add(horizonGlow(direction, glow)), backdrop);
-    return night ? lit.add(nightSky(direction, lightDirection, night).mul(step(0, direction.y))) : lit;
+    return night ? lit.add(nightSky(direction, night).mul(step(0, direction.y))) : lit;
   });
 }
 
@@ -795,7 +798,7 @@ function compositeFloor({ direction, backdrop, reflection, look, palette, floor,
 }
 
 /** Build a preset's displayed background and, for atmospheres, its floorless sky for IBL. */
-function createPresetBackground(preset, floor) {
+function createPresetBackground(preset, floor, mirror) {
   const { palette, lightDirection, floor: look } = preset;
   const sky = preset.atmosphere ? createAtmosphereNode(preset.atmosphere) : null;
   const room = sky ? null : createRoomBackdrop(preset);
@@ -811,7 +814,9 @@ function createPresetBackground(preset, floor) {
   const display = Fn(() => {
     const direction = normalWorldGeometry.normalize();
     const backdrop = sky ? sky.rgb : room(direction);
-    const composite = compositeFloor({ direction, backdrop, reflection, look, palette, floor, lightDirection });
+    const composite = preset.mirror
+      ? mirror.compose(backdrop, direction, room)
+      : compositeFloor({ direction, backdrop, reflection, look, palette, floor, lightDirection });
     return vec4(ditherBackground(composite), 1);
   })();
   return { display, sky };
@@ -1073,7 +1078,7 @@ export function createEnvironmentController({
     const preset = ENVIRONMENT_PRESETS[id];
     const resource = iblResources.get(id);
     if (!resource.backgroundNode) {
-      const { display, sky } = createPresetBackground(preset, floorUniforms);
+      const { display, sky } = createPresetBackground(preset, floorUniforms, mirror);
       resource.backgroundNode = display;
       resource.skyNode = sky;
     }
@@ -1185,8 +1190,14 @@ export function createEnvironmentController({
       totalPmremGenerationCount: resources.reduce((total, resource) => total + resource.generationCount, 0),
       atmosphere: getPreset().atmosphere || null,
       floorActive:
-        currentPresetId !== 'default' && scene.backgroundNode === iblResources.get(currentPresetId)?.backgroundNode,
-      mirror: { ...mirror.getDebugState(), shown: scene.backgroundNode === defaultBackdrop },
+        currentPresetId !== 'default' &&
+        !getPreset().mirror &&
+        scene.backgroundNode === iblResources.get(currentPresetId)?.backgroundNode,
+      mirror: {
+        ...mirror.getDebugState(),
+        shown: scene.backgroundNode === defaultBackdrop,
+        presetShown: !!getPreset().mirror && scene.backgroundNode === iblResources.get(currentPresetId)?.backgroundNode,
+      },
       ground: {
         height: floorUniforms.height.value,
         center: floorUniforms.center.value.toArray(),

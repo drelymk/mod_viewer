@@ -375,9 +375,11 @@ function propMaterial(descriptor, reference, session) {
 // Asset previews and Asset Fill serve their own animation sessions; mods use the model's.
 const assetAnimationSource = () => assetRigContext || getAnimationBinding()?.rig.animation_source === 'asset';
 const animationProps = createAnimationProps({
-  loadProps: async (token) => {
+  loadProps: async (token, clips, held) => {
     const api = await bridgeReady();
-    return assetAnimationSource() ? api.get_asset_animation_props(token) : api.get_model_animation_props(token);
+    return assetAnimationSource()
+      ? api.get_asset_animation_props(token, clips, held)
+      : api.get_model_animation_props(token, clips, held);
   },
   getScene: () => scene,
   requestRender,
@@ -396,7 +398,7 @@ const rigAnimation = createRigAnimation({
     const api = await bridgeReady();
     return assetAnimationSource() ? api.get_asset_animation(token, id) : api.get_model_animation(token, id);
   },
-  prepare: () => {
+  prepare: (clips) => {
     humanoidRigEditSession.cancel();
     rigPoseRuntime.resetPose({ request: false });
     const binding = getAnimationBinding();
@@ -404,7 +406,7 @@ const rigAnimation = createRigAnimation({
     // Clips stand on the game's ground, not on the bind pose's lowest point.
     const rig = binding?.rig || modelSkinningRig?.gameRig;
     // Uncaptured game props (weapons) follow the body's model transform.
-    animationProps.prepare(rig, [...(binding?.meshes.keys() || knownMeshes)][0]);
+    animationProps.prepare(rig, [...(binding?.meshes.keys() || knownMeshes)][0], clips);
     setCharacterGroundAnchor(rigGroundAnchor(rig, binding?.meshes.keys() || knownMeshes));
   },
   suspendPhysics: (value) => rigPoseRuntime.setHumanoidEditPhysicsSuspended(value),

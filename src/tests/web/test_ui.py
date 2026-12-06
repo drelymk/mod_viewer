@@ -166,7 +166,12 @@ def test_key_light_drag_restores_controls_after_capture_loss_and_release(viewer)
     wait_loaded(page)
     marker = page.evaluate("""async () => {
       const {scene, camera, renderer, controls} = await import('./js/scene/scene.js');
+      const {requestRender} = await import('./js/scene/render-scheduler.js');
       const light = scene.children.find(object => object.isDirectionalLight && object.castShadow);
+      // The default light starts above the frame; bring its handle into view.
+      light.position.copy(controls.target); light.position.x -= 0.4; light.position.y += 0.6; light.position.z += 0.3;
+      requestRender();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const point = light.position.clone().project(camera), rect = renderer.domElement.getBoundingClientRect();
       window.__lightDrag = {canvas: renderer.domElement, controls};
       window.addEventListener('pointerdown', event => window.__lightDrag.pointerId = event.pointerId,

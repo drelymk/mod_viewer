@@ -28,6 +28,10 @@ import { invalidateCharacterShadowMap } from '../scene/shadow-invalidation.js';
 // prop without windows (older libraries) shows whenever a clip is applied.
 //
 // The viewer's Show props toggle (on by default) shows or hides every prop of every game.
+//
+// Props load per clip: `prepare` names the clips about to play, the backend returns only the
+// props those clips show, and a prop already held is reused (it only gains the new clips'
+// tracks or windows). Loads run one at a time so a held prop's id list is always current.
 const LAYOUT = 'prop-v1';
 const TRACK_LAYOUT = 'prop-track-v1';
 // Scaling props store each bone's asset-space affine delta: f32 3x4 rows, row-major.
@@ -181,6 +185,9 @@ function propWindows(descriptor) {
   return windows.size ? windows : null;
 }
 
+// The backend answers at most this many clips per prop load.
+const MAX_CLIPS_PER_LOAD = 64;
+
 const SAMPLE = {
   translation: new Vector3(),
   next: new Vector3(),
@@ -230,7 +237,10 @@ export function createAnimationProps({
 }) {
   let rig = null;
   let generation = 0;
-  let props = [];
+  // Held props by id; `done` holds the clip ids (or null for "every clip") already loaded.
+  const props = new Map();
+  const done = new Set();
+  let queue = Promise.resolve();
   let reference = null;
   let transforms = null;
   let playback = null;
@@ -248,7 +258,7 @@ export function createAnimationProps({
   function update() {
     const scene = getScene();
     let broken = null;
-    for (const prop of props) {
+    for (const prop of props.values()) {
       if (!visible(prop)) {
         prop.mesh.removeFromParent();
         continue;
@@ -272,7 +282,7 @@ export function createAnimationProps({
       }
     }
     if (broken) {
-      props = props.filter((prop) => !broken.includes(prop));
+      broken.forEach((prop) => props.delete(prop.id));
       broken.forEach(disposeProp);
     }
     // Props move every frame, so the cached shadow map must be redrawn with them.
@@ -282,7 +292,8 @@ export function createAnimationProps({
   function dispose() {
     generation += 1;
     props.forEach(disposeProp);
-    props = [];
+    props.clear();
+    done.clear();
     rig = null;
     transforms = null;
     playback = null;
@@ -290,8 +301,10 @@ export function createAnimationProps({
   async function download(data, size) {
     if (data?.length !== size) return null;
     const response = await fetch(data.url, { cache: 'no-store' });
-    const buffer = response.ok ? await response.arrayBuffer() : null;
-    return buffer?.byteLength === size ? buffer : null;
+    // A refused or missing blob is transient: it throws so the clip's load is retried later.
+    if (!response.ok) throw new Error('The prop download failed.');
+    const buffer = await response.arrayBuffer();
+    return buffer.byteLength === size ? buffer : null;
   }
   async function build(target, descriptor, current) {
     const size = descriptor.vertex_count * VERTEX_BYTES + descriptor.index_count * 4;
@@ -317,6 +330,7 @@ export function createAnimationProps({
       textured?.material?.dispose();
       throw error;
     }
+    prop.id = descriptor.id;
     if (animated)
       prop.animation = {
         socket: descriptor.socket,
@@ -330,46 +344,71 @@ export function createAnimationProps({
     };
     return prop;
   }
-  async function load(target, current) {
-    const response = await loadProps(target.animation_session);
+  // A held prop gains the tracks or windows of newly loaded clips; its geometry is reused.
+  async function extend(prop, descriptor, current) {
+    if (prop.animation) {
+      const trackBuffer = descriptor.tracks ? await download(descriptor.tracks, descriptor.tracks.length) : null;
+      if (current !== generation) return null;
+      const tracks = trackBuffer ? propTracks(descriptor, trackBuffer) : null;
+      if (tracks) tracks.forEach((track, clip) => prop.animation.tracks.set(clip, track));
+    } else if (prop.windows) {
+      const windows = descriptor.visible ? propWindows(descriptor) : null;
+      if (windows) windows.forEach((list, clip) => prop.windows.set(clip, list));
+    }
+    return null;
+  }
+  async function load(target, current, clips) {
+    const need = clips ? clips.filter((clip) => !done.has(clip)) : done.has(null) ? [] : null;
+    if (current !== generation || (need && !need.length)) return;
+    const response = await loadProps(target.animation_session, need, [...props.keys()]);
     if (current !== generation) return;
     if (response?.status !== 'ok' || !Array.isArray(response.props)) return;
-    // Props download together, in catalog order, so the clip never waits on them in turn.
-    const results = await Promise.allSettled(response.props.map((descriptor) => build(target, descriptor, current)));
-    const loaded = results
+    // The clips' props download together, in catalog order, so playback never waits on them in turn.
+    // One prop failing leaves the rest usable; a failed clip is requested again next time.
+    const results = await Promise.allSettled(
+      response.props.map((descriptor) => {
+        const held = props.get(descriptor.id);
+        return held ? extend(held, descriptor, current) : build(target, descriptor, current);
+      }),
+    );
+    const fresh = results
       .filter((result) => result.status === 'fulfilled' && result.value)
       .map((result) => result.value);
-    // An abandoned or failed load releases everything it built.
-    const failure = results.find((result) => result.status === 'rejected');
-    if (!failure && current === generation) {
+    const failed = results.some((result) => result.status === 'rejected');
+    if (current === generation && fresh.length) {
       await whenReady(
-        loaded.map((prop) => prop.mesh),
+        fresh.map((prop) => prop.mesh),
         () => current === generation,
       );
     }
-    if (failure || current !== generation) {
-      loaded.forEach(disposeProp);
-      throw failure ? failure.reason : new Error('The prop load was superseded.');
+    if (current !== generation) {
+      fresh.forEach(disposeProp);
+      return;
     }
-    props = loaded;
+    fresh.forEach((prop) => props.set(prop.id, prop));
+    if (!failed) (need || [null]).forEach((clip) => done.add(clip));
     update();
   }
   return {
-    // Load the rig's props once; a different rig replaces them.
-    prepare(target, referenceMesh) {
+    // Load the props the `clips` show (every prop when null); a different rig replaces them.
+    prepare(target, referenceMesh, clips = null) {
       reference = referenceMesh || null;
       // A rebuilt binding hands back an equal rig under the same session: keep the loaded
       // props (and their textures and pipelines) instead of fetching and compiling again.
-      if (target === rig || (target?.animation_session && target.animation_session === rig?.animation_session)) {
-        rig = target;
-        return;
+      if (!(target === rig || (target?.animation_session && target.animation_session === rig?.animation_session))) {
+        dispose();
       }
-      dispose();
       rig = target;
       if (!target?.animation_props?.length || !target.animation_session) return;
       const current = generation;
+      const wanted = Array.isArray(clips) ? [...new Set(clips.filter((clip) => typeof clip === 'string'))] : null;
       // Props are optional; a failed load keeps the clip playing without them.
-      load(target, current).catch(() => {});
+      const batches = [];
+      if (!wanted) batches.push(null);
+      else
+        for (let index = 0; index < wanted.length; index += MAX_CLIPS_PER_LOAD)
+          batches.push(wanted.slice(index, index + MAX_CLIPS_PER_LOAD));
+      for (const batch of batches) queue = queue.then(() => load(target, current, batch)).catch(() => {});
     },
     // `current` is the {clip, time} the pose was sampled at; animated props sync with it.
     apply(next, current = null) {

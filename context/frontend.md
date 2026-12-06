@@ -81,12 +81,18 @@
   material reinterpretation. Preset floors composite in the background node (not
   geometry); cached IBL captures the floorless sky; ambient/hemisphere tints share
   the backdrop palette. Procedural floors only modulate that palette around its mean
-  and fade detail by pixel footprint, as do sky clouds and stars (Night's moon sits
-  toward its key light). Displayed backdrops (Default's vignette
+  and fade detail by pixel footprint, as do sky clouds and stars (Night's moon and Milky Way
+  band sit behind and above the model, inside the default home view). Displayed backdrops (Default's vignette
   included) are dithered; IBL captures never are. Presets tint/scale the shared
-  material viewer rim through uniforms, never extra directional lights. Default's
-  mirror is the only reflector: one no-bounce pass per frame, composited into its
-  backdrop (masked by reflected depth), never geometry.
+  material viewer rim through uniforms, never extra directional lights. The one
+  shared mirror is the only reflector: one no-bounce pass per frame, composited into
+  the backdrop (masked by reflected depth), never geometry. Default and Night use it
+  (Night has no procedural floor; it also reflects its direction-only sky about the
+  ground plane, with the same fade, in the backdrop shader rather than a pass).
+- The movable key light's default (set at each model fit from the home camera) sits behind the model,
+  above the top of the frame and left of the view axis at a 45 degree elevation (a standing model's
+  shadow is as long as it is tall, thrown right), so its handle starts hidden; it
+  lights every preset the same way. Tests that need a front light place it explicitly.
 - Floor, grid and shadow receiver share one ground frame locked from the visible
   rest-pose base (never padded animation bounds) at fit/load, re-anchored only by
   quarter turns or Reset View. The camera near plane never clips the visible

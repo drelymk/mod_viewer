@@ -323,6 +323,7 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
           const rimFollows = () => JSON.stringify(getViewerRimLook()) === JSON.stringify(s.getEnvironmentPreset().rim);
           const presetRim = rimFollows();
           const presetMirror = s.getEnvironmentDebugState().mirror.shown;
+          const presetMirrorShown = s.getEnvironmentDebugState().mirror.presetShown;
           const background = s.scene.backgroundNode;
           const initial = {near:s.camera.near, far:s.camera.far, position:s.camera.position.clone()};
           s.camera.near = 0.00001; s.camera.far = 0.01; s.camera.updateProjectionMatrix();
@@ -340,7 +341,7 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
           s.setEnvironmentPreset('default');
           const {mirror} = s.getEnvironmentDebugState();
           return {procedural:background.isNode, isolated, picking, fog:s.scene.fog, rim:presetRim && rimFollows(),
-            mirror:!presetMirror && mirror.shown && mirror.active,
+            mirror:!presetMirror && mirror.shown && mirror.active, presetMirrorShown,
             clippedFrame, origin:[rect.left,rect.top],
             generations:s.getEnvironmentDebugState().totalPmremGenerationCount,
             restored:s.scene.background.isColor && s.scene.backgroundNode === window.__defaultBackdrop, active:s.getEnvironmentDebugState().environmentActive};
@@ -351,7 +352,7 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
             clipped_color = image.convert('RGB').getpixel((int(700-left), int(250-top)))
         assert max(abs(a-b) for a, b in zip(expected_color, clipped_color)) <= 2, (preset, expected_color, clipped_color)
         assert result == {'procedural': True, 'isolated': True, 'picking': True, 'fog': None, 'rim': True, 'mirror': True,
-                          'generations': 5, 'restored': True, 'active': False}
+                          'presetMirrorShown': preset == 'night', 'generations': 5, 'restored': True, 'active': False}
     page.evaluate("window.modViewer.setEnvironmentPreset('indoor')")
     for scale in [0.001, 1000, 1]:
         page.evaluate("""async scale => {
@@ -687,6 +688,12 @@ def test_asset_packed_normal_shading_handles_empty_rg_and_retains_detail(viewer,
     payload['_fixture_blob'] = bytes(geometry.data)
     page = _open_fixture(viewer, payload)
     wait_texture(page, role='normal_map')
+    # The default key light starts behind the model; this test needs a front one.
+    page.evaluate("""async () => {
+      const {scene, controls} = await import('./js/scene/scene.js');
+      const light = scene.children.find(object => object.isDirectionalLight && object.castShadow);
+      light.position.copy(controls.target); light.position.x -= 0.4; light.position.y += 0.6; light.position.z += 0.3;
+    }""")
     sample = [[0.25, 0.25, 0] if asset_type == 'GIMI' else [0.25, 0, 0.25]]
     packed = mesh_pixels(page, sample)[0]
     page.evaluate("""async () => {
@@ -1203,6 +1210,8 @@ def test_directional_shadows_keep_original_shape_with_a_low_angle_floor_fallback
       camera.position.set(8, 7, 12);
       camera.lookAt(controls.target); camera.updateMatrixWorld();
       const light = scene.children.find(object => object.isDirectionalLight && object.castShadow);
+      // The default light starts behind the model; this test needs it front-left.
+      light.position.set(-0.7, 2.05, 0.45);
       window.__shadowCameras = new Set();
       window.modViewer.activeMeshes[0].onBeforeShadow = (_renderer, _object, _camera, shadowCamera) =>
         window.__shadowCameras.add(shadowCamera.uuid);
