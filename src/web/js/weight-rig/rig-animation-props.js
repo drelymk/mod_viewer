@@ -185,9 +185,6 @@ function propWindows(descriptor) {
   return windows.size ? windows : null;
 }
 
-// The backend answers at most this many clips per prop load.
-const MAX_CLIPS_PER_LOAD = 64;
-
 const SAMPLE = {
   translation: new Vector3(),
   next: new Vector3(),
@@ -348,14 +345,12 @@ export function createAnimationProps({
   async function extend(prop, descriptor, current) {
     if (prop.animation) {
       const trackBuffer = descriptor.tracks ? await download(descriptor.tracks, descriptor.tracks.length) : null;
-      if (current !== generation) return null;
+      if (current !== generation) return;
       const tracks = trackBuffer ? propTracks(descriptor, trackBuffer) : null;
-      if (tracks) tracks.forEach((track, clip) => prop.animation.tracks.set(clip, track));
+      tracks?.forEach((track, clip) => prop.animation.tracks.set(clip, track));
     } else if (prop.windows) {
-      const windows = descriptor.visible ? propWindows(descriptor) : null;
-      if (windows) windows.forEach((list, clip) => prop.windows.set(clip, list));
+      propWindows(descriptor)?.forEach((list, clip) => prop.windows.set(clip, list));
     }
-    return null;
   }
   async function load(target, current, clips) {
     const need = clips ? clips.filter((clip) => !done.has(clip)) : done.has(null) ? [] : null;
@@ -401,14 +396,8 @@ export function createAnimationProps({
       rig = target;
       if (!target?.animation_props?.length || !target.animation_session) return;
       const current = generation;
-      const wanted = Array.isArray(clips) ? [...new Set(clips.filter((clip) => typeof clip === 'string'))] : null;
       // Props are optional; a failed load keeps the clip playing without them.
-      const batches = [];
-      if (!wanted) batches.push(null);
-      else
-        for (let index = 0; index < wanted.length; index += MAX_CLIPS_PER_LOAD)
-          batches.push(wanted.slice(index, index + MAX_CLIPS_PER_LOAD));
-      for (const batch of batches) queue = queue.then(() => load(target, current, batch)).catch(() => {});
+      queue = queue.then(() => load(target, current, clips)).catch(() => {});
     },
     // `current` is the {clip, time} the pose was sampled at; animated props sync with it.
     apply(next, current = null) {

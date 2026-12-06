@@ -631,7 +631,7 @@ class AnimationSessions:
     def load_props(self, token, clips=None, loaded=None):
         """Publish the props that show in the requested clips.
 
-        ``clips`` (at most 64 clip IDs) limits the call to those session clips; unknown IDs are
+        ``clips`` (at most one ID per session clip) limits the call to those session clips; unknown IDs are
         dropped. ``None`` means every session clip. ``loaded`` (at most 64 prop IDs) names props
         the caller already holds geometry for: those are published with their track and windows
         only, without ``data`` or ``textures``. ``None`` means none are held. Each call publishes
@@ -648,7 +648,7 @@ class AnimationSessions:
                     props = list(session["props"].values())
                     available = set(session["entries"])
                     requested = available if clips is None else set(
-                        _id_list(clips, "Choose animations from the current Asset.", 64)) & available
+                        _id_list(clips, "Choose animations from the current Asset.", len(available))) & available
                     held = set() if loaded is None else {
                         prop_id for prop_id in _id_list(loaded, "Invalid loaded props.", MAX_PROPS)
                         if prop_id in session["props"]}
