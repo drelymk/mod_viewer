@@ -4,6 +4,12 @@ import * as THREE from 'three';
 
 export const KEY_LIGHT_MAX_INTENSITY = 1.5;
 export const DEFAULT_KEY_LIGHT_INTENSITY = 1.0;
+// Home-view light: a view-space tangent above the top edge (the vertical
+// field's half tangent is about 0.41) at a 45 degree elevation from the target,
+// so a standing model's shadow is as long as the model is tall. It sits to the
+// left of the view axis, which throws the shadow to the right.
+const HOME_LIGHT_HEIGHT_TANGENT = 0.5;
+const HOME_LIGHT_ELEVATION = Math.PI / 4;
 
 function createLightHandle() {
   const canvas = document.createElement('canvas');
@@ -180,9 +186,17 @@ export function createKeyLightController({ scene, camera, renderer, controls, li
     return true;
   }
 
+  // The home view starts with the light slightly behind the model and above the
+  // top of the frame, so its handle is out of sight until the camera or light
+  // is moved.
   function rebase(modelSize) {
-    const distance = Math.max(modelSize * 0.55, 0.001);
-    light.position.copy(controls.target).addScaledVector(new THREE.Vector3(-0.55, 0.82, 0.35).normalize(), distance);
+    const behind = Math.max(modelSize * 0.3, 0.001);
+    const depth = camera.position.distanceTo(controls.target) + behind;
+    const height = depth * HOME_LIGHT_HEIGHT_TANGENT;
+    const reach = height / Math.tan(HOME_LIGHT_ELEVATION);
+    const side = Math.sqrt(Math.max(reach * reach - behind * behind, 0));
+    camera.updateMatrixWorld();
+    light.position.set(-side, height, -depth).applyMatrix4(camera.matrixWorld);
     handle.position.copy(light.position);
     onChange?.();
   }

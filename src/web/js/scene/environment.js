@@ -58,7 +58,12 @@ function makeAtmosphere(sunElevation, sunAzimuth, sky, exposure, groundColor) {
   const { cloudCoverage, cloudDensity, cloudElevation, cloudScale, ...scattering } = sky;
   return deepFreeze({
     sky: scattering,
-    clouds: { coverage: cloudCoverage, density: cloudDensity, elevation: cloudElevation, scale: cloudScale },
+    clouds: {
+      coverage: cloudCoverage,
+      density: cloudDensity,
+      elevation: cloudElevation,
+      scale: cloudScale,
+    },
     sunDirection: direction.toArray(),
     sunColor: new THREE.Color(0xffa35c).lerp(new THREE.Color(0xfff2df), daylight).getHex(),
     sunIntensity: THREE.MathUtils.lerp(0.35, 0.7, daylight),
@@ -120,10 +125,11 @@ const atmosphereAccent = (atmosphere) => ({
  * - ibl: environment intensity and the lighter fill used once IBL is active.
  * - floor: in model-size units, so tiny and huge mods share one composition.
  *   `surface` picks the procedural material (polished tile, varnished wood
- *   boards or packed dirt); `soak` darkens it where puddles wet it.
+ *   boards or packed dirt); `soak` darkens it where puddles wet it. A preset
+ *   with `mirror: true` and no floor uses Default's faded model mirror instead.
  * - backdrop: room key spill, daylight wash, optional horizon `glows` and an
- *   optional `night` sky (star brightness, moon colour; the moon sits toward
- *   the key light).
+ *   optional `night` sky (star brightness, moon colour and direction, placed
+ *   behind and above the model inside the home view).
  * - capture: the room baked into PMREM for indoor presets. Dark capture walls
  *   leave metals and shadow-facing surfaces almost black, so rooms carry broad
  *   bounce as well as softbox highlights.
@@ -145,15 +151,40 @@ const PRESET_DEFINITIONS = deepFreeze({
     // toon boundary beside the movable inspection key.
     ibl: { intensity: 0.85, ambient: 0.1, hemisphere: 0.23 },
     backdrop: { spill: 0.22, daylight: 0 },
-    floor: { surface: 'tile', base: 0.42, pool: 0.75, poolRadius: 0.9, gloss: 0.3, puddles: 0, haze: 2.6, glint: 0 },
+    floor: {
+      surface: 'tile',
+      base: 0.42,
+      pool: 0.75,
+      poolRadius: 0.9,
+      gloss: 0.3,
+      puddles: 0,
+      haze: 2.6,
+      glint: 0,
+    },
     capture: {
       room: { color: 0xa6a6a6, size: [18, 12, 18], y: 1 },
       floorY: -4.95,
       mainCard: { intensity: 1.7, distance: 6, size: [7.0, 5.5] },
       cards: [
-        { color: 0xf5f7fa, intensity: 0.8, position: [5.0, 2.2, 3.5], size: [4.5, 5.5] },
-        { color: 0xffffff, intensity: 0.7, position: [0, 4.8, 0], size: [7.0, 4.0] },
-        { color: 0xf7f7f7, intensity: 1.25, position: [0, 2.5, -5.5], size: [6.0, 3.0], target: [0, 1, 0] },
+        {
+          color: 0xf5f7fa,
+          intensity: 0.8,
+          position: [5.0, 2.2, 3.5],
+          size: [4.5, 5.5],
+        },
+        {
+          color: 0xffffff,
+          intensity: 0.7,
+          position: [0, 4.8, 0],
+          size: [7.0, 4.0],
+        },
+        {
+          color: 0xf7f7f7,
+          intensity: 1.25,
+          position: [0, 2.5, -5.5],
+          size: [6.0, 3.0],
+          target: [0, 1, 0],
+        },
       ],
       roomLight: { color: 0xffffff, distance: 2.0 },
     },
@@ -188,8 +219,18 @@ const PRESET_DEFINITIONS = deepFreeze({
       floorY: -2.95,
       mainCard: { intensity: 3.0, distance: 8, size: [3.8, 3.2] },
       cards: [
-        { color: 0xffe2bf, intensity: 0.75, position: [0, 6.5, 0], size: [7.0, 5.0] },
-        { color: 0xffc58f, intensity: 1.3, position: [5.0, 1.0, 1.5], size: [6.0, 4.5] },
+        {
+          color: 0xffe2bf,
+          intensity: 0.75,
+          position: [0, 6.5, 0],
+          size: [7.0, 5.0],
+        },
+        {
+          color: 0xffc58f,
+          intensity: 1.3,
+          position: [5.0, 1.0, 1.5],
+          size: [6.0, 4.5],
+        },
       ],
       roomLight: { color: 0xffd6ab, distance: 1.5 },
     },
@@ -250,9 +291,9 @@ const PRESET_DEFINITIONS = deepFreeze({
       glint: 2,
     },
   },
-  // Moonlit wet street: a dark violet backdrop, a cool backlight and neon
-  // panels in the reflection capture, so glossy and emissive parts have
-  // something to catch while the inspection key still lights the front.
+  // Moonlit night: a dark violet backdrop, a cool backlight and neon panels in
+  // the reflection capture, so glossy and emissive parts have something to
+  // catch while the inspection key still lights the front.
   night: {
     palette: {
       zenith: 0x0a0e1c,
@@ -271,31 +312,47 @@ const PRESET_DEFINITIONS = deepFreeze({
       spill: 0.3,
       daylight: 0,
       glows: [
-        { toward: [-5.5, -2.5], color: 0xff3fb4, strength: 0.42, sharpness: 40 },
+        {
+          toward: [-5.5, -2.5],
+          color: 0xff3fb4,
+          strength: 0.42,
+          sharpness: 40,
+        },
         { toward: [5.5, -3.5], color: 0x2fd6ff, strength: 0.42, sharpness: 40 },
       ],
-      night: { stars: 1, moon: 0xe6ecff },
+      // About 22 degrees up and 11 degrees left of straight behind the model:
+      // clear of the floating side docks, with its top edge under the header.
+      night: {
+        stars: 1,
+        moon: 0xe6ecff,
+        moonDirection: [-0.18, 0.369, -0.911],
+      },
     },
-    floor: {
-      surface: 'tile',
-      base: 0.42,
-      pool: 0.6,
-      poolRadius: 1.0,
-      gloss: 0.35,
-      puddles: 0.55,
-      soak: 0.35,
-      patch: 1.2,
-      haze: 3.5,
-      glint: 1.5,
-    },
+    // No procedural floor: the model is grounded by Default's faded mirror.
+    mirror: true,
     capture: {
       room: { color: 0x1c2030, size: [18, 10, 18], y: 2 },
       floorY: -2.95,
       mainCard: { intensity: 1.4, distance: 8, size: [3.5, 3.5] },
       cards: [
-        { color: 0xff3fb4, intensity: 2.4, position: [-5.5, 1.5, -2.5], size: [1.6, 5.0] },
-        { color: 0x2fd6ff, intensity: 2.2, position: [5.5, 1.5, -3.5], size: [1.6, 5.0] },
-        { color: 0x6f5bff, intensity: 0.6, position: [0, 6.5, 0], size: [7.0, 5.0] },
+        {
+          color: 0xff3fb4,
+          intensity: 2.4,
+          position: [-5.5, 1.5, -2.5],
+          size: [1.6, 5.0],
+        },
+        {
+          color: 0x2fd6ff,
+          intensity: 2.2,
+          position: [5.5, 1.5, -3.5],
+          size: [1.6, 5.0],
+        },
+        {
+          color: 0x6f5bff,
+          intensity: 0.6,
+          position: [0, 6.5, 0],
+          size: [7.0, 5.0],
+        },
       ],
       roomLight: { color: 0x8a96ff, distance: 1.5 },
     },
@@ -342,7 +399,12 @@ const DEFAULT_BACKDROP = freeze({ center: 0x1c232d, edge: 0x090c10 });
 // Default has no procedural floor, so a faded planar mirror of the model
 // grounds it. Fade distances are in model diagonals from the model's base:
 // reflections of a tall model's upper body land well in front of it.
-const MIRROR = freeze({ strength: 0.35, fadeStart: 1.2, fadeEnd: 4, resolutionScale: 0.5 });
+const MIRROR = freeze({
+  strength: 0.35,
+  fadeStart: 1.2,
+  fadeEnd: 4,
+  resolutionScale: 0.5,
+});
 // Depth beyond this is the reflection pass's clear value: nothing reflected.
 const MIRROR_EMPTY_DEPTH = 0.99999;
 
@@ -371,7 +433,12 @@ function createMirrorFloor(floor) {
   const target = new THREE.Object3D();
   target.rotation.x = -Math.PI / 2;
   target.updateMatrixWorld(true);
-  const reflection = reflector({ target, resolutionScale: MIRROR.resolutionScale, bounces: false, depth: true });
+  const reflection = reflector({
+    target,
+    resolutionScale: MIRROR.resolutionScale,
+    bounces: false,
+    depth: true,
+  });
   const reflectedDepth = reflection.getDepthNode();
   // The reflector only hides a mesh material while it renders; the background
   // would otherwise sample the reflection's own attachments in that pass (a
@@ -389,13 +456,19 @@ function createMirrorFloor(floor) {
     }
   };
 
-  function compose(backdrop, direction) {
+  /**
+   * `sky`, when given, is a direction-only backdrop (room presets) reflected
+   * about the ground plane under the model's reflection with the same fade.
+   */
+  function compose(backdrop, direction, sky = null) {
     const { down, visible, point } = floorRay(direction, floor);
     const fade = smoothstep(MIRROR.fadeStart, MIRROR.fadeEnd, length(point)).oneMinus();
     // Stronger toward grazing angles, like a polished floor.
     const grazing = down.oneMinus().pow(2).mul(0.6).add(0.4);
     const covered = step(reflectedDepth.x, MIRROR_EMPTY_DEPTH);
-    return mix(backdrop, reflection.rgb, strength.mul(visible).mul(fade).mul(grazing).mul(covered));
+    const weight = strength.mul(visible).mul(fade).mul(grazing);
+    const ground = sky ? mix(backdrop, sky(vec3(direction.x, direction.y.negate(), direction.z)), weight) : backdrop;
+    return mix(ground, reflection.rgb, weight.mul(covered));
   }
 
   /** Follow the locked ground frame; with none there is nothing to reflect. */
@@ -409,7 +482,10 @@ function createMirrorFloor(floor) {
   return {
     compose,
     setGround,
-    getDebugState: () => ({ active: strength.value > 0, hasOutput: base.hasOutput }),
+    getDebugState: () => ({
+      active: strength.value > 0,
+      hasOutput: base.hasOutput,
+    }),
     dispose: () => reflection.dispose(),
   };
 }
@@ -487,22 +563,24 @@ function starLayer(direction, cells, chance, brightness) {
   return tint.mul(core.mul(shine).mul(step(pick, chance)).mul(brightness));
 }
 
-// Night sky: stars thickening along a faint galactic band, and a moon that
-// sits toward the preset's key light so it reads as the moonlight source.
-function nightSky(direction, lightDirection, { stars, moon }) {
+// Night sky: stars thickening along a faint galactic band, and a moon. The home
+// view looks level toward -z with a 45 degree vertical field, so the moon sits
+// behind and above the model, left of centre, and the band rises behind it to
+// the right; both stay inside that default frame.
+function nightSky(direction, { stars, moon, moonDirection }) {
   const band = exp(
     direction
-      .dot(normalize(vec3(0.35, 0.55, 0.75)))
+      .dot(normalize(vec3(-0.5, 0.8, 0.3)))
       .div(0.22)
       .pow(2)
       .negate(),
   );
   const dust = mx_fractal_noise_float(direction.mul(4), 4, 2, 0.5).mul(0.5).add(0.5);
-  const galaxy = color(0x6a6fb0).mul(band.mul(dust.pow(2)).mul(0.16));
+  const galaxy = color(0x6a6fb0).mul(band.mul(dust.pow(2)).mul(0.3));
   const starfield = starLayer(direction, 70, band.mul(0.04).add(0.025), 1.1).add(
     starLayer(direction, 180, band.mul(0.05).add(0.018), 0.55),
   );
-  const toward = vec3(...lightDirection);
+  const toward = normalize(vec3(...moonDirection));
   const offset = direction.sub(toward);
   const chord = length(offset);
   const radius = 0.03;
@@ -540,7 +618,7 @@ function createRoomBackdrop({ palette, lightDirection, backdrop: { spill, daylig
       .mul(keySpill)
       .add(daylightWash);
     const lit = glows.reduce((total, glow) => total.add(horizonGlow(direction, glow)), backdrop);
-    return night ? lit.add(nightSky(direction, lightDirection, night).mul(step(0, direction.y))) : lit;
+    return night ? lit.add(nightSky(direction, night).mul(step(0, direction.y))) : lit;
   });
 }
 
@@ -716,7 +794,11 @@ function dirtSurface({ point, footprint, lightDirection }) {
   };
 }
 
-const FLOOR_SURFACES = freeze({ tile: tileSurface, wood: woodSurface, dirt: dirtSurface });
+const FLOOR_SURFACES = freeze({
+  tile: tileSurface,
+  wood: woodSurface,
+  dirt: dirtSurface,
+});
 
 /**
  * Where a background view ray meets the floor plane at the model's base:
@@ -760,7 +842,11 @@ function compositeFloor({ direction, backdrop, reflection, look, palette, floor,
     const edge = max(fwidth(patches), 0.02);
     wet = smoothstep(edge.negate().add(0.6), edge.add(0.66), patches).toVar();
   }
-  const material = FLOOR_SURFACES[look.surface]({ point, footprint, lightDirection });
+  const material = FLOOR_SURFACES[look.surface]({
+    point,
+    footprint,
+    lightDirection,
+  });
   // Standing water fills relief and seams, leaving a flat mirror.
   const slope = material.slope.mul(wet.oneMinus()).toVar();
   gloss = clamp(gloss.mul(material.gloss).add(wet.mul(look.puddles ?? 0)), 0, 1);
@@ -795,7 +881,7 @@ function compositeFloor({ direction, backdrop, reflection, look, palette, floor,
 }
 
 /** Build a preset's displayed background and, for atmospheres, its floorless sky for IBL. */
-function createPresetBackground(preset, floor) {
+function createPresetBackground(preset, floor, mirror) {
   const { palette, lightDirection, floor: look } = preset;
   const sky = preset.atmosphere ? createAtmosphereNode(preset.atmosphere) : null;
   const room = sky ? null : createRoomBackdrop(preset);
@@ -811,7 +897,17 @@ function createPresetBackground(preset, floor) {
   const display = Fn(() => {
     const direction = normalWorldGeometry.normalize();
     const backdrop = sky ? sky.rgb : room(direction);
-    const composite = compositeFloor({ direction, backdrop, reflection, look, palette, floor, lightDirection });
+    const composite = preset.mirror
+      ? mirror.compose(backdrop, direction, room)
+      : compositeFloor({
+          direction,
+          backdrop,
+          reflection,
+          look,
+          palette,
+          floor,
+          lightDirection,
+        });
     return vec4(ditherBackground(composite), 1);
   })();
   return { display, sky };
@@ -922,7 +1018,10 @@ function createRoomCaptureScene(id, { capture, palette, lightDirection }) {
   const [width, , depth] = capture.room.size;
   const room = new THREE.Mesh(
     new THREE.BoxGeometry(...capture.room.size),
-    new THREE.MeshStandardMaterial({ color: capture.room.color, side: THREE.BackSide }),
+    new THREE.MeshStandardMaterial({
+      color: capture.room.color,
+      side: THREE.BackSide,
+    }),
   );
   room.position.y = capture.room.y;
   const floor = new THREE.Mesh(
@@ -1073,7 +1172,7 @@ export function createEnvironmentController({
     const preset = ENVIRONMENT_PRESETS[id];
     const resource = iblResources.get(id);
     if (!resource.backgroundNode) {
-      const { display, sky } = createPresetBackground(preset, floorUniforms);
+      const { display, sky } = createPresetBackground(preset, floorUniforms, mirror);
       resource.backgroundNode = display;
       resource.skyNode = sky;
     }
@@ -1171,6 +1270,8 @@ export function createEnvironmentController({
 
   function getDebugState() {
     const resources = [...iblResources.values()];
+    const presetBackdropShown =
+      currentPresetId !== 'default' && scene.backgroundNode === iblResources.get(currentPresetId)?.backgroundNode;
     return {
       preset: currentPresetId,
       environmentActive: resources.some((resource) => resource.texture && scene.environment === resource.texture),
@@ -1184,9 +1285,12 @@ export function createEnvironmentController({
       ),
       totalPmremGenerationCount: resources.reduce((total, resource) => total + resource.generationCount, 0),
       atmosphere: getPreset().atmosphere || null,
-      floorActive:
-        currentPresetId !== 'default' && scene.backgroundNode === iblResources.get(currentPresetId)?.backgroundNode,
-      mirror: { ...mirror.getDebugState(), shown: scene.backgroundNode === defaultBackdrop },
+      floorActive: presetBackdropShown && !getPreset().mirror,
+      mirror: {
+        ...mirror.getDebugState(),
+        shown: scene.backgroundNode === defaultBackdrop,
+        presetShown: presetBackdropShown && !!getPreset().mirror,
+      },
       ground: {
         height: floorUniforms.height.value,
         center: floorUniforms.center.value.toArray(),

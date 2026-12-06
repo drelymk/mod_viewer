@@ -494,6 +494,8 @@ class _ThreadingTCPServer(socketserver.ThreadingTCPServer):
     """Serve independent browser requests without serializing the UI."""
 
     daemon_threads = True
+    # The default listen backlog of 5 refuses connections when a page fetches many blobs at once.
+    request_queue_size = 128
 
 
 def start(*, require_ui_assets=True):

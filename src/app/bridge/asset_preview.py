@@ -260,8 +260,8 @@ class AssetPreview:
     def get_animation(self, token, clip_id):
         return self._animation_owner(token).load(token, clip_id)
 
-    def get_animation_props(self, token):
-        return self._animation_owner(token).load_props(token)
+    def get_animation_props(self, token, clips=None, loaded=None):
+        return self._animation_owner(token).load_props(token, clips, loaded)
 
     def pick_asset_texture_file(self, window, folder_path, texture_role=None):
         """Register a chosen Asset texture using the facade-owned window."""
