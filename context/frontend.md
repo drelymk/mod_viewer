@@ -81,10 +81,16 @@
   material reinterpretation. Preset floors composite in the background node (not
   geometry); cached IBL captures the floorless sky; ambient/hemisphere tints share
   the backdrop palette. Procedural floors only modulate that palette around its mean
-  and fade detail by pixel footprint.
+  and fade detail by pixel footprint, as do sky clouds and stars (Night's moon sits
+  toward its key light). Displayed backdrops (Default's vignette
+  included) are dithered; IBL captures never are. Presets tint/scale the shared
+  material viewer rim through uniforms, never extra directional lights. Default's
+  mirror is the only reflector: one no-bounce pass per frame, composited into its
+  backdrop (masked by reflected depth), never geometry.
 - Floor, grid and shadow receiver share one ground frame locked from the visible
   rest-pose base (never padded animation bounds) at fit/load, re-anchored only by
-  quarter turns or Reset View. Selecting a game-rig clip seats its height once on
+  quarter turns or Reset View. The camera near plane never clips the visible
+  floor; the home view leaves room under the model for floor and mirror. Selecting a game-rig clip seats its height once on
   the Avatar ground (y = 0 through the `mesh-space` root); stopping restores the
   rest base. Shadow frustums grow in model-scaled steps and snap to texels.
 - Outlines are child inverted hulls sharing geometry; wireframe/debug suppression

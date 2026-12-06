@@ -255,7 +255,7 @@ def main():
     parser.add_argument(
         "--presets",
         nargs="+",
-        choices=["default", "studio", "indoor", "outdoor", "sunset"],
+        choices=["default", "studio", "indoor", "outdoor", "sunset", "night"],
         default=["outdoor", "sunset"],
     )
     parser.add_argument(

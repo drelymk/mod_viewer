@@ -3,6 +3,7 @@
 // through stable TSL nodes and their bindings are changed in place.
 
 import {
+  Color,
   DataTexture,
   DoubleSide,
   MeshPhysicalNodeMaterial,
@@ -433,14 +434,35 @@ function applyDebugOverride(state, result) {
   return state.debugActiveNode.lessThan(0.5).select(result, vec4(state.debugOutputNode, result.a));
 }
 
+// Environment-owned rim look shared by every material: a tint the silhouette
+// leans toward and a strength scale. Uniforms keep preset changes rebuild-free.
+const RIM_TINT_MIX = 0.45;
+const viewerRimTintNode = uniform(new Color(1, 1, 1));
+const viewerRimScaleNode = uniform(1);
+
+/** Apply an environment preset's rim `{ color, strength }`. */
+export function setViewerRimLook({ color: tint, strength }) {
+  viewerRimTintNode.value.set(tint);
+  viewerRimScaleNode.value = strength;
+}
+
+/** The active rim look, for diagnostics and tests. */
+export function getViewerRimLook() {
+  return { color: viewerRimTintNode.value.getHex(), strength: viewerRimScaleNode.value };
+}
+
 function applyViewerRim(state, result) {
   if (!state?.rimEnabledNode || !state?.rimStrengthNode || !state?.rimPowerNode) {
     return result;
   }
   const facing = abs(normalView.dot(positionViewDirection)).clamp(0, 1);
   const edge = float(1).sub(facing);
-  const amount = edge.pow(state.rimPowerNode).mul(state.rimStrengthNode).mul(state.rimEnabledNode);
-  const tint = mix(diffuseColor.rgb, vec3(1), float(0.2));
+  const amount = edge
+    .pow(state.rimPowerNode)
+    .mul(state.rimStrengthNode)
+    .mul(viewerRimScaleNode)
+    .mul(state.rimEnabledNode);
+  const tint = mix(diffuseColor.rgb, viewerRimTintNode, float(RIM_TINT_MIX));
   return vec4(result.rgb.add(tint.mul(amount)), result.a);
 }
 

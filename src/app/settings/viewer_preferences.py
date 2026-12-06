@@ -13,7 +13,7 @@ BOOLEAN_KEYS = {
 }
 CHOICES = {
     "language": ("en", "zh-CN", "ja", "ko", "es", "ru"),
-    "environment": ("default", "studio", "indoor", "outdoor", "sunset"),
+    "environment": ("default", "studio", "indoor", "outdoor", "sunset", "night"),
     "textureMode": ("all", "diffuse-normal", "diffuse", "none"),
 }
 RANGES = {"ambientOcclusion": (0, 1), "keyLightIntensity": (0, 1.5),

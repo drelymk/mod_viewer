@@ -11,11 +11,13 @@ import { requestRender, setRenderCallback } from './render-scheduler.js';
 import { setCharacterShadowGeometryInvalidator, setCharacterShadowMapInvalidator } from './shadow-invalidation.js';
 import { createViewportRenderPipeline } from './viewport-render-pipeline.js';
 import { createViewGizmoController } from './view-gizmo-controller.js';
+import { createViewerGrid } from './viewer-grid.js';
 import { createPhysicsDragController } from './physics-drag-controller.js';
 import { t } from '../i18n/index.js';
 import { setMaxTextureDimension } from '../textures/gpu-limits.js';
 import { waitForModelTextures } from '../mesh/mesh-factory.js';
 import { setAnimationComputeRenderer, withAnimationGpuAccess } from '../mesh/deformation-gpu.js';
+import { setViewerRimLook } from '../mesh/material-profile.js';
 
 const container = document.getElementById('canvas-container');
 const openButton = document.getElementById('open-btn');
@@ -125,7 +127,7 @@ const keyLight = new THREE.DirectionalLight(0xffffff, 1);
 keyLight.position.set(5, 10, 7);
 scene.add(keyLight, keyLight.target);
 
-const grid = new THREE.GridHelper(4, 20, 0x21262d, 0x161b22);
+const grid = createViewerGrid();
 scene.add(grid);
 
 export const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.001, 1000);
@@ -161,6 +163,7 @@ const environmentController = createEnvironmentController({
   lightTarget: keyLight.target,
   onVisualChange: requestRender,
 });
+setViewerRimLook(environmentController.getPreset().rim);
 window.addEventListener('pagehide', (event) => {
   if (!event.persisted) environmentController.dispose();
 });
@@ -265,7 +268,10 @@ export const rendererReady = initializeRenderer()
 
 export function setEnvironmentPreset(id) {
   const changed = environmentController.setPreset(id);
-  if (changed) requestRender();
+  if (changed) {
+    setViewerRimLook(environmentController.getPreset().rim);
+    requestRender();
+  }
   return changed;
 }
 

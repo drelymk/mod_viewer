@@ -5,6 +5,23 @@ import { computeModelBounds } from './model-bounds.js';
 import { gameProfile } from '../app/game-profiles.js';
 
 const INITIAL_CAMERA_DIRECTION = new THREE.Vector3(0, 0, 1);
+// The home view (load and Reset View) leaves room under the model for the
+// floor, shadow and mirror: it sits back farther and aims slightly below the
+// model's centre, so the model fills about three fifths of the view height.
+// Only the camera moves; render resolution and detail are unchanged.
+const HOME_DISTANCE_SCALE = 1.45;
+const HOME_TARGET_DROP = 0.15;
+// The near plane stops at this fraction of the nearest visible floor depth,
+// but not below MIN_NEAR_FRACTION of the model depth (thin-layer precision).
+const FLOOR_NEAR_MARGIN = 0.9;
+const MIN_NEAR_FRACTION = 0.05;
+const CORNERS = [
+  [-1, -1],
+  [1, -1],
+  [-1, 1],
+  [1, 1],
+];
+const FLOOR_RAY = new THREE.Vector3();
 const INITIAL_CAMERA_UP = new THREE.Vector3(0, 1, 0);
 
 export function shouldApplyUprightRotation({ gameId, rawSize } = {}) {
@@ -49,6 +66,25 @@ export function createCameraFrame({
     updateViewport();
   }
 
+  // View depth of the nearest visible point of the ground plane (the grid,
+  // shadow receiver and mirror share it), or Infinity when it is out of view.
+  // Linear depth over the visible floor polygon is smallest at a frustum
+  // corner ray, so the four corners bound it.
+  function nearestFloorDepth() {
+    const height = camera.position.y - grid.position.y;
+    if (!(height > 0)) return Infinity;
+    const tanY = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) / (camera.zoom || 1);
+    const tanX = tanY * camera.aspect;
+    let nearest = Infinity;
+    for (const [sx, sy] of CORNERS) {
+      // transformDirection normalizes; scale back to one unit of view depth.
+      const length = Math.hypot(sx * tanX, sy * tanY, 1);
+      const descent = -FLOOR_RAY.set(sx * tanX, sy * tanY, -1).transformDirection(camera.matrixWorld).y * length;
+      if (descent > 1e-6) nearest = Math.min(nearest, height / descent);
+    }
+    return nearest;
+  }
+
   function updateClipping() {
     // Arcball can restore startup planes during scaling; reapply model-scaled
     // clipping after its update.
@@ -59,8 +95,11 @@ export function createCameraFrame({
     const nearestDepth = bounds.isEmpty() ? 0 : -bounds.max.z;
     const farthestDepth = bounds.isEmpty() ? 0 : -bounds.min.z;
     // A tiny fixed near plane loses separation between thin surfaces at distance.
-    // Keep half the space before the closest bounds free for close inspection.
-    const requiredNear = Math.max(clipNear, nearestDepth * 0.5);
+    // Keep half the space before the closest bounds free for close inspection,
+    // pulled in so the floor in front of the model is not clipped.
+    const modelNear = nearestDepth * 0.5;
+    const floorNear = Math.max(nearestFloorDepth() * FLOOR_NEAR_MARGIN, nearestDepth * MIN_NEAR_FRACTION);
+    const requiredNear = Math.max(clipNear, Math.min(modelNear, floorNear));
     const requiredFar = Math.max(clipFar, viewDistance * 4, farthestDepth * 1.5, 100);
     if (camera.near !== requiredNear || camera.far !== requiredFar) {
       camera.near = requiredNear;
@@ -69,7 +108,7 @@ export function createCameraFrame({
     }
   }
 
-  function frameView(meshes = [], direction = null, targetYOffset = 0) {
+  function frameView(meshes = [], direction = null, targetYOffset = 0, distanceScale = 1) {
     const box = computeModelBounds(meshes);
     if (box.isEmpty()) return;
     if (!clippingMeshes.length) clippingMeshes = [...meshes];
@@ -79,7 +118,8 @@ export function createCameraFrame({
     const radius = Math.max(size.length() * 0.5, 0.001);
     updateViewport();
     const narrowScale = Math.max(1, 1 / camera.aspect);
-    const distance = (radius / Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5))) * 1.15 * narrowScale;
+    const distance =
+      (radius / Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5))) * 1.15 * narrowScale * distanceScale;
     const offset = direction ? direction.clone().normalize() : camera.position.clone().sub(controls.target).normalize();
     if (offset.lengthSq() < 0.01) offset.set(0.3, 0.5, 1).normalize();
     controls.target.copy(center);
@@ -91,6 +131,10 @@ export function createCameraFrame({
     camera.updateProjectionMatrix();
     controls.update();
     updateClipping();
+  }
+
+  function frameHome(meshes, height) {
+    frameView(meshes, INITIAL_CAMERA_DIRECTION, -height * HOME_TARGET_DROP, HOME_DISTANCE_SCALE);
   }
 
   function currentModelPivot() {
@@ -215,10 +259,9 @@ export function createCameraFrame({
     }
     const size = box.getSize(new THREE.Vector3());
     camera.up.copy(INITIAL_CAMERA_UP);
-    frameView(
+    frameHome(
       homeView.meshes.map(({ mesh }) => mesh),
-      INITIAL_CAMERA_DIRECTION,
-      size.y * 0.08,
+      size.y,
     );
     camera.updateMatrix();
     camera.updateMatrixWorld();
@@ -315,7 +358,7 @@ export function createCameraFrame({
 
     cancelViewSnap?.();
     camera.up.copy(INITIAL_CAMERA_UP);
-    frameView(meshes, INITIAL_CAMERA_DIRECTION, boxSize.y * 0.08);
+    frameHome(meshes, boxSize.y);
     onModelFit?.(size);
     if (!preserveHomeView) {
       homeView = {

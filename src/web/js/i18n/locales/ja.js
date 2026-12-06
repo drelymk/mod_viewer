@@ -160,6 +160,7 @@ export default {
   'environment.preset.indoor': '屋内',
   'environment.preset.outdoor': '屋外',
   'environment.preset.sunset': '夕焼け',
+  'environment.preset.night': '夜',
   'renderer.webgpuUnavailable': 'WebGPUを利用できません',
   'renderer.webgpuRequired': 'このバージョンのMod ViewerにはWebGPUが必要です。',
   'renderer.failure':

@@ -137,6 +137,7 @@ export default {
   'environment.preset.indoor': 'Indoor',
   'environment.preset.outdoor': 'Outdoor',
   'environment.preset.sunset': 'Sunset',
+  'environment.preset.night': 'Night',
   'renderer.webgpuUnavailable': 'WebGPU unavailable',
   'renderer.webgpuRequired': 'WebGPU is required by this version of Mod Viewer.',
   'renderer.failure':
