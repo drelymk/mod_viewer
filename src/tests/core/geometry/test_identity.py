@@ -174,6 +174,19 @@ def test_render_identity_compares_the_textures_the_viewer_resolves(first, second
     assert (_draw(**first).render_identity() == _draw(**second).render_identity()) is same
 
 
+def test_render_identity_memo_matches_unmemoized_identity_for_shared_conditions():
+    shared = [[_TOGGLE]]
+    first = _draw(texture_variants=[{"conditions": shared, "file": "b.dds"}])
+    second = _draw(texture_variants=[{"conditions": shared, "file": "b.dds"}])
+    equal_copy = _draw(texture_variants=[{"conditions": [[dict(_TOGGLE)]], "file": "b.dds"}])
+    memo = {}
+
+    memoized = [draw.render_identity(memo) for draw in (first, second, equal_copy)]
+
+    assert memoized == [draw.render_identity() for draw in (first, second, equal_copy)]
+    assert memoized[0] == memoized[1] == memoized[2]
+
+
 def test_mesh_identity_without_geometry_evidence_is_still_present():
     identity = make_mesh_identity(
         _draw(geometry_match=None), source=None, component=None)

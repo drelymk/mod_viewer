@@ -2,6 +2,7 @@
 
 import { viewerState, samePath } from './state.js';
 import { syncModelExportAvailability } from './model-export.js';
+import { expandConditionTable } from './condition-table.js';
 import {
   assetTextureExportState,
   exportAssetTextures,
@@ -238,6 +239,8 @@ export async function displayMeshPayload(
     onReload = reloadCurrentMod,
   } = {},
 ) {
+  // Every display entry point expands bridge condition tables (no-op if absent).
+  expandConditionTable(payload);
   const geometry = payload.geometry;
   if (geometry) {
     await measureAsyncLoadStage('geometry_fetch_arraybuffer', async () => {

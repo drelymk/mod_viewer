@@ -28,7 +28,7 @@ from .stream_sets import stream_set_lookup
 from .skin_pass_palette import skin_pass_palette_sources, skin_pass_position_hashes
 from .binding_history_palette import binding_history_palette_sources
 from .texture_roles import (TextureOverrideIndex, _condition_group_is_consistent,
-                            _condition_difference)
+                            _condition_difference, _freeze_dnf)
 
 
 def _merged_draw_path(occurrence, root, helpers):
@@ -106,15 +106,46 @@ def _paired_binding_conditions(conditions, *guards):
     return paired
 
 
-def _resolved_texture_assignments(assignments, resolve_file, draw_conditions=None):
+class _BranchCompatibility:
+    """Memoize whether a draw guard and an assignment guard can both hold.
+
+    Conditions are interned by content once per object; the cache lives for one
+    ``build_draw_groups`` pass, whose authored condition lists are read-only.
+    """
+
+    def __init__(self):
+        self._by_object = {}
+        self._by_content = {}
+        self._results = {}
+
+    def _key(self, dnf):
+        if id(dnf) not in self._by_object:
+            content = self._by_content.setdefault(_freeze_dnf(dnf), len(self._by_content))
+            self._by_object[id(dnf)] = (dnf, content)
+        return self._by_object[id(dnf)][1]
+
+    def compatible(self, draw_conditions, conditions):
+        key = (self._key(draw_conditions), self._key(conditions))
+        result = self._results.get(key)
+        if result is None:
+            result = any(
+                _condition_group_is_consistent([*draw_group, *binding_group])
+                for draw_group in draw_conditions
+                for binding_group in conditions)
+            self._results[key] = result
+        return result
+
+
+def _resolved_texture_assignments(assignments, resolve_file, draw_conditions=None,
+                                  compatibility=None):
+    if compatibility is None:
+        compatibility = _BranchCompatibility()
     resolved = []
     for assignment in assignments:
         # A binding from a disjoint branch cannot affect this draw. Keep the
         # surviving history in authored order, including repeated resources.
-        if draw_conditions and assignment["cond"] and not any(
-                _condition_group_is_consistent([*draw_group, *binding_group])
-                for draw_group in draw_conditions
-                for binding_group in assignment["cond"]):
+        if draw_conditions and assignment["cond"] and not compatibility.compatible(
+                draw_conditions, assignment["cond"]):
             continue
         file = resolve_file(assignment["res"])
         if not file and str(assignment["res"]).casefold() != "null":
@@ -126,11 +157,11 @@ def _resolved_texture_assignments(assignments, resolve_file, draw_conditions=Non
     return resolved
 
 
-def _apply_diffuse_state(draw, authored, resolve_file):
+def _apply_diffuse_state(draw, authored, resolve_file, compatibility=None):
     history = _resolved_texture_assignments(
-        authored.diffuse_history, resolve_file, draw.conditions)
+        authored.diffuse_history, resolve_file, draw.conditions, compatibility)
     variants = _resolved_texture_assignments(
-        authored.diffuse_variants, resolve_file, draw.conditions) or history
+        authored.diffuse_variants, resolve_file, draw.conditions, compatibility) or history
     if variants:
         if (any(not item["conditions"] for item in history)
                 or _condition_difference(draw.conditions, variants[0]["conditions"]) is None):
@@ -159,11 +190,11 @@ def _apply_diffuse_state(draw, authored, resolve_file):
         draw.texture_assignments = history
 
 
-def _apply_auxiliary_map_state(draw, authored, resolve_file):
+def _apply_auxiliary_map_state(draw, authored, resolve_file, compatibility=None):
     for channel, state in authored.auxiliary_maps.items():
         assignments = state.get("history") or state.get("variants") or []
         resolved = _resolved_texture_assignments(
-            assignments, resolve_file, draw.conditions)
+            assignments, resolve_file, draw.conditions, compatibility)
         default_file = None
         for item in resolved:
             if not item["conditions"]:
@@ -378,6 +409,7 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
         return owner["bindings"]
 
     groups = []
+    compatibility = _BranchCompatibility()
     for section_name, info in draw_sections:
         if info.get("unresolved_draws") and not info["draws"]:
             continue
@@ -782,8 +814,8 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                     draw.skinning_source = replace(skin, bone_id_namespace="wwmi_component",
                                                    bone_id_domain=wwmi_component_domain(*native_component))
                     skinning_resolution["resolution_source"] = "verified_component"
-            _apply_diffuse_state(draw, authored, resolve_texture_file)
-            _apply_auxiliary_map_state(draw, authored, resolve_texture_file)
+            _apply_diffuse_state(draw, authored, resolve_texture_file, compatibility)
+            _apply_auxiliary_map_state(draw, authored, resolve_texture_file, compatibility)
             draw.texture_provenance = {
                 role: provenance
                 for role, provenance in draw.texture_provenance.items()

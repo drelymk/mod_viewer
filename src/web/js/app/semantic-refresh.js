@@ -1,6 +1,7 @@
 // Staged-edit semantic refreshes, guarded against older responses winning.
 
 import { viewerState, samePath } from './state.js';
+import { expandConditionTable } from './condition-table.js';
 import { refreshAll, setStateRules, updateMeshSemantics } from '../mesh/visibility.js';
 import { refreshAutomaticTextureBoundaries, refreshMeshAssetDiagnostics } from '../panels/mesh-panel.js';
 import { buildMenuPanel } from '../panels/menu-panel.js';
@@ -89,7 +90,7 @@ async function applyMeshSemanticResult(result, afterUpdate = null) {
 async function requestSemanticResult(path, epoch, request, errorKey) {
   let result;
   try {
-    result = await request(path);
+    result = expandConditionTable(await request(path));
   } catch (error) {
     if (semanticRefreshIsCurrent(path, epoch)) {
       await alertDialog(t(errorKey, { detail: error }));

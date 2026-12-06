@@ -318,6 +318,23 @@ def test_load_mod_forwards_disabled_ini_flag(monkeypatch, action):
     assert calls == [("mod", True)]
 
 
+@pytest.mark.parametrize("method", [
+    "load_mod", "import_mod", "get_mesh_semantics", "get_semantic_state"])
+def test_mesh_payload_routes_send_variant_conditions_through_condition_table(monkeypatch, method):
+    api = ModViewerAPI()
+    condition = [[{"var": "$fixture_toggle", "value": "1", "negate": False}]]
+    payload = {"meshes": {"Mesh": {"texture_variants": [
+        {"conditions": condition, "file": "fixture.dds"}]}}}
+    monkeypatch.setattr(api._asset_preview, "clear_preview", lambda: None)
+    monkeypatch.setattr(api._asset_preview, "clear_fill", lambda: None)
+    monkeypatch.setattr(api._mod_preview, method, lambda *args, **kwargs: payload)
+
+    result = getattr(api, method)("mod")
+
+    assert result["condition_table"] == [condition]
+    assert result["meshes"]["Mesh"]["texture_variants"][0]["conditions"] == 0
+
+
 def test_import_rejects_browser_invented_folder_before_reading(monkeypatch, tmp_path):
     api = ModViewerAPI()
     api._access._authorized_roots.clear()

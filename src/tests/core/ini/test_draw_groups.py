@@ -2,11 +2,38 @@
 
 import pytest
 
-from core.ini.draw_groups import build_draw_groups
+from core.ini.draw_groups import (
+    _BranchCompatibility, _resolved_texture_assignments, build_draw_groups)
 from core.ini.draw_scan import _run_target_name, _scan_sections_for_draws
 from core.ini.sections import extract_resources, parse_sections
 from tests.support.model_data import standard_component_resources
 from tests.support.provenance import visible
+
+
+def _toggle_group(var, value="1"):
+    return [{"var": var, "value": value, "negate": False}]
+
+
+def test_shared_branch_compatibility_matches_uncached_resolution():
+    assignments = [
+        {"cond": [_toggle_group("$branch_a")], "res": "ResourceA"},
+        {"cond": [_toggle_group("$branch_b")], "res": "ResourceB"},
+        {"cond": [], "res": "ResourceC"},
+    ]
+    resolve = lambda res: res.lower() + ".dds"  # noqa: E731
+    disjoint = [_toggle_group("$branch_a", "0")]
+    selected = [_toggle_group("$branch_a")]
+    selected_copy = [_toggle_group("$branch_a")]
+    compatibility = _BranchCompatibility()
+
+    for draw_conditions in (disjoint, selected, selected_copy, disjoint):
+        cached = _resolved_texture_assignments(
+            assignments, resolve, draw_conditions, compatibility)
+        assert cached == _resolved_texture_assignments(assignments, resolve, draw_conditions)
+    assert [item["file"] for item in cached] == ["resourceb.dds", "resourcec.dds"]
+    assert [item["file"] for item in _resolved_texture_assignments(
+        assignments, resolve, selected, compatibility)] == [
+        "resourcea.dds", "resourceb.dds", "resourcec.dds"]
 
 
 @pytest.mark.parametrize("change,accepted", [
