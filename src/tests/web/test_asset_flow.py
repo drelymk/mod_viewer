@@ -177,6 +177,29 @@ def test_missing_asset_parts_are_explicit_transient_and_removed_on_reload(viewer
     assert bridge_calls(page, 'export') == []
 
 
+def test_asset_fill_shares_a_texture_key_the_mod_already_shows(viewer):
+    base = textured_payload()
+    base['asset_resolution'] = {'configured_roots': 1}
+    fill = textured_payload()
+    fill['meshes'] = {'fill-00': fill['meshes'].pop('mesh-00')}
+    fill['meshes']['fill-00'].update(component='component-01', asset_fill=True)
+    shared = next(iter(fill['textures']))
+    fill['textures'] = {shared: fill['textures'][shared]}
+    page = viewer({'fixture-01': base, 'fixture-fill': fill})
+    open_model(page, 'fixture-01')
+    wait_loaded(page)
+    identity = """async key => (await import('./js/mesh/mesh-factory.js')).getTexturePreviewIdentity(key)"""
+    page.evaluate(f"async key => {{ window.__sharedIdentity = await ({identity})(key); }}", shared)
+    page.locator('#asset-fill-btn').click()
+    page.wait_for_function('document.querySelector("#asset-fill-btn").dataset.state === "remove"')
+    # The fill reuses the live texture instead of replacing and disposing it.
+    assert page.evaluate(f"async key => (await ({identity})(key)) === window.__sharedIdentity", shared)
+    page.locator('#asset-fill-btn').click()
+    page.wait_for_function('document.querySelector("#asset-fill-btn").dataset.state === "load"')
+    # Removing the fill leaves the mod's texture registered.
+    assert page.evaluate("""async key => (await import('./js/mesh/mesh-factory.js')).hasTexture(key)""", shared)
+
+
 def test_settings_auto_restore_lifecycle_is_persistent_and_preview_only(viewer):
     base = model_payload()
     base['asset_resolution'] = {'configured_roots': 1}

@@ -15,6 +15,7 @@ from ..geometry.identity import (DrawOccurrence, GeometryMatch,
 from .dnf import (DNF_TRUE, build_bool_alias_map, dnf_and, dnf_not, dnf_or,
                   normalize_dnf, parse_condition_dnf)
 from .menu import extract_menu_var_names
+from .path_values import PathValues
 from .state import extract_state_rules
 from .toggles import extract_toggle_var_names
 from .texture_roles import (
@@ -186,32 +187,55 @@ def _buffer_resource_at_draw(history, conditions, fallback):
                  if _condition_difference(conditions, item["conditions"]) is None), fallback)
 
 
+def _branch_scope(cond_stack):
+    """Identify the open branch of every enclosing conditional frame."""
+    return tuple((frame["seq"], len(frame["branches"])) for frame in cond_stack)
+
+
 def _index_draws_at_join(authored, history, visibility_vars, vertex_history,
-                         animation_vars=()):
-    """Resolve conditional IB and direct VB snapshots at the authored draw."""
+                         animation_vars=(), *, index_dominates=False, cache=None):
+    """Resolve conditional IB and direct VB snapshots at the authored draw.
+
+    ``index_dominates`` says the latest ``ib`` binding sits in the draw's own
+    branch or an enclosing one, so every path to the draw executed it. That
+    binding is then the draw's IB even when guards on runtime variables keep
+    the DNF history from proving it.
+
+    ``cache`` memoizes the per-binding condition split for one section scan:
+    its histories only grow, so each binding is split once, not once per draw.
+    """
     if any(authored.animation_conditions):
         return [authored]
+    cache = {} if cache is None else cache
+
+    def split(item):
+        key = id(item)
+        found = cache.get(key)
+        if found is None or found[0] is not item:
+            ordinary_conditions, animated = _split_animation_conditions(
+                item["conditions"], animation_vars)
+            found = (item, {**item, "conditions": ordinary_conditions}, animated,
+                     frame_condition(animated, animation_vars))
+            cache[key] = found
+        return found
+
     vertex_histories = {}
     for item in vertex_history:
         vertex_histories.setdefault(item["slot"], []).append(item)
     candidates = {}
     for item in [*history, *vertex_history]:
-        _, animated = _split_animation_conditions(item["conditions"], animation_vars)
-        candidate = frame_condition(animated, animation_vars)
+        _, _, animated, candidate = split(item)
         if candidate is not None:
             candidates[candidate] = animated
     # Partition ordinary guards only. Frame writes are an ordered program on
     # this draw, not independent renderable alternatives.
-    def ordinary(item):
-        conditions, _ = _split_animation_conditions(item["conditions"], animation_vars)
-        return {**item, "conditions": conditions}
-
-    ordinary_history = [ordinary(item) for item in history]
+    ordinary_history = [split(item)[1] for item in history]
     ordinary_vertices = {
-        slot: [ordinary(item) for item in vertex_histories.get(slot, ())]
+        slot: [split(item)[1] for item in vertex_histories.get(slot, ())]
         for slot in authored.vertex_resources}
     draws = [authored]
-    for assignments in [ordinary_history, *ordinary_vertices.values()]:
+    index_assignments = [] if index_dominates else [ordinary_history]
+    for assignments in [*index_assignments, *ordinary_vertices.values()]:
         resolved = []
         for draw in draws:
             remaining = draw.binding_conditions
@@ -250,7 +274,7 @@ def _index_draws_at_join(authored, history, visibility_vars, vertex_history,
             draw.conditions, animation_vars)
         draw.index_resource = _buffer_resource_at_draw(
             ordinary_history, draw.binding_conditions, None
-        ) if history else authored.index_resource
+        ) if history and not index_dominates else authored.index_resource
         draw.vertex_resources = {}
         for slot, assignments in ordinary_vertices.items():
             value = _buffer_resource_at_draw(
@@ -472,6 +496,21 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
 
     def scan(info, cond_stack, visiting, section_name, phase,
              execution_path=()):
+        values = info["_path_values"]
+        scope = values.enter_scope(section_locals(section_name))
+        scan_commands(info, cond_stack, visiting, section_name, phase,
+                      execution_path, values)
+        values.leave_scope(scope)
+
+    local_names = {}
+
+    def section_locals(section_name):
+        if section_name not in local_names:
+            local_names[section_name] = PathValues.locals_of(commands[section_name])
+        return local_names[section_name]
+
+    def scan_commands(info, cond_stack, visiting, section_name, phase,
+                      execution_path, values):
         draw_ordinal = 0
         run_ordinal = 0
         for command in commands[section_name]:
@@ -491,10 +530,6 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             if info["src"] is None:
                 info["src"] = line_source(raw)
             low = line.lower()
-            bone_offset = assignment_re(bone_offset_variables(), r"(\d+)").match(line)
-            if bone_offset:
-                info["_cur_skinning_bone_offset"] = int(
-                    bone_offset.group(1))
             match_elif = re.match(r"(?:else\s+if|elif)\s+(.*)$", line, re.I)
             if match_elif:
                 if cond_stack:
@@ -504,24 +539,36 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     frame["cur"] = dnf_and(dnf_not(frame["seen"]), branch)
                     frame["seen"] = dnf_or(frame["seen"], branch)
                     frame["branches"].append(line)
+                    values.next_branch(frame, match_elif.group(1).strip())
                 continue
             if low.startswith("if "):
                 branch = parse_condition_dnf(line[3:].strip(), alias_map)
                 seq_counter[0] += 1
-                cond_stack.append({
-                    "cur": branch, "seen": branch, "seq": seq_counter[0],
-                    "branches": [line]})
+                frame = {"cur": branch, "seen": branch, "seq": seq_counter[0],
+                         "branches": [line]}
+                values.open(frame, cond_stack, line[3:].strip())
+                cond_stack.append(frame)
                 continue
             if low == "else":
                 if cond_stack:
                     frame = cond_stack[-1]
                     frame["cur"] = dnf_not(frame["seen"])
                     frame["branches"].append(line)
+                    values.next_branch(frame)
                 continue
             if low == "endif":
                 if cond_stack:
-                    cond_stack.pop()
+                    values.close(cond_stack.pop())
                 continue
+            # A branch proven dead by values this path already assigned never
+            # executes: it contributes no state, calls or draws.
+            if not values.active(cond_stack):
+                continue
+            values.assign(line)
+            bone_offset = assignment_re(bone_offset_variables(), r"(\d+)").match(line)
+            if bone_offset:
+                info["_cur_skinning_bone_offset"] = int(
+                    bone_offset.group(1))
             check = re.fullmatch(r"checktextureoverride\s*=\s*ps-t(\d+)", line, re.I)
             if check:
                 record_texture_checks(info, (int(check[1]),), cond_stack)
@@ -647,11 +694,12 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 if slot <= 2 and value and not info[f"vb{slot}"]:
                     info[f"vb{slot}"] = value
                 info["_cur_vertex_resources"][slot] = value
-            match = re.match(r"ib\s*=\s*(\S+)", line, re.I)
+            match = re.match(r"ib\s*=\s*(?:ref\s+)?(\S+)", line, re.I)
             if match:
                 if not info["ib"]:
                     info["ib"] = match.group(1)
                 info["_cur_ib"] = match.group(1)
+                info["_cur_ib_scope"] = (phase, _branch_scope(cond_stack))
                 combined = DNF_TRUE
                 for frame in cond_stack:
                     combined = dnf_and(combined, frame["cur"])
@@ -716,9 +764,14 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     slot_textures=slot_snapshot(info),
                     texture_checks=texture_check_snapshot(info),
                 )
+                ib_phase, ib_scope = info.get("_cur_ib_scope") or (None, None)
+                scope = _branch_scope(cond_stack)
                 info["auto_draws" if automatic else "draws"].extend(_index_draws_at_join(
                     authored, info["index_binding_history"], visibility_vars,
-                    info["vertex_binding_history"], public_animation_vars))
+                    info["vertex_binding_history"], public_animation_vars,
+                    index_dominates=(ib_scope is not None and ib_phase == phase
+                                     and scope[:len(ib_scope)] == ib_scope),
+                    cache=info.setdefault("_join_cache", {})))
             semantic = semantic_texture_assignment_re().match(line)
             if semantic:
                 role = _semantic_texture_role(semantic.group(1))
@@ -729,6 +782,9 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             run_match = re.match(r"run\s*=\s*(\S+)", line, re.I)
             if run_match:
                 target_name = _run_target_name(line, section_lookup)
+                if target_name is None or target_name in visiting:
+                    # A recursive or unscanned call may write any variable.
+                    values.forget()
                 if target_name and target_name not in visiting:
                     visiting.add(target_name)
                     for target_phase in run_target_phases(
@@ -779,10 +835,15 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             "_cur_skinning_bone_offset": 0,
             "_texture_checks": [], "_texture_checks_seen": False,
             "_texture_checks_unknown": False,
+            "_path_values": PathValues(
+                {*tracked_vars, *(qualified_vars or {})}),
         }
         for phase in ("pre", "post"):
             scan(info, [], {name}, name, phase)
         info.pop("_cur_ib", None)
+        info.pop("_cur_ib_scope", None)
+        info.pop("_join_cache", None)
+        info.pop("_path_values", None)
         info["diffuse_variants_at_end"] = _effective_role_assignments(
             info.get("_cur_diffuse_variants") or [])
         info["diffuse_history_at_end"] = _effective_role_assignments(

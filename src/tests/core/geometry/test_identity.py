@@ -149,6 +149,31 @@ def test_draw_occurrence_is_not_render_identity():
     assert first.render_identity() == second.render_identity()
 
 
+def _rule(file, conditions=()):
+    return {"conditions": [list(conditions)] if conditions else [], "file": file}
+
+
+_TOGGLE = {"var": "$toggle", "value": "1", "negate": False}
+
+
+@pytest.mark.parametrize("first,second,same", [
+    # The last unconditional assignment replaces the default and every earlier one.
+    (dict(texture_default_file="b.dds", texture_assignments=[_rule("a.dds"), _rule("b.dds")]),
+     dict(texture_default_file="b.dds", texture_assignments=[
+         _rule("a.dds"), _rule("c.dds"), _rule("b.dds")]), True),
+    (dict(light_map_default_file="old.dds", light_map_variants=[_rule("b.dds")]),
+     dict(light_map_default_file="b.dds"), True),
+    # Conditional assignments after it still select textures.
+    (dict(texture_assignments=[_rule("a.dds"), _rule("b.dds", [_TOGGLE])]),
+     dict(texture_assignments=[_rule("c.dds"), _rule("b.dds", [_TOGGLE])]), False),
+    # A lone unconditional diffuse variant is not published: the default decides.
+    (dict(texture_default_file="a.dds", texture_variants=[_rule("b.dds")]),
+     dict(texture_default_file="c.dds", texture_variants=[_rule("b.dds")]), False),
+])
+def test_render_identity_compares_the_textures_the_viewer_resolves(first, second, same):
+    assert (_draw(**first).render_identity() == _draw(**second).render_identity()) is same
+
+
 def test_mesh_identity_without_geometry_evidence_is_still_present():
     identity = make_mesh_identity(
         _draw(geometry_match=None), source=None, component=None)

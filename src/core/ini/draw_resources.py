@@ -158,8 +158,12 @@ def _extract_hash(name):
     return match.group(0).lower() if match else None
 
 
-def _collect_resource_copy_sources(sections, resources):
-    """Resolve explicit resource copy and reference edges."""
+def _collect_resource_copy_sources(sections, resources, skin_blends=None):
+    """Resolve explicit resource copy and reference edges.
+
+    ``skin_blends``, when given, receives the 32-byte Blend inputs of each
+    resource that a skinning dispatch's copied-back UAV writes.
+    """
     resources = ResourceTable.normalize(resources)
     resource_copy_sources = {}
     resource_assignment_re = re.compile(
@@ -183,63 +187,96 @@ def _collect_resource_copy_sources(sections, resources):
                 sources.append(source_resource)
 
     cs_read_re = re.compile(
-        r"^\s*cs-t([12])\s*=\s*(?:ref(?:erence)?\s+)?(\S+)\s*$", re.I)
+        r"^\s*cs-t([12])\s*=\s*(?:(?:ref(?:erence)?|copy)\s+)?(\S+)\s*$",
+        re.I)
     cs_write_re = re.compile(
         r"^\s*cs-u0\s*=\s*(?:ref(?:erence)?\s+)?(\S+)\s*$", re.I)
     cs_u_copy_re = re.compile(
         r"^\s*cs-u(\d+)\s*=\s*copy\s+(Resource\S+)\s*$", re.I)
     cs_u_null_re = re.compile(r"^\s*cs-u(\d+)\s*=\s*null\s*$", re.I)
     resource_u_ref_re = re.compile(
-        r"^\s*(Resource\S+)\s*=\s*ref(?:erence)?\s+cs-u(\d+)\s*$", re.I)
+        r"^\s*(Resource\S+)\s*=\s*(?:ref(?:erence)?|copy)\s+cs-u(\d+)\s*$",
+        re.I)
+
+    def add_unique(mapping, destination, candidates):
+        candidates = [candidate for candidate in candidates
+                      if candidate.lower() != destination.lower()]
+        if not candidates:
+            return
+        known = mapping.setdefault(destination.lower(), [])
+        for candidate in candidates:
+            if all(existing.lower() != candidate.lower() for existing in known):
+                known.append(candidate)
+
+    def skin_dispatch():
+        """File-backed Position and 32-byte Blend inputs of a skinning dispatch."""
+        blends = [blend for blend in cs_inputs.get("2", ())
+                  if _res_get(resources, blend).get("stride") == 32]
+        positions = [position for position in cs_inputs.get("1", ())
+                     if _res_get(resources, position).get("filename")] if blends else []
+        if not positions:
+            return [], []
+        return positions, [blend for blend in blends
+                           if _res_get(resources, blend).get("filename")]
+
     for lines in sections.values():
+        # Each compute input slot keeps its ordered alternatives: a guarded
+        # binding adds one, an unconditional binding replaces them all.
         cs_inputs = {}
         cs_u_sources = {}
+        cs_u_skin = {}
+        depth = 0
         commands = tuple(parse_command_line(raw) for raw in lines)
         ordered = (command for phase in ("pre", "post")
                    for command in phase_commands(commands, phase))
         for command in ordered:
             line = command.text
+            keyword = line.split(None, 1)[0].lower() if line.strip() else ""
+            if keyword == "if":
+                depth += 1
+                continue
+            if keyword == "endif":
+                depth = max(0, depth - 1)
+                continue
             match = cs_read_re.match(line)
             if match:
                 slot, resource_name = match.groups()
                 if resource_name.lower() == "null":
-                    cs_inputs.pop(slot, None)
-                else:
-                    cs_inputs[slot] = resource_name
+                    if not depth:
+                        cs_inputs.pop(slot, None)
+                elif not depth:
+                    cs_inputs[slot] = [resource_name]
+                elif all(existing.lower() != resource_name.lower()
+                         for existing in cs_inputs.get(slot, ())):
+                    cs_inputs.setdefault(slot, []).append(resource_name)
                 continue
             match = cs_u_copy_re.match(line)
             if match:
                 slot, resource_name = match.groups()
                 cs_u_sources[slot] = resource_name
+                # A UAV filled by copy is a scratch output: the skinned result
+                # reaches a resource only through a later copy back.
+                cs_u_skin[slot] = skin_dispatch() if slot == "0" else ([], [])
                 continue
             match = cs_u_null_re.match(line)
             if match:
                 cs_u_sources.pop(match.group(1), None)
+                cs_u_skin.pop(match.group(1), None)
                 continue
             match = resource_u_ref_re.match(line)
             if match:
                 destination, slot = match.groups()
                 copy_source = cs_u_sources.get(slot)
-                if copy_source:
-                    sources = resource_copy_sources.setdefault(
-                        destination.lower(), [])
-                    if all(existing.lower() != copy_source.lower()
-                           for existing in sources):
-                        sources.append(copy_source)
+                positions, blends = cs_u_skin.get(slot, ([], []))
+                add_unique(resource_copy_sources, destination, [
+                    *positions, *([copy_source] if copy_source else ())])
+                if skin_blends is not None:
+                    add_unique(skin_blends, destination, blends)
                 continue
             match = cs_write_re.match(line)
             if not match or match.group(1).lower() == "null":
                 continue
-            output = match.group(1)
-            position = cs_inputs.get("1")
-            blend = cs_inputs.get("2")
-            if (position and blend
-                    and _res_get(resources, position).get("filename")
-                    and _res_get(resources, blend).get("stride") == 32):
-                sources = resource_copy_sources.setdefault(output.lower(), [])
-                if all(existing.lower() != position.lower()
-                       for existing in sources):
-                    sources.append(position)
+            add_unique(resource_copy_sources, match.group(1), skin_dispatch()[0])
     return resource_copy_sources
 
 
