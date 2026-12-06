@@ -1775,7 +1775,6 @@ button:focus-visible, input:focus-visible, select:focus-visible,
 .dock-resizer:focus-visible { outline: none; }
 #left-panel-container > .dock-resizer { right: -7px; }
 #right-dock > .dock-resizer { left: -7px; }
-body:not(.right-dock-visible) #right-dock > .dock-resizer { display: none; }
 body.dock-resizing, body.dock-resizing * { cursor: col-resize !important; user-select: none !important; }
 
 /* Auto-hide: the left dock, right dock and the bottom toolbar group (toolbar + animation
@@ -1783,8 +1782,7 @@ body.dock-resizing, body.dock-resizing * { cursor: col-resize !important; user-s
  * ui/dock-autohide.js sizes each hot zone to that area and adds .dock-revealed to the panels. */
 /* Below the panels (z 110/200) so a shown panel stays clickable, yet the zone keeps the pointer
  * "inside" the group over the empty space beside a short panel, which would otherwise flicker. */
-.dock-hotzone { position: fixed; z-index: 100; background: transparent; }
-.dock-hotzone[hidden] { display: none; }
+.dock-hotzone { position: fixed; z-index: 100; }
 /* The handle is a sliver of the panel itself (same fill, border and blur); it
  * firms up on hover and fades while the panel is shown. */
 .dock-hotzone::after {
@@ -1818,8 +1816,6 @@ body.dock-resizing, body.dock-resizing * { cursor: col-resize !important; user-s
 }
 @media (prefers-reduced-motion: reduce) {
   #left-dock, #right-dock, #tool-panel.viewport-toolbar, .animation-playback { transition: opacity .01s; }
-  #left-dock:not(.dock-revealed) { transform: none; }
-  #right-dock:not(.dock-revealed) { transform: none; }
 }
 .dock-tabs {
   display: grid; gap: 3px; padding: 3px;

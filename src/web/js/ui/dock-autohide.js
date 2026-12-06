@@ -147,20 +147,15 @@ export function initDockAutoHide() {
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(refresh);
   };
-  // Menu/popover visibility changes through these attributes; dock availability through the panel's class.
+  // Menu/popover visibility changes through these attributes; a panel shown, hidden or
+  // resized (including display: none) reaches the ResizeObserver.
   new MutationObserver(schedule).observe(document.body, {
     subtree: true,
     attributes: true,
     attributeFilter: ['hidden', 'aria-expanded'],
   });
-  const availability = new MutationObserver(schedule);
   const resize = new ResizeObserver(schedule);
-  for (const { panels } of groups) {
-    for (const panel of panels) {
-      availability.observe(panel, { attributes: true, attributeFilter: ['class'] });
-      resize.observe(panel);
-    }
-  }
+  for (const { panels } of groups) for (const panel of panels) resize.observe(panel);
   window.addEventListener('resize', schedule);
   refresh();
 }

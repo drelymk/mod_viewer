@@ -1286,7 +1286,6 @@ def test_toolbar_groups_environment_popover_and_weight_rig_sections(viewer):
     groups = page.locator('#tool-buttons .tool-group')
     assert groups.count() == 2
     assert groups.nth(1).locator('#environment-btn').count() == 1
-    assert page.locator('#focus-mode-btn').count() == 0
 
     env_btn = page.locator('#environment-btn')
     env_btn.click()

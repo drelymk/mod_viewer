@@ -43,7 +43,6 @@ function renderRightDock() {
     if (panes[tab]) panes[tab].hidden = !active;
   });
   dock?.classList.toggle('ui-visible', dockEnabled);
-  document.body?.classList.toggle('right-dock-visible', !!activeTab);
   notifyTabChange(activeTab);
 }
 
@@ -59,10 +58,6 @@ export function setRightDockTab(tab, { persist = true } = {}) {
   }
   renderRightDock();
   return true;
-}
-
-export function getRightDockTab() {
-  return selectedTab;
 }
 
 export function setRightDockEnabled(enabled) {

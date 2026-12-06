@@ -348,12 +348,6 @@ export function createUVView(mesh, { expanded = false, onExpanded = () => {}, ge
     }
   }
 
-  function positionOverlay() {
-    if (!overlay) return;
-    layout();
-    void sync();
-  }
-
   function closeOverlay() {
     if (!overlay) return;
     observer.unobserve(overlayBody);
@@ -361,7 +355,6 @@ export function createUVView(mesh, { expanded = false, onExpanded = () => {}, ge
     inline.hidden = false;
     overlay.remove();
     overlay = overlayBody = null;
-    window.removeEventListener('resize', positionOverlay);
     layout();
     syncLabels();
     if (!disposed) expand.focus({ preventScroll: true });
@@ -392,16 +385,16 @@ export function createUVView(mesh, { expanded = false, onExpanded = () => {}, ge
     overlay.append(close, zoomStatus, overlayBody);
     document.getElementById('canvas-container').append(overlay);
     inline.hidden = true;
+    // The overlay fills the viewport, so the ResizeObserver also covers window resizes.
     observer.observe(overlayBody);
-    window.addEventListener('resize', positionOverlay);
-    positionOverlay();
+    layout();
     syncLabels();
     void sync();
     close.focus();
   });
   const observer = new ResizeObserver(() => {
-    if (overlay) positionOverlay();
-    else void sync();
+    if (overlay) layout();
+    void sync();
   });
   observer.observe(inline);
   summary.addEventListener('click', (event) => {

@@ -50,17 +50,10 @@ export function setLeftDockTab(tab) {
   return true;
 }
 
-export function getLeftDockTab() {
-  return activeTab;
-}
-
 export function setMeshesAvailable(value) {
   meshesAvailable = !!value;
+  if (meshesAvailable && !activeTab) activeTab = 'meshes';
   render();
-  if (meshesAvailable && !activeTab) {
-    activeTab = 'meshes';
-    render();
-  }
 }
 
 export function initLeftDock() {
@@ -69,11 +62,7 @@ export function initLeftDock() {
     return;
   }
   const { tabs } = elements();
-  tabs.forEach((tab) =>
-    tab.addEventListener('click', () => {
-      setLeftDockTab(tab.dataset.leftTab);
-    }),
-  );
+  tabs.forEach((tab) => tab.addEventListener('click', () => setLeftDockTab(tab.dataset.leftTab)));
   window.addEventListener(LANGUAGE_CHANGED, render);
   ready = true;
   render();
