@@ -19,6 +19,7 @@ from core.games.registry import game_profiles
 from app.bridge.access import FolderAccess
 from app.bridge.asset_preview import AssetPreview
 from app.bridge import ini as ini_api
+from app.bridge.condition_table import intern_variant_conditions
 from app.bridge import present as present_api
 from app.bridge.mod_preview import ModPreview
 from app.bridge.registry import AssetFolderRegistry, ModFolderRegistry
@@ -288,12 +289,12 @@ class ModViewerAPI:
     def load_mod(self, folder_path, disabled_ini=False):
         self._asset_preview.clear_preview()
         self._asset_preview.clear_fill()
-        return self._mod_preview.load_mod(folder_path, disabled_ini)
+        return intern_variant_conditions(self._mod_preview.load_mod(folder_path, disabled_ini))
 
     def import_mod(self, folder_path, disabled_ini=False):
         self._asset_preview.clear_preview()
         self._asset_preview.clear_fill()
-        return self._mod_preview.import_mod(folder_path, disabled_ini)
+        return intern_variant_conditions(self._mod_preview.import_mod(folder_path, disabled_ini))
 
     def get_present_state(self, folder_path):
         return self._mod_preview.get_present_state(folder_path)
@@ -302,10 +303,10 @@ class ModViewerAPI:
         return self._mod_preview.get_control_state(folder_path)
 
     def get_mesh_semantics(self, folder_path):
-        return self._mod_preview.get_mesh_semantics(folder_path)
+        return intern_variant_conditions(self._mod_preview.get_mesh_semantics(folder_path))
 
     def get_semantic_state(self, folder_path):
-        return self._mod_preview.get_semantic_state(folder_path)
+        return intern_variant_conditions(self._mod_preview.get_semantic_state(folder_path))
 
     def _emit_ui_event(self, name, detail):
         """Push one structured event to the current WebView, if available."""

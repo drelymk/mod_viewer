@@ -17,14 +17,25 @@ from .vertex_attributes import VertexAttributeSource
 from .skinning import SkinningSource
 
 
-def _freeze(value):
-    """Return a deterministic, hashable projection of nested IR state."""
+def _freeze(value, memo=None):
+    """Return a deterministic, hashable projection of nested IR state.
+
+    ``memo`` (one read-only pass over many draws) maps ``id`` of plain lists and
+    dicts to ``(container, frozen)``; holding the container pins its id.
+    """
+    cacheable = memo is not None and type(value) in (list, dict)
+    if cacheable and id(value) in memo:
+        return memo[id(value)][1]
     if isinstance(value, Mapping):
-        return tuple(sorted((key, _freeze(item))
-                            for key, item in value.items()))
-    if isinstance(value, (list, tuple)):
-        return tuple(_freeze(item) for item in value)
-    return value
+        frozen = tuple(sorted((key, _freeze(item, memo))
+                              for key, item in value.items()))
+    elif isinstance(value, (list, tuple)):
+        frozen = tuple(_freeze(item, memo) for item in value)
+    else:
+        return value
+    if cacheable:
+        memo[id(value)] = (value, frozen)
+    return frozen
 
 
 @dataclass(slots=True)
@@ -213,12 +224,13 @@ class DrawCall(MutableMapping):
         """Return the legacy sparse mapping projection for external callers."""
         return {name: self[name] for name in self}
 
-    def render_identity(self):
+    def render_identity(self, memo=None):
         """Stable identity for geometry/material deduplication.
 
         Visibility alternatives, provenance and the generated label are
         deliberately excluded.  Every field below has been reviewed as state
-        that can change the rendered result.
+        that can change the rendered result.  ``memo`` is an optional
+        ``_freeze`` memo for one read-only pass over many draws.
         """
         classified = (set(self._RENDER_IDENTITY_FIELDS)
                       | set(self._NON_RENDER_FIELDS))
@@ -231,7 +243,7 @@ class DrawCall(MutableMapping):
                 f"(unclassified: {missing}; stale: {stale})")
         values = {name: getattr(self, name) for name in self._RENDER_IDENTITY_FIELDS}
         values.update(self._resolved_texture_state())
-        return _freeze(tuple(values[name] for name in self._RENDER_IDENTITY_FIELDS))
+        return _freeze(tuple(values[name] for name in self._RENDER_IDENTITY_FIELDS), memo)
 
     def _resolved_texture_state(self):
         """Texture fields reduced to the textures the viewer can resolve.

@@ -133,9 +133,10 @@ def _animation_families(draws, clocks, group=None):
         by_var.setdefault(str(value["frame_var"]).casefold(), []).append(
             (animation_id, value))
     families = {}
+    memo = {}
     for draw in draws:
         if draw.animation_bindings:
-            signature = draw.render_identity()
+            signature = draw.render_identity(memo)
             for binding in draw.animation_bindings:
                 candidate = frame_condition(binding["animation_conditions"], by_var)
                 if candidate is None:
@@ -166,7 +167,7 @@ def _animation_families(draws, clocks, group=None):
         ]
         if not ranged_candidates:
             continue
-        signature = _freeze(tuple(getattr(draw, field) for field in _ANIMATION_STATIC_FIELDS))
+        signature = _freeze(tuple(getattr(draw, field) for field in _ANIMATION_STATIC_FIELDS), memo)
         family = _animation_family(
             families, frame_var=var, draw=draw, signature=signature,
             candidates=ranged_candidates)
@@ -183,7 +184,7 @@ def _animation_families(draws, clocks, group=None):
     for draw in draws:
         if draw.animation_bindings or any(draw.animation_conditions):
             continue
-        signature = draw.render_identity()
+        signature = None
         for binding in (group or {}).get("animation_vertex_bindings") or ():
             if (binding.get("position_file") != draw.position_file
                     or binding.get("ib_file") != draw.ib_file):
@@ -213,6 +214,8 @@ def _animation_families(draws, clocks, group=None):
             frame_draw = _frame_source_draw(draw, binding)
             if frame_draw is None:
                 continue
+            if signature is None:
+                signature = draw.render_identity(memo)
             family = _animation_family(
                 families, frame_var=var, draw=draw, signature=signature,
                 candidates=ranged_candidates)

@@ -42,9 +42,10 @@ def deduplicate_draws(group, max_draws=0):
     """Merge repeated draw regions while preserving every gate and source."""
     merged = {}
     order = []
+    memo = {}
     for raw_draw in group["draws"]:
         draw = DrawCall.from_mapping(raw_draw, group)
-        key = draw.render_identity()
+        key = draw.render_identity(memo)
         if key not in merged:
             merged[key] = {"draw": draw, "alts": [], "sources": []}
             order.append(key)

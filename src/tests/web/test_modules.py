@@ -530,6 +530,39 @@ def test_payload_meshes_consume_identity_for_mod_and_asset_choices(module_page):
         ], 'rejected': True, 'built': 2}
 
 
+def test_condition_table_expands_shared_variant_conditions_at_the_bridge_boundary(module_page):
+    result = module_page.evaluate("""async () => {
+      const {expandConditionTable} = await import('./js/app/condition-table.js');
+      const table = [[{var: 'toggle_a', value: '1', negate: false}]];
+      const payload = {
+        condition_table: table,
+        meshes: {
+          'mesh-01': {texture_variants: [{conditions: 0, file: 'a.dds'}]},
+          'mesh-02': {light_map_variants: [{conditions: 0, file: 'b.dds'}]},
+        },
+      };
+      const expanded = expandConditionTable(payload);
+      const first = expanded.meshes['mesh-01'].texture_variants[0].conditions;
+      const second = expanded.meshes['mesh-02'].light_map_variants[0].conditions;
+      const plain = {meshes: {}};
+      let rejected = false;
+      try {expandConditionTable({condition_table: table, meshes: {'mesh-03': {
+        texture_variants: [{conditions: 5}]}}});}
+      catch {rejected = true;}
+      return {
+        deepEqual: JSON.stringify(first) === JSON.stringify(table[0]),
+        shared: first === second && first === table[0],
+        tableRemoved: !('condition_table' in expanded),
+        plainUnchanged: expandConditionTable(plain) === plain,
+        rejected,
+      };
+    }""")
+    assert result == {
+        'deepEqual': True, 'shared': True, 'tableRemoved': True,
+        'plainUnchanged': True, 'rejected': True,
+    }
+
+
 def test_menu_paired_actions_preserve_independent_states_through_rebuilds(module_page):
     module_page.route('**/js/mesh/visibility.js', lambda route: route.fulfill(
         content_type='text/javascript', body="""
