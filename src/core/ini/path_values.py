@@ -18,6 +18,7 @@ _WRITE = re.compile(
     r"^(local\s+|global\s+(?:persist\s+)?)?\$([\w\\]+)\s*(=(?!=)|\+=|-=|\*=|/=|%=|//=)\s*(.*)$",
     re.I)
 _DECLARE = re.compile(r"^local\s+\$([\w\\]+)\s*$", re.I)
+_LOCAL = re.compile(r"^local\s+\$([\w\\]+)", re.I)
 _UNKNOWN = frozenset([False, True])
 _TRUE = condition.parse("1")
 _MAX_COMBINATIONS = 256
@@ -79,12 +80,12 @@ class PathValues:
         return [dict(zip(names, (frozenset([value]) for value in combo)))
                 for combo in itertools.product(*(sorted(state[name]) for name in names))]
 
-    def _reaching(self, frame, node, is_branch=True):
+    def _reaching(self, frame, node):
         """Known values under which the chain can enter its next branch.
 
-        ``node`` is the branch guard (None for ``else``); with ``is_branch``
-        false it asks for the implicit fall-through past every guard. Returns
-        None when no assignment of the known values reaches it.
+        ``node`` is the branch guard, or None for ``else`` and the implicit
+        fall-through past every guard. Returns None when no assignment of the
+        known values reaches it.
         """
         entry = frame["entry"]
         guards = frame["guards"]
@@ -96,7 +97,7 @@ class PathValues:
             state = {**entry, **combo}
             if any(False not in self._truth(guard, state) for guard in guards):
                 continue
-            if is_branch and node is not None and True not in self._truth(node, state):
+            if node is not None and True not in self._truth(node, state):
                 continue
             reached.append(combo)
         if not reached:
@@ -123,8 +124,6 @@ class PathValues:
 
     def next_branch(self, frame, expression=None):
         """Enter an ``elif`` (with ``expression``) or ``else`` branch."""
-        if "entry" not in frame:
-            return
         self._close_branch(frame)
         if expression is None:
             frame["has_else"] = True
@@ -132,26 +131,24 @@ class PathValues:
                      expression is None)
 
     def close(self, frame):
-        if "entry" not in frame:
-            return
         self._close_branch(frame)
         outs = frame["outs"]
         if frame["outer"] and not frame["has_else"]:
-            fallthrough = self._reaching(frame, None, is_branch=False)
+            fallthrough = self._reaching(frame, None)
             if fallthrough is not None:
                 outs.append(fallthrough)
         if outs:
             self.values = _join(outs)
 
     def assign(self, line):
-        """Track a variable write; return True when ``line`` is one."""
+        """Track a variable write."""
         declared = _DECLARE.match(line)
         if declared:
             self.values.pop("$" + declared.group(1).casefold(), None)
-            return True
+            return
         match = _WRITE.match(line)
         if not match:
-            return False
+            return
         name = "$" + match.group(2).casefold()
         value = (self._value(self._node(match.group(4).strip()), self.values)
                  if match.group(3) == "=" and name not in self.tracked else None)
@@ -159,7 +156,6 @@ class PathValues:
             self.values[name] = value
         else:
             self.values.pop(name, None)
-        return True
 
     def forget(self):
         """An unscanned call may write any variable."""
@@ -167,16 +163,11 @@ class PathValues:
 
     @staticmethod
     def locals_of(commands):
-        names = set()
-        for command in commands:
-            match = re.match(r"^local\s+\$([\w\\]+)", command.text, re.I)
-            if match:
-                names.add("$" + match.group(1).casefold())
-        return names
+        return {"$" + match.group(1).casefold() for command in commands
+                if (match := _LOCAL.match(command.text))}
 
     def enter_scope(self, names):
-        saved = {name: self.values.pop(name, None) for name in names}
-        return saved
+        return {name: self.values.pop(name, None) for name in names}
 
     def leave_scope(self, saved):
         for name, value in saved.items():

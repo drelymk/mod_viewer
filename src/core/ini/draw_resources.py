@@ -198,37 +198,33 @@ def _collect_resource_copy_sources(sections, resources, skin_blends=None):
         r"^\s*(Resource\S+)\s*=\s*(?:ref(?:erence)?|copy)\s+cs-u(\d+)\s*$",
         re.I)
 
-    def add_sources(destination, candidates):
+    def add_unique(mapping, destination, candidates):
         candidates = [candidate for candidate in candidates
                       if candidate.lower() != destination.lower()]
         if not candidates:
             return
-        sources = resource_copy_sources.setdefault(destination.lower(), [])
+        known = mapping.setdefault(destination.lower(), [])
         for candidate in candidates:
-            if all(existing.lower() != candidate.lower() for existing in sources):
-                sources.append(candidate)
+            if all(existing.lower() != candidate.lower() for existing in known):
+                known.append(candidate)
 
-    def skin_inputs():
-        """File-backed 32-byte Blends of the current dispatch."""
-        return [blend for blend in cs_inputs.get("2", ())
-                if _res_get(resources, blend).get("stride") == 32
-                and _res_get(resources, blend).get("filename")]
-
-    def skinned_positions():
-        """File-backed Position inputs of a 32-byte-Blend skinning dispatch."""
-        if not any(_res_get(resources, blend).get("stride") == 32
-                   for blend in cs_inputs.get("2", ())):
-            return []
-        return [position for position in cs_inputs.get("1", ())
-                if _res_get(resources, position).get("filename")]
+    def skin_dispatch():
+        """File-backed Position and 32-byte Blend inputs of a skinning dispatch."""
+        blends = [blend for blend in cs_inputs.get("2", ())
+                  if _res_get(resources, blend).get("stride") == 32]
+        positions = [position for position in cs_inputs.get("1", ())
+                     if _res_get(resources, position).get("filename")] if blends else []
+        if not positions:
+            return [], []
+        return positions, [blend for blend in blends
+                           if _res_get(resources, blend).get("filename")]
 
     for lines in sections.values():
         # Each compute input slot keeps its ordered alternatives: a guarded
         # binding adds one, an unconditional binding replaces them all.
         cs_inputs = {}
         cs_u_sources = {}
-        cs_u_skinned = {}
-        cs_u_blends = {}
+        cs_u_skin = {}
         depth = 0
         commands = tuple(parse_command_line(raw) for raw in lines)
         ordered = (command for phase in ("pre", "post")
@@ -260,32 +256,27 @@ def _collect_resource_copy_sources(sections, resources, skin_blends=None):
                 cs_u_sources[slot] = resource_name
                 # A UAV filled by copy is a scratch output: the skinned result
                 # reaches a resource only through a later copy back.
-                cs_u_skinned[slot] = skinned_positions() if slot == "0" else []
-                cs_u_blends[slot] = skin_inputs() if cs_u_skinned[slot] else []
+                cs_u_skin[slot] = skin_dispatch() if slot == "0" else ([], [])
                 continue
             match = cs_u_null_re.match(line)
             if match:
                 cs_u_sources.pop(match.group(1), None)
-                cs_u_skinned.pop(match.group(1), None)
-                cs_u_blends.pop(match.group(1), None)
+                cs_u_skin.pop(match.group(1), None)
                 continue
             match = resource_u_ref_re.match(line)
             if match:
                 destination, slot = match.groups()
                 copy_source = cs_u_sources.get(slot)
-                add_sources(destination, [
-                    *cs_u_skinned.get(slot, ()),
-                    *([copy_source] if copy_source else ())])
-                if skin_blends is not None and cs_u_blends.get(slot):
-                    known = skin_blends.setdefault(destination.lower(), [])
-                    for blend in cs_u_blends[slot]:
-                        if all(item.lower() != blend.lower() for item in known):
-                            known.append(blend)
+                positions, blends = cs_u_skin.get(slot, ([], []))
+                add_unique(resource_copy_sources, destination, [
+                    *positions, *([copy_source] if copy_source else ())])
+                if skin_blends is not None:
+                    add_unique(skin_blends, destination, blends)
                 continue
             match = cs_write_re.match(line)
             if not match or match.group(1).lower() == "null":
                 continue
-            add_sources(match.group(1), skinned_positions())
+            add_unique(resource_copy_sources, match.group(1), skin_dispatch()[0])
     return resource_copy_sources
 
 

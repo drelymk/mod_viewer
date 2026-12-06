@@ -27,20 +27,22 @@ def _file_key(filename):
     return str(filename).replace("\\", "/").casefold()
 
 
-def _vertex_count(source, filename, stride):
+def _file_reference(source, filename):
     reference = source.resolve_resource(filename) if filename else None
-    if reference is None or not stride or not source.is_file(reference):
+    return reference if reference is not None and source.is_file(reference) else None
+
+
+def _vertex_count(source, filename, stride):
+    reference = _file_reference(source, filename)
+    if reference is None or not stride:
         return None
     size = source.size(reference)
     return size // stride if size and size % stride == 0 else None
 
 
 def _max_index(source, info):
-    filename = info.get("filename")
-    reference = source.resolve_resource(filename) if filename else None
-    if reference is None or not source.is_file(reference):
-        return None
-    if source.size(reference) > _MAX_INDEX_BYTES:
+    reference = _file_reference(source, info.get("filename"))
+    if reference is None or source.size(reference) > _MAX_INDEX_BYTES:
         return None
     values = array("H" if "R16" in str(info.get("format") or "").upper() else "I")
     data = source.read_bytes(reference)
@@ -85,8 +87,9 @@ def _stream_sets(section_info, drawing, resources, resolve_vertex_info, source):
             files = (positions if slot == 0 else texcoords[slot]).setdefault(count, {})
             entry = files.setdefault(_file_key(vertex["filename"]), {
                 "resource": resource, "companions": {}})
-            for companion_slot, names in companions.items() if slot == 0 else ():
-                entry["companions"].setdefault(companion_slot, set()).update(names)
+            if slot == 0:
+                for companion_slot, names in companions.items():
+                    entry["companions"].setdefault(companion_slot, set()).update(names)
     sets = {}
     for count, position_files in positions.items():
         texcoord_files = texcoords[1].get(count) or texcoords[2].get(count) or {}
@@ -127,16 +130,12 @@ def stream_set_lookup(section_info, draw_sections, resources,
             return None
         index_resources = [binding["resource"]
                            for binding in info.get("index_binding_history") or ()]
-        highest = None
         for resource in dict.fromkeys([*index_resources, info.get("ib")]):
-            if not resource:
-                continue
-            if resource not in index_cache:
+            if resource and resource not in index_cache:
                 index_cache[resource] = _max_index(
                     source, _res_get(resources, resource))
-            value = index_cache[resource]
-            if value is not None:
-                highest = value if highest is None else max(highest, value)
+        highest = max((value for resource in index_resources + [info.get("ib")]
+                       if (value := index_cache.get(resource)) is not None), default=None)
         return sets.get(highest + 1) if highest is not None else None
 
     return lookup

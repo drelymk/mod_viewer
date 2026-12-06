@@ -331,6 +331,10 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
             ib_file_cache[ib_name] = _res_get(resources, ib_name).get("filename")
         return ib_file_cache[ib_name]
 
+    def unbacked_ib(ib_name):
+        """A declared IB without a file: runtime-built or the saved native ``ib``."""
+        return bool(ib_name) and ib_name.casefold() != "null" and not resolve_ib_file(ib_name)
+
     texture_file_cache = {}
 
     def resolve_texture_file(resource_name):
@@ -383,8 +387,7 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                  else f"{display_name}_{seen[display_name]}")
 
         ib_resource = info["ib"] or global_ib
-        if (ib_resource and ib_resource.casefold() != "null"
-                and not resolve_ib_file(ib_resource)):
+        if unbacked_ib(ib_resource):
             # A runtime-built first IB cannot render; the group defaults to the
             # first file-backed IB its draws bind, which they then override.
             # A literal null still disables the component.
@@ -584,11 +587,9 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
             if (info.get("index_binding_history") and authored.index_resource is None
                     and authored.count is not None):
                 continue
-            # A declared IB without a file (runtime-built, or the saved native
-            # ``ib``) is unresolved; the group's file must not stand in for it.
-            if (authored.index_resource and authored.index_resource != ib_resource
-                    and authored.index_resource.casefold() != "null"
-                    and not resolve_ib_file(authored.index_resource)):
+            # An unbacked declared IB is unresolved; the group's file must not
+            # stand in for it.
+            if authored.index_resource != ib_resource and unbacked_ib(authored.index_resource):
                 continue
             draw, effective_position_resource, histories = resolve_geometry(authored)
             draw = replace(draw,
@@ -702,18 +703,16 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                 draw.skinning_merged_layout = pool_proof.layout
             elif skinning_source is None and skinning_error is None and 2 not in vertex_resources:
                 blends = history_position_blends.get(normalize_skinning_source_file(draw.position_file), ())
+                resolution_source = "verified_zzz"
+                if len(blends) != 1 and effective_position_resource:
+                    # The draw renders a skinning dispatch's copied-back UAV: the
+                    # dispatch's one 32-byte Blend weights those vertices.
+                    blends = {normalize_skinning_source_file(_res_get(resources, blend).get("filename"))
+                              for blend in compute_skin_blends.get(effective_position_resource.lower(), ())}
+                    resolution_source = "verified_zzz_compute"
                 if len(blends) == 1:
                     skinning_source = SkinningSource(next(iter(blends)), 32, 4, "gimi_f32_u32_4")
-                    skinning_resolution["resolution_source"] = "verified_zzz"
-            if (skinning_source is None and skinning_error is None and 2 not in vertex_resources
-                    and effective_position_resource):
-                # The draw renders a skinning dispatch's copied-back UAV: the
-                # dispatch's one 32-byte Blend weights those vertices.
-                blends = {normalize_skinning_source_file(_res_get(resources, blend).get("filename"))
-                          for blend in compute_skin_blends.get(effective_position_resource.lower(), ())}
-                if len(blends) == 1:
-                    skinning_source = SkinningSource(next(iter(blends)), 32, 4, "gimi_f32_u32_4")
-                    skinning_resolution["resolution_source"] = "verified_zzz_compute"
+                    skinning_resolution["resolution_source"] = resolution_source
             draw.skinning_source = skinning_source
             if (skinning_source is not None and not concat_proof and not draw.skinning_merged_layout
                     and not skinning_source.bone_id_offset and not skinning_source.blend_remap

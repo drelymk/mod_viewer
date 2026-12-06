@@ -229,12 +229,9 @@ def _index_draws_at_join(authored, history, visibility_vars, vertex_history,
             candidates[candidate] = animated
     # Partition ordinary guards only. Frame writes are an ordered program on
     # this draw, not independent renderable alternatives.
-    def ordinary(item):
-        return split(item)[1]
-
-    ordinary_history = [ordinary(item) for item in history]
+    ordinary_history = [split(item)[1] for item in history]
     ordinary_vertices = {
-        slot: [ordinary(item) for item in vertex_histories.get(slot, ())]
+        slot: [split(item)[1] for item in vertex_histories.get(slot, ())]
         for slot in authored.vertex_resources}
     draws = [authored]
     index_assignments = [] if index_dominates else [ordinary_history]
