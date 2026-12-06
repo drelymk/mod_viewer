@@ -979,7 +979,7 @@ def test_panel_preference_survives_page_reload_without_loading_or_editing_source
     assert page.locator('#controls-panel').is_hidden()
 
 
-def test_dock_resize_collapse_shortcuts_and_focus_mode_preserve_layout_preferences(viewer):
+def test_dock_resize_and_bottom_clearance_preserve_layout_preferences(viewer):
     page = viewer({'fixture-01': model_payload()}, preferences={'leftDockWidth': 360})
     open_model(page, 'fixture-01')
     wait_loaded(page)
@@ -996,9 +996,6 @@ def test_dock_resize_collapse_shortcuts_and_focus_mode_preserve_layout_preferenc
             '&& c.args[0] && c.args[0][key] === value)',
             arg=[key, value],
         )
-
-    def blur():
-        page.evaluate('document.activeElement.blur()')
 
     page.wait_for_function(
         "Math.abs(document.getElementById('left-dock').getBoundingClientRect().width - 360) <= 1")
@@ -1036,49 +1033,6 @@ def test_dock_resize_collapse_shortcuts_and_focus_mode_preserve_layout_preferenc
     wait_saved('leftDockWidth', 338)
     assert saved('leftDockWidth')[-1] == 338
 
-    page.locator('#left-dock-collapse').click()
-    assert page.locator('#left-panel-container').is_hidden()
-    assert page.locator('#left-dock-collapse').get_attribute('aria-expanded') == 'false'
-    assert width('#left-dock') < 80
-    rail = page.locator('#left-dock-tabs').bounding_box()
-    assert rail['height'] > rail['width']
-    blur()
-    page.keyboard.press('BracketLeft')
-    assert page.locator('#left-panel-container').is_visible()
-    assert page.locator('#meshes-tab').get_attribute('aria-selected') == 'true'
-    assert page.locator('#sidebar').is_visible()
-
-    blur()
-    page.keyboard.press('BracketRight')
-    assert page.locator('#controls-panel').is_hidden()
-    blur()
-    page.keyboard.press('BracketRight')
-    assert page.locator('#controls-panel').is_visible()
-
-    blur()
-    page.keyboard.press('Backslash')
-    assert page.evaluate("document.body.classList.contains('focus-mode')")
-    assert page.locator('#right-dock').is_hidden()
-    assert page.locator('#left-dock-header').is_hidden()
-    assert page.locator('#tool-panel').is_visible()
-    assert page.locator('#focus-exit-btn').is_visible()
-    assert page.locator('#focus-mode-btn').get_attribute('aria-pressed') == 'true'
-    page.locator('#focus-exit-btn').click()
-    assert not page.evaluate("document.body.classList.contains('focus-mode')")
-    assert page.locator('#left-dock-tabs').is_visible()
-    assert page.locator('#right-dock').is_visible()
-    assert page.locator('#focus-exit-btn').is_hidden()
-
-    page.evaluate("""() => {
-      const input = document.createElement('input');
-      input.id = 'tmp-shortcut-input';
-      document.body.append(input);
-      input.focus();
-    }""")
-    page.keyboard.press('BracketLeft')
-    assert page.locator('#left-panel-container').is_visible()
-    page.evaluate("document.getElementById('tmp-shortcut-input').remove()")
-
     page.set_viewport_size({'width': 900, 'height': 600})
     page.wait_for_timeout(100)
     rects = page.evaluate("""() => {
@@ -1095,6 +1049,101 @@ def test_dock_resize_collapse_shortcuts_and_focus_mode_preserve_layout_preferenc
     assert len(bridge_calls(page, 'load')) == 1
 
     assert bridge_calls(page, 'export') == []
+
+
+def test_docks_and_toolbar_auto_hide_until_hovered(viewer):
+    page = viewer({'fixture-01': model_payload()}, autohide=True)
+    open_model(page, 'fixture-01')
+    wait_loaded(page)
+
+    def shown(panel_id, expected):
+        page.wait_for_function(
+            '([id, shown]) => (getComputedStyle(document.getElementById(id)).opacity === "1") === shown',
+            arg=[panel_id, expected],
+        )
+        interactive = page.evaluate(
+            "id => getComputedStyle(document.getElementById(id)).pointerEvents !== 'none'", panel_id)
+        assert interactive is expected
+
+    def away():
+        page.mouse.move(640, 300)
+
+    away()
+    for panel_id in ('left-dock', 'right-dock', 'tool-panel'):
+        shown(panel_id, False)
+    # The old collapse arrows and focus mode are gone; their shortcuts do nothing.
+    assert page.locator('#left-dock-collapse, #right-dock-collapse, #focus-mode-btn, #focus-exit-btn').count() == 0
+    page.keyboard.press('BracketLeft')
+    page.keyboard.press('Backslash')
+    shown('left-dock', False)
+
+    # Clicking the viewport after keyboard use must not box the canvas in a focus ring.
+    page.keyboard.press('Tab')
+    page.mouse.click(300, 300)
+    assert page.evaluate("getComputedStyle(document.querySelector('#canvas-container canvas')).boxShadow") == 'none'
+    # The side zones span the full height between header and footer, so a short panel is easy to reach.
+    for side in ('left', 'right'):
+        zone = page.locator(f'#{side}-dock-hotzone').bounding_box()
+        assert abs(zone['y'] + zone['height'] - page.locator('#footer').bounding_box()['y']) <= 1
+        assert zone['y'] == page.locator('#toolbar').bounding_box()['height']
+    # Anywhere in the area the dock occupies when shown reveals it, not just its edge.
+    page.mouse.move(150, 400)
+    shown('left-dock', True)
+    shown('right-dock', False)
+    page.locator('#mod-library-tab').click()
+    page.locator('#mod-library-tab').click()
+    assert page.locator('#mod-library-tab').get_attribute('aria-selected') == 'true'
+    assert page.locator('#mod-folder-panel').is_visible()
+    away()
+    shown('left-dock', False)
+
+    # The navigation gizmo keeps its place beside the dock's footprint, hidden or shown.
+    gizmo_clear = '''() => document.getElementById('view-gizmo').getBoundingClientRect().right
+      <= document.getElementById('right-dock').offsetLeft'''
+    gizmo_before = page.locator('#view-gizmo').bounding_box()
+    assert page.evaluate(gizmo_clear)
+    page.mouse.move(1100, 150)
+    shown('right-dock', True)
+    # Empty space below a short panel is still inside the zone: no hide/show flicker.
+    page.mouse.move(1100, 800)
+    page.wait_for_timeout(900)
+    shown('right-dock', True)
+    page.mouse.move(1100, 150)
+    page.wait_for_timeout(400)
+    assert page.evaluate(gizmo_clear)
+    assert page.locator('#view-gizmo').bounding_box() == gizmo_before
+    page.locator('#inspector-tab').click()
+    page.locator('#inspector-tab').click()
+    assert page.locator('#inspector-tab').get_attribute('aria-selected') == 'true'
+    assert page.locator('#inspector-panel').is_visible()
+    away()
+    shown('right-dock', False)
+
+    # Animation playback shows and hides together with the toolbar.
+    page.evaluate("document.getElementById('animation-playback').hidden = false")
+    shown('animation-playback', False)
+    zone = page.locator('#tool-panel-hotzone').bounding_box()
+    page.mouse.move(zone['x'] + zone['width'] / 2, zone['y'] + zone['height'] / 2)
+    shown('tool-panel', True)
+    shown('animation-playback', True)
+    away()
+    shown('tool-panel', False)
+    shown('animation-playback', False)
+    playback = page.locator('#animation-playback').bounding_box()
+    page.mouse.move(playback['x'] + playback['width'] / 2, playback['y'] + playback['height'] / 2)
+    shown('tool-panel', True)
+    shown('animation-playback', True)
+    page.locator('#ao-btn').click()
+    popover = page.locator('#ao-popover')
+    assert popover.is_visible()
+    popover.hover()
+    page.wait_for_timeout(900)
+    shown('tool-panel', True)
+    page.keyboard.press('Escape')
+    assert popover.is_hidden()
+    away()
+    shown('tool-panel', False)
+    shown('animation-playback', False)
 
 
 def test_library_folder_context_menus_open_native_folders_without_loading(viewer):
@@ -1235,9 +1284,8 @@ def test_toolbar_groups_environment_popover_and_weight_rig_sections(viewer):
     wait_loaded(page)
 
     groups = page.locator('#tool-buttons .tool-group')
-    assert groups.count() == 3
+    assert groups.count() == 2
     assert groups.nth(1).locator('#environment-btn').count() == 1
-    assert groups.nth(2).locator('#focus-mode-btn').count() == 1
 
     env_btn = page.locator('#environment-btn')
     env_btn.click()
@@ -2090,11 +2138,10 @@ def test_uv_inspector_tracks_textures_faces_and_parts_without_edit_gate(viewer):
     assert page.evaluate("window.uvCanvas === document.querySelector('.uv-viewport .inspector-uv-outlines')")
     assert page.evaluate('''() => {
       const bounds = document.querySelector('.uv-viewport').getBoundingClientRect();
-      const left = document.getElementById('left-dock').getBoundingClientRect();
-      const right = document.getElementById('right-dock').getBoundingClientRect();
       const viewport = document.getElementById('canvas-container').getBoundingClientRect();
-      return bounds.left >= left.right && bounds.right <= right.left
-        && bounds.top >= viewport.top && bounds.bottom <= viewport.bottom;
+      // The overlay fills the whole viewport; auto-hiding docks float over it.
+      return bounds.left === viewport.left && bounds.right === viewport.right
+        && bounds.top === viewport.top && bounds.bottom === viewport.bottom;
     }''')
     assert page.evaluate(highlighted)
     page.keyboard.press('Escape')
@@ -2134,7 +2181,7 @@ def test_uv_inspector_tracks_textures_faces_and_parts_without_edit_gate(viewer):
     uv.locator('.inspector-uv-expand').click()
     assert overlay.is_visible()
     assert page.evaluate("window.uvCanvas === document.querySelector('.inspector-uv-outlines')")
-    page.locator('.uv-viewport-close').click()
+    page.locator('.uv-viewport-close').dispatch_event('click')  # the pinned-open right dock covers it
     assert overlay.count() == 0
     page.locator('[data-mesh-edit-action="separateSelection"]').click()
     page.mouse.click(*point)
@@ -2169,7 +2216,7 @@ def test_uv_inspector_tracks_textures_faces_and_parts_without_edit_gate(viewer):
     assert overlay.is_visible()
     rows.nth(3).click()
     assert overlay.is_visible()
-    page.locator('.uv-viewport-close').click()
+    page.locator('.uv-viewport-close').dispatch_event('click')  # the pinned-open right dock covers it
     assert overlay.count() == 0
     old = page.locator('.inspector-uv-outlines').element_handle()
     uv.locator('summary').click()

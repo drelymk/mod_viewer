@@ -1,9 +1,4 @@
-// Resizable and collapsible docks, focus mode, bottom clearance and viewer keyboard shortcuts.
-
-import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
-import { isRigJointPickingActive, isRigTransformInteractionActive } from '../scene/rig-overlay-state.js';
-import { toggleLeftDock } from '../panels/left-dock.js';
-import { toggleRightDock } from '../panels/right-dock.js';
+// Resizable docks and bottom clearance. Dock visibility lives in dock-autohide.js.
 
 const DOCK_WIDTHS = Object.freeze({
   left: { min: 270, max: 690, fallback: 338, preference: 'leftDockWidth', dock: 'left-dock' },
@@ -12,7 +7,6 @@ const DOCK_WIDTHS = Object.freeze({
 const KEY_STEP = 16;
 const CLEARANCE_OVERLAYS = ['tool-panel', 'animation-playback'];
 
-let focusMode = false;
 let layoutFrame = 0;
 let widthChangeHandler = () => {};
 
@@ -29,7 +23,8 @@ function clampWidth(side, value) {
 }
 
 function currentWidth(side) {
-  return Math.round($(DOCK_WIDTHS[side].dock).getBoundingClientRect().width) || DOCK_WIDTHS[side].fallback;
+  // offsetWidth is the layout width, unaffected by the auto-hide transform.
+  return $(DOCK_WIDTHS[side].dock).offsetWidth || DOCK_WIDTHS[side].fallback;
 }
 
 function syncResizerAria(side) {
@@ -49,19 +44,25 @@ function scheduleLayout() {
 
 /** Stop each dock above the bottom overlays it horizontally overlaps. */
 function updateClearance() {
-  const overlays = CLEARANCE_OVERLAYS.map((id) => $(id).getBoundingClientRect()).filter(
-    (rect) => rect.width > 0 && rect.height > 0,
-  );
+  // The toolbar slides while it auto-hides; its layout top (offsetTop) keeps clearance state-independent.
+  const overlays = CLEARANCE_OVERLAYS.map((id) => {
+    const element = $(id);
+    const rect = element.getBoundingClientRect();
+    return { left: rect.left, right: rect.right, top: element.offsetTop, shown: rect.width > 0 && rect.height > 0 };
+  }).filter((overlay) => overlay.shown);
   const rootStyle = getComputedStyle(document.documentElement);
   const footerHeight = parseFloat(rootStyle.getPropertyValue('--footer-height')) || 0;
   const dockGap = parseFloat(rootStyle.getPropertyValue('--dock-gap')) || 0;
   const baseBottom = window.innerHeight - footerHeight - dockGap + 4;
   for (const side of ['left', 'right']) {
-    const dock = $(side === 'left' ? 'left-panel-container' : 'right-dock').getBoundingClientRect();
+    // Layout box (offset*), not getBoundingClientRect: a tucked-away dock is transformed off its place.
+    const dock = $(DOCK_WIDTHS[side].dock);
+    const dockLeft = dock.offsetLeft;
+    const dockRight = dockLeft + dock.offsetWidth;
     let clearance = 0;
-    if (dock.width > 0) {
+    if (dock.offsetWidth > 0) {
       for (const overlay of overlays) {
-        if (overlay.left < dock.right && overlay.right > dock.left) {
+        if (overlay.left < dockRight && overlay.right > dockLeft) {
           clearance = Math.max(clearance, baseBottom - (overlay.top - 8));
         }
       }
@@ -99,8 +100,11 @@ function bindResizer(side) {
   });
   resizer.addEventListener('pointermove', (event) => {
     if (dragWidth === null) return;
-    const rect = $(spec.dock).getBoundingClientRect();
-    dragWidth = clampWidth(side, side === 'left' ? event.clientX - rect.left : rect.right - event.clientX);
+    const dock = $(spec.dock);
+    dragWidth = clampWidth(
+      side,
+      side === 'left' ? event.clientX - dock.offsetLeft : dock.offsetLeft + dock.offsetWidth - event.clientX,
+    );
     setDockWidth(side, dragWidth);
   });
   // Fires for pointerup and pointercancel while captured; persist once per drag.
@@ -129,56 +133,10 @@ function bindResizer(side) {
   });
 }
 
-function syncFocusButton() {
-  const button = $('focus-mode-btn');
-  const label = t('render.focusMode', { state: t(focusMode ? 'common.on' : 'common.off') });
-  button.setAttribute('aria-pressed', String(focusMode));
-  button.classList.toggle('active', focusMode);
-  button.title = label;
-  button.setAttribute('aria-label', label);
-}
-
-function setFocusMode(enabled) {
-  focusMode = enabled;
-  document.body.classList.toggle('focus-mode', focusMode);
-  $('focus-exit-btn').hidden = !focusMode;
-  syncFocusButton();
-  scheduleLayout();
-}
-
-function shouldIgnoreShortcut(event) {
-  if (event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey)
-    return true;
-  const target = event.target;
-  if (target?.closest?.('input, textarea, select, .ace_editor, [role="textbox"]') || target?.isContentEditable)
-    return true;
-  if (document.querySelector('.modal-backdrop.show, .dialog-backdrop.show')) return true;
-  return isRigTransformInteractionActive() || isRigJointPickingActive();
-}
-
-const SHORTCUTS = {
-  BracketLeft: toggleLeftDock,
-  BracketRight: toggleRightDock,
-  Backslash: () => setFocusMode(!focusMode),
-};
-
-function onShortcut(event) {
-  const action = SHORTCUTS[event.code];
-  if (!action || shouldIgnoreShortcut(event)) return;
-  event.preventDefault();
-  // In focus mode a dock shortcut first brings the panels back as they were.
-  if (focusMode && event.code !== 'Backslash') setFocusMode(false);
-  else action();
-}
-
 export function initDockLayout({ onWidthChange }) {
   widthChangeHandler = onWidthChange;
   bindResizer('left');
   bindResizer('right');
-  $('focus-mode-btn').addEventListener('click', () => setFocusMode(!focusMode));
-  $('focus-exit-btn').addEventListener('click', () => setFocusMode(false));
-  window.addEventListener(LANGUAGE_CHANGED, syncFocusButton);
-  document.addEventListener('keydown', onShortcut);
   window.addEventListener('resize', () => {
     syncResizerAria('left');
     syncResizerAria('right');
@@ -189,5 +147,4 @@ export function initDockLayout({ onWidthChange }) {
   for (const id of [...CLEARANCE_OVERLAYS, 'left-dock', 'right-dock']) observer.observe($(id));
   syncResizerAria('left');
   syncResizerAria('right');
-  syncFocusButton();
 }

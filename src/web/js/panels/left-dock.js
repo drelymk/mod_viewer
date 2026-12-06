@@ -1,13 +1,11 @@
-// Navigation state for the Meshes, Mod Library and Assets panels.
+// Navigation state for the Meshes, Mod Library and Assets panels. The dock's visibility
+// is hover-driven (ui/dock-autohide.js); a tab click only selects.
 import { LANGUAGE_CHANGED } from '../i18n/index.js';
-import { syncDockCollapseButton } from '../ui/panel-utils.js';
 
 export const LEFT_TABS = new Set(['meshes', 'mod-library', 'assets']);
 
 let activeTab = null;
-let lastTab = null;
 let meshesAvailable = false;
-let userHasChosenDockState = false;
 let ready = false;
 
 function elements() {
@@ -25,8 +23,6 @@ function tabCanOpen(tab) {
 function render() {
   const { dock, tabs, panels } = elements();
   const visible = !!activeTab && tabCanOpen(activeTab);
-  if (visible) lastTab = activeTab;
-  syncDockCollapseButton(document.getElementById('left-dock-collapse'), 'left', visible);
   tabs.forEach((tab) => {
     const name = tab.dataset.leftTab;
     const active = visible && name === activeTab;
@@ -47,44 +43,17 @@ function render() {
   dock?.classList.toggle('ui-visible', visible);
 }
 
-export function setLeftDockTab(tab, { userInitiated = true } = {}) {
+export function setLeftDockTab(tab) {
   if (!LEFT_TABS.has(tab) || !tabCanOpen(tab)) return false;
   activeTab = tab;
-  if (userInitiated) userHasChosenDockState = true;
   render();
   return true;
-}
-
-export function toggleLeftDockTab(tab) {
-  if (!LEFT_TABS.has(tab) || !tabCanOpen(tab)) return false;
-  userHasChosenDockState = true;
-  activeTab = activeTab === tab ? null : tab;
-  render();
-  return true;
-}
-
-export function getLeftDockTab() {
-  return activeTab;
-}
-
-export function isLeftDockOpen() {
-  return !!activeTab && tabCanOpen(activeTab);
-}
-
-export function toggleLeftDock() {
-  userHasChosenDockState = true;
-  if (isLeftDockOpen()) activeTab = null;
-  else activeTab = lastTab && tabCanOpen(lastTab) ? lastTab : meshesAvailable ? 'meshes' : 'mod-library';
-  render();
 }
 
 export function setMeshesAvailable(value) {
   meshesAvailable = !!value;
+  if (meshesAvailable && !activeTab) activeTab = 'meshes';
   render();
-  if (meshesAvailable && !userHasChosenDockState && !activeTab) {
-    activeTab = 'meshes';
-    render();
-  }
 }
 
 export function initLeftDock() {
@@ -93,12 +62,7 @@ export function initLeftDock() {
     return;
   }
   const { tabs } = elements();
-  tabs.forEach((tab) =>
-    tab.addEventListener('click', () => {
-      toggleLeftDockTab(tab.dataset.leftTab);
-    }),
-  );
-  document.getElementById('left-dock-collapse')?.addEventListener('click', toggleLeftDock);
+  tabs.forEach((tab) => tab.addEventListener('click', () => setLeftDockTab(tab.dataset.leftTab)));
   window.addEventListener(LANGUAGE_CHANGED, render);
   ready = true;
   render();

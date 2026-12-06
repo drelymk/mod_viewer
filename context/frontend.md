@@ -66,9 +66,10 @@
 - Read-only and independent of `edit_mesh`: reads live geometry/draw range and part
   ordinals only when expanded. Keep one current mesh wireframe and resolve
   highlights from selected face IDs; texture changes never rebuild it. The section
-  follows Color; viewport expansion reparents the same canvases, keeps aspect and
-  side panels and follows selection. Its X button or a second zoom click closes it;
-  it does not intercept Escape. Model teardown releases it.
+  follows Color; viewport expansion reparents the same canvases, keeps aspect, fills
+  the whole viewport (auto-hiding docks float over it) and follows selection. Its X
+  button or a second zoom click closes it; it does not intercept Escape. Model
+  teardown releases it.
 - Reuse the current diffuse publication and DDS preview across rebuilds. UV previews
   show RGB independently of alpha; menu previews keep transparency; both policies
   stay distinct in the cache. Size previews for the panel and upgrade only when more
@@ -102,8 +103,15 @@
 - Outlines are child inverted hulls sharing geometry; wireframe/debug suppression
   keeps the user's preference. Normal and selection hulls need slope-aware raster
   depth bias scaled to display pixel density.
-- Tabs, panel collapse and library expansion live only in localStorage and never
-  affect mod state, geometry, materials or Export.
+- Tabs and library expansion live only in localStorage; the left dock, right dock and
+  viewport toolbar auto-hide on hover (`dock-autohide.js`), with no collapse button,
+  tab-click close, shortcut or focus mode, and that visibility is never persisted.
+  None of it affects mod state, geometry, materials or Export. A hidden panel stays
+  keyboard-reachable (focus reveals it) and stays up while a button is held, a menu or
+  popover it owns is open, or keyboard focus is inside. Never transform an ancestor of
+  a fixed panel that holds fixed descendants; size/clearance code reads layout boxes
+  (`offset*`), not transformed rects. The navigation gizmo stays beside the right
+  dock's footprint, shown or hidden, so it never moves.
 - Runtime UI text goes through the locale catalog with placeholder-compatible
   translations and English fallback. Language is app config, never mod state; never
   localize resource, mesh, section or metadata identities.
