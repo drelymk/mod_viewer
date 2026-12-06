@@ -732,7 +732,8 @@ def test_camera_clipping_tracks_zoom_pan_and_model_lifecycle(module_page):
       const controls = {target: new THREE.Vector3(), saveState() {}, setCamera() {},
         update() {camera.lookAt(this.target); camera.updateMatrixWorld();}};
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 4, 0.02));
-      const frame = createCameraFrame({camera, renderer, controls, grid: new THREE.GridHelper()});
+      const grid = new THREE.GridHelper();
+      const frame = createCameraFrame({camera, renderer, controls, grid});
       frame.fitTo([mesh]);
       const minimumNear = mesh.geometry.boundingBox.getSize(new THREE.Vector3()).length() * 0.0005;
       mesh.geometry.computeBoundingBox = () => {throw new Error('Cached bounds must not rescan vertices');};
@@ -743,7 +744,12 @@ def test_camera_clipping_tracks_zoom_pan_and_model_lifecycle(module_page):
         if (!box.isEmpty()) for (const x of [box.min.x, box.max.x])
           for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z])
             depths.push(new THREE.Vector3(x, y, z).project(camera).z);
-        return {near: camera.near, far: camera.far, depths};
+        // The near plane must not clip the floor (grid, shadow, mirror) at the
+        // bottom of the view, where it is closest to the camera.
+        const ray = new THREE.Ray(camera.position.clone(),
+          new THREE.Vector3(0, -1, 0.5).unproject(camera).sub(camera.position).normalize());
+        const hit = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -grid.position.y), new THREE.Vector3());
+        return {near: camera.near, far: camera.far, depths, floor: hit ? hit.project(camera).z : null};
       };
       const fitted = snapshot();
       const offset = camera.position.clone().sub(controls.target);
@@ -785,7 +791,10 @@ def test_camera_clipping_tracks_zoom_pan_and_model_lifecycle(module_page):
         state = result[name]
         assert 0 < state['near'] < state['far'], name
         assert all(0 <= depth <= 1 for depth in state['depths']), name
-    assert result['distant']['near'] > result['fitted']['near'] * 3
+    # Zooming out widens the near plane, but never past the visible floor.
+    for name in ('fitted', 'distant'):
+        assert result[name]['floor'] is not None and 0 <= result[name]['floor'] <= 1, name
+    assert result['distant']['near'] >= result['fitted']['near']
     assert result['panned']['near'] == pytest.approx(result['distant']['near'])
     assert result['translated']['near'] == pytest.approx(result['panned']['near'])
     assert result['adopted']['near'] < result['translated']['near'] / 10

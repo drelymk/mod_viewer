@@ -267,6 +267,7 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
     page.evaluate("""async () => {
       const s = await import('./js/scene/scene.js'); await s.rendererReady;
       window.__environmentScene = s;
+      window.__defaultBackdrop = s.scene.backgroundNode;
       s.setEnvironmentPreset('studio');
     }""")
     page.wait_for_function('window.__environmentScene.scene.backgroundNode?.isNode')
@@ -274,7 +275,7 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
     open_model(page, 'fixture-01')
     wait_loaded(page)
     backgrounds = []
-    presets = ['studio', 'indoor', 'outdoor', 'sunset']
+    presets = ['studio', 'indoor', 'outdoor', 'sunset', 'night']
     for preset in presets:
         page.evaluate('id => window.modViewer.setEnvironmentPreset(id)', preset)
         page.wait_for_function('!window.__environmentScene.getEnvironmentDebugState().preparationInFlight')
@@ -316,8 +317,12 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
         result = page.evaluate("""async preset => {
           const s = await import('./js/scene/scene.js');
           const {Raycaster, Vector2} = await import('three/webgpu');
+          const {getViewerRimLook} = await import('./js/mesh/material-profile.js');
           const children = [...s.scene.children];
           s.setEnvironmentPreset(preset);
+          const rimFollows = () => JSON.stringify(getViewerRimLook()) === JSON.stringify(s.getEnvironmentPreset().rim);
+          const presetRim = rimFollows();
+          const presetMirror = s.getEnvironmentDebugState().mirror.shown;
           const background = s.scene.backgroundNode;
           const initial = {near:s.camera.near, far:s.camera.far, position:s.camera.position.clone()};
           s.camera.near = 0.00001; s.camera.far = 0.01; s.camera.updateProjectionMatrix();
@@ -333,18 +338,20 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
           s.camera.position.copy(initial.position);
           s.setAmbientOcclusionStrength(0); s.setBloomEnabled(false);
           s.setEnvironmentPreset('default');
-          return {procedural:background.isNode, isolated, picking, fog:s.scene.fog,
+          const {mirror} = s.getEnvironmentDebugState();
+          return {procedural:background.isNode, isolated, picking, fog:s.scene.fog, rim:presetRim && rimFollows(),
+            mirror:!presetMirror && mirror.shown && mirror.active,
             clippedFrame, origin:[rect.left,rect.top],
             generations:s.getEnvironmentDebugState().totalPmremGenerationCount,
-            restored:s.scene.background.isColor && !s.scene.backgroundNode, active:s.getEnvironmentDebugState().environmentActive};
+            restored:s.scene.background.isColor && s.scene.backgroundNode === window.__defaultBackdrop, active:s.getEnvironmentDebugState().environmentActive};
         }""", preset)
         clipped_frame = result.pop('clippedFrame').split(',', 1)[1]
         left, top = result.pop('origin')
         with Image.open(io.BytesIO(base64.b64decode(clipped_frame))) as image:
             clipped_color = image.convert('RGB').getpixel((int(700-left), int(250-top)))
         assert max(abs(a-b) for a, b in zip(expected_color, clipped_color)) <= 2, (preset, expected_color, clipped_color)
-        assert result == {'procedural': True, 'isolated': True, 'picking': True, 'fog': None,
-                          'generations': 4, 'restored': True, 'active': False}
+        assert result == {'procedural': True, 'isolated': True, 'picking': True, 'fog': None, 'rim': True, 'mirror': True,
+                          'generations': 5, 'restored': True, 'active': False}
     page.evaluate("window.modViewer.setEnvironmentPreset('indoor')")
     for scale in [0.001, 1000, 1]:
         page.evaluate("""async scale => {
@@ -418,7 +425,7 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
     open_model(page, 'fixture-02')
     wait_loaded(page)
     assert page.evaluate('window.modViewer.getEnvironmentPreset().id') == 'indoor'
-    assert page.evaluate('window.__environmentScene.getEnvironmentDebugState().totalPmremGenerationCount') == 4
+    assert page.evaluate('window.__environmentScene.getEnvironmentDebugState().totalPmremGenerationCount') == 5
     before = page.evaluate('window.modViewer.getRenderCount()')
     page.wait_for_timeout(250)
     assert page.evaluate('window.modViewer.getRenderCount()') == before
@@ -1192,7 +1199,7 @@ def test_directional_shadows_keep_original_shape_with_a_low_angle_floor_fallback
     midpoint = page.evaluate("""async () => {
       const {scene, camera, controls, setKeyLightIntensity} = await import('./js/scene/scene.js');
       const {requestRender} = await import('./js/scene/render-scheduler.js');
-      scene.background.setHex(0x808080);
+      scene.background.setHex(0x808080); scene.backgroundNode = null;
       camera.position.set(8, 7, 12);
       camera.lookAt(controls.target); camera.updateMatrixWorld();
       const light = scene.children.find(object => object.isDirectionalLight && object.castShadow);

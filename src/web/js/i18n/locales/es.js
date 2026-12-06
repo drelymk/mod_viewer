@@ -161,6 +161,7 @@ export default {
   'environment.preset.indoor': 'Interior',
   'environment.preset.outdoor': 'Exterior',
   'environment.preset.sunset': 'Atardecer',
+  'environment.preset.night': 'Noche',
   'renderer.webgpuUnavailable': 'WebGPU no está disponible',
   'renderer.webgpuRequired': 'Esta versión de Mod Viewer requiere WebGPU.',
   'renderer.failure':
