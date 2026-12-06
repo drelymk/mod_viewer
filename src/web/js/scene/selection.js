@@ -643,7 +643,7 @@ function onViewportDoubleClick(event) {
   if (!hit) return;
   selectMesh(hit.object);
   frameView([hit.object]);
-  setRightDockTab('inspector', { userInitiated: true });
+  setRightDockTab('inspector');
 }
 
 function onViewportContextMenu(event) {

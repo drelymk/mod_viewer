@@ -188,14 +188,18 @@ body.asset-preview-mode #toolbar-overflow [data-toolbar-target="export-glb-choic
 #renderer-error h2 { margin: 0; color: #f0f6fc; font-size: 18px; font-weight: 600; }
 #renderer-error p { max-width: 560px; margin: 0; color: #8b949e; font-size: 13px; line-height: 1.5; }
 
-/* Blender-style viewport navigation compass. It remains a crisp viewport
- * overlay, offset below the right-dock tabs when that dock is open. */
+/* Blender-style viewport navigation compass: a crisp viewport overlay kept
+ * beside the (auto-hiding) right dock's footprint. */
 #view-gizmo {
   position: absolute; top: 12px; right: 12px;
   width: 104px; height: 104px;
   z-index: 9; border-radius: 50%; cursor: grab; touch-action: none;
   filter: drop-shadow(0 4px 10px rgba(0,0,0,.34));
   transition: opacity .16s ease, transform .16s ease;
+}
+/* Reserve the right dock's width (shown or tucked away) so the compass never moves or gets covered. */
+body:has(#right-dock.ui-visible) #view-gizmo {
+  top: 52px; right: calc(min(var(--right-dock-size), 50vw - 24px) + 22px);
 }
 #view-gizmo.hidden { opacity: 0; transform: scale(.9); pointer-events: none; }
 #view-gizmo.dragging { cursor: grabbing; }
@@ -330,7 +334,7 @@ body.asset-preview-mode #toolbar-overflow [data-toolbar-target="export-glb-choic
 
 /* ── right dock (toggle panel + menu panel) ──────────────────────────────── */
 #right-dock {
-  position: fixed; top: calc(var(--toolbar-height) + 4px); right: 12px; z-index: 10;
+  position: fixed; top: calc(var(--toolbar-height) + 4px); right: 12px; z-index: 110;
   max-height: calc(100vh - var(--toolbar-height) - var(--footer-height) - var(--dock-gap) - var(--right-dock-clearance));
   display: flex; flex-direction: column; align-items: stretch; gap: 10px;
 }
@@ -467,8 +471,6 @@ body.asset-preview-mode #toolbar-overflow [data-toolbar-target="export-glb-choic
 .environment-icon [data-environment-icon="sunset"] path:first-child { fill: #fca55b; stroke: #ffd48a; }
 .environment-icon [data-environment-icon="night"] { stroke: #ff7ad9; }
 .environment-icon [data-environment-icon="night"] path:first-child { fill: #b9c8ff; stroke: #dfe6ff; }
-body.right-dock-mounted #view-gizmo { top: 52px; right: calc(min(var(--right-dock-size), 50vw - 24px) + 22px); }
-body.focus-mode #view-gizmo { top: 12px; right: 12px; }
 .panel-hdr { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; cursor: pointer; }
 .panel-hdr-actions { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; flex: 0 0 auto; }
 #mesh-list.collapsed, #present-list.collapsed, #toggle-list.collapsed, #menu-list.collapsed { display: none; }
@@ -1115,6 +1117,8 @@ button, input, select { font: inherit; }
 button { min-height: 30px; }
 button:focus-visible, input:focus-visible, select:focus-visible,
 [tabindex]:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+/* A click on the viewport focuses the canvas for keyboard shortcuts; it needs no ring (it would box the whole view). */
+#canvas-container canvas:focus-visible { box-shadow: none; }
 #mesh-list:focus { outline: none; box-shadow: none; }
 
 #toolbar {
@@ -1754,23 +1758,9 @@ button:focus-visible, input:focus-visible, select:focus-visible,
 .dock-tab-label {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
 }
-#left-dock-collapse { width: 36px; min-height: 32px; margin-top: auto; border-radius: var(--radius-sm); }
 #left-dock.ui-visible .left-dock-panel { border-radius: 0 8px 8px 0; }
 .right-dock-header { display: flex; align-items: stretch; gap: 4px; }
 .right-dock-header > .right-dock-tabs { flex: 1; min-width: 0; }
-.dock-collapse-btn {
-  padding: 0; display: grid; place-items: center; color: var(--text-muted); cursor: pointer;
-  background: transparent; border: 0;
-}
-#right-dock-collapse {
-  flex: 0 0 30px; width: 30px; min-height: 38px;
-  background: var(--panel-background); border: 1px solid rgba(139,148,158,.45);
-  border-radius: var(--radius-md); backdrop-filter: blur(var(--panel-blur));
-  box-shadow: 0 6px 20px rgba(0,0,0,var(--panel-shadow-opacity));
-}
-.dock-collapse-btn:hover { color: var(--text); background: var(--panel-fill-hover); }
-.dock-collapse-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.dock-collapse-btn .ui-icon { width: 15px; height: 15px; }
 #left-panel-container { position: relative; flex: 1 1 auto; min-width: 0; width: auto; }
 .dock-resizer {
   position: absolute; top: 0; bottom: 0; width: 10px; z-index: 3;
@@ -1788,21 +1778,49 @@ button:focus-visible, input:focus-visible, select:focus-visible,
 body:not(.right-dock-visible) #right-dock > .dock-resizer { display: none; }
 body.dock-resizing, body.dock-resizing * { cursor: col-resize !important; user-select: none !important; }
 
-/* Focus mode hides dock chrome but keeps the viewport toolbar and playback (both live in #left-dock). */
-body.focus-mode #left-dock { width: 0; }
-body.focus-mode #left-dock-header, body.focus-mode #left-panel-container,
-body.focus-mode #right-dock { display: none !important; }
-/* In focus mode the rail collapses into this single icon at the rail's position. */
-.focus-exit-btn {
-  position: fixed; top: calc(var(--toolbar-height) + 4px); left: 12px; z-index: 120;
-  display: grid; place-items: center; width: 46px; height: 44px; padding: 0;
-  color: var(--text-muted); background: var(--panel-background);
-  border: 1px solid rgba(139,148,158,.45); border-radius: 8px; backdrop-filter: blur(var(--panel-blur));
-  box-shadow: 0 6px 20px rgba(0,0,0,var(--panel-shadow-opacity));
+/* Auto-hide: the left dock, right dock and the bottom toolbar group (toolbar + animation
+ * playback) tuck away and pop out while the pointer is over the area they occupy when shown.
+ * ui/dock-autohide.js sizes each hot zone to that area and adds .dock-revealed to the panels. */
+/* Below the panels (z 110/200) so a shown panel stays clickable, yet the zone keeps the pointer
+ * "inside" the group over the empty space beside a short panel, which would otherwise flicker. */
+.dock-hotzone { position: fixed; z-index: 100; background: transparent; }
+.dock-hotzone[hidden] { display: none; }
+/* The handle is a sliver of the panel itself (same fill, border and blur); it
+ * firms up on hover and fades while the panel is shown. */
+.dock-hotzone::after {
+  content: ''; position: absolute; box-sizing: border-box; border-radius: 3px;
+  background: var(--panel-background); border: 1px solid rgba(139,148,158,.45);
+  backdrop-filter: blur(var(--panel-blur));
+  box-shadow: 0 2px 8px rgba(0,0,0,var(--panel-shadow-opacity));
+  opacity: .85; transition: opacity .2s ease;
 }
-.focus-exit-btn:hover { color: var(--text); background: var(--panel-fill-hover); }
-.focus-exit-btn .ui-icon { width: 18px; height: 18px; }
-.focus-exit-btn[hidden] { display: none; }
+.dock-hotzone[data-edge="left"]::after, .dock-hotzone[data-edge="right"]::after {
+  top: 50%; width: 7px; height: 96px; transform: translateY(-50%);
+}
+.dock-hotzone[data-edge="left"]::after { left: 2px; }
+.dock-hotzone[data-edge="right"]::after { right: 2px; }
+.dock-hotzone[data-edge="bottom"]::after { bottom: 2px; left: 50%; width: 96px; height: 7px; transform: translateX(-50%); }
+.dock-hotzone:hover::after { opacity: 1; }
+.dock-hotzone.engaged::after { opacity: 0; }
+#left-dock, #right-dock, #tool-panel.viewport-toolbar, .animation-playback {
+  transition: transform .3s cubic-bezier(.16, 1, .3, 1), opacity .2s ease;
+}
+#left-dock:not(.dock-revealed), #right-dock:not(.dock-revealed),
+#tool-panel.viewport-toolbar:not(.dock-revealed), .animation-playback:not(.dock-revealed) {
+  opacity: 0; pointer-events: none; transition-duration: .2s;
+}
+#left-dock:not(.dock-revealed) { transform: translateX(-36px) scale(.96); transform-origin: 0 0; }
+#right-dock:not(.dock-revealed) { transform: translateX(36px) scale(.96); transform-origin: 100% 0; }
+#tool-panel.viewport-toolbar, .animation-playback { transform-origin: 50% 100%; }
+#tool-panel.viewport-toolbar.dock-revealed, .animation-playback.dock-revealed { transform: translate(-50%, 0) scale(1); }
+#tool-panel.viewport-toolbar:not(.dock-revealed), .animation-playback:not(.dock-revealed) {
+  transform: translate(-50%, 24px) scale(.96);
+}
+@media (prefers-reduced-motion: reduce) {
+  #left-dock, #right-dock, #tool-panel.viewport-toolbar, .animation-playback { transition: opacity .01s; }
+  #left-dock:not(.dock-revealed) { transform: none; }
+  #right-dock:not(.dock-revealed) { transform: none; }
+}
 .dock-tabs {
   display: grid; gap: 3px; padding: 3px;
   background: var(--panel-background);

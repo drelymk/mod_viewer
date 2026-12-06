@@ -350,11 +350,6 @@ export function createUVView(mesh, { expanded = false, onExpanded = () => {}, ge
 
   function positionOverlay() {
     if (!overlay) return;
-    const viewport = overlay.parentElement.getBoundingClientRect();
-    const left = document.querySelector('#left-dock.ui-visible')?.getBoundingClientRect();
-    const right = document.querySelector('#right-dock.ui-visible')?.getBoundingClientRect();
-    overlay.style.left = `${left ? Math.max(0, left.right - viewport.left + 8) : 0}px`;
-    overlay.style.right = `${right ? Math.max(0, viewport.right - right.left + 8) : 0}px`;
     layout();
     void sync();
   }
@@ -367,7 +362,6 @@ export function createUVView(mesh, { expanded = false, onExpanded = () => {}, ge
     overlay.remove();
     overlay = overlayBody = null;
     window.removeEventListener('resize', positionOverlay);
-    window.removeEventListener('mod-viewer-right-dock-tab-changed', positionOverlay);
     layout();
     syncLabels();
     if (!disposed) expand.focus({ preventScroll: true });
@@ -400,7 +394,6 @@ export function createUVView(mesh, { expanded = false, onExpanded = () => {}, ge
     inline.hidden = true;
     observer.observe(overlayBody);
     window.addEventListener('resize', positionOverlay);
-    window.addEventListener('mod-viewer-right-dock-tab-changed', positionOverlay);
     positionOverlay();
     syncLabels();
     void sync();
@@ -411,7 +404,6 @@ export function createUVView(mesh, { expanded = false, onExpanded = () => {}, ge
     else void sync();
   });
   observer.observe(inline);
-  for (const dock of document.querySelectorAll('#left-dock, #right-dock')) observer.observe(dock);
   summary.addEventListener('click', (event) => {
     if (overlay) event.preventDefault();
   });

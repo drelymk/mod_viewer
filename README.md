@@ -57,12 +57,13 @@ its tools into:
   `Indoor`, `Outdoor` and `Sunset`. Drag the light marker to move it (hold Shift
   to move it toward or away from the camera).
 - **View:** `Reset`, `Turn`, `Tilt`, the navigation gizmo (drag to orbit, click an
-  axis to snap) and focus mode.
+  axis to snap).
 
 **Panels.** The left icon rail switches between `Meshes`, `Mod Library` and
 `Assets`; the right dock holds `Inspector`, `Controls` and `Weight/Rig`. Drag a
-dock edge to resize it, use `[` / `]` to collapse the left/right dock, and `\` for
-focus mode, which hides both.
+dock edge to resize it. The left dock, right dock and the viewport toolbar hide
+automatically and pop out while the pointer is over their screen edge (marked by a
+faint handle) or over the panel itself.
 
 **Meshes.** Eye buttons show or hide an INI, component or mesh; headers show
 visible/total counts. Type in the filter box to search mesh, component and INI

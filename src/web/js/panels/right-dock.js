@@ -1,15 +1,12 @@
-// Right-dock navigation keeps the user's preferred tab separate from the
-// transient choice to have the dock open at all.
+// Right-dock navigation. The selected tab persists; the dock's visibility is
+// hover-driven (ui/dock-autohide.js) and never part of this state.
 import { LANGUAGE_CHANGED } from '../i18n/index.js';
-import { syncDockCollapseButton } from '../ui/panel-utils.js';
 
 const STORAGE_KEY = 'mod-viewer.right-dock-tab';
 const VALID_TABS = Object.freeze(['controls', 'inspector', 'weight-rig']);
 
 let selectedTab = 'controls';
-let openTab = null;
 let dockEnabled = false;
-let userHasChosenDockState = false;
 let ready = false;
 let lastNotifiedTab = null;
 
@@ -37,7 +34,7 @@ function notifyTabChange(activeTab) {
 
 function renderRightDock() {
   const { tabs, panes, dock } = elements();
-  const activeTab = dockEnabled && validTab(openTab) ? openTab : null;
+  const activeTab = dockEnabled ? selectedTab : null;
   VALID_TABS.forEach((tab) => {
     const active = activeTab === tab;
     tabs[tab]?.classList.toggle('active', active);
@@ -46,38 +43,14 @@ function renderRightDock() {
     if (panes[tab]) panes[tab].hidden = !active;
   });
   dock?.classList.toggle('ui-visible', dockEnabled);
-  document.body?.classList.toggle('right-dock-mounted', dockEnabled);
   document.body?.classList.toggle('right-dock-visible', !!activeTab);
-  const collapse = document.getElementById('right-dock-collapse');
-  collapse?.setAttribute('aria-controls', `${selectedTab}-panel`);
-  syncDockCollapseButton(collapse, 'right', !!activeTab);
   notifyTabChange(activeTab);
 }
 
-export function setRightDockTab(tab, { persist = true, userInitiated = false } = {}) {
+export function setRightDockTab(tab, { persist = true } = {}) {
   if (!validTab(tab)) return false;
   selectedTab = tab;
-  openTab = tab;
-  if (userInitiated) userHasChosenDockState = true;
   if (persist) {
-    try {
-      localStorage.setItem(STORAGE_KEY, tab);
-    } catch {
-      /* private mode */
-    }
-  }
-  renderRightDock();
-  return true;
-}
-
-export function toggleRightDockTab(tab) {
-  if (!validTab(tab)) return false;
-  userHasChosenDockState = true;
-  if (openTab === tab) {
-    openTab = null;
-  } else {
-    selectedTab = tab;
-    openTab = tab;
     try {
       localStorage.setItem(STORAGE_KEY, tab);
     } catch {
@@ -92,27 +65,15 @@ export function getRightDockTab() {
   return selectedTab;
 }
 
-export function isRightDockOpen() {
-  return dockEnabled && validTab(openTab);
-}
-
-export function toggleRightDock() {
-  if (!dockEnabled) return;
-  userHasChosenDockState = true;
-  openTab = validTab(openTab) ? null : selectedTab;
-  renderRightDock();
-}
-
 export function setRightDockEnabled(enabled) {
   dockEnabled = !!enabled;
-  if (dockEnabled && !userHasChosenDockState && !openTab) openTab = selectedTab;
   renderRightDock();
 }
 
 export function initRightDock() {
   const { tabs } = elements();
   if (!tabs.controls || !tabs.inspector || !tabs['weight-rig']) return;
-  VALID_TABS.forEach((tab) => tabs[tab].addEventListener('click', () => toggleRightDockTab(tab)));
+  VALID_TABS.forEach((tab) => tabs[tab].addEventListener('click', () => setRightDockTab(tab)));
   if (!ready) {
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
@@ -124,7 +85,6 @@ export function initRightDock() {
     } catch {
       /* private mode */
     }
-    document.getElementById('right-dock-collapse')?.addEventListener('click', toggleRightDock);
     window.addEventListener(LANGUAGE_CHANGED, renderRightDock);
     ready = true;
   }

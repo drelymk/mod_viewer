@@ -683,7 +683,7 @@ export function buildDrawRow(
     if (isPanelSelectionInteractiveTarget(event.target) || getFaceSelection()) return;
     selectMesh(mesh);
     frameView([mesh]);
-    setRightDockTab('inspector', { userInitiated: true });
+    setRightDockTab('inspector');
   });
   if (!isRecording()) {
     row.addEventListener('contextmenu', (event) => openMeshContextMenu(event, mesh));
