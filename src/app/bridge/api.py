@@ -8,6 +8,7 @@ only this class's deliberate bridge contract.
 import json
 import logging
 import os
+import threading
 import traceback
 
 import webview
@@ -21,7 +22,6 @@ from app.bridge.access import FolderAccess
 from app.bridge.asset_preview import AssetPreview
 from app.bridge import ini as ini_api
 from app.bridge.condition_table import intern_variant_conditions
-from app.bridge.launch import LaunchRequests
 from app.bridge import present as present_api
 from app.bridge.mod_preview import ModPreview
 from app.bridge.registry import AssetFolderRegistry, ModFolderRegistry
@@ -43,10 +43,19 @@ class ModViewerAPI:
         self._fullscreen = False
         self._access = FolderAccess()
         self._model_export = ModelExport(self._access)
-        self._launches = LaunchRequests(
-            self._access, self._emit_ui_event, self._focus_window)
+        self._startup_request = None
+        self._startup_consumed = False
+        self._launch_lock = threading.Lock()
         if startup_mod is not None:
-            self._launches.set_startup(startup_mod, startup_disabled_ini)
+            try:
+                path = self._access.remember_mod_launch_selection(startup_mod)
+            except (OSError, TypeError, ValueError) as error:
+                self._startup_request = {"error": str(error)}
+            else:
+                self._startup_request = {
+                    "path": path,
+                    "disabled_ini": bool(startup_disabled_ini),
+                }
         self._update_check = UpdateCheck()
         self._mod_preview = ModPreview(self._access)
         self._asset_preview = AssetPreview(self._access)
@@ -57,11 +66,36 @@ class ModViewerAPI:
             on_changed=self._asset_preview.invalidate_plan_cache)
 
     def consume_startup_request(self):
-        return self._launches.consume()
+        with self._launch_lock:
+            request, self._startup_request = self._startup_request, None
+            self._startup_consumed = True
+        return request
 
     def _receive_launch_request(self, request):
-        """Authorize a request forwarded by another viewer process (never public)."""
-        return self._launches.receive(request)
+        """Authorize a launch forwarded by another viewer; return its apply callable.
+
+        The forwarded path is only a candidate and goes through the same rule as
+        the startup mod. Until the page consumes its startup request, the latest
+        launch replaces it; afterwards it is pushed to the page.
+        """
+        launch = None
+        if request["path"] is not None:
+            try:
+                path = self._access.remember_mod_launch_selection(request["path"])
+            except (OSError, TypeError, ValueError):
+                return None
+            launch = {"path": path, "disabled_ini": request["disabled_ini"]}
+        with self._launch_lock:
+            push = launch is not None and self._startup_consumed
+            if launch is not None and not push:
+                self._startup_request = launch
+
+        def apply():
+            if push:
+                self._emit_ui_event("mod-viewer-launch-request", launch)
+            instance.focus_window(self._window)
+
+        return apply
 
     # -- startup update check ----------------------------------------------
 
@@ -89,9 +123,6 @@ class ModViewerAPI:
                 return {"error": str(error), "value": self._fullscreen}
             self._fullscreen = enabled
         return {"value": self._fullscreen}
-
-    def _focus_window(self):
-        instance.focus_window(self._window)
 
     # -- native folder pickers ---------------------------------------------
 

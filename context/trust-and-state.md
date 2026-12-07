@@ -41,15 +41,11 @@
   or capability suppression. Panel opacity fades surfaces and fills only, never
   text, content previews, active/selected states, editor selections or viewport
   annotations.
-- Every viewer tries to host: the first takes the per-user mutex and serves a
-  current-user-only (protected DACL, local clients only) message pipe from a
-  daemon thread. `--reuse-window` plus a folder hands `{path, disabled_ini}` to
-  the host and exits only after its ack; no host, a stale/hung one, or a
-  rejection falls back to a normal new window. The host revalidates (bounded
-  size, exact shape, existing directory), authorizes through
-  `remember_mod_launch_selection`, queues it as the startup request until the
-  page consumes one, else pushes `mod-viewer-launch-request` into the startup
-  `switchMod` flow, and raises the window best-effort.
+- The first viewer to take the per-user `Local\` mutex hosts a default-DACL
+  named pipe; `--reuse-window` forwards `{path, disabled_ini}` only while that
+  mutex exists and exits after the ack, else opens a normal window. The host
+  authorizes via `remember_mod_launch_selection`, replaces the unconsumed
+  startup request or pushes `mod-viewer-launch-request` into `switchMod`.
 - Mod Folder browsing lists immediate children deterministically and skips
   symlink escapes. Navigation never loads/validates mods, discovers INIs or shows
   root Edit/Delete on ordinary children.

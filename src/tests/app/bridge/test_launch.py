@@ -1,6 +1,7 @@
 import pytest
 
 from app.bridge.api import ModViewerAPI
+from app.runtime import instance
 from app.settings import mod_folders
 from app.settings import paths
 
@@ -12,8 +13,7 @@ def api(tmp_path, monkeypatch):
     api.events = []
     api.focused = []
     monkeypatch.setattr(api, "_emit_ui_event", lambda name, detail: api.events.append((name, detail)))
-    api._launches._emit = api._emit_ui_event
-    api._launches._focus = lambda: api.focused.append(True)
+    monkeypatch.setattr(instance, "focus_window", api.focused.append)
     return api
 
 

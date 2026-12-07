@@ -26,10 +26,6 @@ def test_main_hands_off_or_falls_back_to_a_new_window(monkeypatch, tmp_path):
     mod = str(tmp_path)
     events = []
 
-    class FakeHost:
-        def close(self):
-            events.append("host-closed")
-
     monkeypatch.setattr(viewer_app.webview2, "is_installed", lambda: True)
     monkeypatch.setattr(viewer_app.server, "start", lambda: "http://127.0.0.1:1/")
     monkeypatch.setattr(
@@ -40,11 +36,11 @@ def test_main_hands_off_or_falls_back_to_a_new_window(monkeypatch, tmp_path):
         "_receive_launch_request": staticmethod(lambda request: None)})())
     monkeypatch.setattr(
         viewer_app.instance,
-        "forward_launch",
+        "forward",
         lambda path, disabled: events.append(("forward", path, disabled)) or False,
     )
     monkeypatch.setattr(
-        viewer_app.instance.Host, "start", staticmethod(lambda handler: FakeHost())
+        viewer_app.instance, "serve", lambda handler: lambda: events.append("host-closed")
     )
 
     assert viewer_app.main([mod]) == 0
@@ -62,7 +58,7 @@ def test_main_hands_off_or_falls_back_to_a_new_window(monkeypatch, tmp_path):
     events.clear()
     monkeypatch.setattr(
         viewer_app.instance,
-        "forward_launch",
+        "forward",
         lambda path, disabled: events.append(("forward", path, disabled)) or True,
     )
     assert viewer_app.main([mod, "--reuse-window"]) == 0

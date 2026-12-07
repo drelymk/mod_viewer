@@ -55,32 +55,30 @@ def main(argv=None):
         return 1
 
     mod_folder = os.path.abspath(args.mod_folder) if args.mod_folder else None
-    if args.reuse_window and instance.forward_launch(mod_folder, args.disabled_ini):
+    if args.reuse_window and instance.forward(mod_folder, args.disabled_ini):
         return 0
 
     api = ModViewerAPI(
         startup_mod=args.mod_folder,
         startup_disabled_ini=args.disabled_ini,
     )
-    host = instance.Host.start(api._receive_launch_request)
-    if host is None and args.reuse_window:
+    stop_hosting = instance.serve(api._receive_launch_request)
+    if stop_hosting is None and args.reuse_window:
         # Another viewer may have become the host while this one was starting.
-        if instance.forward_launch(mod_folder, args.disabled_ini):
+        if instance.forward(mod_folder, args.disabled_ini):
             return 0
-    try:
-        window = webview.create_window(
-            "3DMigoto Mod Viewer",
-            url=server.start(),
-            js_api=api,
-            width=1400,
-            height=900,
-            min_size=(900, 600),
-        )
-        api._window = window
-        webview.start()
-    finally:
-        if host is not None:
-            host.close()
+    window = webview.create_window(
+        "3DMigoto Mod Viewer",
+        url=server.start(),
+        js_api=api,
+        width=1400,
+        height=900,
+        min_size=(900, 600),
+    )
+    api._window = window
+    webview.start()
+    if stop_hosting is not None:
+        stop_hosting()
     return 0
 
 
