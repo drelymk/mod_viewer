@@ -460,3 +460,29 @@ def test_texture_save_refreshes_diagnostics_without_opening_the_report(viewer):
     }''')
     page.wait_for_function('document.querySelector("#health-count").textContent === "0"')
     assert page.locator('#health-btn.healthy').is_enabled()
+
+
+def forward_launch(page, path, disabled_ini):
+    page.evaluate(
+        'detail => window.dispatchEvent(new CustomEvent("mod-viewer-launch-request", {detail}))',
+        {'path': path, 'disabled_ini': disabled_ini})
+
+
+def test_forwarded_launch_request_uses_the_startup_switch_flow(viewer):
+    page = viewer({'fixture-01': model_payload(), 'fixture-02': model_payload(2)},
+                  pending={'fixture-01': True})
+    open_model(page, 'fixture-01')
+    wait_loaded(page)
+
+    forward_launch(page, 'fixture-02', True)
+    page.locator('#dialog-backdrop.show').wait_for()
+    page.locator('#dialog-cancel').click()
+    assert page.evaluate('window.modViewer.getCurrentSource().path') == 'fixture-01'
+    assert bridge_calls(page, 'load') == [['fixture-01', False]]
+
+    page.evaluate('window.__bridge.pending["fixture-01"] = false')
+    forward_launch(page, 'fixture-02', True)
+    wait_loaded(page, 2)
+    assert page.evaluate('window.modViewer.getCurrentSource().path') == 'fixture-02'
+    assert page.locator('#open-disabled-mod').is_checked()
+    assert bridge_calls(page, 'load') == [['fixture-01', False], ['fixture-02', True]]

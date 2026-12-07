@@ -13,3 +13,57 @@ def test_parse_args_accepts_path_with_spaces_and_disabled_ini():
 
     assert args.mod_folder == r"fixture directory/source 01"
     assert args.disabled_ini is True
+
+
+def test_parse_args_reuse_window_is_opt_in():
+    assert parse_args([]).reuse_window is False
+    assert parse_args(["--reuse-window", "fixture-dir"]).reuse_window is True
+
+
+def test_main_hands_off_or_falls_back_to_a_new_window(monkeypatch, tmp_path):
+    import viewer_app
+
+    mod = str(tmp_path)
+    events = []
+
+    class FakeHost:
+        def close(self):
+            events.append("host-closed")
+
+    monkeypatch.setattr(viewer_app.webview2, "is_installed", lambda: True)
+    monkeypatch.setattr(viewer_app.server, "start", lambda: "http://127.0.0.1:1/")
+    monkeypatch.setattr(
+        viewer_app.webview, "create_window", lambda *a, **k: events.append("window")
+    )
+    monkeypatch.setattr(viewer_app.webview, "start", lambda: events.append("loop"))
+    monkeypatch.setattr(viewer_app, "ModViewerAPI", lambda **k: type("Api", (), {
+        "_receive_launch_request": staticmethod(lambda request: None)})())
+    monkeypatch.setattr(
+        viewer_app.instance,
+        "forward_launch",
+        lambda path, disabled: events.append(("forward", path, disabled)) or False,
+    )
+    monkeypatch.setattr(
+        viewer_app.instance.Host, "start", staticmethod(lambda handler: FakeHost())
+    )
+
+    assert viewer_app.main([mod]) == 0
+    assert events == ["window", "loop", "host-closed"]
+
+    events.clear()
+    assert viewer_app.main([mod, "--reuse-window", "--disabled-ini"]) == 0
+    assert events == [
+        ("forward", mod, True),
+        "window",
+        "loop",
+        "host-closed",
+    ]
+
+    events.clear()
+    monkeypatch.setattr(
+        viewer_app.instance,
+        "forward_launch",
+        lambda path, disabled: events.append(("forward", path, disabled)) or True,
+    )
+    assert viewer_app.main([mod, "--reuse-window"]) == 0
+    assert events == [("forward", mod, False)]

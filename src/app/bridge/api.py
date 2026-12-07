@@ -13,6 +13,7 @@ import traceback
 import webview
 
 from app.assets.game_extract import backends
+from app.runtime import instance
 from app.runtime.update_check import UpdateCheck
 from app.settings import game_folders
 from core.games.registry import game_profiles
@@ -20,6 +21,7 @@ from app.bridge.access import FolderAccess
 from app.bridge.asset_preview import AssetPreview
 from app.bridge import ini as ini_api
 from app.bridge.condition_table import intern_variant_conditions
+from app.bridge.launch import LaunchRequests
 from app.bridge import present as present_api
 from app.bridge.mod_preview import ModPreview
 from app.bridge.registry import AssetFolderRegistry, ModFolderRegistry
@@ -41,17 +43,10 @@ class ModViewerAPI:
         self._fullscreen = False
         self._access = FolderAccess()
         self._model_export = ModelExport(self._access)
-        self._startup_request = None
+        self._launches = LaunchRequests(
+            self._access, self._emit_ui_event, self._focus_window)
         if startup_mod is not None:
-            try:
-                path = self._access.remember_mod_launch_selection(startup_mod)
-            except (OSError, TypeError, ValueError) as error:
-                self._startup_request = {"error": str(error)}
-            else:
-                self._startup_request = {
-                    "path": path,
-                    "disabled_ini": bool(startup_disabled_ini),
-                }
+            self._launches.set_startup(startup_mod, startup_disabled_ini)
         self._update_check = UpdateCheck()
         self._mod_preview = ModPreview(self._access)
         self._asset_preview = AssetPreview(self._access)
@@ -62,9 +57,11 @@ class ModViewerAPI:
             on_changed=self._asset_preview.invalidate_plan_cache)
 
     def consume_startup_request(self):
-        request = self._startup_request
-        self._startup_request = None
-        return request
+        return self._launches.consume()
+
+    def _receive_launch_request(self, request):
+        """Authorize a request forwarded by another viewer process (never public)."""
+        return self._launches.receive(request)
 
     # -- startup update check ----------------------------------------------
 
@@ -92,6 +89,9 @@ class ModViewerAPI:
                 return {"error": str(error), "value": self._fullscreen}
             self._fullscreen = enabled
         return {"value": self._fullscreen}
+
+    def _focus_window(self):
+        instance.focus_window(self._window)
 
     # -- native folder pickers ---------------------------------------------
 

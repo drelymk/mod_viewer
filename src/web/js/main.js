@@ -255,12 +255,36 @@ async function openStartupMod() {
     return true;
   }
 
-  if (typeof request.disabled_ini === 'boolean') {
-    const checkbox = $('open-disabled-mod');
-    if (checkbox) checkbox.checked = request.disabled_ini;
-  }
-  await switchMod(request.path);
+  await applyLaunchRequest(request);
   return true;
+}
+
+let pendingLaunchRequest = null;
+let launchRequestRunning = false;
+
+// A mod forwarded by another viewer launch goes through the same switch as the
+// startup mod. It waits for any load or unsaved-edit prompt in flight, and a
+// newer request replaces one that has not started yet.
+async function applyLaunchRequest(request) {
+  pendingLaunchRequest = request;
+  if (launchRequestRunning) return;
+  launchRequestRunning = true;
+  try {
+    while (pendingLaunchRequest) {
+      const next = pendingLaunchRequest;
+      pendingLaunchRequest = null;
+      while (viewerState.modTransitionInFlight) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      if (typeof next.disabled_ini === 'boolean') {
+        const checkbox = $('open-disabled-mod');
+        if (checkbox) checkbox.checked = next.disabled_ini;
+      }
+      await switchMod(next.path);
+    }
+  } finally {
+    launchRequestRunning = false;
+  }
 }
 
 function switchAsset(path, entry = {}) {
@@ -477,5 +501,9 @@ rendererReady.then(async (ready) => {
     getOutlineState: (index) => getMeshOutlineState(activeMeshes[index]),
     getCurrentSource: () => (viewerState.currentSource ? { ...viewerState.currentSource } : null),
   };
+  window.addEventListener('mod-viewer-launch-request', (event) => {
+    const request = event.detail;
+    if (request && typeof request.path === 'string') void applyLaunchRequest(request);
+  });
   void openStartupMod().then(checkForUpdate);
 });
