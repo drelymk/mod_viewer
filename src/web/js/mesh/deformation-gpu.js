@@ -14,6 +14,8 @@ let precompileRender = null;
 const compiling = new Set();
 const deferred = new Set();
 let settledWaiters = [];
+// While a caller holds, every dispatch queues so a batch of sessions can start together.
+let holds = 0;
 
 export function setAnimationComputeRenderer(value, { onFlush = null, precompile = null } = {}) {
   renderer = value;
@@ -22,7 +24,7 @@ export function setAnimationComputeRenderer(value, { onFlush = null, precompile 
 }
 
 function flushDeferred() {
-  if (compiling.size) return;
+  if (compiling.size || holds) return;
   const ready = [...deferred];
   deferred.clear();
   for (const flush of ready) flush();
@@ -30,10 +32,30 @@ function flushDeferred() {
   settledWaiters.splice(0).forEach((resolve) => resolve());
 }
 
+/** Whether a deferred deformation is still waiting for its compute pipeline. */
+export function animationComputePending() {
+  return compiling.size > 0 || deferred.size > 0 || holds > 0;
+}
+
 /** Resolves once no deferred deformation is waiting for its compute pipeline. */
 export function animationComputeSettled() {
-  if (!compiling.size && !deferred.size) return Promise.resolve();
+  if (!animationComputePending()) return Promise.resolve();
   return new Promise((resolve) => settledWaiters.push(resolve));
+}
+
+/**
+ * Runs `callback` with every deformation dispatch queued. Sessions it creates then start
+ * compiling before any session already running moves, so one frame never shows a mix of the
+ * old and new poses; the queued poses flush together once nothing is compiling.
+ */
+export function holdAnimationCompute(callback) {
+  holds += 1;
+  try {
+    return callback();
+  } finally {
+    holds -= 1;
+    flushDeferred();
+  }
 }
 
 export function withAnimationGpuAccess(callback) {
@@ -212,13 +234,14 @@ export function createGpuDeformation(
       if (queued) unqueue();
     },
     dispatch(node, snapshot) {
-      if (ready && !queued) {
+      // A rebuilt session compiling elsewhere holds this one too, so every mesh switches together.
+      if (ready && !queued && !compiling.size && !holds) {
         bind();
         run(node, snapshot);
         return;
       }
       // Until every deferred pipeline is ready the mesh keeps showing its own
-      // buffers; only the latest requested pose is dispatched. A session always
+      // buffers (or its last dispatched pose); only the latest requested pose is dispatched. A session always
       // dispatches the same node, which settling flushes.
       queued = { node, snapshot };
       deferred.add(flush);

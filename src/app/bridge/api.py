@@ -38,6 +38,7 @@ class ModViewerAPI:
         # native window is a deeply self-referential COM object. Exposing it
         # sends that reflection into infinite recursion.
         self._window = None
+        self._fullscreen = False
         self._access = FolderAccess()
         self._model_export = ModelExport(self._access)
         self._startup_request = None
@@ -75,6 +76,22 @@ class ModViewerAPI:
 
     def skip_update_version(self):
         return self._update_check.skip()
+
+    # -- native window -----------------------------------------------------
+
+    def set_fullscreen(self, enabled):
+        """Put the native window in or out of fullscreen; returns the resulting state."""
+        enabled = bool(enabled)
+        if self._window is None:
+            return {"error": "No window", "value": self._fullscreen}
+        if enabled != self._fullscreen:
+            try:
+                self._window.toggle_fullscreen()
+            except Exception as error:
+                _LOGGER.debug("Fullscreen toggle failed", exc_info=True)
+                return {"error": str(error), "value": self._fullscreen}
+            self._fullscreen = enabled
+        return {"value": self._fullscreen}
 
     # -- native folder pickers ---------------------------------------------
 

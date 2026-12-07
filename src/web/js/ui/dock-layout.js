@@ -1,5 +1,7 @@
 // Resizable docks and bottom clearance. Dock visibility lives in dock-autohide.js.
 
+import { FULLSCREEN_CHANGED } from './fullscreen.js';
+
 const DOCK_WIDTHS = Object.freeze({
   left: { min: 270, max: 690, fallback: 338, preference: 'leftDockWidth', dock: 'left-dock' },
   right: { min: 260, max: 640, fallback: 316, preference: 'rightDockWidth', dock: 'right-dock' },
@@ -142,6 +144,8 @@ export function initDockLayout({ onWidthChange }) {
     syncResizerAria('right');
     scheduleLayout();
   });
+  // The footer's layout space changes with fullscreen, which moves the clearance baseline.
+  window.addEventListener(FULLSCREEN_CHANGED, scheduleLayout);
   // Observing also delivers an initial callback, which computes the first clearance.
   const observer = new ResizeObserver(scheduleLayout);
   for (const id of [...CLEARANCE_OVERLAYS, 'left-dock', 'right-dock']) observer.observe($(id));

@@ -89,29 +89,40 @@
   shared mirror is the only reflector: one no-bounce pass per frame, composited into
   the backdrop (masked by reflected depth), never geometry. Default and Night use it
   (Night has no procedural floor; it also reflects its direction-only sky about the
-  ground plane, with the same fade, in the backdrop shader rather than a pass).
-- The movable key light's default (set at each model fit from the home camera) sits behind the model,
-  above the top of the frame and left of the view axis at a 45 degree elevation (a standing model's
-  shadow is as long as it is tall, thrown right), so its handle starts hidden; it
-  lights every preset the same way. Tests that need a front light place it explicitly.
+  ground plane, with the same fade, in the backdrop shader rather than a pass; the
+  model's reflection occludes that sky reflection, so stars and moon never show through it).
+- The movable key light's default (set at each model fit from the home camera) sits in front of the model,
+  above the top of the frame and left of the view axis by the same amount, at a 45 degree elevation
+  (a standing model's shadow is as long as it is tall, thrown 45 degrees back to the right), so its handle starts hidden; it
+  lights every preset the same way. Tests that need a specific light place it explicitly.
 - Floor, grid and shadow receiver share one ground frame locked from the visible
   rest-pose base (never padded animation bounds) at fit/load, re-anchored only by
   quarter turns or Reset View. The camera near plane never clips the visible
-  floor; the home view leaves room under the model for floor and mirror. Selecting a game-rig clip seats its height once on
+  floor; the home view leaves room under the model for floor and mirror. The shadow
+  receiver is double-sided and stays shown from below the floor until the camera is
+  more than 45 degrees under the ground centre; the mirror stays floor-only. Selecting a game-rig clip seats its height once on
   the Avatar ground (y = 0 through the `mesh-space` root); stopping restores the
   rest base. Shadow frustums grow in model-scaled steps and snap to texels.
 - Outlines are child inverted hulls sharing geometry; wireframe/debug suppression
   keeps the user's preference. Normal and selection hulls need slope-aware raster
   depth bias scaled to display pixel density.
-- Tabs and library expansion live only in localStorage; the left dock, right dock and
-  viewport toolbar auto-hide on hover (`dock-autohide.js`), with no collapse button,
-  tab-click close, shortcut or focus mode, and that visibility is never persisted.
+- Tabs and library expansion live only in localStorage; the left dock, right dock,
+  viewport toolbar and top environment tabs (one text tab per preset; selecting applies it)
+  are docked open by default. The "Hide panels" toggle (left of the animation-controls
+  toggle, saved as the `panelAutoHide` viewer preference, off by default) makes them
+  auto-hide on hover (`dock-autohide.js`); there is no collapse button,
+  tab-click close, shortcut or focus mode, and panel visibility itself is never persisted.
+  Fullscreen always auto-hides regardless of the toggle.
   None of it affects mod state, geometry, materials or Export. A hidden panel stays
   keyboard-reachable (focus reveals it) and stays up while a button is held, a menu or
   popover it owns is open, or keyboard focus is inside. Never transform an ancestor of
   a fixed panel that holds fixed descendants; size/clearance code reads layout boxes
   (`offset*`), not transformed rects. The navigation gizmo stays beside the right
-  dock's footprint, shown or hidden, so it never moves.
+  dock's footprint, shown or hidden, so it never moves. Fullscreen (header button or
+  F11, native `set_fullscreen`) is the same transient state: the header and footer
+  auto-hide from edge strips, the header pairs with the environment tabs and the footer with the toolbar
+  (touching one shows both; they hide once neither is held), the dock handles vanish, and `--toolbar-height`/
+  `--footer-height` drop to 0 while `--toolbar-size`/`--footer-size` keep the bars' size.
 - Runtime UI text goes through the locale catalog with placeholder-compatible
   translations and English fallback. Language is app config, never mod state; never
   localize resource, mesh, section or metadata identities.

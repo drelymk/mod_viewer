@@ -64,7 +64,10 @@ and props as the viewer plays them. How each game produces them is in the
   shaders on an undrawn stand-in) asynchronously; meshes keep their own buffers
   until every pending pipeline is ready, then all bind and dispatch together. A
   selected clip's clock starts only after that first pose (`animationComputeSettled`).
-  Shadow-pass shaders are still built by the first animated frame.
+  Shadow-pass shaders are still built by the first animated frame. A clip switch that
+  rebuilds a mesh's session (a new facial morph set) holds every mesh and the props on the
+  previously shown pose until all pipelines are ready; the rebuilt session first materializes
+  its last pose, never exposing rest buffers.
 - The Weight/Rig tab's Weight, Rig and Animation sections start collapsed on every
   model, are never persisted and load only when expanded (a replaced model collapses
   them again). Expanding one decodes the shared weights (then one ready paint) and

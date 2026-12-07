@@ -13,7 +13,6 @@ import {
 import { KEY_LIGHT_MAX_INTENSITY } from '../scene/key-light-controller.js';
 import { getGlossyLevel, getTextureDisplayMode, setGlossyLevel, setTextureDisplayMode } from '../scene/render-modes.js';
 import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
-import { closeHeaderPopovers } from './header-popovers.js';
 
 const $ = (id) => document.getElementById(id);
 const AO_MAX_STRENGTH = 1;
@@ -52,78 +51,62 @@ function intensityToKeyLightLevel(value) {
   return normalizeKeyLightLevel((Number(value) / KEY_LIGHT_MAX_INTENSITY) * 100);
 }
 
+/** The environment presets as text tabs in the top auto-hide panel; selecting a tab applies it. */
 export function initEnvironmentControl(onChange = () => {}) {
-  const button = $('environment-btn');
-  const icon = $('environment-icon');
-  const popover = $('environment-popover');
+  const list = $('environment-panel');
   let currentId = getEnvironmentPreset().id;
+  const tabs = Object.values(ENVIRONMENT_PRESETS).map((preset) => {
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.id = `environment-tab-${preset.id}`;
+    tab.className = 'dock-tab';
+    tab.dataset.environment = preset.id;
+    tab.setAttribute('role', 'tab');
+    list.append(tab);
+    return tab;
+  });
 
-  function updateControl(id) {
-    const name = t(`environment.preset.${id}`);
-    icon.dataset.environment = id;
-    button.dataset.environment = id;
-    button.setAttribute('aria-label', t('toolbar.environment', { name }));
-    button.title = t('toolbar.environmentTitle', { name });
+  function updateTabs() {
+    for (const tab of tabs) {
+      const selected = tab.dataset.environment === currentId;
+      tab.textContent = t(`environment.preset.${tab.dataset.environment}`);
+      tab.classList.toggle('active', selected);
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+    }
   }
 
   function applyEnvironmentPreset(id) {
     if (!setEnvironmentPreset(id)) return false;
     currentId = getEnvironmentPreset().id;
-    updateControl(currentId);
+    updateTabs();
     return true;
   }
 
-  function closePopover() {
-    if (!popover) return;
-    popover.hidden = true;
-    button.setAttribute('aria-expanded', 'false');
-  }
-
-  function openPopover() {
-    if (!popover) return;
-    closeHeaderPopovers('environment-popover');
-    popover.replaceChildren();
-    Object.values(ENVIRONMENT_PRESETS).forEach((preset) => {
-      const option = document.createElement('button');
-      option.type = 'button';
-      option.className = 'ui-popover-option';
-      option.setAttribute('role', 'menuitem');
-      option.textContent = t(`environment.preset.${preset.id}`);
-      option.classList.toggle('selected', preset.id === currentId);
-      option.addEventListener('click', () => {
-        const previousId = currentId;
-        if (applyEnvironmentPreset(preset.id) && currentId !== previousId) onChange('environment', currentId);
-        closePopover();
-      });
-      popover.appendChild(option);
+  for (const tab of tabs) {
+    tab.addEventListener('click', () => {
+      const previousId = currentId;
+      if (applyEnvironmentPreset(tab.dataset.environment) && currentId !== previousId) {
+        onChange('environment', currentId);
+      }
     });
-    popover.hidden = false;
-    button.setAttribute('aria-expanded', 'true');
-    positionPopover(popover, button);
+    // Arrows move focus only; Enter/Space selects, so browsing does not rebuild the environment.
+    tab.addEventListener('keydown', (event) => {
+      const here = tabs.indexOf(tab);
+      const target = {
+        ArrowRight: tabs[(here + 1) % tabs.length],
+        ArrowLeft: tabs[(here + tabs.length - 1) % tabs.length],
+        Home: tabs[0],
+        End: tabs[tabs.length - 1],
+      }[event.key];
+      if (!target) return;
+      event.preventDefault();
+      for (const other of tabs) other.tabIndex = other === target ? 0 : -1;
+      target.focus();
+    });
   }
-
-  updateControl(currentId);
-  button.setAttribute('aria-haspopup', 'menu');
-  button.setAttribute('aria-expanded', 'false');
-  button.addEventListener('click', () => {
-    if (popover?.hidden === false) closePopover();
-    else openPopover();
-  });
-  document.addEventListener('click', (event) => {
-    if (!popover || popover.hidden || event.target.closest('#environment-control, #environment-popover')) return;
-    closePopover();
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') closePopover();
-  });
-  window.addEventListener(LANGUAGE_CHANGED, () => {
-    updateControl(currentId);
-    if (!popover?.hidden) openPopover();
-  });
-  window.addEventListener('resize', () => {
-    if (!popover?.hidden) positionPopover(popover, button);
-  });
-
+  updateTabs();
+  window.addEventListener(LANGUAGE_CHANGED, updateTabs);
   return applyEnvironmentPreset;
 }
 

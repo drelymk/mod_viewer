@@ -76,18 +76,6 @@ def module_page(module_context, frontend_url, module_document):
         page.close()
 
 
-# Docks and the toolbar auto-hide on hover; most tests drive them directly, so they start pinned
-# open. Tests of the auto-hide itself pass autohide=True to keep the real behavior.
-PIN_PANELS_OPEN_CSS = """
-  .dock-hotzone { display: none !important; }
-  #left-dock, #right-dock, #tool-panel.viewport-toolbar, .animation-playback {
-    opacity: 1 !important; pointer-events: auto !important; transition: none !important;
-  }
-  #left-dock, #right-dock { transform: none !important; }
-  #tool-panel.viewport-toolbar, .animation-playback { transform: translate(-50%, 0) !important; }
-"""
-
-
 @pytest.fixture
 def viewer(edge_browser, frontend_url):
     """Isolated viewer pages with an observable native bridge double."""
@@ -147,6 +135,7 @@ def viewer(edge_browser, frontend_url):
               return path;
             }),
             consume_startup_request: call('startup', () => {const request = state.startup; state.startup = null; return request;}),
+            set_fullscreen: call('fullscreen', enabled => ({value: !!enabled})),
             check_for_update: call('updateCheck', null),
             open_update_page: call('updateOpen', true),
             skip_update_version: call('updateSkip', true),
@@ -224,7 +213,9 @@ def viewer(edge_browser, frontend_url):
                 payload['geometry']['url'] = '/geometry/fixture-missing'
             return payload
 
-        saved_preferences = dict(preferences or {})
+        # Panels are docked open by default; tests of the auto-hide itself pass autohide=True,
+        # which turns on the saved "Hide panels" preference.
+        saved_preferences = {**({'panelAutoHide': True} if autohide else {}), **(preferences or {})}
 
         def preference_fixture(_source, changes=None):
             if changes is not None:
@@ -233,13 +224,6 @@ def viewer(edge_browser, frontend_url):
 
         context.expose_binding('__fixturePreferences', preference_fixture)
         context.expose_binding('__fixtureLoad', load_fixture)
-        if not autohide:
-            # An init script (not a one-off style tag) so the pinning survives page reloads.
-            context.add_init_script(
-                'document.addEventListener("DOMContentLoaded", () => {'
-                'const style = document.createElement("style");'
-                f'style.textContent = {json.dumps(PIN_PANELS_OPEN_CSS)};'
-                'document.head.append(style);});')
         page = context.new_page()
         page.goto(frontend_url)
         available = page.evaluate("""async () => {
@@ -249,6 +233,8 @@ def viewer(edge_browser, frontend_url):
         if not available:
             pytest.skip('viewer tests require a compatible WebGPU adapter')
         page.wait_for_function('window.modViewer !== undefined')
+        if autohide:
+            page.wait_for_function("document.getElementById('panel-autohide-btn').getAttribute('aria-pressed') === 'true'")
         return page
 
     yield create

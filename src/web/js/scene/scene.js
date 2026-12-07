@@ -179,6 +179,7 @@ const characterShadowController = createCharacterShadowController({
   renderer,
   scene,
   light: keyLight,
+  camera,
   grid,
   onGroundChange: environmentController.setGround,
 });

@@ -163,6 +163,9 @@ export function createSkinningRuntime({ states, knownMeshes, stateFor, requestRe
     const previousVertices = state.combinedActiveVertices || EMPTY_ACTIVE_VERTICES;
     const activeVertices = combinedActiveVerticesForState(state);
     if (state.animationGpu && state.animationGpu.morph !== (state.animationMorph || null)) {
+      // The rebuilt session starts once its pipeline compiles; until then the mesh keeps
+      // the pose it last showed instead of dropping back to stale rest buffers.
+      state.animationGpu.materialize();
       state.animationGpu.dispose();
       state.animationGpu = null;
     }
