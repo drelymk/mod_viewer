@@ -16,7 +16,7 @@ const $ = (id) => document.getElementById(id);
 
 // The "Hide panels" toggle (saved as the `panelAutoHide` viewer preference). Off, the panels stay docked
 // open; on, they auto-hide. Fullscreen always auto-hides, whatever the toggle says.
-export const PANEL_AUTOHIDE_CHANGED = 'mod-viewer-panel-autohide-change';
+const PANEL_AUTOHIDE_CHANGED = 'mod-viewer-panel-autohide-change';
 let panelAutoHide = false;
 const autoHiding = () => panelAutoHide || isFullscreen();
 
@@ -68,10 +68,9 @@ const GROUPS = [
     edge: 'top',
     centered: true,
     pair: 'top',
-    pinned: () => false,
   },
   { members: ['toolbar'], hotzone: 'toolbar-hotzone', bar: true, pair: 'top', pinned: headerMenuOpen },
-  { members: ['footer'], hotzone: 'footer-hotzone', bar: true, pair: 'bottom', pinned: () => false },
+  { members: ['footer'], hotzone: 'footer-hotzone', bar: true, pair: 'bottom' },
 ];
 
 const isDisplayed = (element) => element.offsetWidth > 0 && element.offsetHeight > 0;
@@ -87,7 +86,7 @@ function layoutBox(element, centered) {
   };
 }
 
-function bindGroup({ members, hotzone, edge, centered = false, bar = false, pair = '', pinned }, groups) {
+function bindGroup({ members, hotzone, edge, centered = false, bar = false, pair = '', pinned = () => false }, groups) {
   const panels = members.map($);
   const zone = $(hotzone);
   let timer = 0;
@@ -114,6 +113,10 @@ function bindGroup({ members, hotzone, edge, centered = false, bar = false, pair
   const show = () => {
     cancel();
     setRevealed(true);
+  };
+  const hide = () => {
+    cancel();
+    setRevealed(false);
   };
   const reveal = () => {
     for (const peer of linked()) peer.show();
@@ -161,18 +164,12 @@ function bindGroup({ members, hotzone, edge, centered = false, bar = false, pair
       const unavailable = !isFullscreen();
       if (zone.hidden !== unavailable) zone.hidden = unavailable;
       // Leaving fullscreen must not carry a revealed bar into the next time.
-      if (unavailable && isRevealed()) {
-        cancel();
-        setRevealed(false);
-      }
+      if (unavailable && isRevealed()) hide();
       return;
     }
     if (!autoHiding()) {
       // Docked: keep the panel open and drop the hot zone and its handle.
-      if (!isRevealed()) {
-        cancel();
-        setRevealed(true);
-      }
+      if (!isRevealed()) show();
       if (!zone.hidden) zone.hidden = true;
       return;
     }
@@ -187,18 +184,14 @@ function bindGroup({ members, hotzone, edge, centered = false, bar = false, pair
       right: Math.max(...boxes.map((box) => box.right)),
       bottom: Math.max(...boxes.map((box) => box.bottom)),
     };
+    // The zone reaches the header/footer on its edge side; a dock's spans the whole space between them,
+    // so a short panel is as easy to reach. The layout vars are the space the bars take (0 in fullscreen).
     const rootStyle = getComputedStyle(document.documentElement);
-    // The space the footer takes from the layout (none while it auto-hides in fullscreen).
-    const footerHeight = parseFloat(rootStyle.getPropertyValue('--footer-height')) || 0;
-    if (edge === 'bottom') area.bottom = window.innerHeight - footerHeight;
-    else if (edge === 'top') area.top = parseFloat(rootStyle.getPropertyValue('--toolbar-height')) || 0;
-    else {
-      // A dock's zone spans the whole space between header and footer, so a short panel is as easy to reach.
-      area.top = parseFloat(rootStyle.getPropertyValue('--toolbar-height')) || 0;
-      area.bottom = window.innerHeight - footerHeight;
-      if (edge === 'left') area.left = 0;
-      else area.right = window.innerWidth;
-    }
+    const layoutVar = (name) => parseFloat(rootStyle.getPropertyValue(name)) || 0;
+    if (edge !== 'bottom') area.top = layoutVar('--toolbar-height');
+    if (edge !== 'top') area.bottom = window.innerHeight - layoutVar('--footer-height');
+    if (edge === 'left') area.left = 0;
+    else if (edge === 'right') area.right = window.innerWidth;
     const { style } = zone;
     style.left = `${area.left}px`;
     style.top = `${area.top}px`;
@@ -206,10 +199,6 @@ function bindGroup({ members, hotzone, edge, centered = false, bar = false, pair
     style.height = `${area.bottom - area.top}px`;
   };
 
-  const hide = () => {
-    cancel();
-    setRevealed(false);
-  };
   const group = { pair, panels, settle, syncZone, ownHolding, show, hide };
   groups.push(group);
   return group;

@@ -4,6 +4,7 @@ import { isGameRigSkeleton } from './game-rig.js';
 import { getLooseParts } from '../mesh/loose-parts.js';
 import { bindAnimationMorphs } from './animation-morphs.js';
 import { holdAnimationCompute } from '../mesh/deformation-gpu.js';
+import { animationGpuStale } from './animation-skinning-gpu.js';
 
 // Used IDs of a loaded mesh resolved to joints of its game skeleton, or null for an
 // invalid palette. IDs the proven palette lacks get no transform and stay at rest.
@@ -219,10 +220,7 @@ export function createAnimationMeshSession({
     };
     // A new facial morph set rebuilds that mesh's GPU session, which starts a moment later.
     // Hold every mesh until then so a clip switch shows all of them in the new pose together.
-    const rebuilding = [...participants.values()].some(
-      ({ state }) => state.animationGpu && state.animationGpu.morph !== (state.animationMorph || null),
-    );
-    if (rebuilding) holdAnimationCompute(deform);
+    if ([...participants.values()].some(({ state }) => animationGpuStale(state))) holdAnimationCompute(deform);
     else deform();
     if (changed) invalidateShadow({ request: false });
     requestRender();
