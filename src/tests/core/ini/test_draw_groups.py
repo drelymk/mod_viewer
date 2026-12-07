@@ -1358,3 +1358,54 @@ filename = whole-index.buf
 
     assert [draw.ib_file for group in groups for draw in group["draws"]] == [
         "whole-index.buf"]
+
+
+_RUN_PART = "run = CommandListPart"
+_NESTED_PART = "if ib == 7001\n    run = CommandListPart\nendif"
+
+
+@pytest.mark.parametrize("guard, body, part_range, extra, expected", [
+    # The filter marker names the IB; FIRST_INDEX/INDEX_COUNT name its range.
+    ("(DRAW_TYPE == 2 || DRAW_TYPE == 4) && ib == 7001 && @vb0 != 0", _RUN_PART,
+     "FIRST_INDEX == 30 && INDEX_COUNT == 12", "", ("bbbbbbbb", 30, 12)),
+    ("ib == 7001", _RUN_PART, "DRAW_TYPE == 2", "", ("bbbbbbbb", None, None)),
+    ("DRAW_TYPE == 2", _NESTED_PART, "FIRST_INDEX == 30", "", ("bbbbbbbb", 30, None)),
+    # An alternative, a rebound IB, an ambiguous marker or conflicting ranges prove nothing.
+    ("ib == 7001 && @vb0 != 0 || DRAW_TYPE == 4", _RUN_PART, "FIRST_INDEX == 30", "", ("aaaaaaaa", None, None)),
+    ("DRAW_TYPE == 2", "ib = ResourcePartIB\n" + _NESTED_PART, "FIRST_INDEX == 30", "",
+     ("aaaaaaaa", None, None)),
+    ("ib == 7001", _RUN_PART, "FIRST_INDEX == 30",
+     "[TextureOverrideOtherIB]\nhash = cccccccc\nfilter_index = 7001", ("aaaaaaaa", None, None)),
+    ("ib == 7001 && FIRST_INDEX == 30", _RUN_PART, "FIRST_INDEX == 33", "", ("aaaaaaaa", None, None)),
+])
+def test_ib_filter_guard_names_the_drawn_component(guard, body, part_range, extra, expected):
+    sections = parse_sections("source-01.ini", text=f"""[TextureOverrideStreamBlend]
+hash = aaaaaaaa
+if DRAW_TYPE == 1
+    vb0 = ResourceStreamPosition
+elif {guard}
+{body}
+endif
+
+[CommandListPart]
+if {part_range}
+    ib = ResourcePartIB
+    drawindexed = 12, 0, 0
+endif
+
+[TextureOverridePartIB]
+hash = bbbbbbbb
+filter_index = 7001
+
+{extra}
+
+[ResourcePartIB]
+type = Buffer
+format = DXGI_FORMAT_R32_UINT
+filename = part.ib
+""")
+
+    draw, = _scan_sections_for_draws(sections)["TextureOverrideStreamBlend"]["draws"]
+
+    match = draw.geometry_match
+    assert (match.hash, match.first_index, match.index_count) == expected

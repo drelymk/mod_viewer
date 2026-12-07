@@ -192,6 +192,95 @@ def _branch_scope(cond_stack):
     return tuple((frame["seq"], len(frame["branches"])) for frame in cond_stack)
 
 
+_NATIVE_GUARD_RE = re.compile(r"(ib|first_index|index_count)\s*==\s*(\d+)", re.I)
+
+
+def _top_level_split(expression, operator_text):
+    """Split on an operator outside parentheses; None for unbalanced input."""
+    parts, depth, start, index = [], 0, 0, 0
+    while index < len(expression):
+        char = expression[index]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif depth == 0 and expression.startswith(operator_text, index):
+            parts.append(expression[start:index])
+            index += len(operator_text)
+            start = index
+            continue
+        index += 1
+    return None if depth else [*parts, expression[start:]]
+
+
+def _required_guards(expression):
+    """Yield the `ib`/`FIRST_INDEX`/`INDEX_COUNT` equalities every way through
+    ``expression`` requires: top-level `&&` conjuncts only, never an alternative
+    under `||`, a negation or another operator."""
+    expression = expression.strip()
+    alternatives = _top_level_split(expression, "||")
+    if alternatives is None or len(alternatives) > 1:
+        return
+    conjuncts = _top_level_split(expression, "&&")
+    if len(conjuncts) > 1:
+        for part in conjuncts:
+            yield from _required_guards(part)
+    elif expression.startswith("(") and expression.endswith(")"):
+        yield from _required_guards(expression[1:-1])
+    elif match := _NATIVE_GUARD_RE.fullmatch(expression):
+        yield match[1].casefold(), int(match[2])
+
+
+def _filter_index_hashes(commands):
+    """Map each `filter_index` marker to the one IB hash that declares it.
+
+    A marker declared by several TextureOverride sections, or by a section with
+    no or several hashes, identifies no geometry.
+    """
+    owners = {}
+    for name, section_commands in commands.items():
+        if not name.casefold().startswith("textureoverride"):
+            continue
+        texts = [command.text for command in section_commands]
+        markers = {int(match[1]) for text in texts
+                   if (match := re.fullmatch(r"filter_index\s*=\s*(\d+)", text, re.I))}
+        hashes = {normalize_geometry_hash(match[1]) for text in texts
+                  if (match := re.fullmatch(r"hash\s*=\s*(\S+)", text, re.I))}
+        for marker in markers:
+            owners.setdefault(marker, []).append(
+                next(iter(hashes)) if len(hashes) == 1 else None)
+    return {marker: found[0] for marker, found in owners.items()
+            if len(found) == 1 and found[0]}
+
+
+def _guarded_geometry_match(base, cond_stack, filter_hashes):
+    """Refine a draw's geometry identity from native guards on its path.
+
+    `ib == M` names the IB whose override declares `filter_index = M`; the
+    draw's range then comes from `FIRST_INDEX`/`INDEX_COUNT` guards, or from
+    the section's own match when it overrides that same IB. An `ib` test made
+    after the path rebound `ib` names that resource instead, and conflicting
+    guards leave ``base`` unchanged.
+    """
+    facts = {}
+    for frame in cond_stack:
+        for name, value in _required_guards(frame["guard"]):
+            if name == "ib" and frame["ib_rebound"]:
+                continue
+            if facts.setdefault(name, value) != value:
+                return base
+    geometry_hash = filter_hashes.get(facts.get("ib"))
+    if geometry_hash is None:
+        return base
+    same = base is not None and base.hash == geometry_hash
+    return GeometryMatch(
+        geometry_hash,
+        facts.get("first_index", base.first_index if same else None),
+        facts.get("index_count", base.index_count if same else None))
+
+
 def _index_draws_at_join(authored, history, visibility_vars, vertex_history,
                          animation_vars=(), *, index_dominates=False, cache=None):
     """Resolve conditional IB and direct VB snapshots at the authored draw.
@@ -339,6 +428,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
     alias_map = (condition_aliases if condition_aliases is not None
                  else build_bool_alias_map(sections))
     draw_constants = immutable_draw_constants(sections)
+    filter_hashes = _filter_index_hashes(commands)
     texture_override_index = _collect_texture_override_index(
         sections, toggle_vars, alias_map, var_prefix, qualified_vars)
     if resources is not None:
@@ -539,13 +629,15 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     frame["cur"] = dnf_and(dnf_not(frame["seen"]), branch)
                     frame["seen"] = dnf_or(frame["seen"], branch)
                     frame["branches"].append(line)
+                    frame["guard"] = match_elif.group(1)
                     values.next_branch(frame, match_elif.group(1).strip())
                 continue
             if low.startswith("if "):
                 branch = parse_condition_dnf(line[3:].strip(), alias_map)
                 seq_counter[0] += 1
                 frame = {"cur": branch, "seen": branch, "seq": seq_counter[0],
-                         "branches": [line]}
+                         "branches": [line], "guard": line[3:],
+                         "ib_rebound": "_cur_ib" in info}
                 values.open(frame, cond_stack, line[3:].strip())
                 cond_stack.append(frame)
                 continue
@@ -554,6 +646,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     frame = cond_stack[-1]
                     frame["cur"] = dnf_not(frame["seen"])
                     frame["branches"].append(line)
+                    frame["guard"] = ""
                     values.next_branch(frame)
                 continue
             if low == "endif":
@@ -756,7 +849,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     vertex_resources=dict(info["_cur_vertex_resources"]),
                     auxiliary_maps=aux_snapshot(info),
                     texture_provenance=texture_provenance_snapshot(info),
-                    geometry_match=geometry_match(info),
+                    geometry_match=_guarded_geometry_match(
+                        geometry_match(info), cond_stack, filter_hashes),
                     skinning_bone_offset=info.get(
                         "_cur_skinning_bone_offset", 0),
                     skinning_remap_resources=dict(
