@@ -41,6 +41,11 @@
   or capability suppression. Panel opacity fades surfaces and fills only, never
   text, content previews, active/selected states, editor selections or viewport
   annotations.
+- The first viewer to take the per-user `Local\` mutex hosts a default-DACL
+  named pipe; `--reuse-window` forwards `{path, disabled_ini}` only while that
+  mutex exists and exits after the ack, else opens a normal window. The host
+  authorizes via `remember_mod_launch_selection`, replaces the unconsumed
+  startup request or pushes `mod-viewer-launch-request` into `switchMod`.
 - Mod Folder browsing lists immediate children deterministically and skips
   symlink escapes. Navigation never loads/validates mods, discovers INIs or shows
   root Edit/Delete on ordinary children.

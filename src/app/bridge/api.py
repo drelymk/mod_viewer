@@ -8,11 +8,13 @@ only this class's deliberate bridge contract.
 import json
 import logging
 import os
+import threading
 import traceback
 
 import webview
 
 from app.assets.game_extract import backends
+from app.runtime import instance
 from app.runtime.update_check import UpdateCheck
 from app.settings import game_folders
 from core.games.registry import game_profiles
@@ -42,6 +44,8 @@ class ModViewerAPI:
         self._access = FolderAccess()
         self._model_export = ModelExport(self._access)
         self._startup_request = None
+        self._startup_consumed = False
+        self._launch_lock = threading.Lock()
         if startup_mod is not None:
             try:
                 path = self._access.remember_mod_launch_selection(startup_mod)
@@ -62,9 +66,36 @@ class ModViewerAPI:
             on_changed=self._asset_preview.invalidate_plan_cache)
 
     def consume_startup_request(self):
-        request = self._startup_request
-        self._startup_request = None
+        with self._launch_lock:
+            request, self._startup_request = self._startup_request, None
+            self._startup_consumed = True
         return request
+
+    def _receive_launch_request(self, request):
+        """Authorize a launch forwarded by another viewer; return its apply callable.
+
+        The forwarded path is only a candidate and goes through the same rule as
+        the startup mod. Until the page consumes its startup request, the latest
+        launch replaces it; afterwards it is pushed to the page.
+        """
+        launch = None
+        if request["path"] is not None:
+            try:
+                path = self._access.remember_mod_launch_selection(request["path"])
+            except (OSError, TypeError, ValueError):
+                return None
+            launch = {"path": path, "disabled_ini": request["disabled_ini"]}
+        with self._launch_lock:
+            push = launch is not None and self._startup_consumed
+            if launch is not None and not push:
+                self._startup_request = launch
+
+        def apply():
+            if push:
+                self._emit_ui_event("mod-viewer-launch-request", launch)
+            instance.focus_window(self._window)
+
+        return apply
 
     # -- startup update check ----------------------------------------------
 
