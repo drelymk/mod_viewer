@@ -688,7 +688,7 @@ def test_asset_packed_normal_shading_handles_empty_rg_and_retains_detail(viewer,
     payload['_fixture_blob'] = bytes(geometry.data)
     page = _open_fixture(viewer, payload)
     wait_texture(page, role='normal_map')
-    # The default key light starts behind the model; this test needs a front one.
+    # The default key light starts in front of the model; this test places its own.
     page.evaluate("""async () => {
       const {scene, controls} = await import('./js/scene/scene.js');
       const light = scene.children.find(object => object.isDirectionalLight && object.castShadow);
@@ -1210,7 +1210,7 @@ def test_directional_shadows_keep_original_shape_with_a_low_angle_floor_fallback
       camera.position.set(8, 7, 12);
       camera.lookAt(controls.target); camera.updateMatrixWorld();
       const light = scene.children.find(object => object.isDirectionalLight && object.castShadow);
-      // The default light starts behind the model; this test needs it front-left.
+      // The default light starts in front of the model; this test places it explicitly.
       light.position.set(-0.7, 2.05, 0.45);
       window.__shadowCameras = new Set();
       window.modViewer.activeMeshes[0].onBeforeShadow = (_renderer, _object, _camera, shadowCamera) =>
@@ -1897,3 +1897,72 @@ def test_weight_rig_collapsed_source_keeps_weights_and_other_physics_then_recove
         )
         if errors:
             assert page.locator('.weight-rig-status').filter(has_text='Rig unavailable: no usable faces.').is_visible()
+
+
+def test_clip_switch_that_rebuilds_one_mesh_session_holds_every_mesh_on_the_shown_pose(module_page):
+    result = module_page.evaluate('''async () => {
+      const T=await import('three/webgpu');
+      const {createSkinningRuntime}=await import('./js/weight-rig/skinning-runtime.js');
+      const {createWeightRuntimeState}=await import('./js/weight-rig/weight-runtime.js');
+      const {createAnimationMeshSession}=await import('./js/weight-rig/rig-animation-meshes.js');
+      const gpu=await import('./js/mesh/deformation-gpu.js');
+      const renderer=new T.WebGPURenderer();renderer._getFallback=null;
+      try {await renderer.init();} catch {return {unavailable:true};}
+      if (!renderer.backend.isWebGPUBackend || renderer.backend.compatibilityMode) return {unavailable:true};
+      renderer._animation.stop();renderer.setSize(16,16);gpu.setAnimationComputeRenderer(renderer);
+      const runtime=createWeightRuntimeState(),skin=createSkinningRuntime({...runtime,requestRender:()=>{}});
+      const scene=new T.Scene(),camera=new T.PerspectiveCamera(60,1,.1,100);camera.position.z=10;
+      const rest=[0,0,0,1,0,0,0,1,0,1,1,0];
+      const build=()=>{
+        const geometry=new T.BufferGeometry();
+        geometry.setAttribute('position',new T.Float32BufferAttribute(rest,3));
+        geometry.setAttribute('normal',new T.Float32BufferAttribute([0,0,1,0,0,1,0,0,1,0,0,1],3));
+        geometry.setIndex([0,1,2,1,3,2]);
+        const mesh=new T.Mesh(geometry,new T.MeshBasicNodeMaterial());mesh.frustumCulled=false;
+        const state=runtime.stateFor(mesh);
+        Object.assign(state,{loaded:true,baselinePositions:new Float32Array(rest),
+          baselineNormals:geometry.attributes.normal.array.slice(),influenceCount:4,boneIds:[101],
+          indices:Uint32Array.from({length:16},()=>101),
+          weights:Float32Array.from({length:16},(_,index)=>index%4?0:1)});
+        scene.add(mesh);return {mesh,state};
+      };
+      const morph=()=>({ranges:new Float32Array([0,0,0,1,1,2,2,2]),
+        entries:new Float32Array([0,0,0,2,0,1,0, 0,0,0,1,0,0,1]),weights:new Float32Array(1)});
+      const plain=build(),morphed=build();
+      morphed.state.animationMorph=morph();
+      const states=new Map([plain,morphed].map(({mesh,state})=>[mesh,state]));
+      const session=createAnimationMeshSession({states,skinningRuntime:skin,setVisibility:()=>{},
+        invalidateShadow:()=>{},requestRender:()=>{}});
+      session.prepare({meshes:new Map([plain,morphed].map(({mesh})=>[mesh,new Map([[101,0]])]))},{deform:true});
+      const shift=x=>new Map([[0,new T.Matrix4().makeTranslation(x,0,0)]]);
+      const moved=x=>rest.map((value,index)=>index%3===0?value+x:value);
+      const read=async attribute=>[...new Float32Array(await renderer.getArrayBufferAsync(attribute.data))];
+      // What the viewport draws: GPU storage when the mesh is bound to it, else its own array.
+      const shown=({mesh})=>{
+        const attribute=mesh.geometry.attributes.position;
+        return attribute.isInterleavedBufferAttribute?read(attribute):Promise.resolve([...attribute.array]);
+      };
+      const show=async()=>{
+        await gpu.animationComputeSettled();
+        gpu.withAnimationGpuAccess(()=>renderer.render(scene,camera));
+      };
+      session.apply(shift(1));await show();
+      const first=await Promise.all([plain,morphed].map(shown));
+      // The next clip brings its own facial morphs: the second mesh's session is rebuilt.
+      morphed.state.animationMorph=morph();
+      session.apply(shift(3));
+      const held=await Promise.all([plain,morphed].map(shown));
+      await show();
+      const next=await Promise.all([plain,morphed].map(shown));
+      session.stop();
+      for (const {mesh} of [plain,morphed]) {skin.disposeMesh(mesh);mesh.geometry.dispose();mesh.material.dispose();}
+      renderer.dispose();gpu.setAnimationComputeRenderer(null);
+      return {first,held,next,start:moved(1),target:moved(3)};
+    }''')
+    if result.get('unavailable'):
+        pytest.skip('GPU skinning requires a compatible WebGPU device')
+    # The rebuilt mesh never falls back to its rest buffers, and no mesh moves ahead of it.
+    for meshes, expected in ((result['first'], result['start']), (result['held'], result['start']),
+                             (result['next'], result['target'])):
+        for positions in meshes:
+            assert positions == pytest.approx(expected, abs=2e-5)

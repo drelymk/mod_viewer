@@ -4,6 +4,10 @@ import { createGpuDeformation, gpuDeformationSupported } from '../mesh/deformati
 import { applyWeightedNormalDeformationInto, applyWeightedTransformDeformationInto } from './weight-deformation.js';
 import { morphBaseline } from './animation-morphs.js';
 
+/** Whether the mesh's GPU session was built for another facial morph set and must be rebuilt. */
+export const animationGpuStale = (state) =>
+  !!state.animationGpu && state.animationGpu.morph !== (state.animationMorph || null);
+
 // Asset clips retain their authored linear blend skinning and all eight influences.
 export function createAnimationSkinningGpu(mesh, state) {
   // Reconstructed animation already owns a GPU buffer session for this mesh.

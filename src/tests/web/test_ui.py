@@ -1069,7 +1069,7 @@ def test_docks_and_toolbar_auto_hide_until_hovered(viewer):
         page.mouse.move(640, 300)
 
     away()
-    for panel_id in ('left-dock', 'right-dock', 'tool-panel'):
+    for panel_id in ('left-dock', 'right-dock', 'tool-panel', 'environment-panel'):
         shown(panel_id, False)
     # The old collapse arrows and focus mode are gone; their shortcuts do nothing.
     assert page.locator('#left-dock-collapse, #right-dock-collapse, #focus-mode-btn, #focus-exit-btn').count() == 0
@@ -1119,6 +1119,18 @@ def test_docks_and_toolbar_auto_hide_until_hovered(viewer):
     away()
     shown('right-dock', False)
 
+    # The environment tabs hang from the top edge, below the header, and auto-hide the same way.
+    zone = page.locator('#environment-panel-hotzone').bounding_box()
+    assert zone['y'] == page.locator('#toolbar').bounding_box()['height']
+    page.mouse.move(zone['x'] + zone['width'] / 2, zone['y'] + zone['height'] / 2)
+    shown('environment-panel', True)
+    page.locator('#environment-tab-studio').click()
+    assert page.locator('#environment-tab-studio').get_attribute('aria-selected') == 'true'
+    page.wait_for_timeout(600)
+    shown('environment-panel', True)
+    away()
+    shown('environment-panel', False)
+
     # Animation playback shows and hides together with the toolbar.
     page.evaluate("document.getElementById('animation-playback').hidden = false")
     shown('animation-playback', False)
@@ -1144,6 +1156,166 @@ def test_docks_and_toolbar_auto_hide_until_hovered(viewer):
     away()
     shown('tool-panel', False)
     shown('animation-playback', False)
+
+
+def test_fullscreen_auto_hides_header_and_footer_and_drops_dock_handles(viewer):
+    page = viewer({'fixture-01': model_payload()}, autohide=True)
+    open_model(page, 'fixture-01')
+    wait_loaded(page)
+
+    def shown(panel_id, expected):
+        page.wait_for_function(
+            '([id, shown]) => (getComputedStyle(document.getElementById(id)).opacity === "1") === shown',
+            arg=[panel_id, expected],
+        )
+
+    def canvas_box():
+        return page.evaluate(
+            "(() => { const box = document.getElementById('canvas-container').getBoundingClientRect();"
+            " return [box.top, box.bottom]; })()")
+
+    def handle_display(zone_id):
+        return page.evaluate(
+            "id => getComputedStyle(document.getElementById(id), '::after').display", zone_id)
+
+    page.mouse.move(640, 300)
+    assert canvas_box() == [54, 872]
+    assert handle_display('left-dock-hotzone') != 'none'
+    assert page.locator('#toolbar-hotzone').is_hidden()
+
+    # The button sits right of Settings; F11 does the same and both go through the native window.
+    button = page.locator('#fullscreen-btn')
+    assert button.bounding_box()['x'] > page.locator('#settings-btn').bounding_box()['x']
+    button.click()
+    page.wait_for_function("document.documentElement.classList.contains('app-fullscreen')")
+    assert bridge_calls(page, 'fullscreen') == [[True]]
+    assert button.get_attribute('aria-pressed') == 'true'
+    page.mouse.move(640, 300)
+    shown('toolbar', False)
+    shown('footer', False)
+    assert canvas_box() == [0, 900]
+    for zone_id in ('left-dock-hotzone', 'right-dock-hotzone', 'tool-panel-hotzone', 'environment-panel-hotzone'):
+        assert handle_display(zone_id) == 'none'
+
+    # The header is linked with the environment tabs and the footer with the toolbar: touching
+    # either of a pair shows both, and the other panels stay out of it.
+    for zone_id, pair, others in [
+        ('environment-panel-hotzone', ['toolbar', 'environment-panel'], ['footer', 'tool-panel', 'left-dock']),
+        ('tool-panel-hotzone', ['footer', 'tool-panel'], ['toolbar', 'environment-panel', 'right-dock']),
+    ]:
+        zone = page.locator(f'#{zone_id}').bounding_box()
+        page.mouse.move(zone['x'] + zone['width'] / 2, zone['y'] + zone['height'] / 2)
+        for panel_id in pair:
+            shown(panel_id, True)
+        for panel_id in others:
+            shown(panel_id, False)
+        page.mouse.move(640, 300)
+        for panel_id in pair:
+            shown(panel_id, False)
+    # Linked panels never overlap their bar (layout boxes, unaffected by the hide transform).
+    layout = page.evaluate("""() => Object.fromEntries(['toolbar', 'environment-panel', 'tool-panel', 'footer'].map(id => {
+      const element = document.getElementById(id);
+      return [id, {top: element.offsetTop, bottom: element.offsetTop + element.offsetHeight}];
+    }))""")
+    assert layout['environment-panel']['top'] >= layout['toolbar']['bottom']
+    assert layout['tool-panel']['bottom'] <= layout['footer']['top']
+
+    # The screen edges reveal the bars, which then keep the pointer until it leaves.
+    page.mouse.move(640, 2)
+    shown('toolbar', True)
+    page.mouse.move(640, 30)
+    page.wait_for_timeout(600)
+    shown('toolbar', True)
+    page.mouse.move(640, 300)
+    shown('toolbar', False)
+    page.mouse.move(640, 897)
+    shown('footer', True)
+    page.mouse.move(640, 300)
+    shown('footer', False)
+
+    # A revealed header exits fullscreen through the same button, and F11 returns.
+    page.mouse.move(640, 2)
+    shown('toolbar', True)
+    button.click()
+    page.wait_for_function("!document.documentElement.classList.contains('app-fullscreen')")
+    assert bridge_calls(page, 'fullscreen')[-1] == [False]
+    shown('toolbar', True)
+    shown('footer', True)
+    assert page.locator('#toolbar-hotzone').is_hidden()
+    assert canvas_box() == [54, 872]
+    assert handle_display('left-dock-hotzone') != 'none'
+    page.keyboard.press('F11')
+    page.wait_for_function("document.documentElement.classList.contains('app-fullscreen')")
+    assert bridge_calls(page, 'fullscreen')[-1] == [True]
+
+
+def test_hide_panels_toggle_docks_panels_by_default_and_persists(viewer):
+    page = viewer({'fixture-01': model_payload()})
+    open_model(page, 'fixture-01')
+    wait_loaded(page)
+    button = page.locator('#panel-autohide-btn')
+    docked_ids = ('left-dock', 'right-dock', 'tool-panel', 'environment-panel')
+
+    def opacities():
+        return page.evaluate(
+            '(ids) => ids.map(id => getComputedStyle(document.getElementById(id)).opacity)', list(docked_ids))
+
+    def wait_opacity(expected):
+        page.wait_for_function(
+            '([ids, expected]) => ids.every(id =>'
+            ' (getComputedStyle(document.getElementById(id)).opacity === "1") === expected)',
+            arg=[list(docked_ids), expected],
+        )
+
+    # Off by default: the panels stay docked open, with no hot zones, wherever the pointer is.
+    assert button.get_attribute('aria-pressed') == 'false'
+    page.evaluate(
+        "for (const id of ['animation-tools', 'animation-toggle-btn']) document.getElementById(id).hidden = false")
+    assert page.locator('#animation-toggle-btn').bounding_box()['x'] > button.bounding_box()['x']
+    page.evaluate(
+        "for (const id of ['animation-tools', 'animation-toggle-btn']) document.getElementById(id).hidden = true")
+    page.mouse.move(640, 300)
+    page.wait_for_timeout(600)
+    assert opacities() == ['1'] * 4
+    assert page.locator('#left-dock-hotzone').is_hidden()
+    assert bridge_calls(page, 'preferencesSave') == []
+
+    # Enabling it auto-hides them (the saved preference follows) and disabling docks them again.
+    button.click()
+    assert button.get_attribute('aria-pressed') == 'true'
+    page.mouse.move(640, 300)
+    wait_opacity(False)
+    assert bridge_calls(page, 'preferencesSave') == [[{'panelAutoHide': True}]]
+    page.mouse.move(1100, 150)
+    page.wait_for_function("getComputedStyle(document.getElementById('right-dock')).opacity === '1'")
+    page.mouse.move(640, 300)
+    wait_opacity(False)
+    zone = page.locator('#tool-panel-hotzone').bounding_box()
+    page.mouse.move(zone['x'] + zone['width'] / 2, zone['y'] + zone['height'] / 2)
+    page.wait_for_function("getComputedStyle(document.getElementById('tool-panel')).opacity === '1'")
+    button.click()
+    assert button.get_attribute('aria-pressed') == 'false'
+    page.mouse.move(640, 300)
+    wait_opacity(True)
+    page.wait_for_function('window.__bridge.calls.filter(call => call.name === "preferencesSave").length === 2')
+    assert bridge_calls(page, 'preferencesSave')[-1] == [{'panelAutoHide': False}]
+
+    # Fullscreen is not affected by the toggle: docked panels auto-hide there regardless.
+    page.locator('#fullscreen-btn').click()
+    page.wait_for_function("document.documentElement.classList.contains('app-fullscreen')")
+    page.mouse.move(640, 300)
+    wait_opacity(False)
+    page.keyboard.press('F11')
+    page.wait_for_function("!document.documentElement.classList.contains('app-fullscreen')")
+    wait_opacity(True)
+    assert button.get_attribute('aria-pressed') == 'false'
+
+    # A saved preference restores the state on the next start.
+    restored = viewer({'fixture-01': model_payload()}, preferences={'panelAutoHide': True})
+    restored.wait_for_function(
+        "document.getElementById('panel-autohide-btn').getAttribute('aria-pressed') === 'true'")
+    restored.mouse.move(640, 300)
+    restored.wait_for_function("getComputedStyle(document.getElementById('left-dock')).opacity === '0'")
 
 
 def test_library_folder_context_menus_open_native_folders_without_loading(viewer):
@@ -1201,8 +1373,8 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
     }
     page = viewer({'fixture-01': model_payload()}, preferences=settings)
     page.wait_for_function('window.modViewer.getEnvironmentPreset().id === "sunset"')
-    assert page.locator('#environment-icon [data-environment-icon="sunset"]').is_visible()
-    assert page.locator('#environment-btn').get_attribute('title') == 'Environment: Sunset (click to change)'
+    sunset = page.locator('#environment-tab-sunset')
+    assert sunset.inner_text() == 'Sunset' and sunset.get_attribute('aria-selected') == 'true'
     assert bridge_calls(page, 'preferencesSave') == []
     for control in ['wire', 'outline', 'toon']:
         assert page.locator(f'#{control}-btn').get_attribute('aria-pressed') == 'true'
@@ -1214,8 +1386,7 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
     assert 'diffuse-only' in page.locator('#texture-btn').get_attribute('class')
     assert page.locator('#bloom-btn').is_disabled()
     assert page.evaluate('window.modViewer.getBloomEnabled()') is True
-    page.locator('#environment-btn').click()
-    page.locator('#environment-popover button', has_text='Sunset').click()
+    sunset.click()
     assert bridge_calls(page, 'preferencesSave') == []
 
     open_model(page, 'fixture-01')
@@ -1238,8 +1409,7 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
     assert page.locator('#bloom-btn').get_attribute('aria-pressed') == 'true'
     for control in ['wire', 'outline', 'bloom', 'toon', 'grid', 'shading', 'trackball']:
         page.locator(f'#{control}-btn').click()
-    page.locator('#environment-btn').click()
-    page.locator('#environment-popover button').first.click()
+    page.locator('#environment-tab-default').click()
     page.locator('#texture-btn').click()
     page.locator('#texture-popover button').first.click()
     page.evaluate("""() => {
@@ -1268,7 +1438,8 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
     assert page.evaluate('!window.__bridge.pending["fixture-01"]')
     page.reload()
     page.wait_for_function('window.modViewer !== undefined && document.getElementById("light-slider").value === "0"')
-    assert page.locator('#environment-btn').get_attribute('data-environment') == 'default'
+    assert page.locator('#environment-tab-default').get_attribute('aria-selected') == 'true'
+    assert page.locator('#environment-tab-sunset').get_attribute('aria-selected') == 'false'
     assert page.locator('#grid-btn').get_attribute('aria-pressed') == 'true'
     assert page.locator('#wire-btn').get_attribute('aria-pressed') == 'false'
     assert page.locator('#ao-slider').input_value() == '0'
@@ -1278,23 +1449,35 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
     assert bridge_calls(page, 'load') == []
 
 
-def test_toolbar_groups_environment_popover_and_weight_rig_sections(viewer):
+def test_toolbar_groups_environment_tabs_and_weight_rig_sections(viewer):
     page = viewer({'fixture-01': model_payload()})
     open_model(page, 'fixture-01')
     wait_loaded(page)
 
     groups = page.locator('#tool-buttons .tool-group')
     assert groups.count() == 2
-    assert groups.nth(1).locator('#environment-btn').count() == 1
+    assert page.locator('#tool-buttons #environment-panel, #environment-btn').count() == 0
 
-    env_btn = page.locator('#environment-btn')
-    env_btn.click()
-    popover = page.locator('#environment-popover')
-    assert popover.is_visible()
-    popover_box = popover.bounding_box()
-    assert popover_box['y'] + popover_box['height'] <= env_btn.bounding_box()['y']
+    # The presets are text tabs in their own top panel, below the header and above the toolbar.
+    tabs = page.locator('#environment-panel [role="tab"]')
+    assert tabs.all_inner_texts() == ['Default', 'Studio', 'Indoor', 'Outdoor', 'Sunset', 'Night']
+    assert page.locator('#environment-panel').get_attribute('role') == 'tablist'
+    panel_box = page.locator('#environment-panel').bounding_box()
+    assert panel_box['y'] >= page.locator('#toolbar').bounding_box()['height']
+    assert panel_box['y'] < page.locator('#tool-panel').bounding_box()['y']
+    tabs.nth(1).click()
+    assert tabs.nth(1).get_attribute('aria-selected') == 'true'
+    assert tabs.nth(0).get_attribute('aria-selected') == 'false'
+    page.wait_for_function('window.modViewer.getEnvironmentPreset().id === "studio"')
+    # Arrows move focus without selecting; Enter selects.
+    page.keyboard.press('ArrowRight')
+    assert tabs.nth(2).evaluate('element => element === document.activeElement')
+    assert tabs.nth(1).get_attribute('aria-selected') == 'true'
+    page.keyboard.press('Enter')
+    page.wait_for_function('window.modViewer.getEnvironmentPreset().id === "indoor"')
+    assert tabs.nth(2).get_attribute('aria-selected') == 'true'
+
     page.locator('#ao-btn').click()
-    assert popover.is_hidden()
     assert page.locator('#ao-popover').is_visible()
     page.keyboard.press('Escape')
     assert page.locator('#ao-popover').is_hidden()

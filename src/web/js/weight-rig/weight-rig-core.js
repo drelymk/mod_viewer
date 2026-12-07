@@ -18,7 +18,7 @@ import { requestRender } from '../scene/render-scheduler.js';
 import { rebuildModelRestFrames, rebuildSourceRigRestFrames } from './weight-rig-frames.js';
 import { buildModelRigCooperative, sourceBoneKey } from './weight-rig-reconcile.js';
 import { createRigAnimation } from './rig-animation.js';
-import { animationComputeSettled } from '../mesh/deformation-gpu.js';
+import { animationComputePending, animationComputeSettled } from '../mesh/deformation-gpu.js';
 import { buildAnimationMeshBinding, createAnimationMeshSession } from './rig-animation-meshes.js';
 import { createAnimationProps } from './rig-animation-props.js';
 import { createGameMaterial } from '../mesh/material-profile.js';
@@ -391,6 +391,24 @@ const animationProps = createAnimationProps({
       isCurrent,
     ).catch(() => {}),
 });
+// Props sample the pose the meshes show, so while a clip switch still compiles a mesh's
+// GPU session (every mesh keeps its previous pose until then) they keep theirs too.
+let waitingPropsPose = null;
+function applyPropsPose(transforms, playback) {
+  if (!animationComputePending()) {
+    waitingPropsPose = null;
+    animationProps.apply(transforms, playback);
+    return;
+  }
+  const waiting = waitingPropsPose;
+  waitingPropsPose = { transforms, playback };
+  if (waiting) return;
+  animationComputeSettled().then(() => {
+    const latest = waitingPropsPose;
+    waitingPropsPose = null;
+    if (latest) animationProps.apply(latest.transforms, latest.playback);
+  });
+}
 const rigAnimation = createRigAnimation({
   // Clips exist for the viewer only once the Animation section published its library.
   getRig: () => (animationLibraryPublished ? getAnimationBinding()?.rig || modelSkinningRig?.gameRig || null : null),
@@ -416,12 +434,13 @@ const rigAnimation = createRigAnimation({
     animationMeshes.setMorphs(getAnimationBinding(), morphs);
     if (!transforms) {
       animationMeshes.stop();
+      waitingPropsPose = null;
       animationProps.hide();
       setCharacterGroundAnchor(null);
     }
     if (transforms) {
       animationMeshes.apply(transforms, { finalize, keyed });
-      animationProps.apply(transforms, playback);
+      applyPropsPose(transforms, playback);
       if (!modelSkinningRig?.gameRig) return;
     }
     if (!modelSkinningRig) return;
@@ -820,6 +839,7 @@ function resetRigPose() {
 
 function resetModelWeightState() {
   rigAnimation.stop();
+  waitingPropsPose = null;
   animationProps.dispose();
   weightRigActivationSession?.invalidate();
   modelWeightGeneration += 1;

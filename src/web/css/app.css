@@ -64,7 +64,7 @@ body {
 
 /* ── toolbar ─────────────────────────────────────────────────────────────── */
 #toolbar {
-  position: fixed; top: 0; left: 0; right: 0; height: var(--toolbar-height);
+  position: fixed; top: 0; left: 0; right: 0; height: var(--toolbar-size);
   background: var(--panel-fill-raised); border-bottom: 1px solid var(--border);
   display: flex; align-items: center; padding: 0 14px; gap: 10px; z-index: 100;
 }
@@ -233,7 +233,7 @@ body:has(#right-dock.ui-visible) #view-gizmo {
 
 /* ── footer ──────────────────────────────────────────────────────────────── */
 #footer {
-  position: fixed; bottom: 0; left: 0; right: 0; height: var(--footer-height);
+  position: fixed; bottom: 0; left: 0; right: 0; height: var(--footer-size);
   background: var(--panel-fill-raised); border-top: 1px solid #30363d;
   display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
@@ -446,31 +446,6 @@ body:has(#right-dock.ui-visible) #view-gizmo {
 .nav-gizmo-icon .nav-x { stroke: #f06a6a; fill: #f06a6a; }
 .nav-gizmo-icon .nav-y { stroke: #67c96b; fill: #67c96b; }
 .nav-gizmo-icon .nav-z { stroke: #64a5f5; fill: #64a5f5; }
-.environment-icon {
-  width: 22px; height: 22px; overflow: visible;
-}
-.environment-icon [data-environment-icon] { display: none; }
-.environment-icon[data-environment="default"] [data-environment-icon="default"],
-.environment-icon[data-environment="studio"] [data-environment-icon="studio"],
-.environment-icon[data-environment="indoor"] [data-environment-icon="indoor"],
-.environment-icon[data-environment="outdoor"] [data-environment-icon="outdoor"],
-.environment-icon[data-environment="sunset"] [data-environment-icon="sunset"],
-.environment-icon[data-environment="night"] [data-environment-icon="night"] {
-  display: block;
-}
-.environment-icon g { fill: none; stroke: #e6edf3; stroke-width: 2.1;
-  stroke-linecap: round; stroke-linejoin: round; }
-.environment-icon [data-environment-icon="default"] circle { fill: #f5c542; stroke: #ffe69a; }
-.environment-icon [data-environment-icon="studio"] { stroke: #d2a8ff; }
-.environment-icon [data-environment-icon="studio"] circle { fill: #ffcf70; stroke: #ffe69a; }
-.environment-icon [data-environment-icon="indoor"] { stroke: #ff9b70; }
-.environment-icon [data-environment-icon="indoor"] path:nth-child(2) { fill: #f2c879; }
-.environment-icon [data-environment-icon="outdoor"] { stroke: #79c0ff; }
-.environment-icon [data-environment-icon="outdoor"] circle { fill: #ffd866; stroke: #fff0a8; }
-.environment-icon [data-environment-icon="sunset"] { stroke: #ffb08b; }
-.environment-icon [data-environment-icon="sunset"] path:first-child { fill: #fca55b; stroke: #ffd48a; }
-.environment-icon [data-environment-icon="night"] { stroke: #ff7ad9; }
-.environment-icon [data-environment-icon="night"] path:first-child { fill: #b9c8ff; stroke: #dfe6ff; }
 .panel-hdr { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; cursor: pointer; }
 .panel-hdr-actions { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; flex: 0 0 auto; }
 #mesh-list.collapsed, #present-list.collapsed, #toggle-list.collapsed, #menu-list.collapsed { display: none; }
@@ -1102,8 +1077,12 @@ body.feature-edit-mesh-off .mesh-selection-modes { display: none; }
  * behavior contract for the viewer modules; these tokens provide the shared
  * visual language around them. */
 :root {
-  --toolbar-height: 54px;
-  --footer-height: 28px;
+  /* The bars' own size; --toolbar-height/--footer-height are the space they take from the layout,
+   * which fullscreen releases while the bars auto-hide. */
+  --toolbar-size: 54px;
+  --footer-size: 28px;
+  --toolbar-height: var(--toolbar-size);
+  --footer-height: var(--footer-size);
   --dock-gap: 30px;
   --surface-raised: #1c232d;
   --surface-hover: #263241;
@@ -1122,7 +1101,7 @@ button:focus-visible, input:focus-visible, select:focus-visible,
 #mesh-list:focus { outline: none; box-shadow: none; }
 
 #toolbar {
-  height: var(--toolbar-height); padding: 0 16px; gap: 14px;
+  height: var(--toolbar-size); padding: 0 16px; gap: 14px;
   background: var(--panel-background); backdrop-filter: blur(var(--panel-blur));
 }
 .app-icon {
@@ -1170,9 +1149,6 @@ button:focus-visible, input:focus-visible, select:focus-visible,
   font-size: 11px;
 }
 #toolbar-overflow button:hover { background: var(--panel-fill-active); }
-.header-control-wrap {
-  position: relative; display: flex; align-items: center;
-}
 #settings-btn { margin-left: auto; }
 .header-setting-btn {
   display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
@@ -1703,7 +1679,11 @@ button:focus-visible, input:focus-visible, select:focus-visible,
   padding: 0 0 0 6px; margin: 0 0 0 6px; border-left: 1px solid var(--border);
 }
 #tool-panel.viewport-toolbar .viewport-animation-buttons[hidden] { display: none; }
-#animation-toggle-btn.active { background: var(--accent); }
+#animation-toggle-btn.active, #panel-autohide-btn.active { background: var(--accent); }
+/* The two toggles sit side by side without a divider between them. */
+#tool-panel.viewport-toolbar #panel-tools + .viewport-animation-buttons:not([hidden]) {
+  margin-left: 4px; padding-left: 0; border-left: 0;
+}
 
 @media (max-width: 760px) {
   #toolbar { gap: 8px; padding: 0 10px; }
@@ -1798,24 +1778,59 @@ body.dock-resizing, body.dock-resizing * { cursor: col-resize !important; user-s
 .dock-hotzone[data-edge="left"]::after { left: 2px; }
 .dock-hotzone[data-edge="right"]::after { right: 2px; }
 .dock-hotzone[data-edge="bottom"]::after { bottom: 2px; left: 50%; width: 96px; height: 7px; transform: translateX(-50%); }
+.dock-hotzone[data-edge="top"]::after { top: 2px; left: 50%; width: 96px; height: 7px; transform: translateX(-50%); }
 .dock-hotzone:hover::after { opacity: 1; }
 .dock-hotzone.engaged::after { opacity: 0; }
-#left-dock, #right-dock, #tool-panel.viewport-toolbar, .animation-playback {
+#left-dock, #right-dock, #environment-panel, #tool-panel.viewport-toolbar, .animation-playback {
   transition: transform .3s cubic-bezier(.16, 1, .3, 1), opacity .2s ease;
 }
-#left-dock:not(.dock-revealed), #right-dock:not(.dock-revealed),
+#left-dock:not(.dock-revealed), #right-dock:not(.dock-revealed), #environment-panel:not(.dock-revealed),
 #tool-panel.viewport-toolbar:not(.dock-revealed), .animation-playback:not(.dock-revealed) {
   opacity: 0; pointer-events: none; transition-duration: .2s;
 }
 #left-dock:not(.dock-revealed) { transform: translateX(-36px) scale(.96); transform-origin: 0 0; }
 #right-dock:not(.dock-revealed) { transform: translateX(36px) scale(.96); transform-origin: 100% 0; }
 #tool-panel.viewport-toolbar, .animation-playback { transform-origin: 50% 100%; }
+/* The environment tabs hang from the top edge, below the header. */
+#environment-panel {
+  position: fixed; top: calc(var(--toolbar-height) + 8px); left: 50%; z-index: 110;
+  display: flex; max-width: calc(100vw - 48px); overflow-x: auto; transform-origin: 50% 0;
+}
+/* In fullscreen the paired header and footer overlay the viewport edges: keep the tabs and the
+ * toolbar clear of them (the layout vars are 0 there) so each pair shows without overlapping. */
+html.app-fullscreen #environment-panel { top: calc(var(--toolbar-size) + 8px); }
+html.app-fullscreen #tool-panel.viewport-toolbar { bottom: calc(var(--footer-size) + 10px); }
+html.app-fullscreen .animation-playback { bottom: calc(var(--footer-size) + 62px); }
+#environment-panel.dock-revealed { transform: translate(-50%, 0) scale(1); }
+#environment-panel:not(.dock-revealed) { transform: translate(-50%, -24px) scale(.96); }
+.environment-tabs .dock-tab { flex: 0 0 auto; padding: 0 14px; white-space: nowrap; }
 #tool-panel.viewport-toolbar.dock-revealed, .animation-playback.dock-revealed { transform: translate(-50%, 0) scale(1); }
 #tool-panel.viewport-toolbar:not(.dock-revealed), .animation-playback:not(.dock-revealed) {
   transform: translate(-50%, 24px) scale(.96);
 }
 @media (prefers-reduced-motion: reduce) {
-  #left-dock, #right-dock, #tool-panel.viewport-toolbar, .animation-playback { transition: opacity .01s; }
+  #left-dock, #right-dock, #environment-panel, #tool-panel.viewport-toolbar, .animation-playback { transition: opacity .01s; }
+}
+/* Fullscreen (ui/fullscreen.js): the header and footer overlay the viewport and auto-hide the same
+ * way as the docks, and the dock handles go away. A thin strip on the screen edge reveals each bar;
+ * once shown the bar itself holds the pointer. */
+html.app-fullscreen { --toolbar-height: 0px; --footer-height: 0px; }
+html.app-fullscreen .dock-hotzone::after { display: none; }
+.bar-hotzone { position: fixed; z-index: 105; left: 0; right: 0; height: 6px; }
+.bar-hotzone[data-edge="top"] { top: 0; }
+.bar-hotzone[data-edge="bottom"] { bottom: 0; }
+html.app-fullscreen #toolbar { z-index: 120; }
+html.app-fullscreen #footer { z-index: 210; }
+html.app-fullscreen #toolbar, html.app-fullscreen #footer {
+  transition: transform .3s cubic-bezier(.16, 1, .3, 1), opacity .2s ease;
+}
+html.app-fullscreen #toolbar:not(.dock-revealed), html.app-fullscreen #footer:not(.dock-revealed) {
+  opacity: 0; pointer-events: none; transition-duration: .2s;
+}
+html.app-fullscreen #toolbar:not(.dock-revealed) { transform: translateY(-100%); }
+html.app-fullscreen #footer:not(.dock-revealed) { transform: translateY(100%); }
+@media (prefers-reduced-motion: reduce) {
+  html.app-fullscreen #toolbar, html.app-fullscreen #footer { transition: opacity .01s; }
 }
 .dock-tabs {
   display: grid; gap: 3px; padding: 3px;

@@ -805,6 +805,26 @@ def test_camera_clipping_tracks_zoom_pan_and_model_lifecycle(module_page):
     assert result['empty']['near'] == pytest.approx(result['minimumNear'])
 
 
+def test_key_light_home_position_is_front_left_so_the_shadow_falls_behind_at_forty_five_degrees(module_page):
+    offset = module_page.evaluate("""async () => {
+      const THREE = await import('three/webgpu');
+      const {createKeyLightController} = await import('./js/scene/key-light-controller.js');
+      const light = new THREE.DirectionalLight();
+      const renderer = {domElement: document.createElement('canvas')};
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera();
+      const controls = {target: new THREE.Vector3(2, 1, -3)};
+      camera.position.copy(controls.target).add(new THREE.Vector3(0, 0, 10));
+      camera.lookAt(controls.target); camera.updateMatrixWorld();
+      createKeyLightController({scene, light, renderer, camera, controls}).rebase();
+      return light.position.clone().sub(controls.target).applyQuaternion(camera.quaternion.clone().invert()).toArray();
+    }""")
+    x, y, z = offset
+    assert x < 0 and z > 0
+    assert -x == pytest.approx(z)
+    assert y == pytest.approx(math.hypot(x, z))
+
+
 def test_key_light_projection_and_locked_floor_survive_mesh_changes(module_page):
     result = module_page.evaluate("""async () => {
       const THREE = await import('three/webgpu');
@@ -826,7 +846,7 @@ def test_key_light_projection_and_locked_floor_survive_mesh_changes(module_page)
       const shadow = createCharacterShadowController({scene, light, renderer, grid});
       shadow.setMeshes([mesh, alternate]);
       const box = new THREE.Box3().setFromObject(mesh);
-      key.rebase(box.getSize(new THREE.Vector3()).length()); key.update();
+      key.rebase(); key.update();
       const projection = () => ({position: light.position.toArray(), target: light.target.position.toArray()});
       const before = projection();
       shadow.update();

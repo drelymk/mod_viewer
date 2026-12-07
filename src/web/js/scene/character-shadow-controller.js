@@ -74,19 +74,33 @@ function fitShadowCamera(light, points, modelSize) {
   return true;
 }
 
-export function createCharacterShadowController({ renderer, scene, light, grid = null, onGroundChange = null }) {
+export function createCharacterShadowController({
+  renderer,
+  scene,
+  light,
+  camera = null,
+  grid = null,
+  onGroundChange = null,
+}) {
   // The floor can retain a shadow at grazing angles without changing model lighting.
   const floorLight = new THREE.DirectionalLight();
   floorLight.shadow.autoUpdate = false;
   floorLight.shadow.mapSize.set(2048, 2048);
   floorLight.shadow.filterNode = stableShadowFilter;
+  // Double-sided so the receiver keeps showing the shadow from just under the floor.
   const groundMaterial = new THREE.ShadowMaterial({
     color: 0x000000,
     opacity: shadowOpacityForIntensity(light.intensity),
     transparent: true,
     depthWrite: false,
+    side: THREE.DoubleSide,
   });
-  const floorMaterial = new THREE.MeshBasicNodeMaterial({ color: 0x000000, transparent: true, depthWrite: false });
+  const floorMaterial = new THREE.MeshBasicNodeMaterial({
+    color: 0x000000,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
   floorMaterial.opacityNode = float(new THREE.ShadowNode(floorLight))
     .oneMinus()
     .mul(reference('opacity', 'float', groundMaterial));
@@ -307,6 +321,17 @@ export function createCharacterShadowController({ renderer, scene, light, grid =
     return true;
   }
 
+  // The shadow stays visible from below the floor until the camera is more
+  // than 45 degrees under the ground centre (depth below no more than the
+  // horizontal distance).
+  function cameraWithinGroundView() {
+    if (!camera || !groundFrame) return true;
+    const below = groundFrame.y - camera.position.y;
+    if (below <= 0) return true;
+    const reach = Math.hypot(camera.position.x - groundFrame.center[0], camera.position.z - groundFrame.center[1]);
+    return below <= reach;
+  }
+
   function update() {
     groundMaterial.opacity = shadowOpacityForIntensity(light.intensity);
     const changedLight =
@@ -325,6 +350,7 @@ export function createCharacterShadowController({ renderer, scene, light, grid =
     }
     if (shadowFitDirty) fitShadow();
     else ground.visible = groundAvailable;
+    if (ground.visible && !cameraWithinGroundView()) ground.visible = false;
     if (shadowMapDirty) {
       light.shadow.needsUpdate = true;
       floorLight.shadow.needsUpdate = true;

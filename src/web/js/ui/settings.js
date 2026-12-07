@@ -1,7 +1,6 @@
 // Global viewer preferences and their accessible Settings dialog.
 
 import { createPreferencePersistence } from './preference-persistence.js';
-import { closeHeaderPopovers } from './header-popovers.js';
 import { initAppearanceControls } from './appearance.js';
 import { bridgeReady } from '../app/bridge.js';
 import { assetTypes, loadGameProfiles } from '../app/game-profiles.js';
@@ -197,7 +196,6 @@ export function initSettingsDialog() {
     button.focus();
   };
   button.addEventListener('click', () => {
-    closeHeaderPopovers();
     backdrop.classList.add('show');
     button.setAttribute('aria-expanded', 'true');
     checkbox.focus();

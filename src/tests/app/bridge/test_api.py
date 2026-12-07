@@ -106,6 +106,7 @@ EXPECTED_API_METHODS = {
     "select_folder",
     "select_archive_mod",
     "set_asset_folder_enabled",
+    "set_fullscreen",
     "set_viewer_preferences",
     "update_ini_text",
 }
@@ -447,6 +448,31 @@ def test_texture_save_progress_event_includes_request_id_and_is_best_effort():
     api._window = BrokenWindow()
     assert api.save_texture_color(
         "mod", "diffuse::component01.dds", [], [], "request-8") == {"status": "ok"}
+
+
+def test_set_fullscreen_toggles_the_native_window_only_on_a_state_change():
+    api = ModViewerAPI()
+    assert api.set_fullscreen(True) == {"error": "No window", "value": False}
+
+    toggles = []
+
+    class Window:
+        def toggle_fullscreen(self):
+            toggles.append(len(toggles))
+
+    api._window = Window()
+    assert api.set_fullscreen(True) == {"value": True}
+    assert api.set_fullscreen(True) == {"value": True}
+    assert api.set_fullscreen(False) == {"value": False}
+    assert api.set_fullscreen(False) == {"value": False}
+    assert len(toggles) == 2
+
+    class BrokenWindow:
+        def toggle_fullscreen(self):
+            raise RuntimeError("window closed")
+
+    api._window = BrokenWindow()
+    assert api.set_fullscreen(True) == {"error": "window closed", "value": False}
 
 
 def test_menu_delete_requires_native_authorized_mod(tmp_path, monkeypatch):

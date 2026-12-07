@@ -305,8 +305,10 @@ const PRESET_DEFINITIONS = deepFreeze({
     },
     accent: { color: 0xa9c1ff, intensity: 0.35, position: [-4, 5, -6] },
     rim: { color: 0xff6ad5, strength: 3 },
-    lights: { ambient: 0.2, hemisphere: 0.32 },
-    ibl: { intensity: 0.8, ambient: 0.12, hemisphere: 0.22 },
+    // Model fill matches Default's ambient/hemisphere levels; the backdrop is
+    // lit by the palette alone, so it stays dark.
+    lights: { ambient: 0.55, hemisphere: 0.35 },
+    ibl: { intensity: 0.8, ambient: 0.55, hemisphere: 0.35 },
     // Glows face the capture's neon cards so backdrop and reflections agree.
     backdrop: {
       spill: 0.3,
@@ -403,7 +405,7 @@ const MIRROR = freeze({
   strength: 0.35,
   fadeStart: 1.2,
   fadeEnd: 4,
-  resolutionScale: 0.5,
+  resolutionScale: 0.75,
 });
 // Depth beyond this is the reflection pass's clear value: nothing reflected.
 const MIRROR_EMPTY_DEPTH = 0.99999;
@@ -467,7 +469,11 @@ function createMirrorFloor(floor) {
     const grazing = down.oneMinus().pow(2).mul(0.6).add(0.4);
     const covered = step(reflectedDepth.x, MIRROR_EMPTY_DEPTH);
     const weight = strength.mul(visible).mul(fade).mul(grazing);
-    const ground = sky ? mix(backdrop, sky(vec3(direction.x, direction.y.negate(), direction.z)), weight) : backdrop;
+    // The model's reflection occludes the sky's: stars and moon must not show
+    // through its translucent mirror weight.
+    const ground = sky
+      ? mix(backdrop, sky(vec3(direction.x, direction.y.negate(), direction.z)), weight.mul(covered.oneMinus()))
+      : backdrop;
     return mix(ground, reflection.rgb, weight.mul(covered));
   }
 
