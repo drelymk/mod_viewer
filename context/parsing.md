@@ -43,6 +43,11 @@
   draw's IB even when guards on internal variables defeat DNF proof. A declared IB
   without a file (runtime-built or saved native `ib`) leaves its draw unresolved; the
   group's file never stands in.
+- A draw whose path requires `ib == M` (top-level `&&` conjuncts only, tested before
+  the path rebinds `ib`) is the component of the one TextureOverride declaring
+  `filter_index = M` with one hash; `FIRST_INDEX`/`INDEX_COUNT ==` guards give its
+  range. This refines only the per-draw identity; the section's own hash keeps
+  feeding stream, palette and merged-layout proofs. Ambiguity keeps the section hash.
 - A direct root INI anchors bounded depth/count discovery; never merge unrelated
   library/category folders. Resolve resources relative to the declaring INI but
   publish identities relative to the selected mod root.
