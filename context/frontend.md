@@ -60,6 +60,15 @@
   every face of the active mesh/part via the shared history path. Face modes
   (Set/Extend/Subtract/Difference/Intersect, default Set) are icon buttons right of
   the left-panel tabs, shown only in Separate by Selection; Ctrl-click keeps toggle.
+- Viewport picking never scans every triangle: `scene/mesh-bvh.js` keeps a lazy,
+  time-sliced per-geometry BVH behind the same hit shape and side/draw-range semantics
+  as `Mesh.raycast`. After three's sphere/box rejection, candidates run in box-entry
+  order, so meshes behind a hit never refit or mirror. Idle prewarm reads
+  `peekArray` and never forces a GPU pose mirror; a query refits when the version or
+  `poseEpoch` moved past the epoch its boxes measured (`mirroredEpoch` for peeks). A
+  swapped position attribute with the same triangles keeps the tree; refits walk
+  per-leaf distinct vertex lists. Skinned, morphed, multi-material and
+  own-`raycast` meshes keep `Mesh.raycast`.
 
 ## UV inspection
 

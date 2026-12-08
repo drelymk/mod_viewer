@@ -18,6 +18,7 @@ import {
   raycastModelHitsAtClientPoint,
   trianglesInClientRect,
 } from './model-picking.js';
+import { prewarmPickingBvh } from './mesh-bvh.js';
 import { requestRender } from './render-scheduler.js';
 import {
   getLoosePartSource,
@@ -745,5 +746,9 @@ export function initSelection() {
   document.addEventListener('keydown', onKeyDown);
 }
 
+// Build picking hierarchies in idle slices so the first click never scans every triangle.
+for (const event of ['mod-viewer-mod-loaded', 'mod-viewer-asset-loaded', 'mod-viewer-mesh-state-changed']) {
+  window.addEventListener(event, () => prewarmPickingBvh(modelPickTargets(activeMeshes)));
+}
 window.addEventListener('mod-viewer-mod-load-started', resetMeshEditState);
 window.addEventListener('mod-viewer-asset-load-started', resetMeshEditState);
