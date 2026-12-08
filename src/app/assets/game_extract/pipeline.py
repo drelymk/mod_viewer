@@ -262,15 +262,12 @@ def sequence(file, morph_names=(), *, skeleton=None):
     if "NumFrames" not in slim and type(frames) is int:
         slim["NumFrames"] = frames
     table = properties.get("TrackToSkeletonMapTable")
-    if not isinstance(table, list):
-        table = matches[0].get("CompressedTrackToSkeletonMapTable")
-        if isinstance(table, list) and not all(type(index) is int for index in table):
-            table = None
-        if isinstance(table, list):
-            table = [dict(BoneTreeIndex=index) for index in table]
+    compressed_table = matches[0].get("CompressedTrackToSkeletonMapTable")
     if isinstance(table, list):
         slim["TrackToSkeletonMapTable"] = [dict(BoneTreeIndex=row["BoneTreeIndex"]) for row in table
                                            if isinstance(row, dict) and "BoneTreeIndex" in row]
+    elif isinstance(compressed_table, list) and all(type(index) is int for index in compressed_table):
+        slim["TrackToSkeletonMapTable"] = [dict(BoneTreeIndex=index) for index in compressed_table]
     try:
         morphs = sample_curves(matches[0], morph_names)
     except ValueError:
@@ -483,7 +480,7 @@ def section_shapes(file):
     return {(section.get("NumVertices"), section.get("NumTriangles", 0) * 3) for section in lods[0]["Sections"]}
 
 
-def structural_candidates(client, captured, cancel, index=None, root=ROLE_ROOT):
+def structural_candidates(client, captured, cancel, index=None):
     """Find the meshes whose section vertex/index counts cover the most captured components.
 
     An Asset may also hold prop geometry that lives in another mesh, so full coverage is not required.
@@ -493,14 +490,14 @@ def structural_candidates(client, captured, cancel, index=None, root=ROLE_ROOT):
         return []
     wanted = {(len(part["resources"]["vb"]) // size, part["index_count"]) for part, size in zip(captured, stride)}
     if index is not None:
-        scores = {package: len(wanted & index.shapes(package)) for package in index.search("", root)}
+        scores = {package: len(wanted & index.shapes(package)) for package in index.search("", ROLE_ROOT)}
         scores = {package: score for package, score in scores.items() if score}
         best = max(scores.values(), default=0)
         return [package for package, score in scores.items() if score == best]
     packages = []
     for body in BODY_FOLDERS:
         check_cancelled(cancel)
-        packages += client.search("", "SkeletalMesh", root + "/" + body)
+        packages += client.search("", "SkeletalMesh", ROLE_ROOT + "/" + body)
     packages = list(dict.fromkeys(packages))
     directory = client.work / "mesh-shapes"
     files = client.batch("json", packages, directory)
@@ -705,7 +702,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     if not matches:
         candidates = []
         if layout.structural_fallback:
-            candidates = [row for row in structural_candidates(client, captured, cancel, index, layout.search_root)
+            candidates = [row for row in structural_candidates(client, captured, cancel, index)
                           if row not in named]
             if len(candidates) > 32:
                 candidates = []

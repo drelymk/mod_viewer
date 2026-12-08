@@ -22,7 +22,6 @@ export function initAssetExtractionDialog({ onSaved, isGameSource = () => false 
   let revision = 0;
   let gameMode = false;
   let nameTouched = false;
-  let characters = [];
 
   function message(text = '') {
     setModalError(error, text);
@@ -51,7 +50,7 @@ export function initAssetExtractionDialog({ onSaved, isGameSource = () => false 
     name.value = character.value;
   }
 
-  async function loadCharacters(request, selectedId) {
+  async function loadCharacters(request) {
     character.disabled = true;
     try {
       const response = await (await bridgeReady()).list_game_characters(entry.path);
@@ -60,8 +59,8 @@ export function initAssetExtractionDialog({ onSaved, isGameSource = () => false 
         message(response.error);
         return;
       }
-      characters = Array.isArray(response?.characters) ? response.characters : [];
-      const preferred = selectedId || response?.selected || null;
+      const characters = Array.isArray(response?.characters) ? response.characters : [];
+      const preferred = response?.selected || null;
       character.replaceChildren(
         ...characters.map((item) => {
           const option = document.createElement('option');
@@ -145,14 +144,13 @@ export function initAssetExtractionDialog({ onSaved, isGameSource = () => false 
       nameTouched = Boolean(selected.asset);
       name.value = selected.asset ? selected.name : '';
       dump.value = '';
-      characters = [];
       character.replaceChildren();
       dumpRow.hidden = gameMode;
       characterRow.hidden = !gameMode;
       message();
       setBusy(false);
       backdrop.classList.add('show');
-      if (gameMode) void loadCharacters(request, null);
+      if (gameMode) void loadCharacters(request);
       name.focus();
       name.select();
     },

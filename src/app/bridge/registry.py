@@ -156,33 +156,40 @@ class AssetFolderRegistry:
             asset_type, game.get("folder"), game.get("mappings"), game.get("key"))
         return source, self._list_characters(backend, source)
 
-    def _indexed_characters(self, entry):
-        index = asset_index.load_index(entry["type"], entry["path"])
+    def _commit_with_game_source(self, asset_type, game, commit):
+        """Run a registry/index *commit*; for a game-source type, save its game source with it.
+
+        The game's character list is read first, outside the config transaction."""
+        backend = self._game_backend(asset_type)
+        if backend is None:
+            return commit()
+        source, characters = self._listed_source(backend, asset_type, game)
+        with config.transaction():
+            entries = commit(characters=characters, allow_empty=True)
+            game_folders.save_game_source(asset_type, source["path"], source["key"], source["mappings"])
+        return entries
+
+    @staticmethod
+    def _indexed_characters(index):
         return list(index.get("characters") or []) if index else []
 
     def list_game_characters(self, folder_path):
         requested = asset_folders.normalize_path(folder_path)
         try:
-            entries = asset_folders.load_registry()
-            roots = [entry for entry in entries
+            roots = [entry for entry in asset_folders.load_registry()
                      if asset_folders.is_within(requested, entry["path"])]
             if not roots:
-                raise PermissionError("That folder is not inside a registered Asset Folder.")
+                raise ValueError("That folder is not inside a registered Asset Folder.")
             entry = max(roots, key=lambda item: len(item["path"]))
             backend = self._game_backend(entry["type"])
             if backend is None:
                 raise ValueError("This Asset Folder has no game characters.")
             index = asset_index.load_index(entry["type"], entry["path"])
-            characters = list(index.get("characters") or []) if index else []
-            selected = None
             relative = relative_asset_path(entry["path"], requested)
             record = asset_index.find_asset_by_path(index, relative) if relative and relative != "." else None
-            if record is not None:
-                selected = backend.recorded_character(entry["path"], record)
-            return {"characters": characters, "selected": selected}
-        except PermissionError as error:
-            return {"error": str(error)}
-        except (asset_folders.AssetFolderError, asset_index.AssetIndexError, ValueError) as error:
+            selected = backend.recorded_character(entry["path"], record) if record is not None else None
+            return {"characters": self._indexed_characters(index), "selected": selected}
+        except ValueError as error:
             return {"error": str(error)}
 
     def open_folder(self, folder_path):
@@ -232,18 +239,10 @@ class AssetFolderRegistry:
             return {
                 "error": "Choose the Asset Folder through the native folder picker first."
             }
-        backend = self._game_backend(asset_type)
         try:
-            extra, source = {}, None
-            if backend is not None:
-                source, characters = self._listed_source(backend, asset_type, game)
-                extra = dict(characters=characters, allow_empty=True)
-            # The registry/index and the game source commit together; the game was read above.
-            with config.transaction():
-                entries = asset_catalog.add(asset_type, folder_path, **extra)
-                if source is not None:
-                    game_folders.save_game_source(asset_type, source["path"], source["key"], source["mappings"])
-        except (asset_catalog.AssetCatalogError, OSError, ValueError) as error:
+            entries = self._commit_with_game_source(
+                asset_type, game, lambda **extra: asset_catalog.add(asset_type, folder_path, **extra))
+        except (OSError, ValueError) as error:
             return {"error": str(error)}
         self._changed(entries, grant=folder_path)
         return {"folders": self._asset_folder_entries(entries)}
@@ -256,18 +255,11 @@ class AssetFolderRegistry:
             return {
                 "error": "Choose the new Asset Folder through the native folder picker first."
             }
-        backend = self._game_backend(asset_type)
         try:
-            extra, source = {}, None
-            if backend is not None:
-                source, characters = self._listed_source(backend, asset_type, game)
-                extra = dict(characters=characters, allow_empty=True)
-            # The registry/index and the game source commit together; the game was read above.
-            with config.transaction():
-                entries = asset_catalog.edit(original_path, asset_type, folder_path, **extra)
-                if source is not None:
-                    game_folders.save_game_source(asset_type, source["path"], source["key"], source["mappings"])
-        except (asset_catalog.AssetCatalogError, OSError, ValueError) as error:
+            entries = self._commit_with_game_source(
+                asset_type, game,
+                lambda **extra: asset_catalog.edit(original_path, asset_type, folder_path, **extra))
+        except (OSError, ValueError) as error:
             return {"error": str(error)}
         self._changed(entries, grant=folder_path)
         return {"folders": self._asset_folder_entries(entries)}
@@ -281,7 +273,8 @@ class AssetFolderRegistry:
             if backend is None:
                 raise ValueError("This Asset Folder has no game characters.")
             if not isinstance(character_id, str) or not any(
-                    item.get("id") == character_id for item in self._indexed_characters(entry)):
+                    item.get("id") == character_id
+                    for item in self._indexed_characters(asset_index.load_index(entry["type"], entry["path"]))):
                 raise ValueError("Choose a character from the game list.")
             source = self._rig_extraction.saved_source_values(entry["type"])
             stage = Path(tempfile.mkdtemp(prefix=".asset-extract-", dir=entry["path"]))
@@ -295,7 +288,7 @@ class AssetFolderRegistry:
                 client.close()
             with config.transaction():
                 entries, entry, destination, original = extraction._target(folder_path, name, original_path)
-                warnings.extend(extraction.install_staged(entry, destination, original, payload, stage))
+                extraction.install_staged(entry, destination, original, payload, stage)
             committed = True
         except (OSError, ValueError) as error:
             return {"error": str(error)}
@@ -343,7 +336,7 @@ class AssetFolderRegistry:
                 "error": f"Could not rebuild Asset index: {error}",
                 "indexPreserved": error.index_preserved,
             }
-        except (asset_folders.AssetFolderError, OSError, ValueError) as error:
+        except (OSError, ValueError) as error:
             return {"error": str(error)}
         self._changed(entries)
         return {"folders": self._asset_folder_entries(entries)}

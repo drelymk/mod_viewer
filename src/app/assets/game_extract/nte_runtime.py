@@ -7,14 +7,13 @@ protocol request, never on the command line, and exposes NTE packages under the 
 """
 
 from pathlib import Path
-import re
 
+from app.settings.game_folders import AES_KEY_PATTERN
 from core.games.registry import extraction_profile
 from . import runtime
 
 
 EXTRACTION = "nte"
-KEY_PATTERN = re.compile(r"0x[0-9A-Fa-f]{64}")
 MAX_MAPPINGS_BYTES = 128 * 1024 * 1024
 # Unreal mappings files start with this little-endian magic.
 MAPPINGS_MAGIC = b"\xc4\x30"
@@ -46,7 +45,7 @@ def find_content(game_folder):
 
 
 def validate_key(key):
-    if not isinstance(key, str) or not KEY_PATTERN.fullmatch(key.strip()):
+    if not isinstance(key, str) or not AES_KEY_PATTERN.fullmatch(key.strip()):
         raise ValueError("Enter the AES key as 0x followed by 64 hexadecimal digits.")
     return key.strip()
 
@@ -94,7 +93,7 @@ class Client(runtime.Client):
                                  "the installed game version, and that the installation is complete.") from error
             raise
 
-    def texture(self, package, destination, tier="base"):
+    def texture(self, package, destination):
         """One Texture2D's stored top mip from the main archives: (file, description)."""
         result = self.call("export", kind="texture", path=package, outDir=str(destination), tier="base")
         files = self._files(result, destination)

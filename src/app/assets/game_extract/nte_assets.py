@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import struct
 
+from app.assets.index.index import MAX_CHARACTER_MESHES, MAX_CHARACTERS
 from . import nte_runtime
 from .native import read_mesh
 from .pipeline import NTE_LAYOUT, document, package_name
@@ -19,8 +20,6 @@ from .wuwa_props import _dds
 
 
 PLAYER_ROOT = NTE_LAYOUT.search_root
-MAX_CHARACTERS = 2000
-MAX_MESHES = 64
 MAX_PALETTE = 256
 MAX_MATERIAL_DEPTH = 4
 DEFAULT_CLIP = 0.3333
@@ -46,13 +45,16 @@ def _format_text():
 FORMAT_TEXT = _format_text()
 
 
+def _skin_meshes(client, character):
+    return sorted(set(client.search("skin", "SkeletalMesh", f"{PLAYER_ROOT}/{character}", recursive=False)))[:MAX_CHARACTER_MESHES]
+
+
 def list_characters(client, cancel):
     """The character folders under the player root that hold skin meshes: ``[{"id", "meshes"}]``."""
     characters = []
     for name in client.folders(PLAYER_ROOT):
         check_cancelled(cancel)
-        meshes = sorted(set(client.search("skin", "SkeletalMesh", f"{PLAYER_ROOT}/{name}", recursive=False)))[:MAX_MESHES]
-        if meshes:
+        if meshes := _skin_meshes(client, name):
             characters.append({"id": name, "meshes": meshes})
     return sorted(characters, key=lambda item: item["id"])[:MAX_CHARACTERS]
 
@@ -253,7 +255,6 @@ def _write_object(state, package, payload):
     if not kept:
         return None
     parts = []
-    offset = 0
     for ordinal, (first, count, material, base) in enumerate(kept):
         indices = mesh["indices"][first:first + count]
         native = list(dict.fromkeys(indices))
@@ -265,7 +266,6 @@ def _write_object(state, package, payload):
         parts.append(dict(ordinal=ordinal, count=count, native=native, material=material, base=base,
                           vb=_vertex_buffer(mesh, native, slots),
                           ib=struct.pack(f"<{count}I", *(local[index] for index in indices))))
-        offset += count
     # One file per texture per object, named by the ordinals of the components that reference it.
     users = {}
     for part in parts:
@@ -315,7 +315,7 @@ def build_asset(client, character, payload_dir, cancel):
     Returns the report dict, which is also written as ``extraction_report.json`` in that folder."""
     if not isinstance(character, str) or not character or "/" in character or "\\" in character or character in (".", ".."):
         raise ValueError("Choose a character from the game list.")
-    meshes = sorted(set(client.search("skin", "SkeletalMesh", f"{PLAYER_ROOT}/{character}", recursive=False)))[:MAX_MESHES]
+    meshes = _skin_meshes(client, character)
     if not meshes:
         raise ValueError("The selected character has no skeletal meshes.")
     state = _State(client, character, cancel)

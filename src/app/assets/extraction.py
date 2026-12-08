@@ -75,7 +75,7 @@ def extract_asset(folder_path, name, dump_path, original_path=None):
             output=".", report_path="extraction_report.json")
         report_file.write_text(json.dumps(details, indent=2), encoding="utf-8")
         report_file.rename(Path(report.output) / "extraction_report.json")
-        warnings.extend(install_staged(entry, destination, original, report.output, stage))
+        install_staged(entry, destination, original, report.output, stage)
         committed = True
         return {"entries": entries, "path": str(destination), "warnings": warnings,
                 "extraction": {
@@ -92,7 +92,7 @@ def install_staged(entry, destination, original, staged_output, stage):
     """Install one staged Asset directory and rebuild its index as one transaction.
 
     The caller holds the config transaction and owns *stage*. On failure the previous
-    directory and index bytes are restored before the error propagates. Returns warnings."""
+    directory and index bytes are restored before the error propagates."""
     asset_type = entry["type"]
     previous_index = index.snapshot_index(asset_type, entry["path"])
     backup = stage / "previous"
@@ -117,7 +117,6 @@ def install_staged(entry, destination, original, staged_output, stage):
             backup.rename(original)
         index.restore_index(asset_type, entry["path"], previous_index)
         raise
-    return []
 
 
 def discard_stage(stage, committed, warnings):

@@ -157,11 +157,6 @@ def save_game_folder(kind, path, config_file=None):
 @config.transaction()
 def save_game_source(kind, path, key, mappings, config_file=None):
     """Set one game's folder, AES key and mappings file together; other settings are kept."""
-    if kind not in GAME_KINDS:
-        raise ValueError(f"Unknown game folder: {kind}.")
-    _validated_path(kind, path)
-    _validated_aes_key(kind, key)
-    _validated_mappings(kind, mappings)
     entries = _update_entry(kind, config_file, path=path,
                             settings={AES_KEY_KEY: key, MAPPINGS_KEY: mappings})
     return _paths(entries)

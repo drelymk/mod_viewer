@@ -17,7 +17,6 @@ from . import native, nte_assets, nte_runtime, pipeline, runtime
 
 EXTRACTION = nte_runtime.EXTRACTION
 game_source = True
-requires_index = False
 validate_folder = nte_runtime.find_content
 capture = native.capture
 list_characters = nte_assets.list_characters
@@ -44,7 +43,7 @@ def ensure_index(client, folder, progress, cancel):
 def open_client(folder, work, cancel):
     """A session for the game folder *folder* with the key and mappings saved for this game."""
     source = game_folders.load_game_source(_asset_type())
-    return nte_runtime.Client(runtime.ensure_runtime(cancel), folder, source["mappings"], source["key"], work, cancel)
+    return open_source_client(dict(source, path=folder), work, cancel)
 
 
 def open_source_client(source, work, cancel):
