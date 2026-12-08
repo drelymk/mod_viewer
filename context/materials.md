@@ -18,6 +18,10 @@
   programming errors. Keep packed RGBA and role bindings intact; never map channels
   to stock PBR inputs without evidence. Binding updates use stable texture/enabled
   nodes and valid placeholders, never material rebuilds or shader patches.
+- Lighting model and decoder ids in profile rules are structural (`toon_ndotl`,
+  `toon_shadow_mask`, `classified_shadow`, `packed_body_specular`, `five_region_scalar`)
+  and their tuning fields carry no game prefix; a game selects a model by id, never
+  by name. Add a new structural id instead of reusing one named for another game.
 - Genshin LightMap: R response, G toon shadow, B specular area, A regions; the B
   highlight threshold follows the Toon toggle, ordinary shading keeps the physical
   glossy response. ZZZ: LightMap G gives conservative metalness, MaterialMap B

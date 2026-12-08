@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from app.assets.game_extract import nte_runtime
 from app.bridge.api import ModViewerAPI
 from app.settings import game_folders, paths
 
@@ -42,8 +43,8 @@ def test_default_animation_lives_under_each_game_entry_next_to_its_folder(tmp_pa
 
     assert api.get_game_folders() == {"value": {"GIMI": legacy}}
     assert api.get_game_default_animations() == {"value": {}}
-    assert api.set_game_default_animation("GIMI", "  Idle  ") == {"value": {"GIMI": "Idle"}}
-    assert api.set_game_default_animation("WWMI", "Run") == {"value": {"GIMI": "Idle", "WWMI": "Run"}}
+    assert api.set_game_settings("GIMI", {"defaultAnimation": "  Idle  "}) == {"value": {"GIMI": "Idle"}}
+    assert api.set_game_settings("WWMI", {"defaultAnimation": "Run"}) == {"value": {"GIMI": "Idle", "WWMI": "Run"}}
     stored = json.loads(filename.read_text(encoding="utf-8"))
     assert stored["viewerPreferences"] == {"grid": False}
     assert stored["gameFolders"] == {
@@ -53,8 +54,8 @@ def test_default_animation_lives_under_each_game_entry_next_to_its_folder(tmp_pa
 
     assert api.clear_game_directory("GIMI") == {"value": {}}
     assert api.get_game_default_animations() == {"value": {"GIMI": "Idle", "WWMI": "Run"}}
-    assert api.set_game_default_animation("GIMI", "   ") == {"value": {"WWMI": "Run"}}
-    assert api.set_game_default_animation("WWMI", "") == {"value": {}}
+    assert api.set_game_settings("GIMI", {"defaultAnimation": "   "}) == {"value": {"WWMI": "Run"}}
+    assert api.set_game_settings("WWMI", {"defaultAnimation": ""}) == {"value": {}}
     stored = json.loads(filename.read_text(encoding="utf-8"))
     assert stored["viewerPreferences"] == {"grid": False}
     assert "gameFolders" not in stored
@@ -66,7 +67,7 @@ def test_default_animation_rejects_invalid_input_and_persists_nothing(tmp_path, 
     filename.write_text(json.dumps({"version": 1, "modFolders": []}), encoding="utf-8")
     monkeypatch.setattr(paths, "config_path", lambda: str(filename))
 
-    assert "error" in ModViewerAPI().set_game_default_animation(kind, name)
+    assert "error" in ModViewerAPI().set_game_settings(kind, {"defaultAnimation": name})
     assert "gameFolders" not in json.loads(filename.read_text(encoding="utf-8"))
 
 
@@ -109,13 +110,13 @@ def test_game_source_saves_together_and_keeps_other_settings(tmp_path, monkeypat
     assert game_folders.load_game_source("NTE") == {"path": None, "key": None, "mappings": None}
     assert game_folders.save_game_source("NTE", folder, GAME_KEY, mappings) == {"NTE": folder}
     assert game_folders.load_game_source("NTE") == {"path": folder, "key": GAME_KEY, "mappings": mappings}
-    game_folders.save_default_animation("NTE", "Idle")
+    game_folders.save_game_settings("NTE", default_animation="Idle")
     game_folders.save_game_folder("WWMI", str(tmp_path / "wwmi"))
     stored = json.loads(filename.read_text(encoding="utf-8"))["gameFolders"]
     assert stored["NTE"] == {"path": folder, "Settings": {
         "AesKey": GAME_KEY, "Mappings": mappings, "DefaultAni": "Idle"}}
 
-    game_folders.save_default_animation("NTE", "  ")
+    game_folders.save_game_settings("NTE", default_animation="  ")
     game_folders.save_game_folder("NTE", None)
     assert game_folders.load_game_source("NTE") == {"path": None, "key": GAME_KEY, "mappings": mappings}
     assert json.loads(filename.read_text(encoding="utf-8"))["gameFolders"]["NTE"] == {
@@ -139,3 +140,29 @@ def test_game_source_rejects_invalid_values_and_persists_nothing(tmp_path, monke
         game_folders.save_game_source("NTE", str(tmp_path / "game"), key, mappings)
     assert key not in str(error.value)
     assert "gameFolders" not in json.loads(filename.read_text(encoding="utf-8"))
+
+
+def test_game_settings_save_only_profile_listed_settings_in_one_write(tmp_path, monkeypatch):
+    filename = tmp_path / "config.json"
+    filename.write_text(json.dumps({"version": 1, "modFolders": []}), encoding="utf-8")
+    monkeypatch.setattr(paths, "config_path", lambda: str(filename))
+    mappings = tmp_path / "game.usmap"
+    mappings.write_bytes(nte_runtime.MAPPINGS_MAGIC + b"\0" * 8)
+    api = ModViewerAPI()
+    grant = api._rig_extraction._grant_mappings(str(mappings), "NTE")
+
+    result = api.set_game_settings("NTE", {"defaultAnimation": "Idle", "aesKey": f" {GAME_KEY} ", "mappingsToken": grant["token"]})
+    assert result == {"value": {"NTE": "Idle"}}
+    assert game_folders.load_game_source("NTE") == {"path": None, "key": GAME_KEY, "mappings": grant["path"]}
+
+    # A game whose profile lists no key or mappings setting rejects them and persists nothing.
+    before = filename.read_text(encoding="utf-8")
+    assert "error" in api.set_game_settings("GIMI", {"aesKey": GAME_KEY})
+    assert "error" in api.set_game_settings("NTE", {"mappingsToken": "forged"})
+    assert "error" in api.set_game_settings("NTE", {"unknown": 1})
+    bad_key = api.set_game_settings("NTE", {"defaultAnimation": "Run", "aesKey": "0x12"})
+    assert "error" in bad_key and "0x12" not in bad_key["error"]
+    assert filename.read_text(encoding="utf-8") == before
+
+    api.set_game_settings("NTE", {"aesKey": " ", "mappingsToken": None, "defaultAnimation": ""})
+    assert game_folders.load_game_source("NTE") == {"path": None, "key": None, "mappings": None}

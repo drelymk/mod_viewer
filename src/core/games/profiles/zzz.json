@@ -6,6 +6,8 @@
   "order": 20,
   "asset": {
     "type": "ZZMI",
+    "add_fields": ["dump_folder"],
+    "settings_fields": ["default_animation"],
     "layout": "hash_components",
     "index_dialect": "zzmi",
     "texture_api": "zzmi",
@@ -50,7 +52,7 @@
         "shadow_softness": 0.04,
         "shadow_level": 0.35,
         "shadow_influence": 0.45,
-        "direct_shadow_model": "zzz_toon"
+        "direct_shadow_model": "toon_ndotl"
       },
       "notes": [
         "ZZZ toon diffuse uses N.L only. LightMap.G is the validated metallic input and must not be reused as a shadow mask without new evidence."

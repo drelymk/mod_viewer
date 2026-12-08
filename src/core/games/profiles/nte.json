@@ -6,6 +6,9 @@
   "order": 50,
   "asset": {
     "type": "NTE",
+    "add_fields": ["character"],
+    "folder_fields": ["game_folder", "aes_key", "mappings"],
+    "settings_fields": ["default_animation", "aes_key", "mappings"],
     "layout": "component_metadata",
     "extraction": "nte",
     "rig_rest_positions": true

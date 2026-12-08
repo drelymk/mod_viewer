@@ -8,6 +8,8 @@ def test_asset_add_update_dialog_lifecycle(module_page):
       const style = document.createElement('link');
       style.rel = 'stylesheet'; style.href = './css/app.css';
       await new Promise((resolve, reject) => {style.onload = resolve; style.onerror = reject; document.head.append(style);});
+      const {setGameProfiles} = await import('./js/app/game-profiles.js');
+      setGameProfiles({games:[{id:'zzz',label:'Zenless Zone Zero',assetType:'ZZMI',addAssetFields:['dump_folder'],folderFields:[]}]});
       const root = {path:'library',type:'ZZMI',index:{status:'ready'}};
       const asset = {path:'library/Asset_001',name:'Asset_001',asset:true};
       const calls = [], switches = [];
@@ -109,3 +111,53 @@ def test_asset_add_update_dialog_lifecycle(module_page):
         ['library', 'Asset_001', 'capture', 'library/Asset_001'],
         ['library', 'Asset_001', 'capture', 'library/Asset_001'],
         ['library', 'Asset_001', 'capture', 'library/Asset_001']]
+
+
+def test_dialog_fields_come_only_from_the_asset_type_profile(module_page):
+    result = module_page.evaluate('''async () => {
+      const html = await (await fetch('./index.html')).text();
+      document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
+      const {setGameProfiles} = await import('./js/app/game-profiles.js');
+      const view = {uprightRotation: false, initialRotationYDeg: 0};
+      setGameProfiles({games: [
+        {id: 'dumpgame', label: 'Dump', assetType: 'DUMPMI', addAssetFields: ['dump_folder'], folderFields: [], view},
+        {id: 'sourcegame', label: 'Source', assetType: 'SRCMI', addAssetFields: ['character'],
+         folderFields: ['game_folder', 'aes_key', 'mappings'], view},
+        {id: 'bare', label: 'Bare', assetType: 'BAREMI', view},
+      ]});
+      const roots = ['DUMPMI', 'SRCMI', 'BAREMI'].map(type => ({path: 'library/' + type, type, index: {status: 'ready'}}));
+      window.pywebview = {api: {
+        get_asset_folders: async () => ({folders: roots}),
+        list_asset_subfolders: async () => ({folders: []}),
+        list_game_characters: async () => ({characters: [{id: 'Hero'}], selected: 'Hero'}),
+        get_game_source: async () => ({}),
+      }};
+      const {initAssetFolderPanel} = await import('./js/panels/asset-folder-panel.js');
+      initAssetFolderPanel({getCurrentSource: () => null, switchAsset: async () => true});
+      const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+      await settle();
+      const $ = id => document.getElementById(id);
+      const rows = [...document.querySelectorAll('#asset-folder-list .asset-folder-row')];
+      const addAsset = {};
+      for (const row of rows) {
+        row.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true}));
+        [...document.querySelectorAll('.asset-folder-action-menu button')]
+          .find(button => button.textContent === 'Add asset' && !button.parentElement.hidden).click();
+        await settle();
+        addAsset[row.dataset.assetFolderPath] = ['asset-extract-dump-row', 'asset-extract-character-row'].map(id => getComputedStyle($(id)).display === 'none');
+        $('asset-extract-cancel').click();
+      }
+      $('asset-folder-add').click();
+      const folder = {};
+      for (const type of ['DUMPMI', 'SRCMI', 'BAREMI']) {
+        $('afm-type').value = type;
+        $('afm-type').dispatchEvent(new Event('change'));
+        await settle();
+        folder[type] = ['afm-game-source', ...['folder', 'key', 'mappings'].map(name => 'afm-game-' + name + '-row')].map(id => getComputedStyle($(id)).display === 'none');
+      }
+      return {addAsset, folder};
+    }''')
+    assert result['addAsset'] == {
+        'library/DUMPMI': [False, True], 'library/SRCMI': [True, False], 'library/BAREMI': [True, True]}
+    assert result['folder'] == {
+        'DUMPMI': [True, True, True, True], 'SRCMI': [False, False, False, False], 'BAREMI': [True, True, True, True]}

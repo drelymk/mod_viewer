@@ -6,6 +6,8 @@
   "order": 30,
   "asset": {
     "type": "WWMI",
+    "add_fields": ["dump_folder"],
+    "settings_fields": ["default_animation"],
     "layout": "component_metadata",
     "extraction": "wuwa",
     "capture": "wwmi",
@@ -51,7 +53,7 @@
       ],
       "fields": {
         "shadow_mask": "light_map.g",
-        "direct_shadow_model": "wuwa_base",
+        "direct_shadow_model": "classified_shadow",
         "emission_source": "emission_map_rgb"
       },
       "notes": [
@@ -67,10 +69,10 @@
       "fields": {
         "toon_specular_mask": "normal_data.b",
         "metal_route": "normal_data.a",
-        "direct_specular_model": "wuwa_body",
-        "wuwa_specular_power": 1.0,
-        "wuwa_toon_specular_cutoff": 0.1,
-        "wuwa_specular_mask_cutoff": 0.5
+        "direct_specular_model": "packed_body_specular",
+        "body_specular_power": 1.0,
+        "body_toon_specular_cutoff": 0.1,
+        "body_specular_mask_cutoff": 0.5
       },
       "notes": [
         "Applied only for reliable exact body/cloth kind selection."

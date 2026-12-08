@@ -43,10 +43,15 @@ _ASSET_TYPE_RE = re.compile(r"[A-Z][A-Z0-9_]*")
 _HASH_ONLY_CAPABILITIES = (
     "face_alignment", "weightless_attachment", "merged_skeleton_layout")
 _ASSET_CAPABILITIES = _HASH_ONLY_CAPABILITIES + ("rig_rest_positions",)
+# Dialog fields a profile opts into; the frontend shows only the fields a profile lists,
+# so a field added later never changes an existing profile.
+ASSET_ADD_FIELDS = frozenset({"dump_folder", "character"})
+ASSET_FOLDER_FIELDS = frozenset({"game_folder", "aes_key", "mappings"})
+GAME_SETTINGS_FIELDS = frozenset({"default_animation", "aes_key", "mappings"})
 _VIEW_KEYS = frozenset({"upright_rotation", "initial_rotation_y_deg", "notes"})
 _ASSET_KEYS = frozenset({
     "type", "layout", "index_dialect", "texture_api", "clip_label_separator",
-    "extraction", "capture", "notes", *_ASSET_CAPABILITIES})
+    "extraction", "capture", "add_fields", "folder_fields", "settings_fields", "notes", *_ASSET_CAPABILITIES})
 
 _TOP_LEVEL_KEYS = frozenset({
     "schema", "id", "label", "order", "asset", "view",
@@ -90,6 +95,9 @@ class AssetSpec:
     clip_label_separator: str | None = None
     extraction: str | None = None
     capture: str | None = None
+    add_fields: tuple = ()  # Add/Update Asset dialog fields (ASSET_ADD_FIELDS)
+    folder_fields: tuple = ()  # Add Asset Folder dialog fields (ASSET_FOLDER_FIELDS)
+    settings_fields: tuple = ()  # Game settings dialog fields (GAME_SETTINGS_FIELDS)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -284,6 +292,15 @@ def _parse_asset(value, source):
         if name in asset and (not isinstance(asset[name], str) or asset[name] not in allowed):
             _fail(source, f"asset.{name}", f"must be one of {sorted(allowed)}")
 
+    fields = {}
+    for name, allowed in (("add_fields", ASSET_ADD_FIELDS), ("folder_fields", ASSET_FOLDER_FIELDS),
+                          ("settings_fields", GAME_SETTINGS_FIELDS)):
+        listed = asset.get(name, [])
+        if (not isinstance(listed, list) or not all(isinstance(item, str) and item in allowed for item in listed)
+                or len(set(listed)) != len(listed)):
+            _fail(source, f"asset.{name}", f"must be a list of distinct values from {sorted(allowed)}")
+        fields[name] = tuple(listed)
+
     return AssetSpec(
         type=asset_type,
         layout=layout,
@@ -292,6 +309,7 @@ def _parse_asset(value, source):
         clip_label_separator=separator,
         extraction=asset.get("extraction"),
         capture=asset.get("capture"),
+        **fields,
         **values,
     )
 
