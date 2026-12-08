@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { getLooseParts } from '../mesh/loose-parts.js';
+import { bvhEligible, bvhFace, ensureBvh, raycastBvh } from './mesh-bvh.js';
 
 function meshPickTargets(mesh) {
   const parts = getLooseParts(mesh);
@@ -16,10 +17,69 @@ export function modelPickTargets(meshes = []) {
 
 /** Return the first visible model intersection at a client-space point. */
 export function raycastModelAtClientPoint({ clientX, clientY, canvas, camera, meshes } = {}) {
-  return raycastModelHitsAtClientPoint({ clientX, clientY, canvas, camera, meshes })[0] || null;
+  return raycastModelHitsAtClientPoint({ clientX, clientY, canvas, camera, meshes, firstOnly: true })[0] || null;
 }
 
-export function raycastModelHitsAtClientPoint({ clientX, clientY, canvas, camera, meshes } = {}) {
+const inverseWorld = new THREE.Matrix4();
+const boundsSphere = new THREE.Sphere();
+const sphereHit = new THREE.Vector3();
+
+/** Slab test in mesh space; the unnormalized local direction keeps world distances. */
+function boxEntry(box, origin, direction) {
+  let near = 0;
+  let far = Infinity;
+  for (const axis of ['x', 'y', 'z']) {
+    const inverse = 1 / direction[axis];
+    let t1 = (box.min[axis] - origin[axis]) * inverse;
+    let t2 = (box.max[axis] - origin[axis]) * inverse;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    if (t1 > near) near = t1;
+    if (t2 < far) far = t2;
+  }
+  return near <= far ? near : -1;
+}
+
+/**
+ * A BVH pick candidate: its mesh-space ray and where that ray enters its bounds, after
+ * the same sphere-then-box rejection as Mesh.raycast. Only bounds are read here, so a
+ * mesh off the ray (or behind a nearer hit) never touches or mirrors its positions.
+ */
+function bvhCandidate(mesh, ray) {
+  mesh.updateWorldMatrix(true, false);
+  const geometry = mesh.geometry;
+  if (geometry.boundingSphere === null) geometry.computeBoundingSphere();
+  let entry = 0;
+  if (geometry.boundingSphere) {
+    boundsSphere.copy(geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
+    if (!ray.intersectSphere(boundsSphere, sphereHit)) return null;
+    if (!boundsSphere.containsPoint(ray.origin)) entry = ray.origin.distanceTo(sphereHit);
+  }
+  inverseWorld.copy(mesh.matrixWorld).invert();
+  const origin = ray.origin.clone().applyMatrix4(inverseWorld);
+  // Keep the direction unnormalized so the local ray parameter equals world distance.
+  inverseWorld.setPosition(0, 0, 0);
+  const direction = ray.direction.clone().applyMatrix4(inverseWorld);
+  if (geometry.boundingBox) {
+    const boxStart = boxEntry(geometry.boundingBox, origin, direction);
+    if (boxStart < 0) return null;
+    entry = Math.max(entry, boxStart);
+  }
+  return { mesh, entry, origin, direction };
+}
+
+/** Mesh.raycast equivalent over the per-geometry BVH, in the raycaster's world distances. */
+function bvhHits({ mesh, origin, direction }, raycaster, far, firstOnly) {
+  const state = ensureBvh(mesh);
+  return raycastBvh(state, origin, direction, { side: mesh.material.side, far, firstOnly }).map((hit) => ({
+    distance: hit.distance,
+    point: raycaster.ray.at(hit.distance, new THREE.Vector3()),
+    object: mesh,
+    face: bvhFace(state, hit.entry),
+    faceIndex: hit.triangle,
+  }));
+}
+
+export function raycastModelHitsAtClientPoint({ clientX, clientY, canvas, camera, meshes, firstOnly = false } = {}) {
   const rect = canvas?.getBoundingClientRect?.();
   const width = Number(rect?.width);
   const height = Number(rect?.height);
@@ -31,8 +91,32 @@ export function raycastModelHitsAtClientPoint({ clientX, clientY, canvas, camera
   );
   const raycaster = new THREE.Raycaster();
   raycaster.setFromCamera(pointer, camera);
-  const visibleMeshes = modelPickTargets(meshes);
-  return raycaster.intersectObjects(visibleMeshes, false);
+  // Nearest bounds first: once a hit is closer than the next mesh's bounds entry, every
+  // remaining mesh is skipped before it pays for a refit (and GPU pose mirror) of its tree.
+  // Meshes on three's raycast have no cheap entry here and are tested first.
+  const candidates = [];
+  for (const mesh of modelPickTargets(meshes)) {
+    if (!mesh.layers.test(raycaster.layers)) continue;
+    if (!bvhEligible(mesh)) candidates.push({ mesh, entry: 0, origin: null });
+    else {
+      const candidate = bvhCandidate(mesh, raycaster.ray);
+      if (candidate) candidates.push(candidate);
+    }
+  }
+  candidates.sort((a, b) => a.entry - b.entry);
+  const hits = [];
+  let far = Infinity;
+  for (const candidate of candidates) {
+    if (firstOnly && candidate.entry > far) break;
+    const found = candidate.origin
+      ? bvhHits(candidate, raycaster, far, firstOnly)
+      : raycaster.intersectObject(candidate.mesh, false);
+    if (!found.length) continue;
+    hits.push(...found);
+    if (firstOnly) for (const hit of found) far = Math.min(far, hit.distance);
+  }
+  hits.sort((a, b) => a.distance - b.distance);
+  return firstOnly ? hits.slice(0, 1) : hits;
 }
 
 function geometryRange(mesh) {

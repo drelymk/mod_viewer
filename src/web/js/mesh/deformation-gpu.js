@@ -74,27 +74,42 @@ export function gpuDeformationSupported(sizes) {
 
 export function createGpuDeformation(
   mesh,
-  { normal = true, canMirror = () => true, materialize, deferUntilCompiled = false },
+  { normal = true, canMirror = () => true, materialize, deferUntilCompiled = false, splitMirror = false },
 ) {
   if (!renderer) return null;
   const computeRenderer = renderer;
   const inputs = [];
   const outputs = new Map();
   let pending = null;
+  // Outputs the pending snapshot has not reached on the CPU yet. With `splitMirror`,
+  // `materialize(snapshot, names)` can land one output (a picker reading positions
+  // need not pay for normals); otherwise every output lands together.
+  const pendingOutputs = new Set();
   let mirroring = false;
   let compute = null;
   let disposed = false;
   let bound = false;
   let ready = !deferUntilCompiled;
   let queued = null;
-  function mirror() {
+  function mirror(name = null) {
     if (gpuAccess || mirroring || !pending) return;
+    if (name !== null && !pendingOutputs.has(name)) return;
     const snapshot = pending;
-    pending = null;
-    if (!canMirror()) return;
+    const names = new Set(name !== null && splitMirror ? [name] : pendingOutputs);
+    for (const output of names) pendingOutputs.delete(output);
+    if (!pendingOutputs.size) pending = null;
+    if (!canMirror()) {
+      pending = null;
+      pendingOutputs.clear();
+      return;
+    }
     mirroring = true;
     try {
-      materialize(snapshot);
+      materialize(snapshot, names);
+      for (const output of names) {
+        const { data } = outputs.get(output).attribute;
+        data.mirroredEpoch = data.poseEpoch;
+      }
     } finally {
       mirroring = false;
     }
@@ -108,11 +123,18 @@ export function createGpuDeformation(
     const original = mesh.geometry.attributes[name];
     // Scalar storage with a three-float vertex stride avoids WGSL vec3 padding.
     const data = new THREE.InterleavedBuffer(original.array, 3);
+    // Each dispatch changes the posed vertices without a version bump; consumers that cache
+    // CPU-side acceleration structures key on this counter.
+    data.poseEpoch = 0;
+    // Pose the CPU array currently holds, and a read that does not force a mirror, so a
+    // consumer can index the array now and re-measure only when it actually needs the pose.
+    data.mirroredEpoch = 0;
     let array = data.array;
+    data.peekArray = () => array;
     Object.defineProperty(data, 'array', {
       configurable: true,
       get() {
-        mirror();
+        mirror(name);
         return array;
       },
       set(value) {
@@ -143,6 +165,8 @@ export function createGpuDeformation(
     compute = node;
     withAnimationGpuAccess(() => computeRenderer.compute(compute));
     pending = snapshot;
+    for (const output of outputs.keys()) pendingOutputs.add(output);
+    for (const { attribute } of outputs.values()) attribute.data.poseEpoch += 1;
     // Rig/shape edits can leave a CPU upload pending in the vertex binding.
     // Mirror once on ownership changes so that upload agrees with this pose.
     for (const output of outputs.values()) {
@@ -227,7 +251,7 @@ export function createGpuDeformation(
     position,
     normal: normalBuffer,
     readBuffer,
-    materialize: mirror,
+    materialize: () => mirror(),
     dispose,
     discard() {
       pending = null;

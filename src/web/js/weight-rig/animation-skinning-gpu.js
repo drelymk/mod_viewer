@@ -42,7 +42,9 @@ export function createAnimationSkinningGpu(mesh, state) {
   const gpu = createGpuDeformation(mesh, {
     normal: !!state.baselineNormals,
     deferUntilCompiled: true,
-    materialize({ values, vertices }) {
+    splitMirror: true,
+    // `outputs` names the buffers to land (all when omitted): picking reads only positions.
+    materialize({ values, vertices }, outputs = null) {
       const transforms = new Map();
       const rotations = new Map();
       for (const [bone, slot] of slots) {
@@ -51,18 +53,20 @@ export function createAnimationSkinningGpu(mesh, state) {
         if (values[offset + 26]) rotations.set(bone, new Matrix3().fromArray(values, offset + 16));
       }
       const baseline = morphBaseline(state, morph ? { ...morph, weights: values.subarray(paletteSize) } : null);
-      const position = mesh.geometry.attributes.position.array;
-      position.set(baseline.positions);
-      applyWeightedTransformDeformationInto(
-        position,
-        baseline.positions,
-        state.indices,
-        state.weights,
-        state.influenceCount,
-        transforms,
-        vertices,
-      );
-      if (state.baselineNormals) {
+      if (!outputs || outputs.has('position')) {
+        const position = mesh.geometry.attributes.position.array;
+        position.set(baseline.positions);
+        applyWeightedTransformDeformationInto(
+          position,
+          baseline.positions,
+          state.indices,
+          state.weights,
+          state.influenceCount,
+          transforms,
+          vertices,
+        );
+      }
+      if (state.baselineNormals && (!outputs || outputs.has('normal'))) {
         const normal = mesh.geometry.attributes.normal.array;
         normal.set(baseline.normals);
         applyWeightedNormalDeformationInto(

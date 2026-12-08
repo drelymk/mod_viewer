@@ -68,6 +68,10 @@ and props as the viewer plays them. How each game produces them is in the
   rebuilds a mesh's session (a new facial morph set) holds every mesh and the props on the
   previously shown pose until all pipelines are ready; the rebuilt session first materializes
   its last pose, never exposing rest buffers.
+- GPU deformation lands a dispatched pose on the CPU lazily, per output buffer when the
+  session allows (`splitMirror`: reading positions does not pay for normals). Buffers
+  publish `poseEpoch` (dispatches) and `mirroredEpoch` (pose the CPU array holds);
+  `peekArray` reads without landing.
 - The Weight/Rig tab's Weight, Rig and Animation sections start collapsed on every
   model, are never persisted and load only when expanded (a replaced model collapses
   them again). Expanding one decodes the shared weights (then one ready paint) and

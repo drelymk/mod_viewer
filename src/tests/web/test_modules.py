@@ -2085,6 +2085,178 @@ def test_large_face_rectangle_selects_through_without_raycasting(module_page):
     assert result == {'count': 12000, 'first': 0, 'last': 11999}
 
 
+def test_bvh_picking_matches_mesh_raycast_through_pose_changes(module_page):
+    result = module_page.evaluate("""async () => {
+      const THREE = await import('three/webgpu');
+      const picking = await import('./js/scene/model-picking.js');
+      const bvh = await import('./js/scene/mesh-bvh.js');
+      let seed = 1234567;
+      const random = () => {
+        seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+      const soup = (count) => Float32Array.from({length: count * 9}, () => (random() - 0.5) * 2);
+      const canvas = {getBoundingClientRect: () => ({left: 0, top: 0, width: 200, height: 200})};
+      const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 50);
+      camera.position.set(0.2, 0.1, 4); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true);
+      const points = [];
+      for (let x = 20; x < 200; x += 36) for (let y = 20; y < 200; y += 36) points.push([x, y]);
+
+      const mismatches = [];
+      let checks = 0;
+      let hitCount = 0;
+      const compare = (label, mesh) => {
+        for (const [x, y] of points) {
+          const raycaster = new THREE.Raycaster();
+          raycaster.setFromCamera(new THREE.Vector2((x / 200) * 2 - 1, -(y / 200) * 2 + 1), camera);
+          const expected = raycaster.intersectObject(mesh, false);
+          const options = {clientX: x, clientY: y, canvas, camera, meshes: [mesh]};
+          const actual = picking.raycastModelHitsAtClientPoint(options);
+          const first = picking.raycastModelAtClientPoint(options);
+          checks += 1;
+          hitCount += expected.length;
+          const same = expected.length === actual.length && expected.every((hit, i) =>
+            hit.faceIndex === actual[i].faceIndex
+            && Math.abs(hit.distance - actual[i].distance) < 1e-4
+            && hit.point.distanceTo(actual[i].point) < 1e-4
+            && hit.face.a === actual[i].face.a && hit.face.b === actual[i].face.b && hit.face.c === actual[i].face.c
+            && hit.face.normal.distanceTo(actual[i].face.normal) < 1e-4);
+          const firstSame = expected.length === 0 ? first === null
+            : first?.faceIndex === expected[0].faceIndex && Math.abs(first.distance - expected[0].distance) < 1e-4;
+          if (!same || !firstSame) mismatches.push(label + '@' + x + ',' + y);
+        }
+      };
+
+      const material = (side) => new THREE.MeshBasicNodeMaterial({side});
+      const build = (positions, {indexed, side}) => {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        if (indexed) {
+          const count = positions.length / 3;
+          geometry.setIndex(new THREE.BufferAttribute(Uint32Array.from({length: count}, (_, i) => (i * 7) % count), 1));
+        }
+        return new THREE.Mesh(geometry, material(side));
+      };
+
+      for (const side of [THREE.FrontSide, THREE.BackSide, THREE.DoubleSide]) {
+        for (const indexed of [false, true]) {
+          const mesh = build(soup(1500), {indexed, side});
+          compare(`soup-side${side}-indexed${indexed}`, mesh);
+        }
+      }
+
+      const ranged = build(soup(900), {indexed: true, side: THREE.DoubleSide});
+      ranged.geometry.setDrawRange(30, 1200);
+      compare('draw-range', ranged);
+      // A start inside a triangle keeps three's face records (first index at the start).
+      ranged.geometry.setDrawRange(31, 1200);
+      compare('draw-range-unaligned', ranged);
+      ranged.geometry.setDrawRange(0, Infinity);
+      compare('draw-range-reset', ranged);
+
+      const moved = build(soup(1200), {indexed: false, side: THREE.DoubleSide});
+      moved.scale.set(1, 2, 0.5); moved.rotation.set(0.4, 0.7, 0.1); moved.position.set(0.3, -0.2, 0.1);
+      moved.updateMatrixWorld(true);
+      compare('transformed', moved);
+
+      // Interleaved positions mutated in place with only the pose epoch advancing,
+      // as GPU deformation mirrors do.
+      const positions = soup(1000);
+      const stride = 6;
+      const data = new THREE.InterleavedBuffer(new Float32Array((positions.length / 3) * stride), stride);
+      for (let v = 0; v < positions.length / 3; v++) data.array.set(positions.subarray(v * 3, v * 3 + 3), v * stride);
+      data.poseEpoch = 0;
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.InterleavedBufferAttribute(data, 3, 0));
+      const posed = new THREE.Mesh(geometry, material(THREE.DoubleSide));
+      compare('interleaved-initial', posed);
+      const builtOnce = bvh.hasBvh(posed);
+      for (let step = 1; step <= 3; step++) {
+        for (let v = 0; v < positions.length / 3; v++) {
+          data.array[v * stride] += (random() - 0.4) * 0.3;
+          data.array[v * stride + 1] += (random() - 0.4) * 0.3;
+        }
+        data.poseEpoch += 1;
+        compare('interleaved-pose-' + step, posed);
+      }
+      // A version bump (CPU edit) is picked up the same way.
+      data.array[0] += 0.5; data.needsUpdate = true;
+      compare('interleaved-version', posed);
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 900));
+
+      // GPU-deformation-style buffers: reading `array` lands a pending pose (counted),
+      // `peekArray` does not.
+      const gpuLike = (positions) => {
+        const data = new THREE.InterleavedBuffer(positions, 3);
+        let array = data.array;
+        let pending = null;
+        const counter = {mirrors: 0};
+        data.poseEpoch = 0;
+        data.mirroredEpoch = 0;
+        Object.defineProperty(data, 'array', {configurable: true,
+          get() {
+            if (pending) { pending(array); pending = null; counter.mirrors += 1; data.mirroredEpoch = data.poseEpoch; }
+            return array;
+          },
+          set(value) { array = value; }});
+        Object.defineProperty(data, 'peekArray', {value: () => array});
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.InterleavedBufferAttribute(data, 3, 0));
+        geometry.computeBoundingSphere();
+        const mesh = new THREE.Mesh(geometry, material(THREE.DoubleSide));
+        const dispatch = (move) => { pending = move; data.poseEpoch += 1; };
+        return {mesh, counter, dispatch};
+      };
+      const shift = (dx, dz = 0) => (array) => {
+        for (let i = 0; i < array.length; i += 3) { array[i] += dx; array[i + 2] += dz; }
+      };
+      const near = gpuLike(Float32Array.from([-3, -3, 1, 3, -3, 1, 3, 3, 1, -3, -3, 1, 3, 3, 1, -3, 3, 1]));
+      const behind = gpuLike(soup(800).map((value, i) => (i % 3 === 2 ? value - 3 : value)));
+      // Idle prewarm indexes the arrays as they stand and never mirrors a pending pose.
+      near.dispatch(shift(0.05));
+      behind.dispatch(shift(0.05));
+      bvh.prewarmPickingBvh([near.mesh, behind.mesh]);
+      await settle();
+      const prewarm = {built: [bvh.hasBvh(near.mesh), bvh.hasBvh(behind.mesh)],
+        mirrors: [near.counter.mirrors, behind.counter.mirrors]};
+      // The nearer hit ends the search before the mesh behind it refits (and mirrors).
+      const center = {clientX: 100, clientY: 100, canvas, camera, meshes: [behind.mesh, near.mesh]};
+      const nearest = picking.raycastModelAtClientPoint(center);
+      const skipped = {object: nearest?.object === near.mesh,
+        mirrors: [near.counter.mirrors, behind.counter.mirrors]};
+      compare('gpu-near', near.mesh);
+      compare('gpu-behind', behind.mesh);
+
+      // Swapping the position attribute (GPU binding or releasing) keeps the tree.
+      const swappedTree = bvh.ensureBvh(near.mesh);
+      const released = new Float32Array(near.mesh.geometry.attributes.position.array);
+      for (let i = 0; i < released.length; i += 3) released[i] -= 0.2;
+      near.mesh.geometry.setAttribute('position', new THREE.BufferAttribute(released, 3));
+      const adopted = bvh.ensureBvh(near.mesh) === swappedTree;
+      compare('gpu-released', near.mesh);
+
+      // Meshes the fast path cannot represent keep three's raycast.
+      const own = build(soup(100), {indexed: false, side: THREE.DoubleSide});
+      let ownCalls = 0;
+      own.raycast = () => { ownCalls += 1; };
+      picking.raycastModelHitsAtClientPoint({clientX: 100, clientY: 100, canvas, camera, meshes: [own]});
+      const multi = build(soup(100), {indexed: false, side: THREE.DoubleSide});
+      multi.material = [material(THREE.DoubleSide)];
+      return {checks, hitCount, mismatches, builtOnce, ownCalls, prewarm, skipped, adopted,
+        eligible: [bvh.bvhEligible(own), bvh.bvhEligible(multi), bvh.bvhEligible(posed)]};
+    }""")
+    assert result['mismatches'] == []
+    assert result['hitCount'] > 200 and result['checks'] >= 300
+    assert result['builtOnce'] is True
+    assert result['prewarm'] == {'built': [True, True], 'mirrors': [0, 0]}
+    assert result['skipped'] == {'object': True, 'mirrors': [1, 0]}
+    assert result['adopted'] is True
+    assert result['ownCalls'] == 1
+    assert result['eligible'] == [False, False, True]
+
+
 def test_weight_selection_keeps_equal_bone_ids_scoped_to_exact_sources(module_page):
     result = module_page.evaluate("""async () => {
       const weights = await import('./js/weight-rig/weight-selection.js');

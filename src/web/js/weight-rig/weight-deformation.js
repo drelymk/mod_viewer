@@ -315,6 +315,21 @@ function transformForBone(transformByBoneId, boneId) {
   return transformByBoneId?.[boneId];
 }
 
+/**
+ * Per-call lookup for the per-influence hot loops: an array indexed by bone id when the
+ * Map's keys are small non-negative integers (a Map probe per influence dominates large
+ * meshes), otherwise the map itself through transformForBone.
+ */
+function boneLookup(transformByBoneId) {
+  if (!(transformByBoneId instanceof Map)) return null;
+  const table = [];
+  for (const [boneId, transform] of transformByBoneId) {
+    if (!Number.isInteger(boneId) || boneId < 0 || boneId > 0xffff) return null;
+    table[boneId] = transform;
+  }
+  return table;
+}
+
 export function applyWeightedTransformDeformation(
   baselinePositions,
   indices,
@@ -339,14 +354,16 @@ export function applyWeightedTransformDeformationInto(
   if (!baselinePositions || !indices || !weights || influenceCount <= 0 || !transformByBoneId || !outputPositions)
     return 0;
   const vertexCount = Math.floor(baselinePositions.length / 3);
-  const baseline = new THREE.Vector3();
-  const transformed = new THREE.Vector3();
   const vertices = activeVertices || { length: vertexCount };
+  const table = boneLookup(transformByBoneId);
+  // Vector3.applyMatrix4 arithmetic, inlined: this runs per influence of every vertex.
   for (let activeIndex = 0; activeIndex < vertices.length; activeIndex += 1) {
     const vertex = activeVertices ? Number(vertices[activeIndex]) : activeIndex;
     if (!Number.isInteger(vertex) || vertex < 0 || vertex >= vertexCount) continue;
     const offset = vertex * 3;
-    baseline.set(baselinePositions[offset], baselinePositions[offset + 1], baselinePositions[offset + 2]);
+    const bx = baselinePositions[offset];
+    const by = baselinePositions[offset + 1];
+    const bz = baselinePositions[offset + 2];
     const start = vertex * influenceCount;
     let transformedWeight = 0;
     let x = 0,
@@ -354,21 +371,20 @@ export function applyWeightedTransformDeformationInto(
       z = 0;
     for (let influence = 0; influence < influenceCount; influence += 1) {
       const weight = weights[start + influence];
-      const transform = transformForBone(transformByBoneId, indices[start + influence]);
+      const boneId = indices[start + influence];
+      const transform = table ? table[boneId] : transformForBone(transformByBoneId, boneId);
       if (!transform || !Number.isFinite(weight) || weight <= 0) continue;
       transformedWeight += weight;
-      transformed.copy(baseline).applyMatrix4(transform);
-      x += transformed.x * weight;
-      y += transformed.y * weight;
-      z += transformed.z * weight;
+      const e = transform.elements;
+      const w = 1 / (e[3] * bx + e[7] * by + e[11] * bz + e[15]);
+      x += (e[0] * bx + e[4] * by + e[8] * bz + e[12]) * w * weight;
+      y += (e[1] * bx + e[5] * by + e[9] * bz + e[13]) * w * weight;
+      z += (e[2] * bx + e[6] * by + e[10] * bz + e[14]) * w * weight;
     }
     const unchanged = Math.max(0, 1 - transformedWeight);
-    const deformedX = baseline.x * unchanged + x;
-    const deformedY = baseline.y * unchanged + y;
-    const deformedZ = baseline.z * unchanged + z;
-    outputPositions[offset] = deformedX;
-    outputPositions[offset + 1] = deformedY;
-    outputPositions[offset + 2] = deformedZ;
+    outputPositions[offset] = bx * unchanged + x;
+    outputPositions[offset + 1] = by * unchanged + y;
+    outputPositions[offset + 2] = bz * unchanged + z;
   }
   return vertices.length;
 }
@@ -387,6 +403,7 @@ export function applyWeightedNormalDeformationInto(
   const baseline = new THREE.Vector3();
   const transformed = new THREE.Vector3();
   const vertices = activeVertices || { length: vertexCount };
+  const table = boneLookup(rotationByBoneId);
   for (let activeIndex = 0; activeIndex < vertices.length; activeIndex += 1) {
     const vertex = activeVertices ? Number(vertices[activeIndex]) : activeIndex;
     if (!Number.isInteger(vertex) || vertex < 0 || vertex >= vertexCount) continue;
@@ -399,12 +416,19 @@ export function applyWeightedNormalDeformationInto(
       z = 0;
     for (let influence = 0; influence < influenceCount; influence += 1) {
       const weight = weights[start + influence];
-      const rotation = transformForBone(rotationByBoneId, indices[start + influence]);
+      const boneId = indices[start + influence];
+      const rotation = table ? table[boneId] : transformForBone(rotationByBoneId, boneId);
       if (!rotation || !Number.isFinite(weight) || weight <= 0) continue;
       transformedWeight += weight;
-      transformed.copy(baseline);
-      if (rotation.isMatrix3) transformed.applyMatrix3(rotation);
-      else transformed.applyQuaternion(rotation);
+      if (rotation.isMatrix3) {
+        // Vector3.applyMatrix3 arithmetic, inlined for the per-influence hot path.
+        const e = rotation.elements;
+        x += (e[0] * baseline.x + e[3] * baseline.y + e[6] * baseline.z) * weight;
+        y += (e[1] * baseline.x + e[4] * baseline.y + e[7] * baseline.z) * weight;
+        z += (e[2] * baseline.x + e[5] * baseline.y + e[8] * baseline.z) * weight;
+        continue;
+      }
+      transformed.copy(baseline).applyQuaternion(rotation);
       x += transformed.x * weight;
       y += transformed.y * weight;
       z += transformed.z * weight;

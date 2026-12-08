@@ -236,7 +236,12 @@ def test_asset_gpu_skinning_preserves_weights_normals_parts_and_release(module_p
       const lazy=raw.every((value,index)=>value===baseline[index]) &&
         rawNormal.every((value,index)=>value===baseNormals[index]);
       const shared=part.geometry.attributes.position===geometry.attributes.position;
-      const mirror={positions:[...geometry.attributes.position.array],normals:[...geometry.attributes.normal.array]};
+      // Reading positions (as picking does) leaves the normal mirror pending.
+      const positionsOnly=[...geometry.attributes.position.array];
+      const normalData=geometry.attributes.normal.data;
+      const normalsPending=normalData.mirroredEpoch!==normalData.poseEpoch;
+      const mirror={positions:positionsOnly,normals:[...geometry.attributes.normal.array],normalsPending,
+        normalsLanded:normalData.mirroredEpoch===normalData.poseEpoch};
       state.poseActiveVertices=new Uint32Array();state.poseTransforms=null;state.poseRotations=null;state.animationMorph=null;
       skin.applyDeformation(mesh,state,{invalidateShadow:false});skin.finalizeDeformationGeometry(mesh,state);
       const restored=[...geometry.attributes.position.array];
@@ -256,6 +261,7 @@ def test_asset_gpu_skinning_preserves_weights_normals_parts_and_release(module_p
     assert result['held'] and result['lazy'] and result['shared'] and result['released']
     assert result['mirror']['positions'] == pytest.approx(result['expected'][-1]['positions'])
     assert result['mirror']['normals'] == pytest.approx(result['expected'][-1]['normals'])
+    assert result['mirror']['normalsPending'] and result['mirror']['normalsLanded']
     assert result['restored'] == [0,0,0,1,0,0,0,1,0,1,1,0]
     assert result['buffers'] == result['retainedBuffers']
 
