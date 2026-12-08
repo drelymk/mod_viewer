@@ -86,7 +86,7 @@ proof is in [weight-rig.md](weight-rig.md).
 - With no ordinary continuation, a state's exit-time edges that each hold one named
   condition on the same parameter continue the chain when together they cover every
   value (e.g. `!= 1` and `!= 0`) and every branch plays the same clip with the same
-  timing (a camera variant sharing one clip); any other mix stays unresolved. Both
+  timing; any other mix stays unresolved. Both
   games use it.
 - Genshin alone passes `release=True`: a chain's last state flagged `loop` continues
   through its one named, window-free conditioned edge to a direct plain state in the same
@@ -103,7 +103,7 @@ proof is in [weight-rig.md](weight-rig.md).
   the verified Avatar's bundle (GI tolerance). Timing comes from prefabs: renderers
   route only through explicit mesh pointer, a verified Avatar and a path under it,
   and every routed prefab must prove the prop's default visibility. A prop every prefab
-  draws shows in every clip; one any prefab hides (spirits, burst forms) is timed by the
+  draws shows in every clip; one any prefab hides is timed by the
   ZZZ clip windows, shown only while a clip moves its own bones, and skipped when none does.
   Unproven visibility is skipped. Weapons live outside the bundle and are not exported. Names never
   decide. Textures follow ZZZ's byte-exact slot learning against the Asset's resolved role textures (a
@@ -150,8 +150,7 @@ proof is in [weight-rig.md](weight-rig.md).
   only character Avatar bone with that last name, or outside the Avatar the paired
   body/streamer clip's own `Root/<point>` track (streamer only inside its mask);
   the mount follows position and rotation only (collapsed scale skips). The undefined
-  `ShowR`/`ShowL` points use `CatalystR`/`CatalystL` and `WeaponR2` uses `WeaponR` (assumptions;
-  the newspaper held there stays within 0.1 of the hands, 1.1 away at the origin). Tracks are
+  `ShowR`/`ShowL` points use `CatalystR`/`CatalystL` and `WeaponR2` uses `WeaponR` (assumptions). Tracks are
   baked per converted clip. Objects no Follow prefab holds sit at the character
   origin facing the same way, placed and timed by their own curves (scale included).
 - Effect props (static models, `_effect_objects`): the prefab is the evidence. Its nodes are the
@@ -159,7 +158,9 @@ proof is in [weight-rig.md](weight-rig.md).
   must read unskinned and be proven drawn by default through its `MeshRenderer`, and is rigid
   to its node. Runs come from the Animator's controller or legacy Animation; a run pairs by the first two
   rules through its state or clip name, or the prefab's label when the prefab plays one run
-  (`Show01_WeaponL`), may end before the clip (the last pose holds) and never spans sequences. Curves of nodes without meshes are ignored. Follow points no file
+  (`Show01_WeaponL`), may end before the clip (the last pose holds) and never spans sequences. A run
+  none pairs whose names lack numbers (`Show_Book`) plays with every numbered variant of its action
+  (`Show_01`, `Show_02`), cut where each ends (assumption). Curves of nodes without meshes are ignored. Follow points no file
   defines (`HandItemL`/`R`, `ShowR`/`L`) alias the hand's weapon bone or catalyst point
   (an assumption). Skips are `kind` `effect_prefab`; unpaired effects are not reported.
 - Plain effect clips of shared objects (`legacy_clip.py`): a clip with no muscle clip is a legacy clip,
