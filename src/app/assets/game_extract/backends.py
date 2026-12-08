@@ -10,7 +10,7 @@ from pathlib import Path
 
 from app.settings.game_folders import GAME_KINDS
 from core.games.registry import asset_spec
-from . import gi, wwmi, zzz
+from . import gi, nte, wwmi, zzz
 
 
 class UnsupportedGame(ValueError):
@@ -18,7 +18,7 @@ class UnsupportedGame(ValueError):
         super().__init__("Game rig/animation extraction is not available for this game yet.")
 
 
-_ADAPTERS = {adapter.EXTRACTION: adapter for adapter in (wwmi, zzz, gi)}
+_ADAPTERS = {adapter.EXTRACTION: adapter for adapter in (wwmi, zzz, gi, nte)}
 
 
 def backend_for(kind):
@@ -36,8 +36,13 @@ def require_backend(kind):
 
 
 def capabilities():
-    return {kind: {"extraction": backend_for(kind) is not None,
-                   "index": backend_for(kind) is not None} for kind in GAME_KINDS}
+    result = {}
+    for kind in GAME_KINDS:
+        backend = backend_for(kind)
+        result[kind] = {"extraction": backend is not None,
+                        "index": backend is not None and hasattr(backend, "build_index"),
+                        "gameSource": bool(getattr(backend, "game_source", False))}
+    return result
 
 
 def validate_folder(kind, folder):

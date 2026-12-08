@@ -343,8 +343,11 @@ def _merge_asset_records(records):
 _HASH_INDEX_PARSERS = {"gimi": gimi, "zzmi": zzmi}
 
 
-def build_index(asset_type, root, *, exclude_paths=(), allow_empty=False):
-    """Validate a registered root and build a metadata-only index in memory."""
+def build_index(asset_type, root, *, exclude_paths=(), allow_empty=False, characters=None):
+    """Validate a registered root and build a metadata-only index in memory.
+
+    ``characters`` replaces the stored game character list; None carries over the list of the
+    saved index for this root, so rebuilds that do not re-read the game keep it."""
     spec = asset_spec(asset_type)
     if spec is None:
         raise AssetIndexError(asset_folders.asset_type_message())
@@ -440,7 +443,40 @@ def build_index(asset_type, root, *, exclude_paths=(), allow_empty=False):
     if warnings:
         index["warnings"] = sorted(
             warnings, key=lambda item: (item["path"].casefold(), item["path"]))
+    if characters is None:
+        characters = _saved_characters(asset_type, root)
+    else:
+        characters = _validated_characters(characters)
+    if characters is not None:
+        index["characters"] = characters
     return index
+
+
+MAX_CHARACTERS = 2000
+MAX_CHARACTER_ID = 200
+MAX_CHARACTER_MESHES = 64
+
+
+def _validated_characters(value):
+    """A game's character list: ``[{"id": str, "meshes": [package, ...]}]`` with bounded sizes."""
+    if not isinstance(value, list) or len(value) > MAX_CHARACTERS:
+        raise InvalidIndexError("Asset index characters are invalid.")
+    for item in value:
+        if (not isinstance(item, dict) or not isinstance(item.get("id"), str)
+                or not 1 <= len(item["id"]) <= MAX_CHARACTER_ID
+                or not isinstance(item.get("meshes"), list)
+                or not 1 <= len(item["meshes"]) <= MAX_CHARACTER_MESHES
+                or any(not isinstance(mesh, str) or not mesh for mesh in item["meshes"])):
+            raise InvalidIndexError("Asset index characters are invalid.")
+    return value
+
+
+def _saved_characters(asset_type, root):
+    try:
+        saved = load_index(asset_type, root)
+    except AssetIndexError:
+        return None
+    return saved.get("characters") if saved is not None else None
 
 
 def _validate_index(value, asset_type, root):
@@ -464,6 +500,8 @@ def _validate_index(value, asset_type, root):
         raise InvalidIndexError("Asset index assets are missing.")
     if not isinstance(value.get("byGeometryHash"), dict):
         raise InvalidIndexError("Asset index reverse lookup is missing.")
+    if "characters" in value:
+        _validated_characters(value["characters"])
     return value
 
 
@@ -593,7 +631,7 @@ def index_status(asset_type, root):
     except AssetIndexError:
         return {"status": "invalid"}
     stats = value.get("stats", {})
-    return {
+    result = {
         "status": "ready",
         "assetCount": stats.get("assetCount", 0),
         "geometryRecordCount": stats.get("geometryRecordCount", 0),
@@ -601,6 +639,9 @@ def index_status(asset_type, root):
         "skippedCount": stats.get("skippedCount", 0),
         "builtAt": value.get("builtAt"),
     }
+    if "characters" in value:
+        result["characterCount"] = len(value["characters"])
+    return result
 
 
 def lookup_geometry(index, geometry_hash):

@@ -23,6 +23,8 @@ Rules every game backend follows. Per-game proof lives in
   output budgets terminates through the failure path (polling may overshoot; it is
   not a quota).
 - Never publish private configuration, keys or native logs.
+- NTE is the one exception to pinned keys: its AES key is user-supplied and stored only in local
+  config (see [game-extract-nte.md](game-extract-nte.md)).
 
 ## Settings and backends
 

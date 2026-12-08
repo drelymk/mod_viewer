@@ -5,7 +5,13 @@ parser revision previously exercised through CUE4Parse-MCP 1.2.0:
 `cb909733773daea9015a67f6955d6f2ec24d3629`. Replacing the wrapper does not upgrade
 the parser. No upstream MCP or hosting code is built, invoked or downloaded.
 
-The private protocol supports only WuWa package search (`SkeletalMesh`,
+NTE uses the same protocol with a different launch form:
+`--game nte --content <HT/Content> --mappings <file.usmap> --work <dir>`. Its first request is
+`{"op":"key","key":"0x…"}` (64 hex digits), which is the only place the AES key is sent; it is never
+on the command line. NTE packages appear under the virtual `Client/Content/` namespace, and
+texture exports read the `base` tier.
+
+The private protocol supports WuWa package search (`SkeletalMesh`,
 `AnimSequence` and `AnimMontage`, whose property JSON export feeds authored sequences), child folders, property JSON, highest-detail UEFormat skeletal
 meshes with morph targets and ActorX animations. For prop textures it also writes one
 Texture2D's stored top mip as raw bytes with its size, pixel format and sRGB flag. Textures are

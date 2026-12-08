@@ -63,7 +63,8 @@ class ModViewerAPI:
         self._mod_registry = ModFolderRegistry(self._access)
         self._asset_registry = AssetFolderRegistry(
             self._access,
-            on_changed=self._asset_preview.invalidate_plan_cache)
+            on_changed=self._asset_preview.invalidate_plan_cache,
+            rig_extraction=self._rig_extraction)
 
     def consume_startup_request(self):
         with self._launch_lock:
@@ -165,6 +166,26 @@ class ModViewerAPI:
     def get_saved_game_folder(self, kind):
         """Grant only this game's native-picked Settings folder."""
         return self._rig_extraction.saved_game(kind)
+
+    def select_game_source_folder(self, kind):
+        """Pick a game folder for an Asset Folder form; nothing is saved until that Add/Edit succeeds."""
+        try:
+            return self._rig_extraction.pick_game(self._window, kind, persist=False)
+        except (OSError, ValueError) as error:
+            return {"error": str(error)}
+
+    def select_game_mappings(self, kind):
+        try:
+            return self._rig_extraction.pick_mappings(self._window, kind)
+        except (OSError, ValueError) as error:
+            return {"error": str(error)}
+
+    def get_game_source(self, kind):
+        """Grants for this game's saved folder and mappings, with the saved AES key."""
+        try:
+            return self._rig_extraction.saved_source(kind)
+        except (OSError, ValueError) as error:
+            return {"error": str(error)}
 
     def get_game_extraction_support(self):
         return backends.capabilities()
@@ -277,12 +298,19 @@ class ModViewerAPI:
     def get_asset_folders(self):
         return self._asset_registry.get_asset_folders()
 
-    def add_asset_folder(self, asset_type, folder_path):
-        return self._asset_registry.add_asset_folder(asset_type, folder_path)
+    def add_asset_folder(self, asset_type, folder_path, game=None):
+        return self._asset_registry.add_asset_folder(asset_type, folder_path, game)
 
-    def edit_asset_folder(self, original_path, asset_type, folder_path):
+    def edit_asset_folder(self, original_path, asset_type, folder_path, game=None):
         return self._asset_registry.edit_asset_folder(
-            original_path, asset_type, folder_path)
+            original_path, asset_type, folder_path, game)
+
+    def list_game_characters(self, folder_path):
+        return self._asset_registry.list_game_characters(folder_path)
+
+    def extract_game_asset(self, folder_path, name, character_id, original_path=None):
+        return self._asset_registry.extract_game_asset(
+            folder_path, name, character_id, original_path)
 
     def delete_asset_folder(self, folder_path):
         return self._asset_registry.delete_asset_folder(folder_path)

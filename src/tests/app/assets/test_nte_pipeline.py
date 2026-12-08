@@ -1,0 +1,76 @@
+import json
+
+from app.assets.game_extract import pipeline
+
+SKELETON = "Client/Content/Synthetic/Skeleton"
+
+
+def _sequence_file(tmp_path, row):
+    file = tmp_path / "sequence.json"
+    file.write_text(json.dumps([dict(Type="AnimSequence", Name="Idle", **row)]), encoding="utf-8")
+    return str(file)
+
+
+def _properties(**extra):
+    return dict(Skeleton=dict(ObjectPath=SKELETON + ".Skeleton"), SequenceLength=1.0, AdditiveAnimType="AAT_None", **extra)
+
+
+def test_sequence_reads_unreal5_frame_count_and_track_map(tmp_path):
+    file = _sequence_file(tmp_path, dict(
+        Properties=_properties(), CompressedDataStructure=dict(CompressedNumberOfFrames=3),
+        CompressedTrackToSkeletonMapTable=[0, 2]))
+
+    item = pipeline.sequence(file, skeleton=SKELETON)
+
+    assert item["Properties"]["NumFrames"] == 3
+    assert item["Properties"]["TrackToSkeletonMapTable"] == [dict(BoneTreeIndex=0), dict(BoneTreeIndex=2)]
+    assert pipeline.is_base_clip(item)
+
+
+def test_sequence_prefers_authored_fields_over_compressed_ones(tmp_path):
+    file = _sequence_file(tmp_path, dict(
+        Properties=_properties(NumFrames=5, TrackToSkeletonMapTable=[dict(BoneTreeIndex=1)]),
+        CompressedDataStructure=dict(CompressedNumberOfFrames=3), CompressedTrackToSkeletonMapTable=[0, 2]))
+
+    item = pipeline.sequence(file, skeleton=SKELETON)
+
+    assert item["Properties"]["NumFrames"] == 5
+    assert item["Properties"]["TrackToSkeletonMapTable"] == [dict(BoneTreeIndex=1)]
+
+
+def test_sequence_ignores_compressed_track_maps_that_are_not_integers(tmp_path):
+    file = _sequence_file(tmp_path, dict(
+        Properties=_properties(), CompressedTrackToSkeletonMapTable=[0, "two"]))
+
+    item = pipeline.sequence(file, skeleton=SKELETON)
+
+    assert "TrackToSkeletonMapTable" not in item["Properties"]
+
+
+def test_morph_sampling_failure_keeps_the_clip(tmp_path, monkeypatch):
+    def failing(sequence, names):
+        raise ValueError("Synthetic curve data is malformed.")
+
+    monkeypatch.setattr(pipeline, "sample_curves", failing)
+    file = _sequence_file(tmp_path, dict(Properties=_properties(NumFrames=2), TrackToSkeletonMapTable=[]))
+
+    item = pipeline.sequence(file, ("Smile",), skeleton=SKELETON)
+
+    assert item["MorphWeights"] is None
+    assert item["Properties"]["NumFrames"] == 2
+
+
+def test_layouts_derive_character_and_animation_folders():
+    wuwa_mesh = "Client/Content/Aki/Character/Role/FemaleM/Model/Body/synthetic_body"
+    nte_mesh = "Client/Content/Characters/Player/synthetic_char/synthetic_skin"
+
+    assert pipeline.WUWA_LAYOUT.character_root(wuwa_mesh) == "Client/Content/Aki/Character/Role/FemaleM/Model"
+    assert pipeline.WUWA_LAYOUT.animation_root is None
+    assert (pipeline.WUWA_LAYOUT.props, pipeline.WUWA_LAYOUT.shared_layers,
+            pipeline.WUWA_LAYOUT.structural_fallback) == (True, True, True)
+    assert pipeline.NTE_LAYOUT.game == "nte"
+    assert pipeline.NTE_LAYOUT.search_root == "Client/Content/Characters/Player"
+    assert pipeline.NTE_LAYOUT.character_root(nte_mesh) == "Client/Content/Characters/Player/synthetic_char"
+    assert pipeline.NTE_LAYOUT.animation_root(SKELETON) == "Client/Content/Synthetic/animation"
+    assert (pipeline.NTE_LAYOUT.props, pipeline.NTE_LAYOUT.shared_layers,
+            pipeline.NTE_LAYOUT.structural_fallback) == (False, False, False)

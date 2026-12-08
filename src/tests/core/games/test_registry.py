@@ -79,8 +79,8 @@ filename = Meshes/ShapeKeyVertexOffset.buf
 
 def test_bundled_profiles_define_the_supported_games():
     assert [profile.id for profile in game_profiles()] == [
-        "genshin", "zzz", "wuwa", "hsr"]
-    assert asset_types() == ("GIMI", "ZZMI", "WWMI")
+        "genshin", "zzz", "wuwa", "hsr", "nte"]
+    assert asset_types() == ("GIMI", "ZZMI", "WWMI", "NTE")
     assert game_for_asset_type("WWMI") == "wuwa"
     assert asset_type_for_game("GENSHIN") == "GIMI"
     assert asset_type_for_game("hsr") is None
