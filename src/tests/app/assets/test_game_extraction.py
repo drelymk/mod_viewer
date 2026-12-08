@@ -1207,7 +1207,7 @@ def test_game_adapters_scope_grants_and_reject_unavailable_jobs(tmp_path, monkey
     assert not service._jobs
     # A newly registered adapter routes through the same folder and job lifecycle.
     monkeypatch.setitem(backends._ADAPTERS, "gi", backends.backend_for("WWMI"))
-    assert backends.capabilities()[game_kind] == dict(extraction=True, index=True)
+    assert backends.capabilities()[game_kind] == dict(extraction=True, index=True, gameSource=False)
     assert service.index_status(game_kind)["state"] == "missing"
     with pytest.raises(ValueError, match="Unknown"):
         service.pick_game(window, "Other")

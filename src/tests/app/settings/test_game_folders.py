@@ -95,3 +95,47 @@ def test_api_selects_and_clears_game_directories(tmp_path, monkeypatch):
     assert api.get_game_folders() == {"value": {"ZZMI": str(folder.resolve())}}
     assert api.get_saved_game_folder("WWMI") is None
     assert api.clear_game_directory("ZZMI") == {"value": {}}
+
+
+GAME_KEY = "0x" + "1f" * 32
+
+
+def test_game_source_saves_together_and_keeps_other_settings(tmp_path, monkeypatch):
+    filename = tmp_path / "config.json"
+    filename.write_text(json.dumps({"version": 1, "modFolders": []}), encoding="utf-8")
+    monkeypatch.setattr(paths, "config_path", lambda: str(filename))
+    folder, mappings = str(tmp_path / "game"), str(tmp_path / "game.usmap")
+
+    assert game_folders.load_game_source("NTE") == {"path": None, "key": None, "mappings": None}
+    assert game_folders.save_game_source("NTE", folder, GAME_KEY, mappings) == {"NTE": folder}
+    assert game_folders.load_game_source("NTE") == {"path": folder, "key": GAME_KEY, "mappings": mappings}
+    game_folders.save_default_animation("NTE", "Idle")
+    game_folders.save_game_folder("WWMI", str(tmp_path / "wwmi"))
+    stored = json.loads(filename.read_text(encoding="utf-8"))["gameFolders"]
+    assert stored["NTE"] == {"path": folder, "Settings": {
+        "AesKey": GAME_KEY, "Mappings": mappings, "DefaultAni": "Idle"}}
+
+    game_folders.save_default_animation("NTE", "  ")
+    game_folders.save_game_folder("NTE", None)
+    assert game_folders.load_game_source("NTE") == {"path": None, "key": GAME_KEY, "mappings": mappings}
+    assert json.loads(filename.read_text(encoding="utf-8"))["gameFolders"]["NTE"] == {
+        "Settings": {"AesKey": GAME_KEY, "Mappings": mappings}}
+
+
+@pytest.mark.parametrize("key, mappings", [
+    ("0x" + "1f" * 31, "MAPPINGS"),
+    ("1f" * 32, "MAPPINGS"),
+    ("0X" + "1f" * 32, "MAPPINGS"),
+    (GAME_KEY, "relative.usmap"),
+])
+def test_game_source_rejects_invalid_values_and_persists_nothing(tmp_path, monkeypatch, key, mappings):
+    filename = tmp_path / "config.json"
+    filename.write_text(json.dumps({"version": 1, "modFolders": []}), encoding="utf-8")
+    monkeypatch.setattr(paths, "config_path", lambda: str(filename))
+    if mappings == "MAPPINGS":
+        mappings = str(tmp_path / "game.usmap")
+
+    with pytest.raises(ValueError) as error:
+        game_folders.save_game_source("NTE", str(tmp_path / "game"), key, mappings)
+    assert key not in str(error.value)
+    assert "gameFolders" not in json.loads(filename.read_text(encoding="utf-8"))

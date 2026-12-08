@@ -1,17 +1,19 @@
 """Build a detached, verified rig/animation package before touching an Asset."""
 
 import collections
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
 import re
 import shutil
+from typing import Callable, Optional
 
 from app.assets.animation_conversion import ReferencePoseMismatch, convert_clip, inverse_order, merge_reference_layer, reference_layer_timing, reference_pose_bones
 from app.assets import animation_keys
 from app.assets.animations import read_clip
 from app.assets.rig import validate_rig
-from . import montage_sequences, runtime, shared_layers
+from . import montage_sequences, nte_runtime, runtime, shared_layers
 from .native import capture, float_noise_bound, make_rig, match_components, read_mesh, read_limited
 from .runtime import ExtractionCancelled, check_cancelled, list_packages
 from .morphs import export_morphs, sample_curves
@@ -254,12 +256,25 @@ def sequence(file, morph_names=(), *, skeleton=None):
             or (skeleton is not None and package_name(properties.get("Skeleton", {}).get("ObjectPath")) != skeleton)):
         morph_names = ()
     slim = {key: properties[key] for key in SEQUENCE_PROPERTIES if key in properties}
+    # Unreal 5 cooked sequences keep the frame count and track map at the top level.
+    compressed = matches[0].get("CompressedDataStructure")
+    frames = compressed.get("CompressedNumberOfFrames") if isinstance(compressed, dict) else None
+    if "NumFrames" not in slim and type(frames) is int:
+        slim["NumFrames"] = frames
     table = properties.get("TrackToSkeletonMapTable")
+    compressed_table = matches[0].get("CompressedTrackToSkeletonMapTable")
     if isinstance(table, list):
         slim["TrackToSkeletonMapTable"] = [dict(BoneTreeIndex=row["BoneTreeIndex"]) for row in table
                                            if isinstance(row, dict) and "BoneTreeIndex" in row]
+    elif isinstance(compressed_table, list) and all(type(index) is int for index in compressed_table):
+        slim["TrackToSkeletonMapTable"] = [dict(BoneTreeIndex=index) for index in compressed_table]
+    try:
+        morphs = sample_curves(matches[0], morph_names)
+    except ValueError:
+        # Morph curves are optional: a clip keeps its pose without them.
+        morphs = None
     return dict(Type="AnimSequence", Name=matches[0].get("Name"), Properties=slim,
-                MorphWeights=sample_curves(matches[0], morph_names), Effects=effect_notifies(matches[0], rows),
+                MorphWeights=morphs, Effects=effect_notifies(matches[0], rows),
                 Shown=shown_components(matches[0], rows), Placed=placed_components(matches[0], rows),
                 Windows=submesh_windows(matches[0], rows, properties.get("SequenceLength")) if type(properties.get("SequenceLength")) in (int, float) else [])
 
@@ -421,6 +436,40 @@ def reusable_clip_key(entries, existing, package, name, hashes):
 
 ROLE_ROOT = "Client/Content/Aki/Character/Role"
 BODY_FOLDERS = ("FemaleM", "FemaleMS", "FemaleS", "FemaleXL", "MaleM", "MaleMS", "MaleS", "MaleXL")
+
+
+def _wuwa_character_root(mesh_package):
+    parts = mesh_package.split("/")
+    role = parts.index("Role")
+    return "/".join(parts[:role + 3])
+
+
+def _nte_character_root(mesh_package):
+    return mesh_package.rsplit("/", 1)[0]
+
+
+def _nte_animation_root(skeleton):
+    return skeleton.rsplit("/", 1)[0] + "/animation"
+
+
+@dataclass(frozen=True)
+class Layout:
+    """Where one game's skeletal meshes, animations and optional stages live in the virtual package tree."""
+    game: str
+    search_root: str
+    character_root: Callable[[str], str]
+    # Skeleton package -> animation folder; None means the character folder.
+    animation_root: Optional[Callable[[str], str]]
+    props: bool
+    shared_layers: bool
+    structural_fallback: bool
+
+
+WUWA_LAYOUT = Layout(game=runtime.EXTRACTION, search_root=ROLE_ROOT, character_root=_wuwa_character_root,
+                     animation_root=None, props=True, shared_layers=True, structural_fallback=True)
+NTE_LAYOUT = Layout(game=nte_runtime.EXTRACTION, search_root="Client/Content/Characters/Player",
+                    character_root=_nte_character_root, animation_root=_nte_animation_root,
+                    props=False, shared_layers=False, structural_fallback=False)
 
 
 def section_shapes(file):
@@ -633,7 +682,7 @@ def adopt_companions(client, captured, primary, primary_package, proven, charact
     return {index: rows[0] for index, rows in found.items() if len(rows) == 1}
 
 
-def build(client, root, record, output, query, progress, cancel, index=None):
+def build(client, root, record, output, query, progress, cancel, index=None, *, layout=WUWA_LAYOUT):
     validated_morphs = set()
     asset = Path(root) / record["path"]
     captured, fingerprints = capture(root, record)
@@ -642,7 +691,8 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     named = []
     if query:
         try:
-            named = index.search(query, ROLE_ROOT) if index is not None else client.search(query, "SkeletalMesh", ROLE_ROOT)
+            named = (index.search(query, layout.search_root) if index is not None
+                     else client.search(query, "SkeletalMesh", layout.search_root))
         except ExtractionCancelled:
             raise
         except ValueError:
@@ -650,9 +700,12 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     matches = verify_candidates(client, captured, named, cancel) if 0 < len(named) <= 32 else []
     tried = bool(matches) or 0 < len(named) <= 32
     if not matches:
-        candidates = [row for row in structural_candidates(client, captured, cancel, index) if row not in named]
-        if len(candidates) > 32:
-            candidates = []
+        candidates = []
+        if layout.structural_fallback:
+            candidates = [row for row in structural_candidates(client, captured, cancel, index)
+                          if row not in named]
+            if len(candidates) > 32:
+                candidates = []
         tried = tried or bool(candidates)
         matches = verify_candidates(client, captured, candidates, cancel)
     if not tried:
@@ -667,9 +720,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     if len(matches) != 1:
         raise ValueError("A unique matching game mesh could not be verified against this Asset's positions, UVs and weights.")
     mesh_package, mesh, palettes, proven = matches[0]
-    parts = mesh_package.split("/")
-    role = parts.index("Role")
-    character_root = "/".join(parts[:role + 3])
+    character_root = layout.character_root(mesh_package)
     skin_root = mesh_package.rsplit("/", 2)[0]
     palette_by_component = dict(zip(proven, palettes))
     companions = adopt_companions(client, captured, mesh, mesh_package, set(proven), character_root, cancel)
@@ -683,7 +734,8 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     if not skeleton:
         raise ValueError("The matching mesh does not declare a usable source skeleton.")
     progress("animations", 0, 0)
-    packages = list_packages(client, "AnimSequence", character_root, cancel)
+    anim_root = character_root if layout.animation_root is None else layout.animation_root(skeleton)
+    packages = list_packages(client, "AnimSequence", anim_root, cancel)
     if not packages:
         raise ValueError("No character animation sequences were found.")
     metadata_dir = client.work / "animation-metadata"
@@ -882,7 +934,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         write_document(library / (key + ".json"), metadata, 1024 * 1024)
         label = item["Name"]
         if key != clip_id(item["Name"], package, set()):
-            label += " (" + package.removeprefix(character_root + "/").rsplit("/", 1)[0] + ")"
+            label += " (" + package.removeprefix(anim_root + "/").rsplit("/", 1)[0] + ")"
         entry = dict(id=key, name=label[:128], file=key + ".json", duration=duration)
         entries[key] = entry
         existing[key] = metadata
@@ -894,8 +946,8 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     for entry in entries.values():
         read_clip(str(library), entry, rig, validated_morphs=validated_morphs)
     # The character's own ribbon layers for the shared body-type clips it can play.
-    layers, layer_masks, shared_layer_bones = shared_layers.extract(client, Path(root), rig, sequences, skin_root, convert,
-                                                       library, reject, cancel)
+    layers, layer_masks, shared_layer_bones = ([], [], set()) if not layout.shared_layers else shared_layers.extract(
+        client, Path(root), rig, sequences, skin_root, convert, library, reject, cancel)
     layer_bones = set(shared_layer_bones)
     for item in provenance:
         if item["secondary"]:
@@ -914,7 +966,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     # Component show windows of the montages that play one clip as it is, per clip id.
     montage_lists = collections.defaultdict(list)
     try:
-        montages = sorted(list_packages(client, "AnimMontage", character_root, cancel))[:montage_sequences.MAX_MONTAGES]
+        montages = sorted(list_packages(client, "AnimMontage", anim_root, cancel))[:montage_sequences.MAX_MONTAGES]
         montage_dir = client.work / "montage-metadata"
         files = client.batch("json", montages, montage_dir) if montages else {}
         loaded = []
@@ -931,7 +983,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
             mapped = montage_windows(found[0], exports, converted)
             if mapped and mapped[1]:
                 montage_lists[mapped[0]].append(mapped[1])
-        sequences, rejected = montage_sequences.sequences(loaded, converted, character_root)
+        sequences, rejected = montage_sequences.sequences(loaded, converted, anim_root)
         skipped_sequences += rejected
     except ExtractionCancelled:
         raise
@@ -964,15 +1016,16 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     for item in provenance:
         own_clips[item["source"].rsplit("/", 1)[-1]].append(
             (item["id"], existing[item["id"]]["frame_count"], entries[item["id"]]["duration"]))
-    try:
-        props, skipped_props = wuwa_props.extract(
-            client, Path(root), record, captured, {index: palette_by_component[index] for index in proven if index not in companions},
-            mesh_package, mesh_document, rig, own_clips, clip_effects, library, cancel, shown=clip_shown,
-            placed=clip_placed, windows=clip_windows)
-    except ExtractionCancelled:
-        raise
-    except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
-        prop_error = str(error) if isinstance(error, ValueError) else "The props could not be extracted."
+    if layout.props:
+        try:
+            props, skipped_props = wuwa_props.extract(
+                client, Path(root), record, captured, {index: palette_by_component[index] for index in proven if index not in companions},
+                mesh_package, mesh_document, rig, own_clips, clip_effects, library, cancel, shown=clip_shown,
+                placed=clip_placed, windows=clip_windows)
+        except ExtractionCancelled:
+            raise
+        except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
+            prop_error = str(error) if isinstance(error, ValueError) else "The props could not be extracted."
     manifest = dict(format="mod-viewer-animations", version=1, skeleton_id=rig["id"], clips=list(entries.values()), sequences=sequences,
                     runtime_bones=animation_keys.runtime_bones(rig, existing.values()),
                     shared_layers=layers, shared_layer_masks=layer_masks, layer_bones=sorted(layer_bones))
@@ -980,7 +1033,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         manifest["props"] = manifest_props(props)
     write_document(library / "manifest.json", manifest, 1024 * 1024)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
-    report = dict(format="mod-viewer-rig-extraction", version=1, game=runtime.EXTRACTION, mesh=mesh_package,
+    report = dict(format="mod-viewer-rig-extraction", version=1, game=layout.game, mesh=mesh_package,
                   skeleton=skeleton, skeleton_id=rig["id"], proven_components=len(proven), unmatched_components=len(captured) - len(proven),
                   companion_meshes=sorted({package for package, _ in companions.values()}), animations=provenance,
                   bones=len(rig["bones"]), clips=len(entries), imported=imported, secondary=secondary,

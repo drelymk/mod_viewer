@@ -32,13 +32,18 @@ internal static class Program
             Console.WriteLine("Extraction contract checks passed.");
             return 0;
         }
-        if (args is not ["--paks", var paks, "--work", var work]) return 2;
+        GameLayout layout;
+        string work;
+        if (args is ["--paks", var paks, "--work", var wuwaWork]) (layout, work) = (GameLayout.WuWa(paks), wuwaWork);
+        else if (args is ["--game", "nte", "--content", var content, "--mappings", var mappings, "--work", var nteWork])
+            (layout, work) = (GameLayout.Nte(content, mappings), nteWork);
+        else return 2;
         work = Path.GetFullPath(work);
         Globals.FatalObjectSerializationErrors = true;
         // Upstream diagnostics can contain private game information. Never publish them.
         Console.SetOut(TextWriter.Null);
         Console.SetError(TextWriter.Null);
-        using var session = new GameSession(paks, work);
+        using var session = new GameSession(layout, work);
         string? line;
         while ((line = await Console.In.ReadLineAsync()) is not null)
         {
@@ -57,8 +62,26 @@ internal static class Program
     }
 }
 
-internal sealed class GameSession(string paks, string work) : IDisposable
+// One supported game installation. WuWa bundles its public keys; NTE receives its user-supplied main
+// key in the first protocol request (never on the command line) and needs a mappings file for its
+// unversioned packages. NTE packages are exposed under the same virtual Client/Content/ namespace.
+internal sealed record GameLayout(string Game, string Root, string? Mappings, EGame Version, string RealPrefix)
 {
+    public static GameLayout WuWa(string paks) => new("wuwa", paks, null, EGame.GAME_WutheringWaves, Contract.VirtualPrefix);
+    public static GameLayout Nte(string content, string mappings) =>
+        new("nte", content, mappings, EGame.GAME_NevernessToEverness, "HT/Content/");
+    public bool UserKey => Game == "nte";
+
+    public string Virtual(string path) =>
+        path.StartsWith(RealPrefix, StringComparison.OrdinalIgnoreCase) ? Contract.VirtualPrefix + path[RealPrefix.Length..] : path;
+
+    public string Real(string path) =>
+        path.StartsWith(Contract.VirtualPrefix, StringComparison.OrdinalIgnoreCase) ? RealPrefix + path[Contract.VirtualPrefix.Length..] : path;
+}
+
+internal sealed class GameSession(GameLayout layout, string work) : IDisposable
+{
+    private FAesKey? userKey;
     private DefaultFileProvider? provider;
     private readonly Dictionary<string, DefaultFileProvider> tiers = new(StringComparer.Ordinal);
     private string[] packages = [];
@@ -86,21 +109,37 @@ internal sealed class GameSession(string paks, string work) : IDisposable
             if (!File.Exists(Path.Combine(AppContext.BaseDirectory, name))) throw new FileNotFoundException();
         await OodleHelper.InitializeAsync(Path.Combine(AppContext.BaseDirectory, "oodle-data-shared.dll"));
         await ZlibHelper.InitializeAsync(Path.Combine(AppContext.BaseDirectory, "zlib-ng2.dll"));
-        var mounted = await Open(paks);
+        var mounted = await Open(layout, layout.Root, userKey);
         packages = mounted.Files.Values.Where(file => file.IsUePackage)
-            .Select(file => file.PathWithoutExtension).Where(path => path.StartsWith("Client/Content/", StringComparison.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+            .Select(file => file.PathWithoutExtension).Where(path => path.StartsWith(layout.RealPrefix, StringComparison.OrdinalIgnoreCase))
+            .Select(layout.Virtual).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        // Containers a wrong user key cannot decrypt are skipped silently; an empty game is an error.
+        if (layout.UserKey && packages.Length == 0)
+        {
+            mounted.Dispose();
+            throw new InvalidDataException();
+        }
         provider = mounted;
     }
 
-    private static async Task<DefaultFileProvider> Open(string directory)
+    private static async Task<DefaultFileProvider> Open(GameLayout layout, string directory, FAesKey? userKey)
     {
-        var keyPairs = LoadKeys();
+        var keyPairs = layout.UserKey
+            ? new List<KeyValuePair<FGuid, FAesKey>> { new(default, userKey ?? throw new InvalidDataException()) }
+            : LoadKeys();
         var main = keyPairs[0].Value;
-        var mounted = new DefaultFileProvider(directory, SearchOption.AllDirectories,
-            new VersionContainer(EGame.GAME_WutheringWaves), StringComparer.OrdinalIgnoreCase);
+        // NTE: base archives sit directly in Paks (subfolders there hold user mods, never mounted) and
+        // live patches in PatchPaks beside it.
+        var mounted = layout.UserKey
+            ? new DefaultFileProvider(new DirectoryInfo(Path.Combine(directory, "Paks")),
+                [new DirectoryInfo(Path.Combine(directory, "PatchPaks"))], SearchOption.TopDirectoryOnly,
+                new VersionContainer(layout.Version), StringComparer.OrdinalIgnoreCase)
+            : new DefaultFileProvider(directory, SearchOption.AllDirectories,
+                new VersionContainer(layout.Version), StringComparer.OrdinalIgnoreCase);
         try
         {
+            if (layout.Mappings is not null)
+                mounted.MappingsContainer = new CUE4Parse.MappingsProvider.Usmap.FileUsmapTypeMappingsProvider(layout.Mappings);
             mounted.Initialize();
             await mounted.SubmitKeysAsync(keyPairs);
             await mounted.MountAsync();
@@ -119,13 +158,15 @@ internal sealed class GameSession(string paks, string work) : IDisposable
     // for meshes, metadata or animations.
     private async Task<DefaultFileProvider> Tier(string? name)
     {
+        // NTE textures live in the main archives.
+        if (layout.UserKey) return name == "base" ? provider! : throw new InvalidDataException();
         if (name is not ("HD" or "UHD")) throw new InvalidDataException();
         if (tiers.TryGetValue(name, out var existing)) return existing;
-        var parent = Path.GetDirectoryName(Path.GetFullPath(paks).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+        var parent = Path.GetDirectoryName(Path.GetFullPath(layout.Root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
             ?? throw new DirectoryNotFoundException();
         var directory = Path.Combine(parent, name);
         if (!Directory.Exists(directory)) throw new DirectoryNotFoundException();
-        var mounted = await Open(directory);
+        var mounted = await Open(layout, directory, null);
         tiers.Add(name, mounted);
         return mounted;
     }
@@ -133,6 +174,13 @@ internal sealed class GameSession(string paks, string work) : IDisposable
     public async Task<object> Execute(JObject request)
     {
         var operation = (string?)request["op"];
+        if (operation == "key")
+        {
+            // Accepted once, before mounting, and only for games whose key the user supplies.
+            if (!layout.UserKey || userKey is not null || provider is not null) throw new InvalidDataException();
+            userKey = new FAesKey(Contract.Key((string?)request["key"]));
+            return new { ok = true };
+        }
         if (operation is not ("search" or "folders" or "export" or "batch")) throw new InvalidDataException();
         await Mount();
         if (operation == "folders")
@@ -200,16 +248,16 @@ internal sealed class GameSession(string paks, string work) : IDisposable
 
     private IPackage Load(string path) => Load(provider!, path);
 
-    private static IPackage Load(DefaultFileProvider source, string path)
+    private IPackage Load(DefaultFileProvider source, string path)
     {
-        Contract.Package(path);
+        path = layout.Real(Contract.Package(path));
         foreach (var extension in new[] { ".uasset", ".umap" })
             if (source.TryGetGameFile(path + extension, out var file)) return source.LoadPackage(file);
         throw new FileNotFoundException();
     }
 
     // The stored top mip of one Texture2D, unchanged: no image decoding or conversion.
-    private static async Task<object> ExportTexture(DefaultFileProvider source, string path, string destination)
+    private async Task<object> ExportTexture(DefaultFileProvider source, string path, string destination)
     {
         var textures = Load(source, path).ExportsLazy.Select(export => export.Value).OfType<UTexture2D>().ToArray();
         if (textures.Length != 1 || textures[0].PlatformData?.Mips is not { Length: > 0 } mips) throw new InvalidDataException();
@@ -236,12 +284,26 @@ internal sealed class GameSession(string paks, string work) : IDisposable
         {
             var target = Contract.Destination(destination, Path.Combine(destination, path + ".json"));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            using var stream = File.CreateText(target);
-            using var writer = new JsonTextWriter(stream);
-            var serializer = JsonSerializer.CreateDefault();
-            writer.WriteStartArray();
-            foreach (var export in package.ExportsLazy) serializer.Serialize(writer, export.Value);
-            writer.WriteEndArray();
+            if (layout.RealPrefix == Contract.VirtualPrefix)
+            {
+                using var stream = File.CreateText(target);
+                using var writer = new JsonTextWriter(stream);
+                var serializer = JsonSerializer.CreateDefault();
+                writer.WriteStartArray();
+                foreach (var export in package.ExportsLazy) serializer.Serialize(writer, export.Value);
+                writer.WriteEndArray();
+                return [target];
+            }
+            // Package names inside the export use the game's own mount prefix; report the virtual one.
+            var buffer = new StringWriter();
+            using (var writer = new JsonTextWriter(buffer))
+            {
+                var serializer = JsonSerializer.CreateDefault();
+                writer.WriteStartArray();
+                foreach (var export in package.ExportsLazy) serializer.Serialize(writer, export.Value);
+                writer.WriteEndArray();
+            }
+            await File.WriteAllTextAsync(target, buffer.ToString().Replace(layout.RealPrefix, Contract.VirtualPrefix));
             return [target];
         }
         var roots = package.ExportsLazy.Select(export => export.Value)
@@ -249,7 +311,7 @@ internal sealed class GameSession(string paks, string work) : IDisposable
         if (roots.Length != 1) throw new InvalidDataException();
         Contract.Segment(roots[0].Name);
         ExporterBase exporter = kind == "mesh" ? new SkinnedAssetExporter((USkinnedAsset)roots[0]) : new AnimationExporter((UAnimSequence)roots[0]);
-        if (!Contract.Package(exporter.PackagePath).Equals(path, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
+        if (!Contract.Package(layout.Virtual(exporter.PackagePath)).Equals(path, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
         var session = new ExportSession { MaxDegreeOfParallelism = 1 };
         session.Add(exporter);
         var options = new ExportOptions(meshFormat: kind == "mesh" ? EMeshFormat.UEFormat : EMeshFormat.ActorX,
@@ -268,6 +330,16 @@ internal sealed class GameSession(string paks, string work) : IDisposable
 
 internal static class Contract
 {
+    public const string VirtualPrefix = "Client/Content/";
+
+    // A 256-bit AES key as 0x followed by 64 hex digits.
+    public static string Key(string? value)
+    {
+        if (value is null || value.Length != 66 || !value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            || !value[2..].All(char.IsAsciiHexDigit)) throw new InvalidDataException();
+        return value;
+    }
+
     public static string Segment(string value)
     {
         if (value.Length is < 1 or > 256 || value is "." or ".." || value.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')))
@@ -277,7 +349,7 @@ internal static class Contract
 
     public static string Package(string? value)
     {
-        if (value is null || value.Length > 1024 || !value.StartsWith("Client/Content/", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
+        if (value is null || value.Length > 1024 || !value.StartsWith(VirtualPrefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
         foreach (var segment in value.Split('/')) Segment(segment);
         return value;
     }
@@ -294,6 +366,15 @@ internal static class Contract
     public static void Verify()
     {
         Package("Client/Content/Character/Body_01");
+        Key("0x" + new string('a', 64));
+        foreach (var key in new[] { "", "0x", "0x" + new string('g', 64), new string('a', 66), "0x" + new string('a', 63) })
+        {
+            try { Key(key); } catch (InvalidDataException) { continue; }
+            throw new InvalidOperationException("Malformed key accepted.");
+        }
+        var nte = GameLayout.Nte("content", "mappings.usmap");
+        if (nte.Virtual("HT/Content/Characters/A") != "Client/Content/Characters/A" || nte.Real("Client/Content/Characters/A") != "HT/Content/Characters/A")
+            throw new InvalidOperationException("Package namespace mapping is inconsistent.");
         foreach (var path in new[] { "../outside", "Client/Content/../outside", "Client/Content/a\\b", "Client/Content//a", "Client/Content/a:stream" })
         {
             try { Package(path); } catch (InvalidDataException) { continue; }

@@ -51,6 +51,7 @@ documentation, comments and tests; use portable fixtures instead.
 | [game-extract-wuwa.md](context/game-extract-wuwa.md) | WuWa reader, index, shared-library build, montages, blueprint/effect props |
 | [game-extract-zzz.md](context/game-extract-zzz.md) | ZZZ reader, index, Avatar proof, facial curves, props and visibility windows |
 | [game-extract-gimi.md](context/game-extract-gimi.md) | Genshin reader, index, attachments, Mecanim motion, controller sequences, props, skill objects |
+| [game-extract-nte.md](context/game-extract-nte.md) | NTE user key and mappings, base-tier textures, character Assets, section exclusion, UE5 clip fields |
 | [frontend.md](context/frontend.md) | panels, selection, mesh-edit UI, UV inspection, environment, layout, i18n |
 | [builds-tests.md](context/builds-tests.md) | portable builds, native helper SDKs, features.ini, test infrastructure |
 

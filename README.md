@@ -231,6 +231,12 @@ rigs and animations.
    right-click a source header in `Meshes` > `Remove` to drop that source group.
    `Export` (or `Save Asset Edits`) saves texture assignments to the Asset's
    metadata or disables the removed folder with a `DISABLED_` prefix.
+6. **Build Neverness To Everness Assets:** `Assets` > `+`, choose `NTE`, browse to
+   the game folder, enter its AES key and choose the game's `.usmap` mappings file,
+   then `Add`. The character list is read once and stored in the Asset Folder;
+   `Rebuild asset index` re-reads it. Right-click an NTE Asset Folder > `Add asset`,
+   choose a character and `OK` to build it from the game files. The key stays in
+   local settings only.
 
 ### 10. Check, edit and export
 

@@ -1,15 +1,18 @@
-// Native-picked dumps feed the compact asset extractor.
+// Native-picked dumps feed the compact asset extractor; game-source Asset Folders build from a character.
 import { bridgeReady } from '../app/bridge.js';
 import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
 import { bindModalDismiss, setModalError } from '../ui/modal-shell.js';
 
-export function initAssetExtractionDialog({ onSaved }) {
+export function initAssetExtractionDialog({ onSaved, isGameSource = () => false }) {
   const $ = (id) => document.getElementById(id);
   const backdrop = $('asset-extract-backdrop');
   const form = $('asset-extract-form');
   const name = $('asset-extract-name');
   const dump = $('asset-extract-dump');
+  const dumpRow = $('asset-extract-dump-row');
   const browse = $('asset-extract-browse');
+  const characterRow = $('asset-extract-character-row');
+  const character = $('asset-extract-character');
   const cancel = $('asset-extract-cancel');
   const ok = $('asset-extract-ok');
   const error = $('asset-extract-error');
@@ -17,6 +20,8 @@ export function initAssetExtractionDialog({ onSaved }) {
   let busy = false;
   let picking = false;
   let revision = 0;
+  let gameMode = false;
+  let nameTouched = false;
 
   function message(text = '') {
     setModalError(error, text);
@@ -30,7 +35,7 @@ export function initAssetExtractionDialog({ onSaved }) {
 
   function setBusy(value) {
     busy = value;
-    for (const input of [name, browse, cancel, ok]) input.disabled = value;
+    for (const input of [name, browse, character, cancel, ok]) input.disabled = value;
     labels();
   }
 
@@ -40,8 +45,45 @@ export function initAssetExtractionDialog({ onSaved }) {
     backdrop.classList.remove('show');
   }
 
+  function prefillName() {
+    if (!gameMode || nameTouched || !character.value) return;
+    name.value = character.value;
+  }
+
+  async function loadCharacters(request) {
+    character.disabled = true;
+    try {
+      const response = await (await bridgeReady()).list_game_characters(entry.path);
+      if (request !== revision) return;
+      if (response?.error) {
+        message(response.error);
+        return;
+      }
+      const characters = Array.isArray(response?.characters) ? response.characters : [];
+      const preferred = response?.selected || null;
+      character.replaceChildren(
+        ...characters.map((item) => {
+          const option = document.createElement('option');
+          option.value = item.id;
+          option.textContent = item.id;
+          return option;
+        }),
+      );
+      character.value = characters.some((item) => item.id === preferred) ? preferred : (characters[0]?.id ?? '');
+      prefillName();
+    } catch (caught) {
+      if (request === revision) message(caught.message || String(caught));
+    } finally {
+      if (request === revision) character.disabled = busy;
+    }
+  }
+
   bindModalDismiss({ backdrop, close, buttons: [cancel] });
   window.addEventListener(LANGUAGE_CHANGED, labels);
+  name.addEventListener('input', () => {
+    nameTouched = true;
+  });
+  character.addEventListener('change', () => prefillName());
   browse.addEventListener('click', async () => {
     if (busy || picking) return;
     const request = revision;
@@ -62,8 +104,12 @@ export function initAssetExtractionDialog({ onSaved }) {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (busy || picking) return;
-    if (!name.value.trim() || !dump.value) {
+    if (!name.value.trim() || (!gameMode && !dump.value)) {
       message(t('asset.required'));
+      return;
+    }
+    if (gameMode && !character.value) {
+      message(t('asset.requiredCharacter'));
       return;
     }
     const original = entry.asset ? entry.path : null;
@@ -71,7 +117,10 @@ export function initAssetExtractionDialog({ onSaved }) {
     message();
     setBusy(true);
     try {
-      const response = await (await bridgeReady()).extract_asset(parent, name.value.trim(), dump.value, original);
+      const api = await bridgeReady();
+      const response = gameMode
+        ? await api.extract_game_asset(parent, name.value.trim(), character.value, original)
+        : await api.extract_asset(parent, name.value.trim(), dump.value, original);
       if (response?.error) {
         message(response.error);
         return;
@@ -86,15 +135,22 @@ export function initAssetExtractionDialog({ onSaved }) {
   });
 
   return {
-    open(selected) {
+    open(selected, assetType = null) {
       if (busy || picking) return;
       revision++;
+      const request = revision;
       entry = selected;
+      gameMode = Boolean(assetType) && isGameSource(assetType);
+      nameTouched = Boolean(selected.asset);
       name.value = selected.asset ? selected.name : '';
       dump.value = '';
+      character.replaceChildren();
+      dumpRow.hidden = gameMode;
+      characterRow.hidden = !gameMode;
       message();
       setBusy(false);
       backdrop.classList.add('show');
+      if (gameMode) void loadCharacters(request);
       name.focus();
       name.select();
     },

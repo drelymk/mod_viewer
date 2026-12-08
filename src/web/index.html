@@ -496,13 +496,17 @@
         <span data-i18n="asset.name">Asset name</span>
         <input id="asset-extract-name" type="text" required maxlength="100" autocomplete="off" />
       </label>
-      <label class="modal-field">
+      <label id="asset-extract-dump-row" class="modal-field">
         <span data-i18n="asset.dump">Dump folder</span>
         <div class="asset-folder-path-field">
           <input id="asset-extract-dump" type="text" readonly aria-describedby="asset-extract-dump-hint" />
           <button id="asset-extract-browse" type="button" data-i18n="modal.browse">Browse</button>
         </div>
         <span id="asset-extract-dump-hint" class="modal-field-hint" data-i18n="asset.dumpHint"></span>
+      </label>
+      <label id="asset-extract-character-row" class="modal-field" hidden>
+        <span data-i18n="asset.character">Character</span>
+        <select id="asset-extract-character"></select>
       </label>
       <div class="modal-actions">
         <button id="asset-extract-cancel" type="button" data-i18n="common.cancel">Cancel</button>
@@ -560,6 +564,26 @@
           <button id="afm-browse" type="button" data-i18n="modal.browse">Browse</button>
         </div>
       </label>
+      <div id="afm-game-source" hidden>
+        <label class="modal-field">
+          <span data-i18n="folder.gameFolder">Game folder</span>
+          <div class="asset-folder-path-field">
+            <input id="afm-game-path" type="text" readonly />
+            <button id="afm-game-browse" type="button" data-i18n="modal.browse">Browse</button>
+          </div>
+        </label>
+        <label class="modal-field">
+          <span data-i18n="folder.aesKey">AES key</span>
+          <input id="afm-game-key" type="text" autocomplete="off" spellcheck="false" placeholder="0x…" />
+        </label>
+        <label class="modal-field">
+          <span data-i18n="folder.mappings">Mappings file</span>
+          <div class="asset-folder-path-field">
+            <input id="afm-game-mappings" type="text" readonly />
+            <button id="afm-game-mappings-browse" type="button" data-i18n="modal.browse">Browse</button>
+          </div>
+        </label>
+      </div>
       <div class="modal-actions">
         <button type="button" id="afm-cancel" data-i18n="common.cancel">Cancel</button>
         <button type="submit" id="afm-save" data-i18n="common.add">Add</button>

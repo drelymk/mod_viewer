@@ -1,0 +1,240 @@
+import hashlib
+import json
+import struct
+import threading
+
+import pytest
+
+from app.assets.game_extract import nte_assets
+
+PLAYER = nte_assets.PLAYER_ROOT
+CHARACTER = f"{PLAYER}/synthetic_char"
+MESH = f"{CHARACTER}/synthetic_skin"
+OPAQUE = "EBlendMode::BLEND_Opaque"
+MASKED = "EBlendMode::BLEND_Masked"
+TRANSLUCENT = "EBlendMode::BLEND_Translucent"
+
+
+def _name(package):
+    return hashlib.sha256(package.encode("utf-8")).hexdigest()[:12]
+
+
+def _block(a0, a1, index, texels=16):
+    """One BC3 alpha block whose texels all use one 3-bit *index*."""
+    bits = sum(index << (3 * texel) for texel in range(texels))
+    return bytes([a0, a1]) + bits.to_bytes(6, "little") + bytes(8)
+
+
+@pytest.mark.parametrize("a0, a1, index, expected", [
+    (200, 0, 0, 200),
+    (200, 0, 1, 0),
+    (200, 0, 2, (6 * 200 + 3) // 7),
+    (200, 0, 7, (200 + 3) // 7),
+    (100, 200, 1, 200),
+    (100, 200, 4, (2 * 100 + 3 * 200 + 2) // 5),
+    (100, 200, 5, (100 + 4 * 200 + 2) // 5),
+    (100, 200, 6, 0),
+    (0, 0, 7, 255),
+    (0, 0, 6, 0),
+])
+def test_bc3_alpha_block_decodes_both_palette_modes(a0, a1, index, expected):
+    assert nte_assets.alpha_block(_block(a0, a1, index)) == [expected] * 16
+
+
+def test_bc3_reaches_checks_every_block_against_the_threshold():
+    data = _block(0, 0, 0) + _block(200, 0, 0)
+
+    assert nte_assets.bc3_reaches(data, 85) is True
+    assert nte_assets.bc3_reaches(data, 201) is False
+    assert nte_assets.bc3_reaches(_block(0, 0, 0), 1) is False
+    with pytest.raises(ValueError):
+        nte_assets.bc3_reaches(data[:-1], 1)
+
+
+def _clear_texture():
+    return {"format": "PF_DXT5", "data": _block(0, 0, 0)}
+
+
+@pytest.mark.parametrize("blend, clip, texture, reason", [
+    ("BLEND_Opaque", 0.3333, None, None),
+    ("BLEND_Masked", 0.3333, None, None),
+    ("BLEND_Masked", 0.3333, {"format": "PF_BC7", "data": bytes(16)}, None),
+    ("BLEND_Masked", 0.3333, {"format": "PF_DXT5", "data": _block(255, 0, 0)}, None),
+    ("BLEND_Masked", 0.3333, _clear_texture(), "clips every texel"),
+    ("BLEND_Translucent", 0.3333, None, "translucent"),
+    ("BLEND_Additive", 0.3333, None, "translucent"),
+])
+def test_section_exclusion_uses_blend_mode_and_alpha_evidence(blend, clip, texture, reason):
+    result = nte_assets.skip_reason(blend, clip, texture)
+
+    if reason is None:
+        assert result is None
+    else:
+        assert reason in result
+
+
+class FakeClient:
+    """Serves synthetic export rows, textures and searches; no game files are read."""
+
+    def __init__(self, work, rows, textures, searches, folders=()):
+        self.work = work
+        self.rows, self.textures, self.searches, self._folders = rows, textures, searches, list(folders)
+
+    def folders(self, folder):
+        return list(self._folders)
+
+    def search(self, query, kind, under, *, recursive=True):
+        return list(self.searches.get(under, []))
+
+    def export(self, kind, package, destination, format=None):
+        destination.mkdir(parents=True, exist_ok=True)
+        if kind == "mesh":
+            file = destination / f"{_name(package)}.ueformat"
+            file.write_bytes(b"mesh")
+        else:
+            file = destination / f"{_name(package)}.json"
+            file.write_text(json.dumps(self.rows[package]), encoding="utf-8")
+        return [file]
+
+    def texture(self, package, destination, tier="base"):
+        data, info = self.textures[package]
+        destination.mkdir(parents=True, exist_ok=True)
+        file = destination / f"{_name(package)}.tex"
+        file.write_bytes(data)
+        return file, dict(info)
+
+    def close(self):
+        pass
+
+
+def _object(package):
+    return package + "." + package.rsplit("/", 1)[-1]
+
+
+def _material(blend, texture=None):
+    overrides = {"BlendMode": blend}
+    parameters = []
+    if texture:
+        parameters.append({"ParameterInfo": {"Name": "BaseColor"}, "ParameterValue": {"ObjectPath": _object(texture)}})
+    return [{"Type": "MaterialInstanceConstant", "Properties": {
+        "BasePropertyOverrides": overrides, "TextureParameterValues": parameters}}]
+
+
+def _mesh():
+    positions = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (1.0, 1.0, 0.0), (2.0, 0.0, 0.0), (2.0, 1.0, 0.0)]
+    weights = [[(0, 255)], [(0, 128), (1, 127)], [(1, 255)], [(2, 255)], [(2, 200), (0, 55)], [(3, 255)]]
+    return {
+        "name": "synthetic_skin", "package": MESH, "bones": [],
+        "positions": positions,
+        "indices": [0, 1, 2, 1, 3, 2, 3, 4, 5, 0, 5, 4],
+        "uv": [[(float(i), 0.0) for i in range(6)]],
+        "sections": [(0, 6), (6, 3), (9, 3)],
+        "weights": weights,
+        "morphs": {},
+        "normals": [(0.0, 0.0, 1.0)] * 6,
+    }
+
+
+def _rows():
+    materials = [f"{CHARACTER}/mat_a", f"{CHARACTER}/mat_b", f"{CHARACTER}/mat_c"]
+    shared = f"{CHARACTER}/tex_shared"
+    skeletal = {"Type": "SkeletalMesh",
+                "SkeletalMaterials": [{"Material": {"ObjectPath": _object(path)}} for path in materials],
+                "LODModels": [{"Sections": [
+                    {"BaseIndex": 0, "MaterialIndex": 0, "NumTriangles": 2},
+                    {"BaseIndex": 6, "MaterialIndex": 1, "NumTriangles": 1},
+                    {"BaseIndex": 9, "MaterialIndex": 2, "NumTriangles": 1}]}]}
+    return {
+        MESH: [skeletal],
+        materials[0]: _material(OPAQUE, shared),
+        materials[1]: _material(OPAQUE, shared),
+        materials[2]: _material(TRANSLUCENT, shared),
+    }, materials, shared
+
+
+def _build(tmp_path, monkeypatch):
+    rows, materials, shared = _rows()
+    mesh = _mesh()
+    files = {_name(MESH) + ".ueformat": mesh}
+    monkeypatch.setattr(nte_assets, "read_mesh", lambda file, normals=False: files[file.name])
+    texture = bytes(range(8))
+    client = FakeClient(tmp_path / "work", rows,
+                        {shared: (texture, dict(format="PF_DXT1", width=4, height=4, srgb=False))},
+                        {f"{PLAYER}/synthetic_char": [MESH]})
+    payload = tmp_path / "asset"
+    report = nte_assets.build_asset(client, "synthetic_char", payload, threading.Event())
+    return report, payload, materials, shared, texture
+
+
+def test_build_asset_writes_proven_components_with_shared_texture(tmp_path, monkeypatch):
+    report, payload, materials, shared, texture = _build(tmp_path, monkeypatch)
+    vb0 = hashlib.sha256(MESH.encode("utf-8")).hexdigest()[:8]
+    folder = payload / vb0
+    digest = hashlib.sha256(texture).hexdigest()[:8]
+
+    assert report["components"] == 2
+    assert [(item["mesh"], item["material"]) for item in report["skipped_sections"]] == [(MESH, materials[2])]
+    assert "translucent" in report["skipped_sections"][0]["reason"]
+    assert json.loads((payload / "extraction_report.json").read_text(encoding="utf-8"))["components"] == 2
+
+    metadata = json.loads((folder / "Metadata.json").read_text(encoding="utf-8"))
+    assert metadata["vb0_hash"] == vb0 and metadata["source"] == {
+        "game": "nte", "character": "synthetic_char", "mesh": MESH}
+    first, second = metadata["components"]
+    assert (first["index_offset"], first["index_count"], first["vertex_count"]) == (0, 6, 4)
+    assert (second["index_offset"], second["index_count"], second["vertex_count"]) == (6, 3, 3)
+    assert first["component_name"].startswith(f"Object_{vb0} Component001 ")
+    texture_name = f"Components-0-1 t={digest}.dds"
+    assert first["texture_hashes"] == second["texture_hashes"] == [[["TextureSlot00", ".dds", digest, texture_name, "Diffuse"]]]
+    assert (folder / texture_name).is_file()
+    assert sorted(path.name for path in folder.glob("*.dds")) == [texture_name]
+
+    fmt = (folder / "Component 0.fmt").read_text(encoding="utf-8")
+    assert fmt.startswith("stride: 68\n") and fmt.count("element[") == 11
+    first_vb = (folder / "Component 0.vb").read_bytes()
+    assert len(first_vb) == 4 * 68
+    assert struct.unpack("<6I", (folder / "Component 0.ib").read_bytes()[:24]) == (0, 1, 2, 1, 3, 2)
+    vertex = first_vb[68:136]
+    assert struct.unpack("<3f", vertex[:12]) == (1.0, 0.0, 0.0)
+    assert vertex[12:16] == bytes([127, 0, 0, 127])
+    assert vertex[16:20] == bytes([0, 0, 127, 0])
+    assert vertex[20:28] == bytes([128, 127, 0, 0, 0, 1, 0, 0])
+    assert struct.unpack("<2f", vertex[36:44]) == (1.0, 0.0)
+
+    second_vb = (folder / "Component 1.vb").read_bytes()
+    assert (folder / "Component 1.ib").read_bytes() == struct.pack("<3I", 0, 1, 2)
+    assert second_vb[68 + 20:68 + 28] == bytes([200, 55, 0, 0, 1, 0, 0, 0])
+
+
+def test_build_asset_writes_one_texture_per_object_and_names_by_components(tmp_path, monkeypatch):
+    rows, materials, shared = _rows()
+    rows[materials[2]] = _material(OPAQUE, shared)
+    mesh = _mesh()
+    monkeypatch.setattr(nte_assets, "read_mesh", lambda file, normals=False: mesh)
+    client = FakeClient(tmp_path / "work", rows, {shared: (bytes(8), dict(format="PF_DXT1", width=4, height=4, srgb=False))},
+                        {f"{PLAYER}/synthetic_char": [MESH]})
+
+    report = nte_assets.build_asset(client, "synthetic_char", tmp_path / "asset", threading.Event())
+
+    assert report["components"] == 3
+    folder = tmp_path / "asset" / hashlib.sha256(MESH.encode("utf-8")).hexdigest()[:8]
+    names = sorted(path.name for path in folder.glob("*.dds"))
+    assert len(names) == 1 and names[0].startswith("Components-0-1-2 t=")
+
+
+def test_build_asset_rejects_unsafe_character_ids(tmp_path):
+    with pytest.raises(ValueError):
+        nte_assets.build_asset(FakeClient(tmp_path, {}, {}, {}), "../escape", tmp_path / "asset", threading.Event())
+
+
+def test_list_characters_keeps_folders_with_skin_meshes_sorted(tmp_path):
+    client = FakeClient(tmp_path, {}, {}, {
+        f"{PLAYER}/b_char": [f"{PLAYER}/b_char/b_skin"],
+        f"{PLAYER}/a_char": [f"{PLAYER}/a_char/z_skin", f"{PLAYER}/a_char/a_skin"],
+        f"{PLAYER}/empty": [],
+    }, folders=["b_char", "empty", "a_char"])
+
+    assert nte_assets.list_characters(client, threading.Event()) == [
+        {"id": "a_char", "meshes": [f"{PLAYER}/a_char/a_skin", f"{PLAYER}/a_char/z_skin"]},
+        {"id": "b_char", "meshes": [f"{PLAYER}/b_char/b_skin"]},
+    ]

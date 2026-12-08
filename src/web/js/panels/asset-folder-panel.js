@@ -40,11 +40,14 @@ function indexSummary(entry) {
   const index = entry?.index || {};
   if (index.status === 'ready') {
     const skipped = index.skippedCount ? t('folder.skipped', { count: index.skippedCount }) : '';
-    return t('folder.assetsHashesSkipped', {
+    const summary = t('folder.assetsHashesSkipped', {
       assets: index.assetCount || 0,
       hashes: index.geometryHashCount || 0,
       skipped,
     });
+    return Number.isFinite(index.characterCount)
+      ? `${summary} · ${t('folder.characters', { count: index.characterCount })}`
+      : summary;
   }
   if (index.status === 'invalid') return t('folder.indexInvalid');
   return t('folder.indexRequired');
@@ -68,6 +71,18 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
 
   let editorMode = 'add';
   let originalPath = null;
+  let gameSourceTypes = new Set();
+  let gameLoadRevision = 0;
+  let gameGrants = { folder: null, mappings: null };
+  let rootTypes = [];
+  const gameInputs = {
+    section: $('afm-game-source'),
+    path: $('afm-game-path'),
+    browse: $('afm-game-browse'),
+    key: $('afm-game-key'),
+    mappings: $('afm-game-mappings'),
+    mappingsBrowse: $('afm-game-mappings-browse'),
+  };
   let selectedPath = null;
   let editorBusy = false;
   let partialExtraction = null;
@@ -94,6 +109,7 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
   });
 
   const extraction = initAssetExtractionDialog({
+    isGameSource: (type) => gameSourceTypes.has(type),
     onSaved: (response, original) => {
       for (const entry of response.folders || []) {
         tree.updateRoot(entry, { refreshChildren: true });
@@ -110,6 +126,15 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
       }
     },
   });
+
+  // Game-source types (folder, AES key and mappings from the game) come from the bridge's capabilities.
+  void bridgeReady()
+    .then((api) => api.get_game_extraction_support())
+    .then((support) => {
+      gameSourceTypes = new Set(Object.keys(support || {}).filter((kind) => support[kind]?.gameSource));
+      void loadGameSource(typeInput.value);
+    })
+    .catch(() => {});
 
   typeInput.replaceChildren(
     ...assetTypes().map((value) => {
@@ -145,7 +170,7 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
           ? [
               {
                 label: t(entry.asset ? 'asset.update' : 'asset.add'),
-                action: () => extraction.open(entry),
+                action: () => extraction.open(entry, entry.type ?? rootTypeFor(entry.path)),
               },
             ]
           : [];
@@ -258,6 +283,7 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
   });
 
   function applyRegistryResponse(response) {
+    rememberRoots(response);
     return tree.applyResponse(response);
   }
 
@@ -276,6 +302,61 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
     setTextError(modalError, '');
   }
 
+  function rememberRoots(response) {
+    if (!Array.isArray(response?.folders)) return;
+    rootTypes = response.folders.map((item) => ({
+      path: canonicalPath(item.path),
+      type: item.type,
+    }));
+  }
+
+  function rootTypeFor(path) {
+    const canonical = canonicalPath(path);
+    let best = null;
+    for (const root of rootTypes) {
+      const inside = canonical === root.path || canonical.startsWith(`${root.path}/`);
+      if (inside && (!best || root.path.length > best.path.length)) best = root;
+    }
+    return best?.type ?? null;
+  }
+
+  function clearGameSource() {
+    gameGrants = { folder: null, mappings: null };
+    gameInputs.path.value = '';
+    gameInputs.key.value = '';
+    gameInputs.mappings.value = '';
+  }
+
+  // Shows the game-source fields for a game-source type and prefills its saved folder, key and mappings.
+  async function loadGameSource(type) {
+    const revision = ++gameLoadRevision;
+    clearGameSource();
+    const enabled = gameSourceTypes.has(type);
+    gameInputs.section.hidden = !enabled;
+    if (!enabled) return;
+    try {
+      const saved = await (await bridgeReady()).get_game_source(type);
+      if (revision !== gameLoadRevision) return;
+      if (saved?.error) {
+        setTextError(modalError, saved.error);
+        return;
+      }
+      gameGrants = {
+        folder: saved?.folder || null,
+        mappings: saved?.mappings || null,
+      };
+      gameInputs.path.value = saved?.folder?.path || '';
+      gameInputs.mappings.value = saved?.mappings?.path || '';
+      gameInputs.key.value = saved?.key || '';
+    } catch (caught) {
+      if (revision === gameLoadRevision) setTextError(modalError, caught.message || String(caught));
+    }
+  }
+
+  function setGameInputsDisabled(value) {
+    for (const input of [gameInputs.browse, gameInputs.key, gameInputs.mappingsBrowse]) input.disabled = value;
+  }
+
   function openEditor(mode, entry = null) {
     editorBusy = false;
     editorMode = mode;
@@ -287,6 +368,7 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
     pathInput.value = entry?.path || '';
     setTextError(modalError, '');
     backdrop.classList.add('show');
+    void loadGameSource(typeInput.value);
     typeInput.focus();
   }
 
@@ -323,12 +405,47 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
     selectedPath = picked;
     pathInput.value = picked;
   });
+  typeInput.addEventListener('change', () => void loadGameSource(typeInput.value));
+  gameInputs.browse.addEventListener('click', async () => {
+    const response = await (await bridgeReady()).select_game_source_folder(typeInput.value);
+    if (!response) return;
+    if (response.error) {
+      setTextError(modalError, response.error);
+      return;
+    }
+    gameGrants.folder = response;
+    gameInputs.path.value = response.path;
+  });
+  gameInputs.mappingsBrowse.addEventListener('click', async () => {
+    const response = await (await bridgeReady()).select_game_mappings(typeInput.value);
+    if (!response) return;
+    if (response.error) {
+      setTextError(modalError, response.error);
+      return;
+    }
+    gameGrants.mappings = response;
+    gameInputs.mappings.value = response.path;
+  });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const path = selectedPath || pathInput.value.trim();
     if (!path) {
       setTextError(modalError, t('folder.chooseBrowse'));
       return;
+    }
+    const gameType = gameSourceTypes.has(typeInput.value);
+    let game = null;
+    if (gameType) {
+      const key = gameInputs.key.value.trim();
+      if (!gameGrants.folder || !gameGrants.mappings || !key) {
+        setTextError(modalError, t('folder.gameSourceRequired'));
+        return;
+      }
+      game = {
+        folder: gameGrants.folder.token,
+        mappings: gameGrants.mappings.token,
+        key,
+      };
     }
     const originalSaveText = editorMode === 'edit' ? t('common.save') : t('common.add');
     editorBusy = true;
@@ -337,12 +454,13 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
     browse.disabled = true;
     cancel.disabled = true;
     save.disabled = true;
-    save.textContent = t('folder.buildingIndex');
+    setGameInputsDisabled(true);
+    save.textContent = t(gameType ? 'folder.readingGame' : 'folder.buildingIndex');
     try {
       const response =
         editorMode === 'edit'
-          ? await (await bridgeReady()).edit_asset_folder(originalPath, typeInput.value, path)
-          : await (await bridgeReady()).add_asset_folder(typeInput.value, path);
+          ? await (await bridgeReady()).edit_asset_folder(originalPath, typeInput.value, path, game)
+          : await (await bridgeReady()).add_asset_folder(typeInput.value, path, game);
       if (response?.error) {
         setTextError(modalError, response.error);
         return;
@@ -358,6 +476,7 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
       browse.disabled = false;
       cancel.disabled = false;
       save.disabled = false;
+      setGameInputsDisabled(false);
       save.textContent = originalSaveText;
     }
   });

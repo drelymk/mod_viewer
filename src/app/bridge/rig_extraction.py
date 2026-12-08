@@ -10,7 +10,7 @@ import uuid
 import webview
 
 from app.assets import paths as asset_paths
-from app.assets.game_extract import backends
+from app.assets.game_extract import backends, nte_runtime
 from app.assets.game_extract.runtime import ExtractionCancelled, check_cancelled
 from app.assets.permissions import inherit_directory_permissions
 from app.settings import config, game_folders
@@ -73,7 +73,7 @@ class RigExtraction:
     def __init__(self, selection):
         self._selection = selection
         self._lock = threading.RLock()
-        self._games, self._jobs = {}, {}
+        self._games, self._mappings, self._jobs = {}, {}, {}
         self._active = None
 
     def _grant(self, folder, kind):
@@ -86,18 +86,77 @@ class RigExtraction:
             self._games[token] = {"path": str(folder), "kind": kind}
         return {"token": token, "path": str(folder), "kind": kind}
 
-    def pick_game(self, window, kind):
+    def _grant_mappings(self, path, kind):
+        path = nte_runtime.validate_mappings(path)
+        token = uuid.uuid4().hex
+        with self._lock:
+            if len(self._mappings) >= 16:
+                self._mappings.pop(next(iter(self._mappings)))
+            self._mappings[token] = {"path": path, "kind": kind}
+        return {"token": token, "path": path, "kind": kind}
+
+    def pick_game(self, window, kind, persist=True):
         backends.backend_for(kind)
         result = window.create_file_dialog(webview.FileDialog.FOLDER)
         if not result:
             return None
         granted = self._grant(result[0], kind)
-        try:
-            # A folder chosen for extraction becomes the Settings folder, so it is added or updated there.
-            game_folders.save_game_folder(kind, granted["path"])
-        except (OSError, ValueError):
-            pass
+        if persist:
+            try:
+                # A folder chosen for extraction becomes the Settings folder, so it is added or updated there.
+                game_folders.save_game_folder(kind, granted["path"])
+            except (OSError, ValueError):
+                pass
         return granted
+
+    def pick_mappings(self, window, kind):
+        backends.require_backend(kind)
+        result = window.create_file_dialog(webview.FileDialog.OPEN, file_types=("Unreal mappings (*.usmap)",))
+        if not result:
+            return None
+        return self._grant_mappings(result[0], kind)
+
+    def saved_source(self, kind):
+        """Grants for the saved game folder and mappings, plus the saved AES key (None when unavailable)."""
+        backends.require_backend(kind)
+        try:
+            saved = game_folders.load_game_source(kind)
+        except (OSError, ValueError):
+            saved = dict(path=None, key=None, mappings=None)
+        folder = mappings = None
+        try:
+            folder = self._grant(saved["path"], kind) if saved["path"] else None
+        except (OSError, ValueError):
+            folder = None
+        try:
+            mappings = self._grant_mappings(saved["mappings"], kind) if saved["mappings"] else None
+        except (OSError, ValueError):
+            mappings = None
+        return {"folder": folder, "mappings": mappings, "key": saved["key"]}
+
+    def saved_source_values(self, kind):
+        """The validated saved ``{"path", "mappings", "key"}`` of a game source, or a ValueError."""
+        backends.require_backend(kind)
+        saved = game_folders.load_game_source(kind)
+        if not saved["path"] or not saved["mappings"] or not saved["key"]:
+            raise ValueError("Choose the game folder, mappings file and AES key for this Asset Folder first.")
+        backends.validate_folder(kind, saved["path"])
+        return {"path": saved["path"], "mappings": nte_runtime.validate_mappings(saved["mappings"]),
+                "key": nte_runtime.validate_key(saved["key"])}
+
+    def resolve_source(self, kind, folder_token, mappings_token, key):
+        """Validated ``{"path", "mappings", "key"}`` for a game-source form; tokens must match *kind*."""
+        backends.require_backend(kind)
+        with self._lock:
+            folder = self._games.get(folder_token) if isinstance(folder_token, str) else None
+            mappings = self._mappings.get(mappings_token) if isinstance(mappings_token, str) else None
+        if not folder or folder["kind"] != kind:
+            raise ValueError("Choose the game folder through the native picker first.")
+        if not mappings or mappings["kind"] != kind:
+            raise ValueError("Choose the game's mappings file through the native picker first.")
+        backends.validate_folder(kind, folder["path"])
+        return {"path": folder["path"], "mappings": nte_runtime.validate_mappings(mappings["path"]),
+                "key": nte_runtime.validate_key(key)}
 
     def saved_game(self, kind):
         """Grant the folder saved in Settings, which was chosen through the native picker."""

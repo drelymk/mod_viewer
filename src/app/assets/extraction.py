@@ -59,11 +59,8 @@ def extract_asset(folder_path, name, dump_path, original_path=None):
         raise ValueError("The dump must be outside the Asset Folder.")
     # Stage on the destination volume so committing uses directory renames.
     asset_type = entry["type"]
-    previous_index = index.snapshot_index(asset_type, entry["path"])
     stage = Path(tempfile.mkdtemp(prefix=".asset-extract-", dir=entry["path"]))
     payload = stage / "payload"
-    backup = stage / "previous"
-    installed = False
     committed = False
     warnings = []
     try:
@@ -78,27 +75,8 @@ def extract_asset(folder_path, name, dump_path, original_path=None):
             output=".", report_path="extraction_report.json")
         report_file.write_text(json.dumps(details, indent=2), encoding="utf-8")
         report_file.rename(Path(report.output) / "extraction_report.json")
-        if original is not None:
-            original.rename(backup)
-        try:
-            Path(report.output).rename(destination)
-            installed = True
-            # Export ran inside private staging. Reinherit from the actual
-            # library/category parent before indexing or committing the update.
-            inherit_directory_permissions(destination)
-            rebuilt = index.build_index(asset_type, entry["path"], exclude_paths=(stage,))
-            relative = relative_asset_path(entry["path"], str(destination))
-            if index.find_asset_by_path(rebuilt, relative) is None:
-                raise ValueError("Extracted asset could not be indexed.")
-            index.save_index(rebuilt)
-            committed = True
-        except BaseException:
-            if installed:
-                destination.rename(stage / "failed")
-            if backup.exists():
-                backup.rename(original)
-            index.restore_index(asset_type, entry["path"], previous_index)
-            raise
+        install_staged(entry, destination, original, report.output, stage)
+        committed = True
         return {"entries": entries, "path": str(destination), "warnings": warnings,
                 "extraction": {
                     "components": report.components, "parts": report.parts,
@@ -107,10 +85,46 @@ def extract_asset(folder_path, name, dump_path, original_path=None):
                     "unproven_candidates": report.unproven_candidates,
                 }}
     finally:
-        # Retain the backup if a rollback itself failed; never delete recovery data.
-        if committed or not backup.exists():
-            try:
-                shutil.rmtree(stage)
-            except OSError:
-                if committed:
-                    warnings.append(f"Asset saved; temporary files could not be removed: {stage}")
+        discard_stage(stage, committed, warnings)
+
+
+def install_staged(entry, destination, original, staged_output, stage):
+    """Install one staged Asset directory and rebuild its index as one transaction.
+
+    The caller holds the config transaction and owns *stage*. On failure the previous
+    directory and index bytes are restored before the error propagates."""
+    asset_type = entry["type"]
+    previous_index = index.snapshot_index(asset_type, entry["path"])
+    backup = stage / "previous"
+    installed = False
+    if original is not None:
+        original.rename(backup)
+    try:
+        Path(staged_output).rename(destination)
+        installed = True
+        # Export ran inside private staging. Reinherit from the actual
+        # library/category parent before indexing or committing the update.
+        inherit_directory_permissions(destination)
+        rebuilt = index.build_index(asset_type, entry["path"], exclude_paths=(stage,))
+        relative = relative_asset_path(entry["path"], str(destination))
+        if index.find_asset_by_path(rebuilt, relative) is None:
+            raise ValueError("Extracted asset could not be indexed.")
+        index.save_index(rebuilt)
+    except BaseException:
+        if installed:
+            destination.rename(stage / "failed")
+        if backup.exists():
+            backup.rename(original)
+        index.restore_index(asset_type, entry["path"], previous_index)
+        raise
+
+
+def discard_stage(stage, committed, warnings):
+    """Remove a staging directory unless a failed rollback left recovery data in it."""
+    # Retain the backup if a rollback itself failed; never delete recovery data.
+    if committed or not (stage / "previous").exists():
+        try:
+            shutil.rmtree(stage)
+        except OSError:
+            if committed:
+                warnings.append(f"Asset saved; temporary files could not be removed: {stage}")
