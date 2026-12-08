@@ -20,13 +20,14 @@ from .state import extract_state_rules
 from .toggles import extract_toggle_var_names
 from .texture_roles import (
     _collect_structural_slot_role_hints, _collect_texture_override_index,
-    _effective_role_assignments, _filter_slot_assignment,
+    _effective_role_assignments, _filter_slot_target,
     _legacy_texture_evidence,
     _semantic_texture_role, semantic_texture_assignment_re,
     _condition_difference, _condition_group_is_consistent,
     _freeze_dnf,
 )
 from .sections import canonical_var_names, line_source
+from .skeleton_programs import TEXTURE_SNAPSHOT_BUILTINS
 
 
 _RUN_SKIP_PREFIXES = (
@@ -501,6 +502,12 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                         else "legacy_slot_mapping" if legacy_role else None),
                     conditions=_freeze_dnf(assignment["conditions"]),
                 ))
+        for assignment in info["_filter_texture_history"]:
+            result.append(SlotTextureBinding(
+                slot=-1, resource=assignment["resource"],
+                conditions=_freeze_dnf(assignment["conditions"]),
+                filter=assignment["filter"],
+                filter_match=assignment["selector"]))
         return result
 
     def record_texture_assignment(info, role, res, cond_stack, *, source):
@@ -711,19 +718,31 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                         record_texture_assignment(
                             info, next(iter(roles)), "null", cond_stack,
                             source="slot" if structural_slot_roles.get(slot) else "legacy_slot")
-            named = _filter_slot_assignment(line, section_lookup)
-            if named:
-                role, resource = named
-                if resource.lower() == "null":
-                    record_texture_assignment(
-                        info, role, "null", cond_stack, source="legacy_slot")
-                else:
+            target = _filter_slot_target(line, sections, section_lookup)
+            if target:
+                name, resource, selector, role = target
+                null = resource.lower() == "null"
+                combined = DNF_TRUE
+                for frame in cond_stack:
+                    combined = dnf_and(combined, frame["cur"])
+                conditions = normalize_dnf(
+                    combined, tracked_vars, var_prefix, qualified_vars)
+                history = info["_filter_texture_history"]
+                if not conditions and not cond_stack and not null:
+                    # A later equal match replaces an earlier one at runtime.
+                    history[:] = [item for item in history
+                                  if item["filter"] != name]
+                history.append({
+                    "filter": name, "selector": selector,
+                    "resource": None if null else resource,
+                    "conditions": conditions})
+                if not null:
                     info["referenced_textures"].setdefault(
                         resource.casefold(), resource)
-                    if _semantic_texture_role(resource) is None:
-                        record_texture_assignment(
-                            info, role, resource, cond_stack,
-                            source="legacy_slot")
+                if role and (null or _semantic_texture_role(resource) is None):
+                    record_texture_assignment(
+                        info, role, "null" if null else resource, cond_stack,
+                        source="legacy_slot")
             match = re.match(
                 r"cs-t(\d+)\s*=\s*(?:(?:ref|copy)\s+)?(\S+)",
                 line, re.I)
@@ -874,7 +893,14 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                         info, role, semantic.group(2), cond_stack,
                         source="semantic")
             run_match = re.match(r"run\s*=\s*(\S+)", line, re.I)
-            if run_match:
+            builtin = run_match and line.split("=", 1)[1].strip().casefold()
+            if builtin in TEXTURE_SNAPSHOT_BUILTINS:
+                # XXMI built-ins that only save/restore ps-t bindings. A restore
+                # drops earlier Filter bindings for the draws that follow; a
+                # conditional restore drops them too (falls back, never invents).
+                if builtin == "restoreinitialtextures":
+                    info["_filter_texture_history"].clear()
+            elif run_match:
                 target_name = _run_target_name(line, section_lookup)
                 if target_name is None or target_name in visiting:
                     # A recursive or unscanned call may write any variable.
@@ -918,6 +944,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             "_aux_maps": {}, "_texture_provenance": {},
             "_cur_vertex_resources": {},
             "_slot_texture_history": {},
+            "_filter_texture_history": [],
             "referenced_textures": {},
             "animation_vertex_bindings": [],
             "vertex_bindings_conditional": False,

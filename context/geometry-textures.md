@@ -87,8 +87,8 @@
   canonical source-identity pool per component. Resolve each INI's references and
   replacement index independently before aggregating. Generic filenames use the
   original component name and prefer a unique most-specific match.
-- WWMI: `Components-N t=...` names (DDS/PNG/JPEG, multi-ordinal) are the only
-  membership evidence; hash substrings and explicit references cannot add another
+- WWMI: `Components-N t=...` and WWMI Tools `c=N f=... t=... d=...` names
+  (DDS/PNG/JPEG, multi-ordinal) are the only membership evidence; hash substrings and explicit references cannot add another
   component's candidates, and ordinals/hash evidence belong to each exact draw's
   metadata object (siblings never share). Asset Export may assign an owned image
   to a role in that component/range's metadata; only those authored records bypass
@@ -105,6 +105,14 @@
   authored in the draw's own override applies even to a file named for another
   component, and that file also joins the pool. Asset-side default selection from
   the group-shared pool still filters by the draw's ordinal.
+- WWMI `ps-t[Filter]` bindings resolve only on an exact component binding, by
+  replaying the XXMI runtime (`core.textures.dhash`): dHash of each primary-pass
+  Metadata row's DDS (box-reduced to the 256 mip, SRV sRGB decoded), `match_format`
+  equal to the file format, Hamming <= `floor((1-confidence)*64)`, best distance
+  wins and ties bind every tied slot. The winner becomes ordinary slot evidence
+  carrying that row's hash; no qualifying row leaves the binding unresolved.
+  Captured Assets keep only mip 0, so hashes are close, not exact; never widen
+  the runtime limit to accept a near miss.
 - The slot-proven WWMI diffuse is the primary-pass row (`TextureSlotNN`) carrying
   the Diffuse role in the Asset Metadata row; its slot is the row's permanent label.
   Variant and extra rows never prove a slot. TextureUsage mixes every pass and

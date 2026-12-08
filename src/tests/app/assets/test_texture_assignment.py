@@ -206,6 +206,71 @@ def test_only_metadata_proves_the_diffuse_slot():
     assert resolve(None) is None
 
 
+def test_filter_slots_resolve_onto_metadata_slots_by_runtime_dhash_replay(tmp_path):
+    import numpy as np
+    from core.geometry.draw_call import SlotTextureBinding
+    from core.textures.dhash import dhash_pixels
+    from app.assets.enrichment import _apply_slot_hashes, _filter_slot_bindings
+    from tests.support.dds_data import uncompressed_dds
+
+    def texture(name, columns):
+        pixels = np.ones((8, 9, 4))
+        pixels[..., :3] = np.asarray(columns, dtype=float)[None, :, None]
+        data = (pixels * 255).round().astype(np.uint8)
+        (tmp_path / name).write_bytes(uncompressed_dds(data.tobytes(), width=9, height=8, dxgi_format=28))
+        return str(tmp_path / name), dhash_pixels(data / 255.0, srgb=False)
+
+    color, color_hash = texture("color.dds", np.linspace(1, 0, 9))
+    mask, mask_hash = texture("mask.dds", [1, 0, 1, 0, 1, 0, 1, 0, 1])
+    evidence = [TextureSemanticEvidence("diffuse", "aaaaaaaa", file_reference=color, slot=0),
+                TextureSemanticEvidence(None, "bbbbbbbb", file_reference=mask, slot=1),
+                TextureSemanticEvidence(None, "bbbbbbbb", file_reference=mask, slot=4),
+                # Variant/extra rows prove no slot and never take part.
+                TextureSemanticEvidence(None, "cccccccc", file_reference=color)]
+
+    def bound(name, dhash_value, resource, file, format_name="rgba8_unorm", confidence=0.75):
+        return SlotTextureBinding(-1, resource, file, filter=name,
+                                  filter_match=(format_name, dhash_value, confidence))
+
+    draw = DrawCall(slot_textures=[
+        # Within the default 16-bit limit of the colour texture only.
+        bound("FilterColor", color_hash ^ 0b111, "ResourceColor", "c=0 f=R8G8B8A8_UNORM t=x d=y.dds"),
+        bound("FilterMask", mask_hash, "ResourceMask", "mask-new.dds"),
+        bound("FilterFormat", color_hash, "ResourceWrong", "wrong.dds", format_name="bc7_unorm"),
+        bound("FilterFar", ~color_hash & ((1 << 64) - 1), "ResourceFar", "far.dds"),
+    ])
+    slots, diagnostics = _filter_slot_bindings(draw, evidence)
+
+    # A tie (one hash at two proven slots) binds both slots, as the runtime does.
+    assert [(item.slot, item.resource, item.texture_hashes) for item in slots] == [
+        (0, "ResourceColor", ("aaaaaaaa",)), (1, "ResourceMask", ("bbbbbbbb",)),
+        (4, "ResourceMask", ("bbbbbbbb",))]
+    assert [(item["filter"], item.get("dhash_distance"), item.get("unresolved"))
+            for item in diagnostics] == [
+        ("FilterColor", 3, None), ("FilterMask", 0, None), ("FilterMask", 0, None),
+        ("FilterFormat", None, True), ("FilterFar", None, True)]
+    _apply_slot_hashes(draw, evidence, slot_textures=[*draw.slot_textures, *slots])
+    assert draw.texture_default("diffuse") == "c=0 f=R8G8B8A8_UNORM t=x d=y.dds"
+    # Unresolved Filter bindings never reach role selection on their own.
+    plain = DrawCall(slot_textures=list(draw.slot_textures))
+    _apply_slot_hashes(plain, evidence)
+    assert plain.texture_default("diffuse") is None
+
+
+@pytest.mark.parametrize(("name", "ordinals"), [
+    ("Components-0-4 t=aaaaaaaa.dds", {0, 4}),
+    ("c=2-6 f=BC3_UNORM_SRGB t=a0a0a0a0 d=0123456789abcdef.dds", {2, 6}),
+    ("Body c=1 f=BC7_UNORM t=a0a0a0a0 d=0123456789abcdef Alt.png", {1}),
+    ("abc=1 f=BC7_UNORM t=a0a0a0a0 d=0123456789abcdef.dds", None),
+    ("c=1 f=BC7_UNORM t=a0a0a0a0.dds", None),
+    ("c=1 f=BC7_UNORM t=a0a0a0a0 d=0123456789abcdef.txt", None),
+])
+def test_component_texture_names_read_both_wwmi_exporter_shapes(name, ordinals):
+    from app.assets.component_texture_names import texture_component_ordinals
+
+    assert texture_component_ordinals(name) == (frozenset(ordinals) if ordinals else None)
+
+
 @pytest.mark.parametrize(("files", "expected"), [
     (["first.dds", "aaaaaaaa.dds"], "aaaaaaaa.dds"),
     (["first.dds", "second.dds"], "first.dds"),

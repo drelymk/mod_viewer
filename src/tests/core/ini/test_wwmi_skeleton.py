@@ -588,6 +588,33 @@ vb0 = ResourceCube
 """
 
 
+def _texture_snapshot_template(text, restore="RestoreInitialTextures"):
+    """Render the dhash Filter texture flow WWMI Tools 1.9+ adds to the template."""
+    for old, replacement in (
+            ("[CommandListChecks]\n", "[CommandListChecks]\nrun = SnapshotInitialTextures\n"),
+            ("[CommandListCleanup]\nvb0 = ref ResourceSaved\n",
+             f"[CommandListCleanup]\nvb0 = ref ResourceSaved\nrun = {restore}\n"),
+            ("ps-t17 = ResourceEffect", "ps-t[FilterPart] = ref ResourceEffect")):
+        assert old in text
+        text = text.replace(old, replacement)
+    return text + "\n[FilterPart]\nmatch_format = BC7_UNORM\nmatch_dhash = 00000000000000ff\n"
+
+
+@pytest.mark.parametrize("template", [
+    stock_merged_skeleton_ini, modern_merged_skeleton_ini,
+    lambda: modern_merged_skeleton_ini(remapped=True),
+], ids=["stock", "merge-status", "remapped"])
+def test_dhash_texture_snapshot_builtins_keep_the_layout_proof(template):
+    text = template()
+    expected = merged_skeleton_layouts(parse_sections("source-01.ini", text=text))
+    assert expected
+    changed = _texture_snapshot_template(text)
+    assert merged_skeleton_layouts(parse_sections("source-01.ini", text=changed)) == expected
+    # Only the two XXMI built-ins are pixel-only; another unknown call is not.
+    unknown = _texture_snapshot_template(text, restore="RestoreEverything")
+    assert merged_skeleton_layouts(parse_sections("source-01.ini", text=unknown)) == {}
+
+
 @pytest.mark.parametrize("line", [
     "vb4 = ResourceCube", "vs-cb4 = ResourceCube", "vs = shine.hlsl", "cs-u0 = ResourceCube",
     "dispatch = 1, 1, 1", "ib = ResourceCube", "ResourceUndeclared = copy ps-t0",

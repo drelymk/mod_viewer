@@ -91,7 +91,13 @@
   number. Only a declared section whose name ends in a role marker (`Diffuse`,
   `NormalMap`, `LightMap`, `MaterialMap`) assigns that role, at legacy-slot
   precedence; it never creates numeric slot evidence. Undeclared or marker-less
-  names stay unresolved.
+  names stay unresolved. Every declared Filter binding also keeps its selector
+  (`match_format`, `match_dhash`, `match_confidence`) as slot `-1` evidence for
+  Asset dHash replay; a later write through the same Filter replaces the earlier
+  and `run = RestoreInitialTextures` drops all of them for later draws.
+- XXMI `run = SnapshotInitialTextures`/`RestoreInitialTextures` are built-ins that
+  only save/restore `ps-t` bindings: pixel-only for skeleton/palette proofs, and
+  they never forget tracked variables. Other unknown calls keep their old meaning.
 - Ordered, conditional slot writes are kept separately from material roles. Only
   semantic or unambiguous component hash evidence promotes them to role rules; an
   ambiguous numeric slot stays a manual choice. The one exception is the

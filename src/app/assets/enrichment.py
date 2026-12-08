@@ -6,10 +6,11 @@ import os
 import re
 
 from core.geometry.identity import normalize_geometry_hash
-from core.geometry.draw_call import DrawCall
+from core.geometry.draw_call import DrawCall, SlotTextureBinding
 from core.ini.parser import (TextureOverrideIndex, _condition_difference,
                              _condition_group_is_consistent)
 from core.ini.dnf import DNF_TRUE, dnf_and, dnf_or
+from core.textures.dhash import match_filter
 
 from . import paths as asset_paths
 from . import textures as asset_textures
@@ -377,6 +378,43 @@ def _apply_hash_replacements(draw, evidence, texture_index, allowed=None):
         draw.texture_provenance.setdefault(item.role, "mod_texture_hash")
 
 
+def _filter_slot_bindings(draw, evidence):
+    """Resolve ``ps-t[Filter]`` bindings onto the exact component's Asset slots.
+
+    Replays the runtime's dHash match against the primary-pass Metadata rows
+    (proven slot, owned DDS file) and returns ``(slot bindings, diagnostics)``.
+    A Filter with no qualifying slot stays unresolved; ties bind every tied
+    slot, as the runtime does.
+    """
+    candidates = [item for item in evidence
+                  if item.slot is not None and item.texture_hash
+                  and item.file_reference
+                  and item.file_reference.lower().endswith(".dds")]
+    resolved, diagnostics = [], []
+    for binding in draw.slot_textures:
+        if not binding.filter:
+            continue
+        format_name, reference, confidence = binding.filter_match
+        match = match_filter(reference, [(item, item.file_reference) for item in candidates],
+                             format_name=format_name, confidence=confidence)
+        if match is None:
+            diagnostics.append({"resource": binding.resource, "filter": binding.filter,
+                                "unresolved": True})
+            continue
+        items, distance = match
+        for slot in sorted({item.slot for item in items}):
+            hashes = tuple(dict.fromkeys(item.texture_hash for item in items if item.slot == slot))
+            resolved.append(SlotTextureBinding(
+                slot=slot, resource=binding.resource, file=binding.file,
+                texture_hashes=hashes, conditions=binding.conditions))
+            diagnostics.extend({
+                "resource": binding.resource, "filter": binding.filter, "slot": slot,
+                "texture_hash": texture_hash, "dhash_distance": distance,
+                **({"file": binding.file} if binding.file else {}),
+            } for texture_hash in hashes)
+    return resolved, diagnostics
+
+
 def _unique_evidence(items):
     result = []
     seen = set()
@@ -389,8 +427,15 @@ def _unique_evidence(items):
     return result
 
 
-def _apply_slot_hashes(draw, evidence, declarations=(), geometry_hash=None):
-    """Promote one draw's slot history using corroborated component evidence."""
+def _apply_slot_hashes(draw, evidence, declarations=(), geometry_hash=None,
+                       slot_textures=None):
+    """Promote one draw's slot history using corroborated component evidence.
+
+    ``slot_textures`` defaults to the draw's own numeric slot history; Filter
+    bindings take part only once resolved onto proven slots.
+    """
+    slot_textures = [item for item in (draw.slot_textures if slot_textures is None
+                                       else slot_textures) if not item.filter]
     by_hash = {}
     for item in evidence:
         by_hash.setdefault(item.texture_hash, []).append(item)
@@ -401,7 +446,7 @@ def _apply_slot_hashes(draw, evidence, declarations=(), geometry_hash=None):
     diffuse_slot = next(iter(diffuse_slots)) if len(diffuse_slots) == 1 else None
     # The authored ps-tN binding already identifies the draw; a filename is only
     # candidate evidence and never gates automatic assignment.
-    component_slots = [item for item in draw.slot_textures
+    component_slots = [item for item in slot_textures
                        if item.slot == diffuse_slot
                        and (item.resource is None or item.file)]
     # Several unconditional files at the diffuse slot are untracked runtime routes
@@ -425,7 +470,7 @@ def _apply_slot_hashes(draw, evidence, declarations=(), geometry_hash=None):
         if geometry == geometry_hash and roles == {role}:
             declared_roles.setdefault(filename, set()).add(role)
     slot_roles = {}
-    for binding in draw.slot_textures:
+    for binding in slot_textures:
         matches = {item for texture_hash in binding.texture_hashes
                    for item in by_hash.get(texture_hash, ())}
         roles = {item.role for item in matches if item.role}
@@ -443,7 +488,7 @@ def _apply_slot_hashes(draw, evidence, declarations=(), geometry_hash=None):
             roles.add(binding.role_hint)
         slot_roles.setdefault(binding.slot, set()).update(roles)
     resolved = {}
-    for binding in draw.slot_textures:
+    for binding in slot_textures:
         roles = slot_roles[binding.slot] | ({"diffuse"} if binding in component_slots else set())
         if len(roles) != 1 or (binding.resource is not None and not binding.file):
             continue
@@ -738,7 +783,12 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
                     draw.texture_provenance[item.role] = "mod_texture_hash"
             all_evidence = _unique_evidence(
                 evidence + role_hint_evidence)
-            _apply_slot_hashes(draw, evidence + role_hint_evidence, declarations, binding.geometry_hash)
+            filter_slots = []
+            if is_component_metadata(binding.asset_type):
+                filter_slots, filter_evidence = _filter_slot_bindings(draw, evidence)
+                draw.asset_slot_evidence.extend(filter_evidence)
+            _apply_slot_hashes(draw, evidence + role_hint_evidence, declarations,
+                               binding.geometry_hash, [*draw.slot_textures, *filter_slots])
             _apply_hash_replacements(draw, all_evidence, index, allowed)
             _clear_null_texture_assignments(draw)
             # Use the existing Asset defaults only in states with no applicable
