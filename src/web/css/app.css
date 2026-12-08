@@ -66,7 +66,10 @@ body {
 #toolbar {
   position: fixed; top: 0; left: 0; right: 0; height: var(--toolbar-size);
   background: var(--panel-fill-raised); border-bottom: 1px solid var(--border);
-  display: flex; align-items: center; padding: 0 14px; gap: 10px; z-index: 100;
+  display: flex; align-items: center; padding: 0 14px; gap: 10px;
+  /* Above the docks and environment tabs (z 110): the header's dropdown menus live in its
+   * stacking context and must open over them. */
+  z-index: 120;
 }
 .app-icon  { font-size: 18px; }
 .app-title { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; }

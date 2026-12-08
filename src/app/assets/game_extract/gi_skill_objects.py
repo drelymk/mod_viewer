@@ -56,7 +56,9 @@ the game data the viewer reads ties them to the character, so they are paired by
   scale 1, as clips grow it), each mesh is rigid to its node, the Animator's controller (or legacy
   Animation) gives the runs, and a run pairs by the first two words rules through a state's or clip's
   name, or the prefab's label when it plays one run (``Show01_WeaponL``), and may end before the clip,
-  holding its last pose. Meshes must be proven visible by default or switched on by the prefab's clip.
+  holding its last pose. A run none of those pairs, whose every name carries no number (``Show_Book``), plays
+  with every numbered variant of the action its name begins with (``Show_01``, ``Show_02``), cut where a
+  variant ends (an assumption: the game gives such an effect one name for all of them). Meshes must be proven visible by default or switched on by the prefab's clip.
 
 Geometry keeps the object's own skin (its Avatar's bones, at most 256), placed in asset
 space through the rig root; each pair is baked per converted clip into a ``prop-track-v2``
@@ -158,8 +160,10 @@ def _suffixes(token, body_clips):
 
 # How a name relates to a character clip's words, strongest first (see :func:`_partner`).
 SAME, QUALIFIED, CONTAINED, ENDING = "same", "qualified", "contained", "ending"
+# A numberless effect (``Show_Book``) serves every numbered variant of its action (``Show_01``, ``Show_02``).
+VARIANTS = "variants"
 # Claims on one character clip compete by rule (see :func:`_emit`); 0 is an object clip named exactly for it.
-RANKS = {SAME: 1, QUALIFIED: 2, CONTAINED: 3, ENDING: 4}
+RANKS = {SAME: 1, QUALIFIED: 2, CONTAINED: 3, ENDING: 4, VARIANTS: 5}
 
 
 def _related(rule, name, words, partner, clip):
@@ -203,6 +207,25 @@ def _partner(names, partners, characters, rules=(SAME, QUALIFIED), admits=None):
             found = {key: value for key, value in found.items() if value[0] == most}
         return (next(iter(found.values()))[1], rule) if len(found) == 1 else (None, None)
     return None, None
+
+
+def _variants(names, partners, characters):
+    """The character clips a numberless effect serves (see ``VARIANTS``), in a stable order.
+
+    The game gives a prop shown through a whole action one effect for all the action's numbered variants
+    (``Eff_<family>_Show_Book`` for ``Show_01`` and ``Show_02``), so no number can name one of them. Every
+    name must carry no number; the clips are those whose words are an action's words and then one number, the
+    name's words beginning with those action words."""
+    if not names or any(word.isdigit() for name in names for word in _tokens(name)):
+        return []
+    found = {}
+    for partner in partners:
+        clip = characters[id(partner)][1]
+        action = clip[:-1]
+        if (action and clip[-1].isdigit() and not any(word.isdigit() for word in action)
+                and any(_tokens(name)[:len(action)] == action for name in names)):
+            found[id(partner)] = partner
+    return sorted(found.values(), key=lambda partner: characters[id(partner)][0])
 
 
 def _read(client, row):
@@ -871,6 +894,10 @@ def _tracks(client, thing, clips, runs, suffixes, sequences, bones, rest, anchor
             partner, rule = _run_partner(names, timeline, end, characters, partners, effect, following)
             if partner is not None:
                 jobs.append((chain, [(partner, partner["clips"], 0.0)], RANKS[rule], names[:1], controller, timeline))
+            elif effect and (variants := _variants(names, partners, characters)):
+                # The effect starts with each variant and is cut where the variant ends.
+                jobs += [(chain, [(variant, variant["clips"], 0.0)], RANKS[VARIANTS], names[:1], controller, timeline)
+                         for variant in variants]
             elif not effect and len(found := _spans(names, timeline, end, sequences, keyed, characters)) == 1:
                 steps = [(partner, [key], offset) for partner, key, offset in found[0]]
                 spans.append((chain, steps, 0, names[:1], controller, timeline))

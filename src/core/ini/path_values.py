@@ -157,6 +157,11 @@ class PathValues:
         else:
             self.values.pop(name, None)
 
+    def discard(self, names):
+        """Forget variables a call has consumed."""
+        for name in names:
+            self.values.pop(name, None)
+
     def forget(self):
         """An unscanned call may write any variable."""
         self.values = {}

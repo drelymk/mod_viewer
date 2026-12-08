@@ -1293,6 +1293,24 @@ def test_gi_names_pair_with_one_character_clip_by_the_first_rule_they_meet(names
     assert (characters[id(partner)][0] if partner else None) == expected
 
 
+@pytest.mark.parametrize("names, expected", [
+    # Every numbered variant of the action, whatever part the name adds (or none).
+    (["Show_Book"], ["show_01", "show_02"]),
+    (["Eff_Ani_Alpha_Show_Toy", "Show_Pen"], ["show_01", "show_02"]),
+    (["Show"], ["show_01", "show_02"]),
+    # A number in any name makes the effect that variant's own; phase or object words are not variants.
+    (["Show_Book", "Show_Book_01"], []),
+    (["Burst_Book"], []),
+    (["ElementalArt_Bullet"], [])])
+def test_gi_numberless_effect_names_serve_every_numbered_variant_of_their_action(names, expected):
+    from app.assets.game_extract import gi_skill_objects as objects
+
+    body_clips = {number: dict(name=f"Ani_Avatar_Type01_Name01_{suffix}", duration=1.0)
+                  for number, suffix in enumerate(["Show_01", "Show_02", "Show_02_AS", "ElementalArt_Hold", "Burst"])}
+    partners, characters = objects._suffixes("Name01", body_clips)
+    assert [characters[id(partner)][0] for partner in objects._variants(names, partners, characters)] == expected
+
+
 def test_gi_second_right_hand_point_is_the_right_hand_weapon_bone():
     from app.assets.game_extract import gi_skill_objects
 
@@ -1812,7 +1830,12 @@ def add_legacy_effect_prop(rows, client, label, path_id, clip_name, point=""):
     ("Eff_Ani_Avatar_Type01_Name01_Burst", "Cup", "", False),
     # A clip or prefab named for a part of the character clip (``Show01_Weapon``) pairs with it too.
     ("Eff_Ani_Avatar_Type01_Name01_Idle01_Weapon", "Cup", "", True),
-    ("Eff_Ani_Avatar_Type01_Name01_Burst", "Idle01_CupL", "", True)])
+    ("Eff_Ani_Avatar_Type01_Name01_Burst", "Idle01_CupL", "", True),
+    # A numberless effect (``Show_Book`` for ``Show_01``/``Show_02``) serves the action's numbered variants; a number
+    # of its own, or another action, leaves it unpaired.
+    ("Eff_Ani_Avatar_Type01_Name01_Burst", "Idle_Cup", "", True),
+    ("Eff_Ani_Avatar_Type01_Name01_Burst", "Idle_Cup_02", "", False),
+    ("Eff_Ani_Avatar_Type01_Name01_Burst", "Burst_Cup", "", False)])
 def test_gi_legacy_clip_effect_props_pair_by_the_clips_words_and_hide_with_their_activation_curve(tmp_path, clip_name, label, point,
                                                                                                    made):
     root, _asset, record, rows, client = animated_fixture(tmp_path)

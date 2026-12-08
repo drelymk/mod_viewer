@@ -4,6 +4,7 @@ import re
 from dataclasses import replace
 
 from .draw_arguments import immutable_draw_constants, resolve_drawindexed
+from .helper_draws import helper_draw_arguments, note_helper_assignment
 from .animation_clocks import frame_condition
 from .command_phases import parse_command_line, run_target_phases
 
@@ -606,6 +607,63 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             local_names[section_name] = PathValues.locals_of(commands[section_name])
         return local_names[section_name]
 
+    def record_draw(info, arguments, automatic, raw, cond_stack, phase,
+                    occurrence):
+        """Record one authored or helper-issued draw at the current state."""
+        if automatic:
+            info["drawindexed_auto"] = True
+            info["auto_guards"].append(_condition_path(cond_stack))
+        if arguments is None:
+            info["unresolved_draws"] = True
+            return
+        combined = DNF_TRUE
+        for frame in cond_stack:
+            combined = dnf_and(combined, frame["cur"])
+        conditions = normalize_dnf(
+            combined, tracked_vars, var_prefix, qualified_vars)
+        public_animation_vars = {
+            f"{var_prefix or ''}{value}" for value in animation_vars}
+        conditions, animation_conditions = _split_animation_conditions(
+            conditions, public_animation_vars)
+        source = line_source(raw)
+        if source:
+            source = {**source, "occurrence": occurrence.to_dict()}
+            if automatic:
+                source.update(phase=phase, conditional=bool(cond_stack))
+                info["auto_sources"].append(source)
+        authored = AuthoredDrawCall(
+            count=arguments[0], start=arguments[1],
+            base=arguments[2], conditions=conditions,
+            binding_conditions=normalize_dnf(
+                combined, vertex_vars, var_prefix, qualified_vars),
+            animation_conditions=animation_conditions,
+            source=source,
+            occurrence=occurrence,
+            index_resource=info.get("_cur_ib"),
+            diffuse_variants=_effective_role_assignments(
+                info.get("_cur_diffuse_variants") or []),
+            diffuse_history=_effective_role_assignments(
+                info.get("_diffuse_history") or []),
+            vertex_resources=dict(info["_cur_vertex_resources"]),
+            auxiliary_maps=aux_snapshot(info),
+            texture_provenance=texture_provenance_snapshot(info),
+            geometry_match=_guarded_geometry_match(
+                geometry_match(info), cond_stack, filter_hashes),
+            skinning_bone_offset=info.get("_cur_skinning_bone_offset", 0),
+            skinning_remap_resources=dict(
+                info.get("_cur_compute_resources") or {}),
+            slot_textures=slot_snapshot(info),
+            texture_checks=texture_check_snapshot(info),
+        )
+        ib_phase, ib_scope = info.get("_cur_ib_scope") or (None, None)
+        scope = _branch_scope(cond_stack)
+        info["auto_draws" if automatic else "draws"].extend(_index_draws_at_join(
+            authored, info["index_binding_history"], visibility_vars,
+            info["vertex_binding_history"], public_animation_vars,
+            index_dominates=(ib_scope is not None and ib_phase == phase
+                             and scope[:len(ib_scope)] == ib_scope),
+            cache=info.setdefault("_join_cache", {})))
+
     def scan_commands(info, cond_stack, visiting, section_name, phase,
                       execution_path, values):
         draw_ordinal = 0
@@ -665,6 +723,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             if not values.active(cond_stack):
                 continue
             values.assign(line)
+            note_helper_assignment(info["_helper_args"], line)
             bone_offset = assignment_re(bone_offset_variables(), r"(\d+)").match(line)
             if bone_offset:
                 info["_cur_skinning_bone_offset"] = int(
@@ -823,68 +882,12 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 })
             match = re.fullmatch(r"drawindexed\s*=\s*(.*)", line, re.I)
             if match:
-                occurrence = DrawOccurrence(
-                    section_name, current_draw, execution_path)
                 automatic = match[1].strip().casefold() == "auto"
-                if automatic:
-                    info["drawindexed_auto"] = True
-                    info["auto_guards"].append(_condition_path(cond_stack))
-                arguments = ((None, 0, 0) if automatic else
-                             resolve_drawindexed(match[1], draw_constants))
-                if arguments is None:
-                    info["unresolved_draws"] = True
-                    continue
-                combined = DNF_TRUE
-                for frame in cond_stack:
-                    combined = dnf_and(combined, frame["cur"])
-                conditions = normalize_dnf(
-                    combined, tracked_vars, var_prefix, qualified_vars)
-                public_animation_vars = {
-                    f"{var_prefix or ''}{value}" for value in animation_vars}
-                conditions, animation_conditions = _split_animation_conditions(
-                    conditions, public_animation_vars)
-                source = line_source(raw)
-                if source:
-                    source = {
-                        **source,
-                        "occurrence": occurrence.to_dict(),
-                    }
-                    if automatic:
-                        source.update(phase=phase, conditional=bool(cond_stack))
-                        info["auto_sources"].append(source)
-                authored = AuthoredDrawCall(
-                    count=arguments[0], start=arguments[1],
-                    base=arguments[2], conditions=conditions,
-                    binding_conditions=normalize_dnf(
-                        combined, vertex_vars, var_prefix, qualified_vars),
-                    animation_conditions=animation_conditions,
-                    source=source,
-                    occurrence=occurrence,
-                    index_resource=info.get("_cur_ib"),
-                    diffuse_variants=_effective_role_assignments(
-                        info.get("_cur_diffuse_variants") or []),
-                    diffuse_history=_effective_role_assignments(
-                        info.get("_diffuse_history") or []),
-                    vertex_resources=dict(info["_cur_vertex_resources"]),
-                    auxiliary_maps=aux_snapshot(info),
-                    texture_provenance=texture_provenance_snapshot(info),
-                    geometry_match=_guarded_geometry_match(
-                        geometry_match(info), cond_stack, filter_hashes),
-                    skinning_bone_offset=info.get(
-                        "_cur_skinning_bone_offset", 0),
-                    skinning_remap_resources=dict(
-                        info.get("_cur_compute_resources") or {}),
-                    slot_textures=slot_snapshot(info),
-                    texture_checks=texture_check_snapshot(info),
-                )
-                ib_phase, ib_scope = info.get("_cur_ib_scope") or (None, None)
-                scope = _branch_scope(cond_stack)
-                info["auto_draws" if automatic else "draws"].extend(_index_draws_at_join(
-                    authored, info["index_binding_history"], visibility_vars,
-                    info["vertex_binding_history"], public_animation_vars,
-                    index_dominates=(ib_scope is not None and ib_phase == phase
-                                     and scope[:len(ib_scope)] == ib_scope),
-                    cache=info.setdefault("_join_cache", {})))
+                record_draw(
+                    info, (None, 0, 0) if automatic else
+                    resolve_drawindexed(match[1], draw_constants),
+                    automatic, raw, cond_stack, phase,
+                    DrawOccurrence(section_name, current_draw, execution_path))
             semantic = semantic_texture_assignment_re().match(line)
             if semantic:
                 role = _semantic_texture_role(semantic.group(1))
@@ -902,6 +905,23 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     info["_filter_texture_history"].clear()
             elif run_match:
                 target_name = _run_target_name(line, section_lookup)
+                external = (line.split("=", 1)[1].strip().replace("/", "\\").casefold()
+                            if target_name is None else None)
+                pending = info["_helper_args"]
+                if pending and target_name is None and external not in texture_check_sections():
+                    # An unparsed library call consumes the variables the mod
+                    # just wrote and may draw from them; see helper_draws.
+                    consumed, arguments = helper_draw_arguments(
+                        pending, values.values)
+                    values.discard(consumed)
+                    pending.clear()
+                    if arguments:
+                        record_draw(
+                            info, arguments, False, raw, cond_stack, phase,
+                            DrawOccurrence(section_name, None, execution_path
+                                           + ((section_name, current_run),)))
+                    elif arguments is None:
+                        info["unresolved_draws"] = True
                 if target_name is None or target_name in visiting:
                     # A recursive or unscanned call may write any variable.
                     values.forget()
@@ -914,7 +934,6 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                              execution_path + ((section_name, current_run),))
                     visiting.discard(target_name)
                 elif target_name is None:
-                    external = line.split("=", 1)[1].strip().replace("/", "\\").casefold()
                     external_checks = texture_check_sections()
                     if external in external_checks:
                         if command.phase is not None or phase == "pre":
@@ -938,7 +957,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             "vb0": None, "vb1": None, "vb2": None, "ib": None,
             "draws": [], "diffuse": None, "diffuse_pool": [], "src": None,
             "drawindexed_auto": False, "_cur_diffuse_variants": [],
-            "auto_sources": [],
+            "auto_sources": [], "_helper_args": [],
             "auto_draws": [], "auto_guards": [],
             "_diffuse_chain_key": None, "_diffuse_history": [],
             "_aux_maps": {}, "_texture_provenance": {},
@@ -960,7 +979,9 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 {*tracked_vars, *(qualified_vars or {})}),
         }
         for phase in ("pre", "post"):
+            info["_helper_args"].clear()
             scan(info, [], {name}, name, phase)
+        info.pop("_helper_args", None)
         info.pop("_cur_ib", None)
         info.pop("_cur_ib_scope", None)
         info.pop("_join_cache", None)

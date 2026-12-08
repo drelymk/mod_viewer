@@ -48,6 +48,12 @@
   `filter_index = M` with one hash; `FIRST_INDEX`/`INDEX_COUNT ==` guards give its
   range. This refines only the per-draw identity; the section's own hash keeps
   feeding stream, palette and merged-layout proofs. Ambiguity keeps the section hash.
+- An external `run` (defined in no parsed INI) draws only through `core.ini.helper_draws`:
+  exactly three explicitly qualified `$\ns\name` variables of one namespace, written in
+  authored order since the previous such call and each holding one known whole value,
+  are `(count, start, base)` and must be a triangle-list range. The call consumes them
+  and its line (never a `drawindexed`) is the draw's source. Three writes that fail the
+  proof keep the section unresolved; other shapes draw nothing. Never match by name.
 - A direct root INI anchors bounded depth/count discovery; never merge unrelated
   library/category folders. Resolve resources relative to the declaring INI but
   publish identities relative to the selected mod root.
