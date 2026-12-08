@@ -116,6 +116,14 @@ class RigExtraction:
             return None
         return self._grant_mappings(result[0], kind)
 
+    def mappings_path(self, kind, token):
+        """The validated path of a mappings file the native picker granted for *kind*."""
+        with self._lock:
+            mappings = self._mappings.get(token) if isinstance(token, str) else None
+        if not mappings or mappings["kind"] != kind:
+            raise ValueError("Choose the game's mappings file through the native picker first.")
+        return nte_runtime.validate_mappings(mappings["path"])
+
     def saved_source(self, kind):
         """Grants for the saved game folder and mappings, plus the saved AES key (None when unavailable)."""
         backends.require_backend(kind)
@@ -149,14 +157,11 @@ class RigExtraction:
         backends.require_backend(kind)
         with self._lock:
             folder = self._games.get(folder_token) if isinstance(folder_token, str) else None
-            mappings = self._mappings.get(mappings_token) if isinstance(mappings_token, str) else None
         if not folder or folder["kind"] != kind:
             raise ValueError("Choose the game folder through the native picker first.")
-        if not mappings or mappings["kind"] != kind:
-            raise ValueError("Choose the game's mappings file through the native picker first.")
+        mappings = self.mappings_path(kind, mappings_token)
         backends.validate_folder(kind, folder["path"])
-        return {"path": folder["path"], "mappings": nte_runtime.validate_mappings(mappings["path"]),
-                "key": nte_runtime.validate_key(key)}
+        return {"path": folder["path"], "mappings": mappings, "key": nte_runtime.validate_key(key)}
 
     def saved_game(self, kind):
         """Grant the folder saved in Settings, which was chosen through the native picker."""

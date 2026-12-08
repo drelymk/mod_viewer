@@ -162,10 +162,20 @@ def save_game_source(kind, path, key, mappings, config_file=None):
     return _paths(entries)
 
 
+_SETTING_KEYS = {"default_animation": DEFAULT_ANI_KEY, "aes_key": AES_KEY_KEY, "mappings": MAPPINGS_KEY}
+
+
 @config.transaction()
-def save_default_animation(kind, name, config_file=None):
-    """Set or (when *name* is blank) clear one game's default animation; other settings are kept."""
-    if not isinstance(name, str):
-        raise ValueError(f"Invalid default animation: {kind}.")
-    setting = name if name.strip() else None
-    return _default_animations(_update_entry(kind, config_file, settings={DEFAULT_ANI_KEY: setting}))
+def save_game_settings(kind, config_file=None, **settings):
+    """Set or clear (None or blank) the given settings of one game in one write.
+
+    Keyword names are the profile settings fields (``default_animation``, ``aes_key``, ``mappings``).
+    Settings that are not passed and the game folder are kept; values are never echoed in errors."""
+    if not settings or not set(settings) <= set(_SETTING_KEYS):
+        raise ValueError(f"Invalid game settings: {kind}.")
+    values = {}
+    for field, value in settings.items():
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"Invalid game setting {field}: {kind}.")
+        values[_SETTING_KEYS[field]] = (value or "").strip() or None
+    return _default_animations(_update_entry(kind, config_file, settings=values))

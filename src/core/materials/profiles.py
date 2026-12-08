@@ -50,7 +50,7 @@ class MaterialInterpretation:
     material_kind: str = "unknown"
     normal_xy: tuple[str, str] | None = None
     normal_source: str = "normal_map"
-    # These are diagnostic-only views of packed WuWa normal data.  They are
+    # These are diagnostic-only views of packed normal data.  They are
     # deliberately separate from metalness/specular so the packed B/A
     # channels cannot become stock PBR inputs by accident.
     normal_data_b: ChannelRef | None = None
@@ -83,20 +83,20 @@ class MaterialInterpretation:
     shadow_mask_strength: float = 0.5
     shadow_influence: float = 1.0
     direct_shadow_model: str | None = None
-    wuwa_shadow_process: float = 0.55
-    wuwa_shadow_front_offset: float = 0.4
-    wuwa_shadow_width: float = 0.01
+    classified_shadow_process: float = 0.55
+    classified_shadow_front_offset: float = 0.4
+    classified_shadow_width: float = 0.01
     # RabbitFX LightMap.G is a packed shadow/visibility classification.  It
     # is not a linear multiplier for the direct-light response.
-    wuwa_shadow_mask_cutoff: float = 0.1
+    classified_shadow_mask_cutoff: float = 0.1
     # Exact LightMap.G endpoints are commonly an un-authored/alternate packed
     # value rather than a RabbitFX shadow classification.  Ignore those
     # endpoints while retaining midrange authored classifications.
-    wuwa_shadow_mask_endpoint_tolerance: float = 0.01
-    wuwa_shadow_influence: float = 1.0
-    wuwa_specular_power: float = 1.0
-    wuwa_toon_specular_cutoff: float = 0.1
-    wuwa_specular_mask_cutoff: float = 0.5
+    classified_shadow_mask_endpoint_tolerance: float = 0.01
+    classified_shadow_influence: float = 1.0
+    body_specular_power: float = 1.0
+    body_toon_specular_cutoff: float = 0.1
+    body_specular_mask_cutoff: float = 0.5
     # Emission is only enabled by an explicit, game-owned colour binding.
     emission_source: str | None = None
     emission_strength: float = 1.0
@@ -115,10 +115,10 @@ class MaterialInterpretation:
         if self.normal_source not in ("normal_map", "normal_data"):
             raise ValueError(f"Unknown normal source: {self.normal_source}")
         if self.direct_shadow_model not in (
-                None, "zzz_toon", "genshin_toon", "wuwa_base"):
+                None, "toon_ndotl", "toon_shadow_mask", "classified_shadow"):
             raise ValueError(
                 f"Unknown direct shadow model: {self.direct_shadow_model}")
-        if self.direct_specular_model not in (None, "wuwa_body"):
+        if self.direct_specular_model not in (None, "packed_body_specular"):
             raise ValueError(
                 f"Unknown direct specular model: {self.direct_specular_model}")
         if self.emission_source not in (None, "emission_map_rgb"):
@@ -165,16 +165,16 @@ class MaterialInterpretation:
             "shadow_mask_strength": self.shadow_mask_strength,
             "shadow_influence": self.shadow_influence,
             "direct_shadow_model": self.direct_shadow_model,
-            "wuwa_shadow_process": self.wuwa_shadow_process,
-            "wuwa_shadow_front_offset": self.wuwa_shadow_front_offset,
-            "wuwa_shadow_width": self.wuwa_shadow_width,
-            "wuwa_shadow_mask_cutoff": self.wuwa_shadow_mask_cutoff,
-            "wuwa_shadow_mask_endpoint_tolerance": (
-                self.wuwa_shadow_mask_endpoint_tolerance),
-            "wuwa_shadow_influence": self.wuwa_shadow_influence,
-            "wuwa_specular_power": self.wuwa_specular_power,
-            "wuwa_toon_specular_cutoff": self.wuwa_toon_specular_cutoff,
-            "wuwa_specular_mask_cutoff": self.wuwa_specular_mask_cutoff,
+            "classified_shadow_process": self.classified_shadow_process,
+            "classified_shadow_front_offset": self.classified_shadow_front_offset,
+            "classified_shadow_width": self.classified_shadow_width,
+            "classified_shadow_mask_cutoff": self.classified_shadow_mask_cutoff,
+            "classified_shadow_mask_endpoint_tolerance": (
+                self.classified_shadow_mask_endpoint_tolerance),
+            "classified_shadow_influence": self.classified_shadow_influence,
+            "body_specular_power": self.body_specular_power,
+            "body_toon_specular_cutoff": self.body_toon_specular_cutoff,
+            "body_specular_mask_cutoff": self.body_specular_mask_cutoff,
             "emission_source": self.emission_source,
             "emission_strength": self.emission_strength,
         }

@@ -94,6 +94,9 @@ def test_bundled_profiles_define_the_supported_games():
     assert asset_spec("WWMI").rig_rest_positions is True
     assert asset_spec("GIMI").weightless_attachment is True
     assert asset_spec("hsr") is None
+    assert asset_spec("GIMI").add_fields == ("dump_folder",) and asset_spec("GIMI").folder_fields == ()
+    assert asset_spec("NTE").add_fields == ("character",)
+    assert asset_spec("NTE").folder_fields == ("game_folder", "aes_key", "mappings")
     assert [extraction_profile(backend).asset_type for backend in ("wuwa", "zzz", "gi")] == [
         "WWMI", "ZZMI", "GIMI"]
     assert asset_spec("GIMI").capture == "gimi"
@@ -285,6 +288,18 @@ _MINIMAL = {"schema": 1, "id": "examplegame", "label": "Example Game", "formats"
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
                                            "bogus": 1}),
                  "asset.bogus", id="unknown-asset-key"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           "add_fields": ["unknown_field"]}),
+                 "asset.add_fields", id="unknown-add-field"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           "folder_fields": ["aes_key", "aes_key"]}),
+                 "asset.folder_fields", id="duplicate-folder-field"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           "folder_fields": "aes_key"}),
+                 "asset.folder_fields", id="folder-fields-not-list"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           "settings_fields": ["folder"]}),
+                 "asset.settings_fields", id="unknown-settings-field"),
     pytest.param(lambda d: d.update(view={"bogus": 1}), "view.bogus", id="unknown-view-key"),
     pytest.param(lambda d: d.update(view={"upright_rotation": 1}), "view.upright_rotation",
                  id="upright-rotation-not-boolean"),

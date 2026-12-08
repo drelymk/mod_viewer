@@ -565,18 +565,18 @@
         </div>
       </label>
       <div id="afm-game-source" hidden>
-        <label class="modal-field">
+        <label id="afm-game-folder-row" class="modal-field">
           <span data-i18n="folder.gameFolder">Game folder</span>
           <div class="asset-folder-path-field">
             <input id="afm-game-path" type="text" readonly />
             <button id="afm-game-browse" type="button" data-i18n="modal.browse">Browse</button>
           </div>
         </label>
-        <label class="modal-field">
+        <label id="afm-game-key-row" class="modal-field">
           <span data-i18n="folder.aesKey">AES key</span>
           <input id="afm-game-key" type="text" autocomplete="off" spellcheck="false" placeholder="0x…" />
         </label>
-        <label class="modal-field">
+        <label id="afm-game-mappings-row" class="modal-field">
           <span data-i18n="folder.mappings">Mappings file</span>
           <div class="asset-folder-path-field">
             <input id="afm-game-mappings" type="text" readonly />
@@ -862,11 +862,24 @@
   <section class="modal panel-surface" role="dialog" aria-modal="true" aria-labelledby="game-settings-title">
     <h4 id="game-settings-title">Game settings</h4>
     <div id="game-settings-error" class="modal-error" role="alert"></div>
-    <label class="modal-field" for="game-settings-default-animation">
-      <span data-i18n="gameSettings.defaultAnimation">Default animation</span>
+    <label id="game-settings-default-animation-row" class="modal-field" for="game-settings-default-animation" hidden>
+      <span class="modal-field-label">
+        <span data-i18n="gameSettings.defaultAnimation">Default animation</span>
+        <span class="help-tip" tabindex="0" role="img" title="Animation names separated by ; in priority order, left to right. The first name that exactly matches an animation (case-insensitive) plays first. If none match, or the field is empty, the first animation plays." data-i18n-aria-label="gameSettings.defaultAnimationHint" data-i18n-title="gameSettings.defaultAnimationHint">?</span>
+      </span>
       <input id="game-settings-default-animation" type="text" maxlength="500" autocomplete="off" spellcheck="false">
     </label>
-    <p class="modal-field-hint" data-i18n="gameSettings.defaultAnimationHint">Animation names separated by ; in priority order, left to right. The first name that exactly matches an animation (case-insensitive) plays first. If none match, or the field is empty, the first animation plays.</p>
+    <label id="game-settings-key-row" class="modal-field" for="game-settings-key" hidden>
+      <span data-i18n="folder.aesKey">AES key</span>
+      <input id="game-settings-key" type="text" autocomplete="off" spellcheck="false" placeholder="0x…">
+    </label>
+    <label id="game-settings-mappings-row" class="modal-field" hidden>
+      <span data-i18n="folder.mappings">Mappings file</span>
+      <div class="asset-folder-path-field">
+        <input id="game-settings-mappings" type="text" readonly>
+        <button id="game-settings-mappings-browse" type="button" data-i18n="modal.browse">Browse</button>
+      </div>
+    </label>
     <div class="modal-actions">
       <button id="game-settings-cancel" type="button" data-i18n="common.cancel">Cancel</button>
       <button id="game-settings-save" type="button" data-i18n="common.save">Save</button>

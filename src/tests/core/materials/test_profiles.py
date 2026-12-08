@@ -16,9 +16,9 @@ def test_zzz_uses_light_map_g_for_metalness_and_material_map_b_for_specular():
     assert profile.material_id == ChannelRef("material_map", "r")
     assert profile.shadow_mask is None
     assert profile.emission_source is None
-    assert profile.direct_shadow_model == "zzz_toon"
+    assert profile.direct_shadow_model == "toon_ndotl"
     metadata = profile.to_metadata()
-    assert metadata["direct_shadow_model"] == "zzz_toon"
+    assert metadata["direct_shadow_model"] == "toon_ndotl"
     assert metadata["normal_source"] == "normal_map"
     assert metadata["normal_xy"] == ["r", "g"]
 
@@ -30,19 +30,19 @@ def test_genshin_uses_light_map_r_response_and_g_toon_shadow():
     assert profile.emission_source is None
     assert profile.shadow_mask == ChannelRef("light_map", "g")
     assert profile.material_id == ChannelRef("light_map", "a")
-    assert profile.material_id_decoder == "genshin_5_region"
+    assert profile.material_id_decoder == "five_region_scalar"
     assert profile.metalness == ChannelRef("light_map", "r")
     assert profile.specular == ChannelRef("light_map", "r")
     assert profile.specular_area == ChannelRef("light_map", "b")
-    assert profile.direct_shadow_model == "genshin_toon"
+    assert profile.direct_shadow_model == "toon_shadow_mask"
     metadata = profile.to_metadata()
-    assert metadata["direct_shadow_model"] == "genshin_toon"
+    assert metadata["direct_shadow_model"] == "toon_shadow_mask"
     assert metadata["normal_source"] == "normal_map"
     assert metadata["normal_xy"] == ["r", "g"]
 
 
 def test_material_profile_accepts_known_toon_models_and_rejects_unknown():
-    for model in ("zzz_toon", "genshin_toon", "wuwa_base"):
+    for model in ("toon_ndotl", "toon_shadow_mask", "classified_shadow"):
         profile = MaterialInterpretation(
             id="test", game="test", texture_api="test",
             direct_shadow_model=model)
@@ -93,11 +93,11 @@ def test_wuwa_rabbitfx_alone_enables_validated_shadow_semantics():
     profile = material_profile_for("wuwa", "rabbitfx")
 
     assert profile.shadow_mask == ChannelRef("light_map", "g")
-    assert profile.direct_shadow_model == "wuwa_base"
+    assert profile.direct_shadow_model == "classified_shadow"
     assert profile.emission_source == "emission_map_rgb"
     assert profile.to_metadata()["emission_source"] == "emission_map_rgb"
     metadata = profile.to_metadata()
-    assert metadata["direct_shadow_model"] == "wuwa_base"
+    assert metadata["direct_shadow_model"] == "classified_shadow"
 
 
 def test_wuwa_rabbitfx_body_is_the_only_first_specialized_profile():
@@ -109,7 +109,7 @@ def test_wuwa_rabbitfx_body_is_the_only_first_specialized_profile():
     assert body.normal_data_a == ChannelRef("normal_data", "a")
     assert body.toon_specular_mask == ChannelRef("normal_data", "b")
     assert body.metal_route == ChannelRef("normal_data", "a")
-    assert body.direct_specular_model == "wuwa_body"
+    assert body.direct_specular_model == "packed_body_specular"
     assert body.metalness is None
     assert body.specular is None
 

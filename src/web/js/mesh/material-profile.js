@@ -155,9 +155,9 @@ function normalizeDebugMode(mode) {
   return Object.hasOwn(DEBUG_MODE_VALUES, mode) ? mode : 'off';
 }
 
-/** Decode the scalar LightMap.A region value used by the Genshin profile. */
+/** Decode a scalar material-id channel (`five_region_scalar`) into its authored region number. */
 export function decodeMaterialIdValue(raw, decoder) {
-  if (decoder !== 'genshin_5_region') return 0;
+  if (decoder !== 'five_region_scalar') return 0;
   if (raw > 0.8) return 2;
   if (raw >= 0.6) return 5;
   if (raw > 0.4) return 3;
@@ -224,7 +224,7 @@ function createSpecularResponseNode(profile, bindings) {
 
 function createMaterialIdNode(profile, bindings) {
   const ref = profile?.material_id;
-  if (!validRef(ref) || profile?.material_id_decoder !== 'genshin_5_region') {
+  if (!validRef(ref) || profile?.material_id_decoder !== 'five_region_scalar') {
     return float(0);
   }
   const raw = channelNode(ref, bindings);
@@ -511,7 +511,7 @@ function replaceDirectDiffuse(reflectedLight, diffuseBefore, lightColor, irradia
   reflectedLight.directDiffuse.assign(diffuseBefore.add(toonDiffuse));
 }
 
-class ZzzLightingModel extends ThreePhysicalLightingModel {
+class ToonNdotLLightingModel extends ThreePhysicalLightingModel {
   constructor(material, state) {
     super(...physicalLightingFlags(material));
     this.gameMaterialState = state;
@@ -519,7 +519,7 @@ class ZzzLightingModel extends ThreePhysicalLightingModel {
 
   direct(lightData, builder) {
     const { lightDirection, lightColor, reflectedLight } = lightData;
-    const diffuseBefore = reflectedLight.directDiffuse.toVar('zzzDirectDiffuseBefore');
+    const diffuseBefore = reflectedLight.directDiffuse.toVar('toonNdotlDirectDiffuseBefore');
     super.direct(lightData, builder);
 
     const factor = toonDiffuseFactor(this.gameMaterialState, lightDirection, toonLightCoordinate(lightDirection));
@@ -528,11 +528,11 @@ class ZzzLightingModel extends ThreePhysicalLightingModel {
 }
 
 /**
- * Genshin's LightMap.G is a per-light toon-shadow mask. The lighting model
+ * `toon_shadow_mask`: the profile's shadow mask is a per-light toon-shadow mask. The lighting model
  * captures only the direct diffuse contribution produced by the current
  * light, leaving indirect terms untouched.
  */
-class GenshinLightingModel extends ThreePhysicalLightingModel {
+class ToonShadowMaskLightingModel extends ThreePhysicalLightingModel {
   constructor(material, state) {
     super(...physicalLightingFlags(material));
     this.gameMaterialState = state;
@@ -597,12 +597,12 @@ class GenshinLightingModel extends ThreePhysicalLightingModel {
 }
 
 /**
- * WuWa's validated base response uses LightMap.G as an authored shadow mask
- * over a direct-light N·L boundary.  Like the Genshin model, only the direct
+ * `classified_shadow`: the profile's shadow mask is a packed shadow classification
+ * over a direct-light N·L boundary.  Like the toon shadow-mask model, only the direct
  * diffuse contribution produced by this invocation is replaced, so multiple
  * directional lights remain additive and indirect terms are untouched.
  */
-class WuwaLightingModel extends ThreePhysicalLightingModel {
+class ClassifiedShadowLightingModel extends ThreePhysicalLightingModel {
   constructor(material, state) {
     super(...physicalLightingFlags(material));
     this.gameMaterialState = state;
@@ -610,44 +610,46 @@ class WuwaLightingModel extends ThreePhysicalLightingModel {
 
   direct(lightData, builder) {
     const { lightDirection, reflectedLight } = lightData;
-    const diffuseBefore = reflectedLight.directDiffuse.toVar('wuwaDirectDiffuseBefore');
+    const diffuseBefore = reflectedLight.directDiffuse.toVar('classifiedDirectDiffuseBefore');
     super.direct(lightData, builder);
 
     const {
       profile,
       bindings,
-      wuwaShadowProcessNode,
-      wuwaShadowFrontOffsetNode,
-      wuwaShadowWidthNode,
-      wuwaShadowMaskCutoffNode,
-      wuwaShadowMaskEndpointToleranceNode,
-      wuwaShadowInfluenceNode,
+      classifiedShadowProcessNode,
+      classifiedShadowFrontOffsetNode,
+      classifiedShadowWidthNode,
+      classifiedShadowMaskCutoffNode,
+      classifiedShadowMaskEndpointToleranceNode,
+      classifiedShadowInfluenceNode,
       toonEnabledNode,
     } = this.gameMaterialState;
     const maskRef = profile.shadow_mask;
     const maskBinding = validRef(maskRef) ? bindings[maskRef.source] : null;
     const ndotl = normalView.dot(lightDirection);
-    const area = ndotl.add(wuwaShadowFrontOffsetNode);
-    const width = wuwaShadowWidthNode.add(0.25).clamp(0, 1);
-    const lightBoundary = smoothstep(wuwaShadowProcessNode, wuwaShadowProcessNode.add(width), area);
+    const area = ndotl.add(classifiedShadowFrontOffsetNode);
+    const width = classifiedShadowWidthNode.add(0.25).clamp(0, 1);
+    const lightBoundary = smoothstep(classifiedShadowProcessNode, classifiedShadowProcessNode.add(width), area);
     const authoredMask = maskBinding ? enabledChannelNode(maskRef, bindings, 1) : float(1);
     // LightMap.G is a packed visibility classification, not a linear
     // brightness value.  Multiplying by raw G can make a RabbitFX component
     // nearly black in all-map mode when its valid authored values are below
     // 0.5.
-    const classifiedVisibility = authoredMask.greaterThanEqual(wuwaShadowMaskCutoffNode).select(float(1), float(0));
+    const classifiedVisibility = authoredMask
+      .greaterThanEqual(classifiedShadowMaskCutoffNode)
+      .select(float(1), float(0));
     // A value at either endpoint is not a usable authored classification for
     // every RabbitFX LightMap.  Treat it as an absent mask so binary/alternate
     // packed maps do not erase the key light.  Midrange values retain the
     // validated shadow behavior.
-    const endpointTolerance = wuwaShadowMaskEndpointToleranceNode;
+    const endpointTolerance = classifiedShadowMaskEndpointToleranceNode;
     const endpointInvalid = authoredMask
       .lessThanEqual(endpointTolerance)
       .select(float(1), authoredMask.greaterThanEqual(float(1).sub(endpointTolerance)).select(float(1), float(0)));
     const endpointAwareVisibility = endpointInvalid.greaterThan(0).select(float(1), classifiedVisibility);
     const authoredVisibility = endpointTolerance.greaterThan(0).select(endpointAwareVisibility, classifiedVisibility);
     const shadowArea = lightBoundary.mul(authoredVisibility).clamp(0, 1);
-    const effectiveInfluence = wuwaShadowInfluenceNode.mul(toonEnabledNode);
+    const effectiveInfluence = classifiedShadowInfluenceNode.mul(toonEnabledNode);
     const computedFactor = mix(float(1), shadowArea, effectiveInfluence);
     // A missing Lightmap is an explicit no-mask case, not permission to
     // borrow Diffuse.A or a Normalmap channel.
@@ -660,45 +662,45 @@ class WuwaLightingModel extends ThreePhysicalLightingModel {
 
 /** Map HoyoToon's packed body-metal route (A) to the physical-specular fallback weight. */
 /** Evaluate the authored route curve for CPU-side checks. */
-export function wuwaMetalRouteValue(value) {
+export function packedMetalRouteValue(value) {
   const raw = Math.min(Math.max(Number(value), 0), 1);
   const shaped = raw > 0.00000003 ? Math.pow(raw, 0.1) : 0;
   return Math.min(Math.max(((1 - shaped) * 19.899 + 0.1) * -999 + 1000, 0), 1);
 }
 
-export function wuwaMetalRouteNode(a) {
+export function packedMetalRouteNode(a) {
   const raw = a.clamp(0, 1);
   const shaped = raw.greaterThan(0.00000003).select(raw.pow(float(0.1)), float(0));
   return float(1).sub(shaped).mul(19.899).add(0.1).mul(-999).add(1000).clamp(0, 1);
 }
 
-/** WuWa RabbitFX body response layered on top of the validated shadow model. */
-class WuwaBodyLightingModel extends WuwaLightingModel {
+/** `packed_body_specular`: packed body specular response layered on top of the classified shadow model. */
+class ClassifiedBodyLightingModel extends ClassifiedShadowLightingModel {
   direct(lightData, builder) {
     const { reflectedLight } = lightData;
-    const specularBefore = reflectedLight.directSpecular.toVar('wuwaBodyDirectSpecularBefore');
+    const specularBefore = reflectedLight.directSpecular.toVar('classifiedBodyDirectSpecularBefore');
     super.direct(lightData, builder);
 
     const {
       bindings,
-      wuwaSpecularPowerNode,
-      wuwaToonSpecularCutoffNode,
-      wuwaSpecularMaskCutoffNode,
+      bodySpecularPowerNode,
+      bodyToonSpecularCutoffNode,
+      bodySpecularMaskCutoffNode,
       toonSpecularMaskNode,
       metalRouteNode,
     } = this.gameMaterialState;
     const physicalSpecular = reflectedLight.directSpecular.sub(specularBefore);
     const halfDirection = lightData.lightDirection.add(positionViewDirection).normalize();
     const ndoth = normalView.dot(halfDirection).clamp(0, 1);
-    const specTerm = ndoth.max(0.001).pow(wuwaSpecularPowerNode);
-    const shapeGate = step(wuwaToonSpecularCutoffNode, specTerm);
+    const specTerm = ndoth.max(0.001).pow(bodySpecularPowerNode);
+    const shapeGate = step(bodyToonSpecularCutoffNode, specTerm);
     const packedB = toonSpecularMaskNode;
     const packedA = metalRouteNode;
-    const maskGate = step(wuwaSpecularMaskCutoffNode, packedB);
+    const maskGate = step(bodySpecularMaskCutoffNode, packedB);
     const exponent = mix(float(0.5), float(2.0), packedB);
     const responseColor = diffuseColor.rgb.clamp(0.001, 1).pow(exponent);
     // LightMap.G is the validated direct-diffuse shadow mask applied by the
-    // base WuWa lighting model above. It must not zero the body's highlight:
+    // classified shadow lighting model above. It must not zero the body's highlight:
     // diffuse-only mode disables that map and otherwise changes the
     // specular result merely by changing the viewer display mode.
     const toonSpecular = physicalSpecular.mul(responseColor).mul(shapeGate).mul(float(1).sub(packedA).clamp(0, 1));
@@ -709,7 +711,7 @@ class WuwaBodyLightingModel extends WuwaLightingModel {
     // for direct specular. When B is authored, it still selects the toon
     // response above.
     const authoredSpecular = mix(physicalSpecular, toonSpecular, maskGate);
-    const replacement = mix(authoredSpecular, physicalSpecular, wuwaMetalRouteNode(packedA));
+    const replacement = mix(authoredSpecular, physicalSpecular, packedMetalRouteNode(packedA));
     // The packed source is optional.  A missing/failed Normalmap must retain
     // the exact PR18 physical direct-specular contribution.
     const normalDataBinding = bindings.normal_data;
@@ -720,16 +722,16 @@ class WuwaBodyLightingModel extends WuwaLightingModel {
 
 function createGameLightingModel(material, state, { allowPackedSpecializations = true } = {}) {
   switch (state?.profile?.direct_shadow_model) {
-    case 'zzz_toon':
-      return new ZzzLightingModel(material, state);
-    case 'genshin_toon':
-      return new GenshinLightingModel(material, state);
-    case 'wuwa_base':
+    case 'toon_ndotl':
+      return new ToonNdotLLightingModel(material, state);
+    case 'toon_shadow_mask':
+      return new ToonShadowMaskLightingModel(material, state);
+    case 'classified_shadow':
       if (allowPackedSpecializations) {
-        if (state.profile.direct_specular_model === 'wuwa_body') {
-          return new WuwaBodyLightingModel(material, state);
+        if (state.profile.direct_specular_model === 'packed_body_specular') {
+          return new ClassifiedBodyLightingModel(material, state);
         }
-        return new WuwaLightingModel(material, state);
+        return new ClassifiedShadowLightingModel(material, state);
       }
       break;
   }
@@ -798,7 +800,7 @@ export function configureGameMaterial(material, profile, options = {}) {
   const normalSource =
     profileNormalXY(resolvedProfile) && resolvedProfile.normal_source === 'normal_data' ? 'normal_data' : 'normal_map';
   const hasMaterialId =
-    hasUv && validRef(resolvedProfile.material_id) && resolvedProfile.material_id_decoder === 'genshin_5_region';
+    hasUv && validRef(resolvedProfile.material_id) && resolvedProfile.material_id_decoder === 'five_region_scalar';
   const hasSpecularArea = hasUv && validRef(resolvedProfile.specular_area);
   const hasShadowMask = hasUv && validRef(resolvedProfile.shadow_mask);
   const hasNormalDataB = hasUv && validRef(resolvedProfile.normal_data_b);
@@ -824,15 +826,17 @@ export function configureGameMaterial(material, profile, options = {}) {
     toonEnabledNode: uniform(false),
     shadowMaskStrengthNode: uniform(numericOr(profile?.shadow_mask_strength, 0.5)),
     shadowInfluenceNode: uniform(numericOr(profile?.shadow_influence, 1.0)),
-    wuwaShadowProcessNode: uniform(numericOr(profile?.wuwa_shadow_process, 0.55)),
-    wuwaShadowFrontOffsetNode: uniform(numericOr(profile?.wuwa_shadow_front_offset, 0.4)),
-    wuwaShadowWidthNode: uniform(numericOr(profile?.wuwa_shadow_width, 0.01)),
-    wuwaShadowMaskCutoffNode: uniform(numericOr(profile?.wuwa_shadow_mask_cutoff, 0.1)),
-    wuwaShadowMaskEndpointToleranceNode: uniform(numericOr(profile?.wuwa_shadow_mask_endpoint_tolerance, 0.01)),
-    wuwaShadowInfluenceNode: uniform(numericOr(profile?.wuwa_shadow_influence, 1.0)),
-    wuwaSpecularPowerNode: uniform(numericOr(profile?.wuwa_specular_power, 1.0)),
-    wuwaToonSpecularCutoffNode: uniform(numericOr(profile?.wuwa_toon_specular_cutoff, 0.1)),
-    wuwaSpecularMaskCutoffNode: uniform(numericOr(profile?.wuwa_specular_mask_cutoff, 0.5)),
+    classifiedShadowProcessNode: uniform(numericOr(profile?.classified_shadow_process, 0.55)),
+    classifiedShadowFrontOffsetNode: uniform(numericOr(profile?.classified_shadow_front_offset, 0.4)),
+    classifiedShadowWidthNode: uniform(numericOr(profile?.classified_shadow_width, 0.01)),
+    classifiedShadowMaskCutoffNode: uniform(numericOr(profile?.classified_shadow_mask_cutoff, 0.1)),
+    classifiedShadowMaskEndpointToleranceNode: uniform(
+      numericOr(profile?.classified_shadow_mask_endpoint_tolerance, 0.01),
+    ),
+    classifiedShadowInfluenceNode: uniform(numericOr(profile?.classified_shadow_influence, 1.0)),
+    bodySpecularPowerNode: uniform(numericOr(profile?.body_specular_power, 1.0)),
+    bodyToonSpecularCutoffNode: uniform(numericOr(profile?.body_toon_specular_cutoff, 0.1)),
+    bodySpecularMaskCutoffNode: uniform(numericOr(profile?.body_specular_mask_cutoff, 0.5)),
     materialIdNode: float(0),
     specularAreaNode: float(1),
     shadowMaskNode: float(0),

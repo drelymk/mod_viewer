@@ -123,9 +123,9 @@ def viewer(edge_browser, frontend_url):
           window.pywebview = {api: {
             get_viewer_preferences: call('preferencesRead', () => window.__fixturePreferences()),
             get_game_profiles: call('gameProfiles', {games: [
-              {id: 'genshin', label: 'Genshin Impact', assetType: 'GIMI', view: {uprightRotation: false, initialRotationYDeg: 0}},
-              {id: 'zzz', label: 'Zenless Zone Zero', assetType: 'ZZMI', view: {uprightRotation: true, initialRotationYDeg: 0}},
-              {id: 'wuwa', label: 'Wuthering Waves', assetType: 'WWMI', view: {uprightRotation: true, initialRotationYDeg: 180}},
+              {id: 'genshin', label: 'Genshin Impact', assetType: 'GIMI', addAssetFields: ['dump_folder'], folderFields: [], view: {uprightRotation: false, initialRotationYDeg: 0}},
+              {id: 'zzz', label: 'Zenless Zone Zero', assetType: 'ZZMI', addAssetFields: ['dump_folder'], folderFields: [], view: {uprightRotation: true, initialRotationYDeg: 0}},
+              {id: 'wuwa', label: 'Wuthering Waves', assetType: 'WWMI', addAssetFields: ['dump_folder'], folderFields: [], view: {uprightRotation: true, initialRotationYDeg: 180}},
               {id: 'hsr', label: 'Honkai: Star Rail', assetType: null, view: {uprightRotation: false, initialRotationYDeg: 0}},
             ]}),
             set_viewer_preferences: call('preferencesSave', changes => window.__fixturePreferences(changes)),

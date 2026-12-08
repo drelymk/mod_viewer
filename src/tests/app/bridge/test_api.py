@@ -61,7 +61,7 @@ EXPECTED_API_METHODS = {
     "select_game_directory",
     "clear_game_directory",
     "get_game_default_animations",
-    "set_game_default_animation",
+    "set_game_settings",
     "get_game_index_status",
     "get_game_source",
     "list_game_characters",
@@ -205,6 +205,8 @@ def test_game_profiles_bridge_is_a_read_only_profile_listing():
     by_id = {game["id"]: game for game in games}
     assert [game["id"] for game in games] == ["genshin", "zzz", "wuwa", "hsr", "nte"]
     assert by_id["zzz"] == {"id": "zzz", "label": "Zenless Zone Zero", "assetType": "ZZMI",
+                            "addAssetFields": ["dump_folder"], "folderFields": [],
+                            "settingsFields": ["default_animation"],
                             "view": {"uprightRotation": True, "initialRotationYDeg": 0.0}}
     assert by_id["hsr"]["assetType"] is None
 

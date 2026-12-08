@@ -6,6 +6,8 @@
   "order": 10,
   "asset": {
     "type": "GIMI",
+    "add_fields": ["dump_folder"],
+    "settings_fields": ["default_animation"],
     "layout": "hash_components",
     "index_dialect": "gimi",
     "texture_api": "gimi",
@@ -43,7 +45,7 @@
         ],
         "shadow_mask": "light_map.g",
         "material_id": "light_map.a",
-        "material_id_decoder": "genshin_5_region",
+        "material_id_decoder": "five_region_scalar",
         "metalness": "light_map.r",
         "specular": "light_map.r",
         "specular_area": "light_map.b",
@@ -58,7 +60,7 @@
         "shadow_softness": 0.04,
         "shadow_level": 0.35,
         "shadow_influence": 0.45,
-        "direct_shadow_model": "genshin_toon"
+        "direct_shadow_model": "toon_shadow_mask"
       },
       "notes": [
         "LightMap G is the validated first toon-shadow input; A classifies the authored material region and B gates the toon highlight area, all read from the same intact packed texture.",

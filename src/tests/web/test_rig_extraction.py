@@ -195,13 +195,13 @@ def test_settings_game_default_animation_dialog_saves_and_cancels(module_page):
       document.body.innerHTML = new DOMParser().parseFromString(html,'text/html').body.innerHTML;
       let defaults = {GIMI:'Idle'};const saves=[];
       window.pywebview={api:{
-        get_game_profiles:async()=>({games:[{id:'genshin',label:'Genshin Impact',assetType:'GIMI'},{id:'zzz',label:'Zenless Zone Zero',assetType:'ZZMI'},{id:'wuwa',label:'Wuthering Waves',assetType:'WWMI'},{id:'hsr',label:'Honkai: Star Rail',assetType:null}]}),
+        get_game_profiles:async()=>({games:[{id:'genshin',label:'Genshin Impact',assetType:'GIMI',settingsFields:['default_animation']},{id:'zzz',label:'Zenless Zone Zero',assetType:'ZZMI'},{id:'wuwa',label:'Wuthering Waves',assetType:'WWMI'},{id:'hsr',label:'Honkai: Star Rail',assetType:null}]}),
         get_game_extraction_support:async()=>({GIMI:{extraction:false,index:false},ZZMI:{extraction:false,index:false},WWMI:{extraction:false,index:false}}),
         get_viewer_preferences:async()=>({value:{}}),
         get_game_folders:async()=>({value:{}}),
         get_game_default_animations:async()=>({value:{...defaults}}),
-        set_game_default_animation:async(kind,name)=>{
-          saves.push([kind,name]);defaults={...defaults,[kind]:name.trim()};
+        set_game_settings:async(kind,values)=>{
+          saves.push([kind,values.defaultAnimation]);defaults={...defaults,[kind]:values.defaultAnimation.trim()};
           return {value:{...defaults}};
         },
       }};
@@ -215,7 +215,11 @@ def test_settings_game_default_animation_dialog_saves_and_cancels(module_page):
       const configVisible=!config.hidden;
       const indexHidden=row.querySelector('.settings-game-index').hidden;
       config.click();await settle();
+      const visible=id=>getComputedStyle(document.getElementById('game-settings-'+id+'-row')).display!=='none';
       const opened={shown:backdrop.classList.contains('show'),prefilled:input.value,
+        rows:['default-animation','key','mappings'].map(visible),
+        tip:document.querySelector('#game-settings-default-animation-row .help-tip').title.includes('priority order'),
+        noHint:!document.querySelector('[data-i18n="gameSettings.defaultAnimationHint"]:not(.help-tip)'),
         title:document.getElementById('game-settings-title').textContent};
       input.value='Run';
       document.getElementById('game-settings-save').click();await settle();
@@ -227,6 +231,47 @@ def test_settings_game_default_animation_dialog_saves_and_cancels(module_page):
         cancelSaves:saves.length,cancelClosed:!backdrop.classList.contains('show')};
     }''')
     assert result['configVisible'] and result['indexHidden']
-    assert result['opened'] == {'shown': True, 'prefilled': 'Idle', 'title': 'GIMI settings'}
+    assert result['opened'] == {
+        'shown': True, 'prefilled': 'Idle', 'title': 'GIMI settings', 'rows': [True, False, False],
+        'tip': True, 'noHint': True}
     assert result['afterSave']['saves'] == [['GIMI', 'Run']] and result['afterSave']['closed']
     assert result['cancelSaves'] == 1 and result['cancelClosed']
+
+
+def test_settings_game_dialog_shows_source_settings_only_for_profiles_that_list_them(module_page):
+    result = module_page.evaluate('''async () => {
+      const html = await (await fetch('./index.html')).text();
+      document.body.innerHTML = new DOMParser().parseFromString(html,'text/html').body.innerHTML;
+      const saves=[];
+      window.pywebview={api:{
+        get_game_profiles:async()=>({games:[
+          {id:'genshin',label:'Genshin Impact',assetType:'GIMI',settingsFields:['default_animation']},
+          {id:'source',label:'Source',assetType:'SRCMI',settingsFields:['aes_key','mappings']}]}),
+        get_game_extraction_support:async()=>({}),
+        get_viewer_preferences:async()=>({value:{}}),
+        get_game_folders:async()=>({value:{}}),
+        get_game_default_animations:async()=>({value:{}}),
+        get_game_source:async()=>({key:'0xabc',mappings:{token:'saved-token',path:'saved.usmap'},folder:null}),
+        select_game_mappings:async()=>({token:'picked-token',path:'picked.usmap',kind:'SRCMI'}),
+        set_game_settings:async(kind,values)=>{saves.push([kind,values]);return {value:{}};},
+      }};
+      const {initSettingsDialog}=await import('./js/ui/settings.js');
+      initSettingsDialog();
+      const settle=()=>new Promise(r=>setTimeout(r,20));await settle();
+      const $=id=>document.getElementById('game-settings-'+id);
+      const visible=id=>getComputedStyle($(id+'-row')).display!=='none';
+      const rows=()=>['default-animation','key','mappings'].map(visible);
+      document.querySelector('.settings-game-row[data-game-kind="GIMI"] .settings-game-config').click();await settle();
+      const plain=rows();
+      $('cancel').click();await settle();
+      document.querySelector('.settings-game-row[data-game-kind="SRCMI"] .settings-game-config').click();await settle();
+      const source={rows:rows(),key:$('key').value,mappings:$('mappings').value};
+      $('mappings-browse').click();await settle();
+      $('key').value='0xdef';
+      $('save').click();await settle();
+      return {plain,source,picked:$('mappings').value,saves,closed:!$('backdrop').classList.contains('show')};
+    }''')
+    assert result['plain'] == [True, False, False]
+    assert result['source'] == {'rows': [False, True, True], 'key': '0xabc', 'mappings': 'saved.usmap'}
+    assert result['picked'] == 'picked.usmap' and result['closed']
+    assert result['saves'] == [['SRCMI', {'aesKey': '0xdef', 'mappingsToken': 'picked-token'}]]

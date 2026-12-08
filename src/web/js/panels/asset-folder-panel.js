@@ -2,7 +2,7 @@
 
 import { confirmDialog } from '../ui/dialogs.js';
 import { bridgeReady } from '../app/bridge.js';
-import { assetTypes } from '../app/game-profiles.js';
+import { assetFields, assetTypes } from '../app/game-profiles.js';
 import { createFolderRegistryPanel } from './folder-registry-panel.js';
 import { createIcon } from '../ui/ui-icons.js';
 import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
@@ -71,12 +71,16 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
 
   let editorMode = 'add';
   let originalPath = null;
-  let gameSourceTypes = new Set();
   let gameLoadRevision = 0;
   let gameGrants = { folder: null, mappings: null };
   let rootTypes = [];
   const gameInputs = {
     section: $('afm-game-source'),
+    rows: {
+      game_folder: $('afm-game-folder-row'),
+      aes_key: $('afm-game-key-row'),
+      mappings: $('afm-game-mappings-row'),
+    },
     path: $('afm-game-path'),
     browse: $('afm-game-browse'),
     key: $('afm-game-key'),
@@ -109,7 +113,6 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
   });
 
   const extraction = initAssetExtractionDialog({
-    isGameSource: (type) => gameSourceTypes.has(type),
     onSaved: (response, original) => {
       for (const entry of response.folders || []) {
         tree.updateRoot(entry, { refreshChildren: true });
@@ -126,15 +129,6 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
       }
     },
   });
-
-  // Game-source types (folder, AES key and mappings from the game) come from the bridge's capabilities.
-  void bridgeReady()
-    .then((api) => api.get_game_extraction_support())
-    .then((support) => {
-      gameSourceTypes = new Set(Object.keys(support || {}).filter((kind) => support[kind]?.gameSource));
-      void loadGameSource(typeInput.value);
-    })
-    .catch(() => {});
 
   typeInput.replaceChildren(
     ...assetTypes().map((value) => {
@@ -327,13 +321,14 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
     gameInputs.mappings.value = '';
   }
 
-  // Shows the game-source fields for a game-source type and prefills its saved folder, key and mappings.
+  // Shows the game-source fields the type's profile lists and prefills its saved folder, key and mappings.
   async function loadGameSource(type) {
     const revision = ++gameLoadRevision;
     clearGameSource();
-    const enabled = gameSourceTypes.has(type);
-    gameInputs.section.hidden = !enabled;
-    if (!enabled) return;
+    const fields = assetFields(type, 'folder');
+    for (const [field, row] of Object.entries(gameInputs.rows)) row.hidden = !fields.has(field);
+    gameInputs.section.hidden = fields.size === 0;
+    if (!fields.size) return;
     try {
       const saved = await (await bridgeReady()).get_game_source(type);
       if (revision !== gameLoadRevision) return;
@@ -433,19 +428,22 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
       setTextError(modalError, t('folder.chooseBrowse'));
       return;
     }
-    const gameType = gameSourceTypes.has(typeInput.value);
+    const fields = assetFields(typeInput.value, 'folder');
+    const gameType = fields.size > 0;
     let game = null;
     if (gameType) {
-      const key = gameInputs.key.value.trim();
-      if (!gameGrants.folder || !gameGrants.mappings || !key) {
+      const key = fields.has('aes_key') ? gameInputs.key.value.trim() : null;
+      const folder = fields.has('game_folder') ? gameGrants.folder : null;
+      const mappings = fields.has('mappings') ? gameGrants.mappings : null;
+      if (
+        (fields.has('game_folder') && !folder) ||
+        (fields.has('mappings') && !mappings) ||
+        (fields.has('aes_key') && !key)
+      ) {
         setTextError(modalError, t('folder.gameSourceRequired'));
         return;
       }
-      game = {
-        folder: gameGrants.folder.token,
-        mappings: gameGrants.mappings.token,
-        key,
-      };
+      game = { folder: folder?.token ?? null, mappings: mappings?.token ?? null, key };
     }
     const originalSaveText = editorMode === 'edit' ? t('common.save') : t('common.add');
     editorBusy = true;

@@ -1,9 +1,10 @@
-// Native-picked dumps feed the compact asset extractor; game-source Asset Folders build from a character.
+// The Asset type's profile lists the dialog fields: a dump folder feeds the compact asset extractor, a character builds from a game source.
+import { assetFields } from '../app/game-profiles.js';
 import { bridgeReady } from '../app/bridge.js';
 import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
 import { bindModalDismiss, setModalError } from '../ui/modal-shell.js';
 
-export function initAssetExtractionDialog({ onSaved, isGameSource = () => false }) {
+export function initAssetExtractionDialog({ onSaved }) {
   const $ = (id) => document.getElementById(id);
   const backdrop = $('asset-extract-backdrop');
   const form = $('asset-extract-form');
@@ -21,6 +22,7 @@ export function initAssetExtractionDialog({ onSaved, isGameSource = () => false 
   let picking = false;
   let revision = 0;
   let gameMode = false;
+  let dumpShown = true;
   let nameTouched = false;
 
   function message(text = '') {
@@ -104,7 +106,7 @@ export function initAssetExtractionDialog({ onSaved, isGameSource = () => false 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (busy || picking) return;
-    if (!name.value.trim() || (!gameMode && !dump.value)) {
+    if (!name.value.trim() || (dumpShown && !dump.value)) {
       message(t('asset.required'));
       return;
     }
@@ -140,12 +142,14 @@ export function initAssetExtractionDialog({ onSaved, isGameSource = () => false 
       revision++;
       const request = revision;
       entry = selected;
-      gameMode = Boolean(assetType) && isGameSource(assetType);
+      const fields = assetFields(assetType, 'addAsset');
+      gameMode = fields.has('character');
+      dumpShown = fields.has('dump_folder');
       nameTouched = Boolean(selected.asset);
       name.value = selected.asset ? selected.name : '';
       dump.value = '';
       character.replaceChildren();
-      dumpRow.hidden = gameMode;
+      dumpRow.hidden = !dumpShown;
       characterRow.hidden = !gameMode;
       message();
       setBusy(false);

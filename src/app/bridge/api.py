@@ -17,7 +17,7 @@ from app.assets.game_extract import backends
 from app.runtime import instance
 from app.runtime.update_check import UpdateCheck
 from app.settings import game_folders
-from core.games.registry import game_profiles
+from core.games.registry import asset_spec, game_profiles
 from app.bridge.access import FolderAccess
 from app.bridge.asset_preview import AssetPreview
 from app.bridge import ini as ini_api
@@ -31,6 +31,10 @@ from app.bridge.rig_extraction import RigExtraction
 
 
 _LOGGER = logging.getLogger(__name__)
+
+
+# Wire names of the settings `set_game_settings` accepts, mapped to the profile settings fields.
+_GAME_SETTING_FIELDS = {"defaultAnimation": "default_animation", "aesKey": "aes_key", "mappingsToken": "mappings"}
 
 
 class ModViewerAPI:
@@ -194,6 +198,9 @@ class ModViewerAPI:
         """Read-only game list from the game profiles, in profile order."""
         return {"games": [
             {"id": profile.id, "label": profile.label, "assetType": profile.asset_type,
+             "addAssetFields": list(profile.asset.add_fields) if profile.asset else [],
+             "folderFields": list(profile.asset.folder_fields) if profile.asset else [],
+             "settingsFields": list(profile.asset.settings_fields) if profile.asset else [],
              "view": {"uprightRotation": profile.view.upright_rotation,
                       "initialRotationYDeg": profile.view.initial_rotation_y_deg}}
             for profile in game_profiles()]}
@@ -235,9 +242,22 @@ class ModViewerAPI:
         except ValueError as error:
             return {"error": str(error), "value": {}}
 
-    def set_game_default_animation(self, kind, name):
+    def set_game_settings(self, kind, values):
+        """Save the settings the game profile lists, atomically; returns the default animations.
+
+        ``defaultAnimation`` and ``aesKey`` clear when blank; ``mappingsToken`` is a native-picker grant
+        (``None`` clears). Settings the profile does not list are rejected."""
         try:
-            return {"value": game_folders.save_default_animation(kind, name)}
+            spec = asset_spec(kind)
+            if spec is None or not isinstance(values, dict) or not set(values) <= set(_GAME_SETTING_FIELDS):
+                raise ValueError("Invalid game settings.")
+            if any(_GAME_SETTING_FIELDS[name] not in spec.settings_fields for name in values):
+                raise ValueError("This game does not have that setting.")
+            changes = {_GAME_SETTING_FIELDS[name]: value for name, value in values.items()}
+            token = changes.get("mappings")
+            if token is not None:
+                changes["mappings"] = self._rig_extraction.mappings_path(kind, token)
+            return {"value": game_folders.save_game_settings(kind, **changes)}
         except (OSError, ValueError) as error:
             return {"error": str(error)}
 
