@@ -15,7 +15,9 @@ from .sections import line_source
 
 _MERGER = r"customshader\wwmiv1\skeletonmerger"
 _PIXEL_HELPERS = {r"commandlist\rabbitfx\run", r"commandlist\rabbitfx\settextures"}
-_PIXEL_RUNS = {f"run = {name}" for name in _PIXEL_HELPERS}
+# XXMI built-ins that only save/restore ps-t bindings around dhash Filter slots.
+TEXTURE_SNAPSHOT_BUILTINS = frozenset({"snapshotinitialtextures", "restoreinitialtextures"})
+_PIXEL_RUNS = {f"run = {name}" for name in (*_PIXEL_HELPERS, *TEXTURE_SNAPSHOT_BUILTINS)}
 _API = "$\\wwmiv1\\"
 _OFFSET = _API + "vg_offset"
 _COUNT = _API + "vg_count"
@@ -70,7 +72,7 @@ def _plain(commands):
 def _pixel_line(line):
     """Pixel-shader state that cannot affect geometry or skinning bindings."""
     resource = r"(?:ref )?(?:resource[\w.\-\\]+|null)"
-    return bool(_match(r"ps-t\d+ = " + resource, line)
+    return bool(_match(r"ps-t(?:\d+|\[[^\]\s]+\]) = " + resource, line)
                 or _match(r"resource\\rabbitfx\\(?:diffuse|lightmap|normalmap|materialmap|glowmap|fxmap|cutoutmap|specialmap) = " + resource, line)
                 or line in _PIXEL_RUNS)
 
@@ -264,7 +266,8 @@ def pixel_draw_lists(sections, own_resources=True):
         if not key:
             return False
         if key == "run":
-            return value in result or value in _PIXEL_HELPERS or value in _OUTPUT_BUILTINS
+            return (value in result or value in _PIXEL_HELPERS or value in _OUTPUT_BUILTINS
+                    or value in TEXTURE_SNAPSHOT_BUILTINS)
         if key.startswith(("$", "local ")):
             return bool(_match(r"(?:local )?\$(?:\\rabbitfx\\)?\w+", key))
         if _pixel_line(line):

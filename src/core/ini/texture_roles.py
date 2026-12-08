@@ -9,6 +9,7 @@ from ..geometry.identity import normalize_geometry_hash
 from .dnf import DNF_TRUE, dnf_and, dnf_not, dnf_or, normalize_dnf, parse_condition_dnf
 from .sections import ResourceTable
 from .command_phases import parse_command_line
+from ..textures.dhash import DEFAULT_CONFIDENCE, filter_format_name, parse_dhash
 
 
 def _freeze_dnf(dnf):
@@ -212,26 +213,39 @@ _FILTER_SLOT_ROLE_RE = re.compile(
     r"Filter.*?(?P<role>Diffuse|NormalMap|LightMap|MaterialMap)", re.I)
 
 
-def _filter_slot_assignment(line, section_lookup):
-    """Parse ``ps-t[FilterName] = resource`` into ``(role, resource)``.
+def _filter_slot_target(line, sections, section_lookup):
+    """Parse ``ps-t[FilterName] = resource`` into its declared Filter.
 
     A named slot is a declared ``[Filter...]`` section that selects the bound
-    texture by hash/format instead of a slot number. Its role comes only from
-    the declared section name's trailing role marker, the same name-derived
-    evidence level as a legacy resource name. Undeclared names and names with
-    no role marker return ``None`` and stay unresolved.
+    texture by format/dHash instead of a slot number. Return ``(section name,
+    resource, (format name, dhash, confidence), role)`` or None. The selector
+    feeds Asset dHash replay; an unknown ``match_format`` stays as raw text no
+    Asset texture carries. ``role`` comes only from the name's trailing role
+    marker (legacy-name evidence level), else None.
     """
     match = _FILTER_SLOT_ASSIGNMENT_RE.match(line)
     if not match:
         return None
-    name = match.group("name")
-    if section_lookup.get(name.casefold()) is None:
+    name = section_lookup.get(match.group("name").casefold())
+    if name is None or not name.casefold().startswith("filter"):
         return None
+    fields = {}
+    for raw in sections[name]:
+        field = re.fullmatch(r"(match_format|match_dhash|match_confidence)\s*=\s*(\S+)",
+                             parse_command_line(raw).text or "", re.I)
+        if field:
+            fields[field.group(1).casefold()] = field.group(2)
+    raw_format = fields.get("match_format")
+    format_name = (filter_format_name(raw_format) or raw_format.casefold()
+                   if raw_format else None)
+    try:
+        confidence = float(fields.get("match_confidence", DEFAULT_CONFIDENCE))
+    except ValueError:
+        confidence = None
     marker = _FILTER_SLOT_ROLE_RE.fullmatch(name)
-    if not marker:
-        return None
-    return (_SEMANTIC_TEXTURE_ROLES[marker.group("role").casefold()],
-            match.group("resource"))
+    role = _SEMANTIC_TEXTURE_ROLES[marker.group("role").casefold()] if marker else None
+    return name, match.group("resource"), (
+        format_name, parse_dhash(fields.get("match_dhash")), confidence), role
 
 
 def _legacy_texture_role(resource, sections, section_lookup):

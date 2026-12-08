@@ -347,8 +347,14 @@ def test_named_filter_slots_recover_roles_in_execution_order(tmp_path):
     assert draw.texture_default("light_map") == "light.dds"
     assert draw.texture_default("material_map") == "material.dds"
     assert set(draw.texture_provenance.values()) == {"mod_slot_legacy"}
-    # Named slots are not numeric slot evidence.
-    assert draw.slot_textures == []
+    # Named slots are not numeric slot evidence: they keep their Filter
+    # selector, and a later write through the same Filter replaces the earlier.
+    assert [(item.slot, item.filter, item.resource) for item in draw.slot_textures] == [
+        (-1, "FilterBodyDiffuse", "ResourceBody.Fair"),
+        (-1, "FilterBodyNormalMap", "ResourceBody.Normal"),
+        (-1, "FilterBodyLightMap", "ResourceBody.Light"),
+        (-1, "FilterBodyMaterialMap", "ResourceBody.Material"),
+    ]
 
 
 @pytest.mark.parametrize("assignment", [
@@ -363,3 +369,24 @@ def test_named_slots_without_declared_role_evidence_stay_unresolved(
 
     assert draw.texture_default("diffuse") is None
     assert draw.texture_provenance == {}
+
+
+def test_filter_selectors_follow_the_texture_snapshot_lifecycle(tmp_path):
+    prefix = (_FILTER_SECTIONS
+              + "\n[FilterTint]\nmatch_format = BC7_UNORM_SRGB\nmatch_dhash = 00000000000000ff\n"
+              "match_confidence = 0.9\n")
+    draw = _draw(
+        tmp_path,
+        "run = SnapshotInitialTextures\n"
+        "ps-t[FilterBodyTexture] = ref ResourceBody.Fair\n"
+        # A restore returns every slot to the snapshot before later draws.
+        "run = RestoreInitialTextures\n"
+        "ps-t[FilterTint] = ref ResourceBody.Tan\n"
+        "ps-t[SlotBodyDiffuse] = ref ResourceBody.Light",
+        _FILTER_RESOURCES, prefix=prefix)
+
+    assert [(item.slot, item.filter, item.file, item.filter_match)
+            for item in draw.slot_textures] == [
+        (-1, "FilterTint", "tan.dds", ("bc7_srgb", 0xff, 0.9))]
+    # The selector is evidence for Asset slot replay only, never a role.
+    assert draw.texture_default("diffuse") is None

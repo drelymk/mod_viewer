@@ -82,6 +82,10 @@ class SlotTextureBinding:
     role_hint: str | None = None
     role_hint_source: str | None = None
     conditions: tuple = ()
+    # ``ps-t[FilterName]`` bindings carry no slot number (``slot`` is -1): the
+    # runtime picks the slot by ``(format name or None, dhash, confidence)``.
+    filter: str | None = None
+    filter_match: tuple = ()
 
     def __post_init__(self):
         hashes = self.texture_hashes
