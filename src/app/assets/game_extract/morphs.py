@@ -6,7 +6,12 @@ import struct
 
 
 WEIGHT_MODES = ("RCTWM_WeightedNone", "RCTWM_WeightedArrive", "RCTWM_WeightedLeave", "RCTWM_WeightedBoth")
-LEAVE_WEIGHTED, ARRIVE_WEIGHTED = ("RCTWM_WeightedLeave", "RCTWM_WeightedBoth"), ("RCTWM_WeightedArrive", "RCTWM_WeightedBoth")
+LEAVE_WEIGHTED = ("RCTWM_WeightedLeave", "RCTWM_WeightedBoth")
+ARRIVE_WEIGHTED = ("RCTWM_WeightedArrive", "RCTWM_WeightedBoth")
+
+
+def _bounded(value):
+    return type(value) in (int, float) and math.isfinite(value) and abs(value) <= 1e6
 
 
 def _weighted(left, right, alpha):
@@ -29,23 +34,16 @@ def _weighted(left, right, alpha):
     def offset(s):
         return 3 * (1 - s) ** 2 * s * x1 + 3 * (1 - s) * s * s * x2 + s ** 3 - alpha
 
-    # offset(0) <= 0 <= offset(1), so a root exists; overshooting handles can add more.
-    root, steps = 0.0, 64
-    for step in range(steps, 0, -1):
-        low, high = (step - 1) / steps, step / steps
-        if offset(high) == 0:
-            root = high
-            break
-        if offset(low) <= 0 < offset(high) or offset(high) < 0 <= offset(low):
-            rising = offset(high) > 0
-            for _ in range(48):
-                middle = (low + high) / 2
-                if (offset(middle) > 0) == rising:
-                    high = middle
-                else:
-                    low = middle
-            root = (low + high) / 2
-            break
+    # Inside a segment offset(0) < 0 < offset(1); overshooting handles can add roots, so step down
+    # from 1 to the last crossing and bisect it.
+    step = 63
+    while offset(step / 64) > 0:
+        step -= 1
+    low, high = step / 64, (step + 1) / 64
+    for _ in range(24):
+        middle = (low + high) / 2
+        low, high = (low, middle) if offset(middle) > 0 else (middle, high)
+    root = (low + high) / 2
     rest = 1 - root
     return (rest ** 3 * left["Value"] + 3 * rest * rest * root * (left["Value"] + dy1)
             + 3 * rest * root * root * (right["Value"] - dy2) + root ** 3 * right["Value"])
@@ -77,8 +75,7 @@ def sample_curves(sequence, names, frames=None):
             raise ValueError("Morph curve identity is ambiguous.")
         used.add(name)
         for index, key in enumerate(keys):
-            if (any(type(key.get(field)) not in (int, float) or not math.isfinite(key[field])
-                    or abs(key[field]) > 1e6 for field in ("Time", "Value", "ArriveTangent", "LeaveTangent"))
+            if (not all(_bounded(key.get(field)) for field in ("Time", "Value", "ArriveTangent", "LeaveTangent"))
                     or key["Time"] < 0 or key["Time"] > duration + 1e-4
                     or (index and key["Time"] <= keys[index - 1]["Time"])):
                 raise ValueError("Invalid morph curve keys.")
@@ -90,8 +87,7 @@ def sample_curves(sequence, names, frames=None):
                    and left["TangentWeightMode"] in LEAVE_WEIGHTED]
         weights += [(right, "ArriveTangentWeight") for left, right in zip(keys, keys[1:])
                     if left["InterpMode"] == "RCIM_Cubic" and right["TangentWeightMode"] in ARRIVE_WEIGHTED]
-        if any(type(key.get(field)) not in (int, float) or not math.isfinite(key[field]) or abs(key[field]) > 1e6
-               for key, field in weights):
+        if not all(_bounded(key.get(field)) for key, field in weights):
             raise ValueError("Invalid morph curve keys.")
         if not any(key["Value"] or key["ArriveTangent"] or key["LeaveTangent"] for key in keys):
             continue
