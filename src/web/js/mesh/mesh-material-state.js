@@ -65,6 +65,8 @@ export function replaceMeshMaterial(mesh, profile, metadata = {}, { render = tru
   const previousTextureState = Object.fromEntries(textureStateFields.map((field) => [field, mesh.userData[field]]));
   const nextMaterial = createGameMaterial(profile, mesh.userData.fallbackColor ?? 0xcccccc, {
     hasUv: !!mesh.geometry?.attributes?.uv,
+    translucent: mesh.userData.translucent === true,
+    opacity: mesh.userData.materialOpacity,
   });
   try {
     mesh.material = nextMaterial;

@@ -30,5 +30,9 @@
   Zero-filled RG falls back to geometry normals; B/A stay diagnostic or
   profile-specific. RabbitFX uses LightMap G for shadow; its base is shadow-only
   and Normalmap B/A response needs reliable exact body-profile evidence.
+- Asset components with authored `blend_mode: translucent` get a transparent, depth-write-off
+  material whose alpha is the active diffuse alpha times the component's `opacity` (default 1);
+  the flag lives on the mesh so profile swaps keep it. Opaque and masked parts ignore alpha.
+  Transparent parts are not on the AO pre-pass layer (its packed normal target is opaque).
 - Gate diagnostic modes by material capability; unsupported modes keep normal
   rendering. Diagnostic-only channels never trigger startup requests.

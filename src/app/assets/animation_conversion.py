@@ -53,6 +53,118 @@ def _animation_reference(rig, reference, authored_bones):
     return source, fallback
 
 
+def _chunk_headers(data):
+    """Each ActorX chunk as ``(name, size, count, payload offset)``."""
+    offset = 0
+    while offset < len(data):
+        name, _, size, count = struct.unpack_from("<20siii", data, offset)
+        offset += 32
+        if size < 0 or count < 0 or offset + size * count > len(data):
+            raise ValueError("Incomplete ActorX chunk.")
+        yield name.rstrip(b"\0"), size, count, offset
+        offset += size * count
+
+
+def _chunks(data):
+    return {name: (size, count, data[offset : offset + size * count]) for name, size, count, offset in _chunk_headers(data)}
+
+
+def partial_skeleton(data, rig):
+    """Whether the clip's skeleton lists fewer bones than the rig, so it needs ``convert_partial_clip``."""
+    for name, size, count, _ in _chunk_headers(data):
+        if name == b"BONENAMES":
+            return size == 120 and 0 < count < len(rig["bones"])
+    return False
+
+
+def _frames(info_chunk, duration, bone_count):
+    """The frame count of the one ANIMINFO sequence, checked against the limits and the sequence duration."""
+    size, count, info = info_chunk
+    if size != 168 or count != 1:
+        raise ValueError("Expected one animation sequence.")
+    frames = struct.unpack_from("<i", info, 164)[0]
+    fps = struct.unpack_from("<f", info, 152)[0]
+    if (
+        not 2 <= frames <= 60000
+        or not math.isfinite(duration)
+        or not 0 < duration <= 3600
+        or not math.isfinite(fps)
+        or fps <= 0
+        or frames * bone_count * 28 > 128 * 1024 * 1024
+        or abs(frames / fps - duration) > 0.001
+    ):
+        raise ValueError("Animation timing is inconsistent.")
+    return frames
+
+
+def _key(row, root):
+    """One ANIMKEYS row as ``(translation, rotation)``, undoing the CUE4Parse ActorX key conversion
+    (the Y flip, and the W flip of a root bone)."""
+    x, y, z, qx, qy, qz, qw, _ = row
+    if not all(math.isfinite(v) and abs(v) <= 1e6 for v in row):
+        raise ValueError("Animation contains invalid transforms.")
+    length = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
+    if abs(length - 1) > 0.01:
+        raise ValueError("Animation rotation is invalid.")
+    return (x, -y, z), (qx / length, -qy / length, qz / length, (-qw if root else qw) / length)
+
+
+def convert_partial_clip(data, rig, duration, authored_indices, source_names):
+    """Convert a PSA whose skeleton lists only the first bones of the clip's declared Skeleton.
+
+    The game tool may write an older revision of that Skeleton, before bones were appended to it
+    (outfit cloth). ``source_names`` are the declared Skeleton's bone names in its order; the file's
+    rows must be exactly its first bones, so ``authored_indices``, the clip's own track indices into
+    that Skeleton, address file rows (a larger index addresses a bone the file does not hold and is
+    ignored). Each row maps to the rig bone of the same unique name whose parent has the row
+    parent's name. A row without a track must still hold the file's reference pose. A rig bone
+    without a row, or a row without a track, keeps the rig's rest pose and is never keyed.
+
+    Returns ``(frames, binary, keyed)`` with ``keyed`` the rig bones the clip authors."""
+    bones, bone_count = rig["bones"], len(rig["bones"])
+    chunks = _chunks(data)
+    size, count, rows = chunks[b"BONENAMES"]
+    if size != 120 or not 0 < count < bone_count:
+        raise ValueError("Animation skeleton size differs from the Asset.")
+    if any(type(row) is not int or row < 0 for row in authored_indices):
+        raise ValueError("Animation authored track map is invalid.")
+    index = {bone["name"]: number for number, bone in enumerate(bones)}
+    listed = []
+    for number in range(count):
+        row = rows[number * size : (number + 1) * size]
+        listed.append((row[:64].split(b"\0")[0].decode("utf-8"), struct.unpack_from("<i", row, 72)[0],
+                       struct.unpack_from("<4f", row, 76), struct.unpack_from("<3f", row, 92)))
+    names = [name for name, *_ in listed]
+    if names != list(source_names[:count]):
+        raise ValueError("Animation skeleton differs from the clip's declared Skeleton.")
+    if len(set(names)) != count or any(name not in index for name in names):
+        raise ValueError("Animation skeleton lists bones the Asset does not have.")
+    for name, parent, _, _ in listed:
+        expected = bones[index[name]]["parent"]
+        # Some ActorX writers use parent zero for the root.
+        if (parent not in (-1, 0) if expected < 0 else not 0 <= parent < count or names[parent] != bones[expected]["name"]):
+            raise ValueError("Animation skeleton hierarchy differs from the Asset.")
+    authored = {row for row in authored_indices if row < count}
+    frames = _frames(chunks[b"ANIMINFO"], duration, bone_count)
+    size, key_count, keys = chunks[b"ANIMKEYS"]
+    if size != 32 or key_count != frames * count:
+        raise ValueError("Animation frame keys are incomplete.")
+    layout = struct.Struct("<7f")
+    rest = b"".join(layout.pack(*bone["translation"], *bone["rotation"]) for bone in bones)
+    output = bytearray(rest * frames)
+    for position, row in enumerate(struct.iter_unpack("<8f", keys)):
+        number = position % count
+        bone_index = index[names[number]]
+        translation, rotation = _key(row, bones[bone_index]["parent"] < 0)
+        if number not in authored:
+            # An untouched track equals the file's own reference pose.
+            if not _same_rotation(rotation, listed[number][2]) or not _near(translation, listed[number][3]):
+                raise ValueError("An undeclared animation track differs from its source reference pose.")
+            continue
+        layout.pack_into(output, ((position // count) * bone_count + bone_index) * layout.size, *translation, *rotation)
+    return frames, bytes(output), {index[names[number]] for number in authored}
+
+
 def inverse_order(order, count):
     """Each file row's rig bone for ``order`` (each rig bone's file row), a permutation of ``count``."""
     if sorted(order) != list(range(count)):
@@ -77,15 +189,7 @@ def convert_clip(data, rig, duration, *, reference=None, authored_bones=None, sc
     rig_rows = range(bone_count) if order is None else inverse_order(order, bone_count)
     if reference is not None:
         expected, fallback = _animation_reference(rig, reference, authored_bones)
-    chunks = {}
-    offset = 0
-    while offset < len(data):
-        name, _, size, count = struct.unpack_from("<20siii", data, offset)
-        offset += 32
-        if size < 0 or count < 0 or offset + size * count > len(data):
-            raise ValueError("Incomplete ActorX chunk.")
-        chunks[name.rstrip(b"\0")] = (size, count, data[offset : offset + size * count])
-        offset += size * count
+    chunks = _chunks(data)
     size, count, bones = chunks[b"BONENAMES"]
     if size != 120 or count != len(rig["bones"]):
         raise ValueError("Animation skeleton size differs from the Asset.")
@@ -114,21 +218,7 @@ def convert_clip(data, rig, duration, *, reference=None, authored_bones=None, sc
             f"Animation reference skeleton differs from the Asset: {len(mismatches)} bones, "
             f"first is the {field} of {name}."
         )
-    size, count, info = chunks[b"ANIMINFO"]
-    if size != 168 or count != 1:
-        raise ValueError("Expected one animation sequence.")
-    frames = struct.unpack_from("<i", info, 164)[0]
-    fps = struct.unpack_from("<f", info, 152)[0]
-    if (
-        not 2 <= frames <= 60000
-        or not math.isfinite(duration)
-        or not 0 < duration <= 3600
-        or not math.isfinite(fps)
-        or fps <= 0
-        or frames * len(rig["bones"]) * 28 > 128 * 1024 * 1024
-        or abs(frames / fps - duration) > 0.001
-    ):
-        raise ValueError("Animation timing is inconsistent.")
+    frames = _frames(chunks[b"ANIMINFO"], duration, bone_count)
     size, count, keys = chunks[b"ANIMKEYS"]
     if size != 32 or count != frames * len(rig["bones"]):
         raise ValueError("Animation frame keys are incomplete.")
@@ -141,17 +231,8 @@ def convert_clip(data, rig, duration, *, reference=None, authored_bones=None, sc
     layout = struct.Struct("<10f" if scales else "<7f")
     output = bytearray(frames * bone_count * layout.size)
     for index, row in enumerate(struct.iter_unpack("<8f", keys)):
-        x, y, z, qx, qy, qz, qw, _ = row
-        if not all(math.isfinite(v) and abs(v) <= 1e6 for v in row):
-            raise ValueError("Animation contains invalid transforms.")
-        length = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
-        if abs(length - 1) > 0.01:
-            raise ValueError("Animation rotation is invalid.")
-        # Undo the CUE4Parse ActorX key conversion, including the root W flip.
         bone_index = rig_rows[index % bone_count]
-        root = rig["bones"][bone_index]["parent"] < 0
-        translation = (x, -y, z)
-        rotation = (qx / length, -qy / length, qz / length, (-qw if root else qw) / length)
+        translation, rotation = _key(row, rig["bones"][bone_index]["parent"] < 0)
         scale = rig["bones"][bone_index].get("scale", [1, 1, 1])
         if scale_rows is not None:
             # Scale is not mirrored by the Y flip; fallback bones keep their rest scale.

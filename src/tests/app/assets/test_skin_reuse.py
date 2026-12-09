@@ -124,7 +124,8 @@ def test_moved_bones_hold_the_skins_rest_pose_unless_the_clip_keys_them(tmp_path
     original = root / "Original"
     shutil.copytree(built, original)
     _edit(original / "Animation/Clip01.json", lambda clip: clip.update(keyed_bones=keyed))
-    _edit(original / "Animation/manifest.json", lambda manifest: manifest.update(sequences=[SEQUENCE, dict(SEQUENCE, id="Broken01", steps=[dict(clip="Unknown01", start=0, leave=1, fade=0)] * 2)]))
+    # The original's manifest lists no runtime bones: the skin's own skinned chains decide.
+    _edit(original / "Animation/manifest.json", lambda manifest: manifest.update(runtime_bones=[], sequences=[SEQUENCE, dict(SEQUENCE, id="Broken01", steps=[dict(clip="Unknown01", start=0, leave=1, fade=0)] * 2)]))
     raw = {key: deepcopy(value) for key, value in _json(original / "Rig.json").items()}
     raw["bones"][1]["translation"] = [5, 6, 7]
     skin_rig = validate_rig(raw)
@@ -134,7 +135,7 @@ def test_moved_bones_hold_the_skins_rest_pose_unless_the_clip_keys_them(tmp_path
         format="mod-viewer-animations", version=1, skeleton_id=skin_rig["id"], clips=[], original=dict(asset="Original", label="Original"))))
 
     library = shared_animations.from_original(str(root), dict(asset="Original", label="Original"), skin_rig)
-    assert library["moved"] == [1]
+    assert library["moved"] == [1] and library["runtime"] == ([] if 1 in keyed else [1])
     catalog, frames = _play(root, "Skin", skin_rig, published)
     stored = np.frombuffer((built / "Animation/Clip01.bin").read_bytes(), "<f4").reshape(frames.shape)
     assert np.array_equal(frames[:, 0], stored[:, 0])

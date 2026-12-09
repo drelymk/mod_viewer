@@ -9,7 +9,8 @@ import re
 import shutil
 from typing import Callable, Optional
 
-from app.assets.animation_conversion import ReferencePoseMismatch, convert_clip, inverse_order, merge_reference_layer, reference_layer_timing, reference_pose_bones
+from app.assets.animation_conversion import (ReferencePoseMismatch, convert_clip, convert_partial_clip, inverse_order, merge_reference_layer,
+                                             partial_skeleton, reference_layer_timing, reference_pose_bones)
 from app.assets import animation_keys
 from app.assets.animations import read_clip
 from app.assets.rig import validate_rig
@@ -886,6 +887,18 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     used, imported, secondary = set(entries), 0, 0
     reference = None
 
+    def convert_partial(data, item, duration):
+        """``(frames, binary, keyed)`` for a clip stored on the first bones of the declared Skeleton, else None.
+
+        The game tool may write an older revision of that Skeleton that lacks bones appended since; its rows
+        map by name. Track maps were put in rig order above: turn them back into the Skeleton's indices."""
+        tracks = item["Properties"].get("TrackToSkeletonMapTable")
+        if not (source_bones and reference_failure is None and isinstance(tracks, list) and partial_skeleton(data, rig)):
+            return None
+        indices = [order[row["BoneTreeIndex"]] if order is not None and type(row["BoneTreeIndex"]) is int
+                   and 0 <= row["BoneTreeIndex"] < len(order) else row["BoneTreeIndex"] for row in tracks]
+        return convert_partial_clip(data, rig, duration, indices, [bone["name"] for bone in source_bones])
+
     def convert(data, item, duration):
         nonlocal reference, reference_failure
         if reference is None:
@@ -918,7 +931,8 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
             continue
         duration = item["Properties"]["SequenceLength"]
         try:
-            frames, binary = convert(read_limited(file, MAX_ANIMATION_BYTES, "Native animation"), item, duration)
+            data = read_limited(file, MAX_ANIMATION_BYTES, "Native animation")
+            frames, binary, partial_keyed = convert_partial(data, item, duration) or (*convert(data, item, duration), None)
             if frames != item["Properties"]["NumFrames"]:
                 raise ValueError("Animation frame count differs from its sequence metadata.")
         except (ValueError, KeyError) as error:
@@ -929,8 +943,8 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
         base_hash = hashlib.sha256(binary).hexdigest()
         # Bones the authored body track table keys; unknown tables record no evidence.
         table = item["Properties"].get("TrackToSkeletonMapTable")
-        keyed = None
-        if isinstance(table, list) and all(isinstance(row, dict) for row in table):
+        keyed = partial_keyed
+        if keyed is None and isinstance(table, list) and all(isinstance(row, dict) for row in table):
             ids = [row.get("BoneTreeIndex") for row in table]
             if all(type(i) is int and 0 <= i < len(rig["bones"]) for i in ids):
                 keyed = set(ids)

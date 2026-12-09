@@ -341,6 +341,81 @@ def test_clip_rows_follow_the_rig_order_through_the_proven_bone_order(scales):
         convert_clip(data, rig, 1, order=[0, 1, 2])  # rows really are in another order
 
 
+def test_clip_on_a_named_subset_of_the_rig_skeleton_keeps_rest_for_the_other_bones():
+    from app.assets.animation_conversion import convert_partial_clip, partial_skeleton
+
+    rig = dict(bones=[_bone("Root", -1), _bone("A", 0, (1, 0, 0)), _bone("B", 0, (2, 0, 0))])
+    listed = [_bone("B", 1, (2.5, 0, 0)), _bone("Root", -1)]  # the file's older skeleton: no A, another rest for B
+    declared = ["B", "Root", "A"]  # the clip's Skeleton: the file lists its first two bones
+
+    def clip(listed=listed, rows=((5, 6, 7), (0, 0, 0), (8, 9, 10), (0, 0, 0))):
+        return psa(listed, [(*row, 0, 0, 0, 1) for row in rows])
+
+    data = clip()
+    assert partial_skeleton(data, rig) and not partial_skeleton(clip(rig["bones"], [(0, 0, 0)] * 3 * 2), rig)
+    frames, binary, keyed = convert_partial_clip(data, rig, 1, [0, 7], declared)  # track 7 addresses a bone the file lacks
+    values = [row[:3] for row in struct.iter_unpack("<7f", binary)]
+    assert frames == 2 and keyed == {2}
+    assert values == [(0, 0, 0), (1, 0, 0), (5, 6, 7), (0, 0, 0), (1, 0, 0), (8, 9, 10)]
+    for error, mutated, authored, names in [
+        ("undeclared animation track", clip(rows=((5, 6, 7), (0, 0, 0), (8, 9, 10), (1, 0, 0))), [0], declared),
+        ("undeclared animation track", data, [], declared),  # B moves but no track declares it
+        ("lists bones the Asset does not have", clip([listed[0], _bone("Other", -1)]), [0], ["B", "Other", "A"]),
+        ("lists bones the Asset does not have", clip([listed[0], _bone("B", -1)]), [0], ["B", "B", "A"]),
+        ("hierarchy differs", clip([dict(listed[0], parent=0), listed[1]]), [0], declared),
+        ("hierarchy differs", clip([listed[0], _bone("A", 0)]), [0], ["B", "A", "Root"]),  # A under B, not under Root
+        ("authored track map is invalid", data, [-1], declared),
+        ("size differs", clip(rig["bones"], [(0, 0, 0)] * 3 * 2), [0], ["Root", "A", "B"]),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            convert_partial_clip(mutated, rig, 1, authored, names)
+    for other in (["Root", "B", "A"], ["B", "A", "Root"]):  # rows must be the Skeleton's first bones, in its order
+        with pytest.raises(ValueError, match="declared Skeleton"):
+            convert_partial_clip(data, rig, 1, [0], other)
+
+
+def _partial_skeleton_client(client, bones):
+    """Serve the mesh's Skeleton and clips whose file skeleton lists only the root bone."""
+    source = dict(Type="Skeleton",
+                  Properties=dict(BoneTree=[dict(TranslationRetargetingMode="EBoneTranslationRetargetingMode::Animation")] * 2),
+                  ReferenceSkeleton=dict(
+                      FinalRefBoneInfo=[dict(Name=bone["name"], ParentIndex=bone["parent"]) for bone in bones],
+                      FinalRefBonePose=[dict(Translation=dict(zip(("X", "Y", "Z"), bone["translation"])),
+                                             Rotation=dict(zip(("X", "Y", "Z", "W"), bone["rotation"])),
+                                             Scale3D=dict(zip(("X", "Y", "Z"), bone["scale"]))) for bone in bones]))
+    original_export, original_batch = client.export, client.batch
+
+    def export(kind, package, destination, format=None):
+        if package != SKELETON:
+            return original_export(kind, package, destination, format)
+        destination.mkdir(parents=True, exist_ok=True)
+        file = destination / "Skeleton01.json"
+        file.write_text(json.dumps([source]))
+        return [file]
+
+    def batch(kind, packages, destination, format=None):
+        result = original_batch(kind, packages, destination, format)
+        if kind == "anim":
+            for package in packages:
+                Path(result[package]["rootFiles"][0]).write_bytes(psa(bones[:1], client.rows[package][::2]))
+        return result
+
+    client.export, client.batch = export, batch
+
+
+def test_clips_on_a_partial_skeleton_import_the_named_bones_and_keep_the_rest_pose(tmp_path):
+    root, _asset, record, client, base_rows = fixture(tmp_path)
+    bones = read_mesh(client.export("mesh", MESH, client.work / "original")[0])["bones"]
+    _partial_skeleton_client(client, bones)
+    result, _ = pipeline.build(client, str(root), record, tmp_path / "partial", "Character01", lambda *_: None, threading.Event())
+    assert result["imported"] == 1 and result["secondary"] == 0
+    clip = json.loads((tmp_path / "partial/Animation/Clip01.json").read_text())
+    assert clip["keyed_bones"] == [0]
+    values = list(struct.iter_unpack("<7f", (tmp_path / "partial/Animation/Clip01.bin").read_bytes()))
+    # The root follows the file; the secondary bone, absent from it, holds the rig's rest pose in each frame.
+    assert [row[:3] for row in values] == [base_rows[0][:3], (1, 2, 3), base_rows[2][:3], (1, 2, 3)]
+
+
 def _reordered_skeleton_client(client, bones, *, rename=None, virtual=False):
     """Serve the mesh's Skeleton with its bones listed in reverse and clips stored in that order.
 

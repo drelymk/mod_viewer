@@ -40,8 +40,10 @@ is `pipeline.NTE_LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
 
 ## Section exclusion (evidence, not names)
 
-- A section is skipped when its material's blend mode is not `BLEND_Opaque` or
-  `BLEND_Masked` (translucent families are drawn opaque by the viewer otherwise).
+- Translucent families are drawn, never skipped: each component records `blend_mode`
+  (`opaque`, `masked`, or `translucent` for every other blend family) and, when the material
+  instance sets an `Opacity` scalar, `opacity` in [0, 1]. The viewer alpha blends translucent
+  parts using the diffuse alpha times that opacity (see materials.md).
 - A `BLEND_Masked` section is skipped when its BaseColor texture is `PF_DXT5` and no BC3 alpha
   texel decodes to at least `round(clip * 255)`, where the clip is the material's
   `OpacityMaskClipValue` (default 0.3333). The alpha decoder follows the BC3 alpha block rules.
@@ -59,6 +61,11 @@ is `pipeline.NTE_LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
   address virtual bones (derived at runtime, not rig bones); they are dropped before the authored
   bone check, and any index beyond them still fails it.
 - Morph curve sampling failures are non-fatal: the clip keeps its pose without morphs.
+- The helper may export a clip on an older revision of its Skeleton than the mesh's, listing only the
+  first N bones. Such a clip converts only when its rows are exactly the declared Skeleton's first N
+  bones (so the track map indexes them), each unique name is a rig bone under the same parent name, and
+  every untracked row still equals the file's own reference pose. Rig bones without a row (appended
+  outfit cloth) keep their rest pose and are not `keyed_bones`; their authored motion is not recoverable.
 - Clips and montages are discovered under the animation folder beside the skeleton
   (`<skeleton folder>/animation`), not under the character folder. Props and shared ribbon
   layers are not extracted for NTE (`props`, `shared_layers` and `structural_fallback` are off
@@ -77,4 +84,6 @@ is `pipeline.NTE_LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
   rest translation or rotation differs holds the skin's rest row in clips that do not key it, and
   keyed rows apply as authored. Clips without `keyed_bones` are not offered. The clips list as
   `<label> / <clip>` in the Shared group, with the original's montage sequences renamed to those
-  ids and its runtime bones left to physics; they carry no morphs or root motion.
+  ids and the bones its clips leave unkeyed left to physics (`runtime`, derived from the original's
+  `keyed_bones` against the skin's own rig, so outfit cloth the original never skins still simulates);
+  they carry no morphs or root motion.

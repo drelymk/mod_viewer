@@ -165,11 +165,12 @@ def _gimi_face_asset(root, *, include_eyes=True):
 
 
 def _wwmi_triangle(folder, *, component_name="Body", vb_hash="11111111",
-                   image=False):
+                   image=False, **component):
     _write_json(folder / "Metadata.json", {
         "vb0_hash": vb_hash,
         "components": [{"vertex_count": 3, "index_offset": 0,
-                         "index_count": 3, "name": component_name}],
+                         "index_count": 3, "name": component_name,
+                         **component}],
     })
     _fmt(folder / "Component 0.fmt", 32, "DXGI_FORMAT_R16_UINT", [
         ("POSITION", 0, "R32G32B32_FLOAT", 0),
@@ -717,6 +718,31 @@ def test_hash_asset_loads_both_metadata_sources_for_shared_geometry_hash(tmp_pat
     assert {part.component_name for part in result.parts} == {"Body", "Face"}
     assert {part.key.split("::")[1] for part in result.parts} == {
         "Asset01/hash.json", "Asset01/Face/hash.json"}
+
+
+@pytest.mark.parametrize("authored, expected", [
+    ({}, (None, None)),
+    ({"blend_mode": "translucent", "opacity": 0.5}, ("translucent", 0.5)),
+    ({"blend_mode": "masked", "opacity": 1}, ("masked", 1.0)),
+    ({"blend_mode": "additive", "opacity": 1.5}, (None, None)),
+    ({"blend_mode": "opaque", "opacity": True}, ("opaque", None)),
+    ({"blend_mode": "translucent", "opacity": "0.5"}, ("translucent", None)),
+])
+def test_wwmi_component_blend_mode_and_opacity_reach_the_payload(tmp_path, authored, expected):
+    root = tmp_path / "assets"
+    object_dir = root / "Asset01" / "ObjectA"
+    object_dir.mkdir(parents=True)
+    _wwmi_triangle(object_dir, **authored)
+    record = {"path": "Asset01", "geometry": [{
+        "hash": "11111111", "metadata": "Asset01/ObjectA/Metadata.json",
+    }]}
+
+    result = load_asset("WWMI", str(root), record, geometry=GeometryBlob())
+
+    part = result.parts[0]
+    mesh = result.payload["meshes"][part.key]
+    assert (part.blend_mode, part.opacity) == expected
+    assert (mesh["blend_mode"], mesh["opacity"]) == expected
 
 
 def test_wwmi_skips_corrupt_metadata_and_loads_valid_sibling(tmp_path):

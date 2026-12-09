@@ -48,6 +48,9 @@ class AssetMeshPart:
     texture_range: int = 0
     skinning: object | None = None
     attachment: object | None = None
+    # Authored viewer blend (``opaque``/``masked``/``translucent``) and material opacity in [0, 1].
+    blend_mode: str | None = None
+    opacity: float | None = None
 
     @property
     def asset_source(self):
@@ -168,6 +171,8 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
             "material_kind_reliable": False,
             "material_kind_reason": "Asset preview has no mod material override.",
             "material_profile_id": profile.id,
+            "blend_mode": part.blend_mode,
+            "opacity": part.opacity,
             "asset_source": part.asset_source,
             "asset_fill": asset_fill,
             "fill_reason": ("missing_mod_coverage" if asset_fill
