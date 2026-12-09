@@ -76,6 +76,9 @@ is `pipeline.NTE_LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
   `AnimNotify_PlayParticleEffectEx` with an instanced-struct array) becomes a row with `Unreadable: true`
   and no properties instead of failing the package (the package's own asset must still read). Without
   this every combat montage failed to export. Notify readers must treat such a row as unreadable.
+- Track and mesh exports load only the package's top-level exports (never every sub-object): loading
+  those notifies would fail an otherwise readable clip's `.psa`, as it did for clips with particle or
+  audio notifies.
 
 ## Skins on another character's Skeleton
 

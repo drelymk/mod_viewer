@@ -17,6 +17,7 @@ using CUE4Parse_Conversion.Exporters;
 using CUE4Parse.UE4.Assets.Exports.Engine;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using System.Diagnostics.CodeAnalysis;
 
 namespace ModViewer.GameExtract;
 
@@ -278,6 +279,13 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         };
     }
 
+    private static ResolvedObject? Resolve(IPackage package, int index) =>
+        package.ResolvePackageIndex(new FPackageIndex(package, index + 1));
+
+    // Whether an export is a package's own asset rather than a sub-object (a notify, a morph target);
+    // an export that does not resolve counts as top-level so its failure still surfaces.
+    private static bool TopLevel([NotNullWhen(false)] ResolvedObject? resolved) => resolved?.Outer is null or ResolvedPackageObject;
+
     // Every export as JSON. With ``tolerant`` (NTE), a sub-object whose properties the parser cannot read
     // (a notify with an instanced-struct array) becomes an explicit unreadable row instead of failing the
     // whole package; the package's own asset must always read.
@@ -296,8 +304,8 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             try { token = JToken.FromObject(package.ExportsLazy[index].Value, serializer); }
             catch
             {
-                var resolved = package.ResolvePackageIndex(new FPackageIndex(package, index + 1));
-                if (resolved is null || resolved.Outer is null || resolved.Outer is ResolvedPackageObject) throw;
+                var resolved = Resolve(package, index);
+                if (TopLevel(resolved)) throw;
                 token = new JObject { ["Type"] = resolved.Class?.Name.Text, ["Name"] = resolved.Name.Text, ["Properties"] = null, ["Unreadable"] = true };
             }
             token.WriteTo(writer);
@@ -325,7 +333,11 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             await File.WriteAllTextAsync(target, buffer.ToString().Replace(layout.RealPrefix, Contract.VirtualPrefix));
             return [target];
         }
-        var roots = package.ExportsLazy.Select(export => export.Value)
+        // Only top-level exports can be the asset. Loading every export would also read sub-objects the
+        // pinned parser cannot (NTE particle and audio notifies) and fail an otherwise readable clip;
+        // the exporter loads what it needs through the asset's own references.
+        var roots = Enumerable.Range(0, package.ExportsLazy.Length).Where(index => TopLevel(Resolve(package, index)))
+            .Select(index => package.ExportsLazy[index].Value)
             .Where(export => kind == "mesh" ? export is USkeletalMesh or UStaticMesh : export is UAnimSequence).ToArray();
         if (roots.Length != 1) throw new InvalidDataException();
         Contract.Segment(roots[0].Name);
