@@ -591,6 +591,14 @@ class AnimationSessions:
         try:
             animation_dir, entries, raw = self._asset_catalog(root, asset, rig)
             runtime = animation_keys.bone_list(raw.get("runtime_bones"), len(rig["bones"])) if raw else None
+            # The game's own physics chains (NTE physics layers) replace the key-statistics guess and
+            # simulate over the clip pose even where a clip keys them, as the game's layer does.
+            physics = (animation_keys.bone_list(raw.get("physics_bones"), len(rig["bones"])) or []) if raw else []
+            if physics:
+                runtime = physics
+            # Their per-bone game settings, when every entry is usable; otherwise the generic spring drives them.
+            chains = animation_keys.chain_settings(raw.get("physics_settings"), physics) if physics else None
+            chains = {bone: entry for bone, entry in zip(physics, chains or ()) if entry is not None}
             layers = _shared_layers(raw, len(rig["bones"])) if raw else {}
             layer_bones = (animation_keys.bone_list(raw.get("layer_bones"), len(rig["bones"])) or []) if raw else []
             props = _props(raw) if raw else {}
@@ -605,7 +613,8 @@ class AnimationSessions:
                 # Shared clips drive the Asset's runtime and layer-authored chains with physics where no
                 # baked layer covers them; mapped body joints always follow the clip. The original's own clips
                 # leave its runtime bones to physics, as they do for the original.
-                library["secondary_pool"] = sorted(library["runtime"] if "runtime" in library
+                own = library.get("runtime")
+                library["secondary_pool"] = sorted((physics or own) if own is not None
                                                    else (set(runtime or ()) | set(layer_bones)) - targets)
                 for clip in library["clips"]:
                     key = shared_animations.catalog_id(library["name"], clip["id"])
@@ -628,7 +637,7 @@ class AnimationSessions:
                 if len(self._sessions) >= 32:
                     _release(self._sessions.pop(next(iter(self._sessions))))
                 self._sessions[token] = dict(directory=animation_dir, entries=entries, rig=rig,
-                                              is_current=is_current, urls=set(), runtime=runtime,
+                                              is_current=is_current, urls=set(), runtime=runtime, physics=physics, chains=chains,
                                               props=props, prop_urls=[], prop_textures=None,
                                               idle_face=raw.get("idle_face") if raw else None)
             return {"animation_session": token,
@@ -763,9 +772,12 @@ class AnimationSessions:
                 clip["keyed_bones"] = keyed
             pool = shared["secondary_pool"] if shared else session["runtime"]
             if pool and keyed is not None:
-                secondary = sorted(set(pool) - set(keyed))
+                secondary = sorted(set(pool) - (set(keyed) - set(session["physics"])))
                 if secondary:
                     clip["secondary_bones"] = secondary
+                    chains = session["chains"]
+                    if any(bone in chains for bone in secondary):
+                        clip["secondary_chains"] = [chains.get(bone) for bone in secondary]
             if raw.get("root_motion") is not None:
                 clip["root_motion"] = {"bone": raw["root_motion"]["bone"]}
             if morph_data is not None:

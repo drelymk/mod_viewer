@@ -1415,6 +1415,71 @@ def test_secondary_motion_hangs_under_gravity_and_clears_leg_capsules(module_pag
     assert result['finite']
 
 
+def test_game_chains_follow_their_own_settings_limits_tips_and_world_damping(module_page):
+    result = module_page.evaluate('''async () => {
+      const T = await import('three');
+      const {sampleLocalPose} = await import('./js/weight-rig/rig-animation.js');
+      const {createSecondaryMotion,secondaryBoneChains,secondaryBoneMask} = await import('./js/weight-rig/secondary-motion.js');
+      const bone = (name,parent,translation) => ({name,parent,translation,rotation:[0,0,0,1],scale:[1,1,1]});
+      // A chain hanging from the pelvis: Chain_A_01 aims at _02, _02 at _03, and
+      // _03 (the chain's leaf) only turns when its game settings give it a tip.
+      const rig = {id:'rig03',bones:[
+        bone('Root',-1,[0,0,0]),bone('Rig/Pelvis',0,[0,0,100]),
+        bone('Rig/Chain_A_01',1,[0,0,-10]),bone('Rig/Chain_A_02',2,[0,0,-15]),bone('Rig/Chain_A_03',3,[0,0,-15]),
+      ]};
+      const count = rig.bones.length;
+      // A clip moving the pelvis (inside the frame) or the root (the frame itself) 20 units along Y
+      // (slower than the teleport limit of a rig without humanoid controls).
+      const clip = (moved, chains) => {
+        const frame = (y) => rig.bones.flatMap((item,index) => [
+          item.translation[0], item.translation[1] + (index === moved ? y : 0), item.translation[2], 0,0,0,1, 1,1,1]);
+        return {clip:{skeleton_id:'rig03',layout:'frame-major-tqs-f32le',version:2,duration:1,frame_count:2,bone_count:count,
+                      secondary_bones:[2,3,4], ...(chains ? {secondary_chains:chains} : {})},
+                values:new Float32Array([...frame(0), ...frame(moved < 0 ? 0 : 20)])};
+      };
+      const settings = (overrides = {}) => ({damping:.3, stiffness:.05, world_damping_location:.95, world_damping_rotation:.5,
+        limit_angle:90, frame_rate:60, gravity:[0,0,0], ...overrides});
+      const chains = (overrides, tip = true) => [settings(overrides), settings(overrides),
+        {...settings(overrides), ...(tip ? {tip:{offset:[0,0,-15], damping:.3, stiffness:.05, limit_angle:90}} : {})}];
+      const identity = new T.Quaternion();
+      // Play the clip for 1 s at 60 Hz; the peak turn of each chain bone.
+      const run = ({clip, values}) => {
+        const motion = createSecondaryMotion();
+        const locals = new Float64Array(count * 10);
+        const mask = secondaryBoneMask(rig, clip);
+        const peaks = [0, 0, 0];
+        for (let step = 0; step <= 60; step++) {
+          motion.apply(rig, sampleLocalPose(rig, clip, values, step / 60, locals), mask, step ? 1 / 60 : 0, secondaryBoneChains(rig, clip));
+          [2,3,4].forEach((index, slot) => {
+            peaks[slot] = Math.max(peaks[slot], new T.Quaternion().fromArray(locals, index * 10 + 3).angleTo(identity));
+          });
+        }
+        return {peaks, finite:Array.from(locals).every(Number.isFinite)};
+      };
+      const spring = run(clip(1, null));
+      const game = run(clip(1, chains()));
+      const limited = run(clip(1, chains({limit_angle:2})));
+      const tipless = run(clip(1, chains({}, false)));
+      const held = run(clip(-1, chains()));
+      const carried = run(clip(0, chains({world_damping_location:1})));
+      const dragged = run(clip(0, chains({world_damping_location:0})));
+      const bare = secondaryBoneChains(rig, clip(1, null).clip);
+      return {spring, game, limited, tipless, held, carried, dragged, bare};
+    }''')
+    deg = math.radians
+    # The game's chains trail the moving pelvis far more than the generic spring.
+    assert result['game']['peaks'][0] > 2 * result['spring']['peaks'][0]
+    # Their limit angle bounds each bone's turn from its pose (the first bone's parent is not simulated).
+    assert result['limited']['peaks'][0] <= deg(2) + 1e-6 < result['game']['peaks'][0]
+    # A chain leaf turns only toward its game tip.
+    assert result['game']['peaks'][2] > deg(1) and result['tipless']['peaks'][2] < 1e-9
+    # A held pose never moves, and the frame's own travel is felt by 1 - world damping.
+    assert max(result['held']['peaks']) < 1e-9 and max(result['carried']['peaks']) < 1e-9
+    assert result['dragged']['peaks'][0] > deg(5)
+    assert result['bare'] is None
+    assert all(result[key]['finite'] for key in ('spring', 'game', 'limited', 'tipless', 'held', 'carried', 'dragged'))
+
+
 def test_game_props_load_once_skin_by_rig_deltas_and_exist_only_while_a_clip_is_applied(module_page):
     result = module_page.evaluate('''async () => {
       const T = await import('three');

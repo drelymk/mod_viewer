@@ -2,7 +2,12 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import { getLocale, t } from '../i18n/index.js';
 import { mergeClipMorphs, sampleMergedMorphWeights, sampleMorphWeights } from './animation-morphs.js';
 import { createIdleBlink, idleBlinkWeight, sampleIdleBlink } from './idle-blink.js';
-import { createSecondaryMotion, intersectSecondaryMasks, secondaryBoneMask } from './secondary-motion.js';
+import {
+  createSecondaryMotion,
+  intersectSecondaryMasks,
+  secondaryBoneChains,
+  secondaryBoneMask,
+} from './secondary-motion.js';
 
 // The locale-aware natural name order every animation picker shares.
 export function sortRigAnimations(items) {
@@ -315,7 +320,10 @@ export function createRigAnimation({
       applyRootMotion(rig, sampleLocalPose(rig, outgoing.clip, outgoing.values, outgoing.time, from), outgoing.motion);
       applyRootMotion(rig, sampleLocalPose(rig, clip, values, time, to), motion);
       const mask = intersectSecondaryMasks(secondaryBoneMask(rig, outgoing.clip), secondaryBoneMask(rig, clip));
-      transforms = composePose(rig, secondary.apply(rig, blendLocalPose(from, to, weight, blended), mask, elapsed));
+      transforms = composePose(
+        rig,
+        secondary.apply(rig, blendLocalPose(from, to, weight, blended), mask, elapsed, secondaryBoneChains(rig, clip)),
+      );
       if (weight < 0.5) playback = { clip: outgoing.clip.id, time: outgoing.time };
       if (faces) {
         morphs = sampleMergedMorphWeights(
@@ -336,7 +344,10 @@ export function createRigAnimation({
       }
     } else {
       const locals = applyRootMotion(rig, sampleLocalPose(rig, clip, values, time, bindPose(rig).locals[0]), motion);
-      transforms = composePose(rig, secondary.apply(rig, locals, secondaryBoneMask(rig, clip), elapsed));
+      transforms = composePose(
+        rig,
+        secondary.apply(rig, locals, secondaryBoneMask(rig, clip), elapsed, secondaryBoneChains(rig, clip)),
+      );
       morphs = faces
         ? sampleMergedMorphWeights(faces, [[clip, values, time, 1]], blink)
         : sampleMorphWeights(clip, values, time, blink);

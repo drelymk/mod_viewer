@@ -59,6 +59,7 @@ const AXES = [
 
 const structures = new WeakMap();
 const masks = new WeakMap();
+const chainSettings = new WeakMap();
 
 const translation = new Vector3();
 const scale = new Vector3();
@@ -79,6 +80,11 @@ const turned = new Matrix4();
 const delta = new Quaternion();
 const swing = new Quaternion();
 const inverse = new Quaternion();
+const frameTurn = new Quaternion();
+const frameInverse = new Quaternion();
+const frameMove = new Vector3();
+const before = new Vector3();
+const after = new Vector3();
 
 function controlIndex(rig, name) {
   const index = rig.humanoid_controls?.[name];
@@ -164,7 +170,12 @@ function structureFor(rig) {
     }
     return best;
   });
-  cached = { bindWorlds, gravity, unit, legs, leafAxes };
+  // The rig's top bone above each bone: the game's component frame for its chains.
+  const tops = rig.bones.map(() => -1);
+  rig.bones.forEach((bone, index) => {
+    tops[index] = bone.parent >= 0 ? tops[bone.parent] : index;
+  });
+  cached = { bindWorlds, gravity, unit, legs, leafAxes, tops };
   structures.set(rig, cached);
   return cached;
 }
@@ -182,6 +193,27 @@ export function secondaryBoneMask(rig, clip) {
   }
   const result = any ? mask : null;
   masks.set(clip, result);
+  return result;
+}
+
+/**
+ * The clip's `secondary_chains` (the game's own chain settings, aligned with
+ * `secondary_bones`) as one entry or null per rig bone, or null when it has none.
+ */
+export function secondaryBoneChains(rig, clip) {
+  if (chainSettings.has(clip)) return chainSettings.get(clip);
+  const bones = Array.isArray(clip.secondary_bones) ? clip.secondary_bones : [];
+  const entries = Array.isArray(clip.secondary_chains) ? clip.secondary_chains : [];
+  let result = null;
+  if (entries.length === bones.length) {
+    result = new Array(rig.bones.length).fill(null);
+    bones.forEach((index, position) => {
+      if (Number.isInteger(index) && index >= 0 && index < result.length && entries[position])
+        result[index] = entries[position];
+    });
+    if (!result.some(Boolean)) result = null;
+  }
+  chainSettings.set(clip, result);
   return result;
 }
 
@@ -226,6 +258,18 @@ export function createSecondaryMotion(settings = SECONDARY_MOTION_SETTINGS) {
   let legStarts = null; // leg capsule ends, interpolated per substep
   let legEnds = null;
   let legRadii = null; // capsule radius per simulated bone and leg
+  // Game chains (bones with `chains` settings) run the game's own update in the
+  // frame of the rig's top bone: particles and their previous positions are kept
+  // in that frame, which is interpolated per substep like the anchors.
+  let previous = null; // a game particle's previous position
+  let modes = null; // 1 while a bone's particle runs the game update
+  let frames = null; // top bones of game chains
+  let knownFrames = new Set(); // game frames with a previous frame
+  let framePositions = null;
+  let frameRotations = null;
+  let stepPositions = null; // the frame at the previous substep
+  let stepRotations = null;
+  let lastStep = STEP;
   let haveHistory = false;
 
   function allocate(rig) {
@@ -259,10 +303,18 @@ export function createSecondaryMotion(settings = SECONDARY_MOTION_SETTINGS) {
     legStarts = shape.legs.map(() => new Vector3());
     legEnds = shape.legs.map(() => new Vector3());
     legRadii = new Float64Array(count * LEGS.length);
+    previous = new Float64Array(count * 3);
+    modes = new Uint8Array(count);
+    frames = new Set();
+    framePositions = vectors();
+    frameRotations = quaternions();
+    stepPositions = vectors();
+    stepRotations = quaternions();
     haveHistory = false;
   }
 
   function reset() {
+    knownFrames.clear();
     started?.fill(0);
     anchorSeen?.fill(0);
     haveHistory = false;
@@ -277,8 +329,10 @@ export function createSecondaryMotion(settings = SECONDARY_MOTION_SETTINGS) {
   /**
    * Replace the local rotations of masked bones in `pose` (10 numbers per
    * bone) with their simulated pose after `elapsed` seconds of playback.
+   * `chains` (from `secondaryBoneChains`) gives bones the game's own chain
+   * settings; their particles then run the game's chain update.
    */
-  function apply(rig, pose, mask, elapsed) {
+  function apply(rig, pose, mask, elapsed, chains = null) {
     if (!mask) {
       reset();
       return pose;
@@ -329,6 +383,7 @@ export function createSecondaryMotion(settings = SECONDARY_MOTION_SETTINGS) {
       if (!mask[index]) continue;
       const parent = bones[index].parent;
       if (aims[index] >= 0) tails[index].fromArray(pose, aims[index] * LOCAL_WIDTH);
+      else if (chains?.[index]?.tip) tails[index].fromArray(chains[index].tip.offset);
       else if (parent >= 0 && mask[parent]) tails[index].set(0, 0, 0);
       else tails[index].fromArray(leafAxes[index]).multiplyScalar(DEFAULT_TIP_LENGTH * unit);
       // A garment authored against a leg (a fitted dress) already sits inside
@@ -340,6 +395,15 @@ export function createSecondaryMotion(settings = SECONDARY_MOTION_SETTINGS) {
           segmentDistance(tail, leg.bindA, leg.bindB, closest),
         );
       });
+    }
+    // A bone's particle is its aimed child, or its game tip at a chain's end:
+    // it runs the game update when that point has game settings.
+    frames.clear();
+    for (let index = 0; index < count; index++) {
+      const game = mask[index] && (aims[index] >= 0 ? chains?.[aims[index]] : chains?.[index]?.tip) ? 1 : 0;
+      if (modes[index] !== game) started[index] = 0;
+      modes[index] = game;
+      if (game) frames.add(shape.tops[index]);
     }
     const steps = substeps(elapsed);
     const step = steps ? Math.min(elapsed, MAX_FRAME_DELTA) / steps : 0;
@@ -363,6 +427,16 @@ export function createSecondaryMotion(settings = SECONDARY_MOTION_SETTINGS) {
         .multiplyScalar(haveHistory && steps ? (1 - settings.movementInfluence) / steps : 0);
       if (!anchorSeen[anchor]) gravityReferences[anchor].copy(animatedRotations[anchor]);
       anchorSeen[anchor] = 1;
+    }
+    // The game frame at the previous substep starts at the previous frame; a
+    // frame new to the chains starts still.
+    for (const top of frames) {
+      if (!knownFrames.has(top)) {
+        previousPositions[top].setFromMatrixPosition(animatedWorlds[top]);
+        previousRotations[top].copy(animatedRotations[top]);
+      }
+      stepPositions[top].copy(haveHistory ? previousPositions[top] : head.setFromMatrixPosition(animatedWorlds[top]));
+      stepRotations[top].copy(haveHistory ? previousRotations[top] : animatedRotations[top]);
     }
     const omega = 2 * Math.PI * settings.frequencyHz;
     const stiffness = omega * omega;
@@ -397,6 +471,14 @@ export function createSecondaryMotion(settings = SECONDARY_MOTION_SETTINGS) {
           anchorWorlds[anchor].premultiply(turned.makeRotationFromQuaternion(swing)).setPosition(head);
         }
       }
+      for (const top of frames) {
+        framePositions[top].setFromMatrixPosition(animatedWorlds[top]);
+        frameRotations[top].copy(animatedRotations[top]);
+        if (blend < 1) {
+          framePositions[top].lerpVectors(previousPositions[top], framePositions[top], blend);
+          frameRotations[top].copy(previousRotations[top]).slerp(animatedRotations[top], blend);
+        }
+      }
       for (let index = 0; index < count; index++) {
         if (!mask[index]) continue;
         const parent = bones[index].parent;
@@ -422,69 +504,150 @@ export function createSecondaryMotion(settings = SECONDARY_MOTION_SETTINGS) {
         restDirection.normalize();
         const at = index * 3;
         const anchor = anchors[index];
-        if (!started[index]) {
-          tail.toArray(positions, at);
-          tail.toArray(targets, at);
-          velocities.fill(0, at, at + 3);
-          started[index] = 1;
-        } else if (dt > 0 && anchor >= 0) {
-          // Move the particle and its target history with the carried travel.
-          for (let axis = 0; axis < 3; axis++) {
-            const value = carries[anchor].getComponent(axis);
-            positions[at + axis] += value;
-            targets[at + axis] += value;
-          }
-        }
-        current.fromArray(positions, at);
-        offset.copy(current);
-        if (dt > 0) {
-          residual.set(0, 0, 0);
-          // Gravity the clip pose does not already hold: g - (anchor * start^-1) g.
-          // (Bind is no reference: an A-pose arm would make sleeves sag at rest.)
-          if (gravity && anchor >= 0) {
-            swing.copy(gravityReferences[anchor]).invert().premultiply(anchorRotations[anchor]);
-            residual.copy(gravity).applyQuaternion(swing).negate().add(gravity).multiplyScalar(settings.gravityScale);
-          }
-          // Soft leg contact, in proportion to depth: a hard projection would
-          // snap a link across a leg whose axis passes the tail.
-          legs.forEach((_leg, number) => {
-            const radius = legRadii[index * LEGS.length + number];
-            const distance = segmentDistance(current, legStarts[number], legEnds[number], closest);
-            if (distance < radius && distance > 1e-9) {
-              legPush.subVectors(current, closest);
-              residual.addScaledVector(legPush, (contact * (radius - distance)) / distance);
+        if (modes[index]) {
+          gameParticle(index, at, length, dt);
+        } else {
+          if (!started[index]) {
+            tail.toArray(positions, at);
+            tail.toArray(targets, at);
+            velocities.fill(0, at, at + 3);
+            started[index] = 1;
+          } else if (dt > 0 && anchor >= 0) {
+            // Move the particle and its target history with the carried travel.
+            for (let axis = 0; axis < 3; axis++) {
+              const value = carries[anchor].getComponent(axis);
+              positions[at + axis] += value;
+              targets[at + axis] += value;
             }
-          });
-          for (let axis = 0; axis < 3; axis++) {
-            const goal = tail.getComponent(axis);
-            const goalVelocity = (goal - targets[at + axis]) / dt;
-            const position = current.getComponent(axis);
-            const velocity = velocities[at + axis];
-            const force = stiffness * (goal - position) - damping * (velocity - goalVelocity) - drag * velocity;
-            offset.setComponent(axis, position + (velocity + (force + residual.getComponent(axis)) * dt) * dt);
           }
-          tail.toArray(targets, at);
-        }
-        // Bone length, then the joint and whole-chain bend cones.
-        segment.subVectors(offset, head);
-        if (segment.lengthSq() < 1e-18) segment.copy(direction);
-        segment.normalize();
-        limitCone(segment, direction, jointCos, jointSin);
-        limitCone(segment, restDirection, chainCos, chainSin);
-        if (dt > 0) {
-          offset.copy(head).addScaledVector(segment, length);
-          for (let axis = 0; axis < 3; axis++)
-            velocities[at + axis] = (offset.getComponent(axis) - current.getComponent(axis)) / dt;
-          offset.toArray(positions, at);
+          current.fromArray(positions, at);
+          offset.copy(current);
+          if (dt > 0) {
+            residual.set(0, 0, 0);
+            // Gravity the clip pose does not already hold: g - (anchor * start^-1) g.
+            // (Bind is no reference: an A-pose arm would make sleeves sag at rest.)
+            if (gravity && anchor >= 0) {
+              swing.copy(gravityReferences[anchor]).invert().premultiply(anchorRotations[anchor]);
+              residual.copy(gravity).applyQuaternion(swing).negate().add(gravity).multiplyScalar(settings.gravityScale);
+            }
+            // Soft leg contact, in proportion to depth: a hard projection would
+            // snap a link across a leg whose axis passes the tail.
+            legs.forEach((_leg, number) => {
+              const radius = legRadii[index * LEGS.length + number];
+              const distance = segmentDistance(current, legStarts[number], legEnds[number], closest);
+              if (distance < radius && distance > 1e-9) {
+                legPush.subVectors(current, closest);
+                residual.addScaledVector(legPush, (contact * (radius - distance)) / distance);
+              }
+            });
+            for (let axis = 0; axis < 3; axis++) {
+              const goal = tail.getComponent(axis);
+              const goalVelocity = (goal - targets[at + axis]) / dt;
+              const position = current.getComponent(axis);
+              const velocity = velocities[at + axis];
+              const force = stiffness * (goal - position) - damping * (velocity - goalVelocity) - drag * velocity;
+              offset.setComponent(axis, position + (velocity + (force + residual.getComponent(axis)) * dt) * dt);
+            }
+            tail.toArray(targets, at);
+          }
+          // Bone length, then the joint and whole-chain bend cones.
+          segment.subVectors(offset, head);
+          if (segment.lengthSq() < 1e-18) segment.copy(direction);
+          segment.normalize();
+          limitCone(segment, direction, jointCos, jointSin);
+          limitCone(segment, restDirection, chainCos, chainSin);
+          if (dt > 0) {
+            offset.copy(head).addScaledVector(segment, length);
+            for (let axis = 0; axis < 3; axis++)
+              velocities[at + axis] = (offset.getComponent(axis) - current.getComponent(axis)) / dt;
+            offset.toArray(positions, at);
+          }
         }
         delta.setFromUnitVectors(direction, segment);
         rotationOut.premultiply(delta);
         world.premultiply(turned.makeRotationFromQuaternion(delta)).setPosition(head);
       }
+      if (dt > 0) {
+        for (const top of frames) {
+          stepPositions[top].copy(framePositions[top]);
+          stepRotations[top].copy(frameRotations[top]);
+        }
+        lastStep = dt;
+      }
     };
+
+    // The game's chain update for the particle of `index` (head, pose tail and
+    // their directions are set): Verlet motion kept by (1 - damping) per game
+    // frame, the frame's travel and turn felt by (1 - world damping), half the
+    // node's gravity, the soft leg contact, a pull toward the pose tail by
+    // stiffness per game frame, the limit angle around the pose direction and
+    // the bone length. Leaves `segment` as the bone's new unit direction.
+    function gameParticle(index, at, length, dt) {
+      const node = aims[index] >= 0 ? chains[aims[index]] : chains[index];
+      const own = aims[index] >= 0 ? node : node.tip;
+      const top = shape.tops[index];
+      const origin = framePositions[top];
+      frameInverse.copy(frameRotations[top]).invert();
+      // The pose tail: the pose offset from the simulated head, as the game pulls toward.
+      offset.subVectors(restTail, restHead).add(head);
+      if (!started[index]) {
+        current.copy(offset).sub(origin).applyQuaternion(frameInverse);
+        current.toArray(positions, at);
+        current.toArray(previous, at);
+        started[index] = 1;
+      } else if (dt > 0) {
+        const gameFrames = node.frame_rate * dt;
+        current.fromArray(positions, at);
+        before.fromArray(previous, at);
+        current.toArray(previous, at);
+        after
+          .subVectors(current, before)
+          .multiplyScalar((dt / lastStep) * Math.pow(1 - own.damping, gameFrames))
+          .add(current);
+        frameMove.subVectors(stepPositions[top], origin).applyQuaternion(frameInverse);
+        after.addScaledVector(frameMove, 1 - node.world_damping_location);
+        frameTurn.copy(frameInverse).multiply(stepRotations[top]);
+        before.copy(current).applyQuaternion(frameTurn).sub(current);
+        after.addScaledVector(before, 1 - node.world_damping_rotation);
+        residual.fromArray(node.gravity).multiplyScalar(0.5);
+        before.copy(current).applyQuaternion(frameRotations[top]).add(origin);
+        legs.forEach((_leg, number) => {
+          const radius = legRadii[index * LEGS.length + number];
+          const distance = segmentDistance(before, legStarts[number], legEnds[number], closest);
+          if (distance < radius && distance > 1e-9) {
+            legPush.subVectors(before, closest);
+            residual.addScaledVector(legPush, (contact * (radius - distance)) / distance);
+          }
+        });
+        after.addScaledVector(residual.applyQuaternion(frameInverse), dt * dt);
+        // Back to the rig, then the pull toward the pose tail.
+        after.applyQuaternion(frameRotations[top]).add(origin);
+        offset.lerp(after, Math.pow(1 - own.stiffness, gameFrames));
+      } else {
+        offset.fromArray(positions, at).applyQuaternion(frameRotations[top]).add(origin);
+      }
+      segment.subVectors(offset, head);
+      if (segment.lengthSq() < 1e-18) segment.copy(restDirection);
+      segment.normalize();
+      if (own.limit_angle > 0 && own.limit_angle < 180) {
+        const angle = (own.limit_angle * Math.PI) / 180;
+        limitCone(segment, restDirection, Math.cos(angle), Math.sin(angle));
+      }
+      if (dt > 0)
+        offset
+          .copy(head)
+          .addScaledVector(segment, length)
+          .sub(origin)
+          .applyQuaternion(frameInverse)
+          .toArray(positions, at);
+    }
+
     // Restarted chains settle on this pose first, so gravity and leg contact
     // never play out as motion of their own when playback starts or seeks.
-    if (!haveHistory) for (let iteration = 0; iteration < SETTLE_STEPS; iteration++) pass(1, STEP);
+    if (!haveHistory) {
+      lastStep = STEP;
+      for (let iteration = 0; iteration < SETTLE_STEPS; iteration++) pass(1, STEP);
+    }
     if (steps) for (let iteration = 1; iteration <= steps; iteration++) pass(iteration / steps, step);
     else pass(1, 0);
     // Write simulated rotations back as locals under their (final) parents.
@@ -496,8 +659,8 @@ export function createSecondaryMotion(settings = SECONDARY_MOTION_SETTINGS) {
         rotation.premultiply(inverse.copy(mask[parent] ? simRotations[parent] : animatedRotations[parent]).invert());
       rotation.normalize().toArray(pose, index * LOCAL_WIDTH + 3);
     }
-    // Remember the anchors and legs for next frame's interpolation.
-    for (const anchor of roots) {
+    // Remember the anchors, game frames and legs for next frame's interpolation.
+    for (const anchor of [...roots, ...frames]) {
       previousPositions[anchor].setFromMatrixPosition(animatedWorlds[anchor]);
       previousRotations[anchor].copy(animatedRotations[anchor]);
     }
@@ -505,6 +668,7 @@ export function createSecondaryMotion(settings = SECONDARY_MOTION_SETTINGS) {
       previousPositions[leg.a].setFromMatrixPosition(animatedWorlds[leg.a]);
       previousPositions[leg.b].setFromMatrixPosition(animatedWorlds[leg.b]);
     }
+    knownFrames = new Set(frames);
     haveHistory = true;
     return pose;
   }

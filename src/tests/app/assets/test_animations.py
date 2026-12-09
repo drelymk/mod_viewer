@@ -527,6 +527,29 @@ def test_bone_list_accepts_only_unique_in_range_int_lists(value, expected):
     assert animation_keys.bone_list(value, 2) == expected
 
 
+_CHAIN = dict(damping=0.3, stiffness=0.05, world_damping_location=0.95, world_damping_rotation=0.5, limit_angle=60,
+              frame_rate=60, gravity=[0, 0, -100])
+
+
+@pytest.mark.parametrize("value, expected", [
+    ([_CHAIN, None], [_CHAIN, None]),
+    ([dict(_CHAIN, tip=dict(offset=[6, 0, 0], damping=0.3, stiffness=0, limit_angle=0, extra=1)), None],
+     [dict(_CHAIN, tip=dict(offset=[6, 0, 0], damping=0.3, stiffness=0, limit_angle=0)), None]),
+    ([_CHAIN], None),  # not aligned with the bones
+    ([dict(_CHAIN, damping=1.5), None], None),
+    ([dict(_CHAIN, limit_angle=-1), None], None),
+    ([dict(_CHAIN, frame_rate=0), None], None),
+    ([dict(_CHAIN, gravity=[0, 0]), None], None),
+    ([dict(_CHAIN, gravity=[0, 0, float("nan")]), None], None),
+    ([dict(_CHAIN, stiffness=True), None], None),
+    ([dict(_CHAIN, tip=dict(offset=[0, 0, 0], damping=0, stiffness=0, limit_angle=0)), None], None),
+    ([dict(_CHAIN, tip=dict(offset=[1, 0, 0], damping=0, stiffness=0)), None], None),
+    ("chains", None),
+])
+def test_chain_settings_accept_only_complete_aligned_game_settings(value, expected):
+    assert animation_keys.chain_settings(value, [3, 5]) == expected
+
+
 def test_runtime_and_keyed_evidence_gate_secondary_bones_per_clip(tmp_path, monkeypatch):
     rig, source = sample()
     _, data = converter()(source, rig, 1)
@@ -559,6 +582,15 @@ def test_runtime_and_keyed_evidence_gate_secondary_bones_per_clip(tmp_path, monk
 
     # Runtime bones the clip does not key are simulated; the keyed bones reach the viewer.
     assert load_clip()["secondary_bones"] == [1] and load_clip()["keyed_bones"] == [0]
+    # The game's own physics chains replace the runtime guess and simulate even where the clip keys them.
+    manifest["physics_bones"] = [0]
+    write()
+    assert load_clip()["secondary_bones"] == [0]
+    # An invalid physics list falls back to the runtime bones.
+    manifest["physics_bones"] = [5]
+    write()
+    assert load_clip()["secondary_bones"] == [1]
+    del manifest["physics_bones"]
     # An invalid runtime list is ignored without failing the clip.
     manifest["runtime_bones"] = [5]
     write()

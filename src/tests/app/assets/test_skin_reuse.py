@@ -150,6 +150,53 @@ def test_moved_bones_hold_the_skins_rest_pose_unless_the_clip_keys_them(tmp_path
         ("Sequence01", [clip_id, clip_id])]
 
 
+CHAIN = dict(damping=0.3, stiffness=0.05, world_damping_location=0.95, world_damping_rotation=0.5, limit_angle=60,
+             frame_rate=60, gravity=[0, 0, 0], tip=dict(offset=[6, 0, 0], damping=0.3, stiffness=0.05, limit_angle=60))
+
+
+def test_the_physics_layer_bones_reach_original_and_skin_manifests(tmp_path, monkeypatch, published):
+    root, _asset, record, client, _rows = fixture(tmp_path)
+    layout = dataclasses.replace(pipeline.WUWA_LAYOUT, physics_layers=True)
+    found = {}
+    monkeypatch.setattr(pipeline.nte_physics, "physics_bones",
+                        lambda _client, skeleton, rig, _cancel: found.update(skeleton=skeleton) or ("Layer01", [1], [CHAIN]))
+    report, built = _extract(tmp_path, client, root, record, "built", layout=layout)
+    assert found["skeleton"] == SKELETON and (report["physics_layer"], report["physics_bones"], report["physics_settings"]) == ("Layer01", 1, True)
+    manifest = _json(built / "Animation/manifest.json")
+    assert (manifest["physics_bones"], manifest["physics_settings"]) == ([1], [CHAIN])
+    shutil.copytree(built, root / "Original")
+    report, skin = _extract(tmp_path, client, root, record, "skin", [root / "Original"], layout)
+    manifest = _json(skin / "Animation/manifest.json")
+    assert report["physics_layer"] == "Layer01" and (manifest["physics_bones"], manifest["physics_settings"]) == ([1], [CHAIN])
+    # The skin's own physics bones and their game settings drive the original's clips, keyed or not.
+    shutil.copytree(skin, root / "Skin")
+    _edit(root / "Original/Animation/Clip01.json", lambda clip: clip.update(keyed_bones=[0, 1]))
+    rig = validate_rig(_json(skin / "Rig.json"))
+
+    def load():
+        sessions = animations.AnimationSessions()
+        catalog = sessions.catalog(str(root), "Skin", rig, lambda: True)
+        return sessions.load(catalog["animation_session"], catalog["animations"][0]["id"])["clip"]
+    clip = load()
+    assert clip["secondary_bones"] == [1] and clip["secondary_chains"] == [CHAIN]
+    # Unusable settings fall back to the generic spring for the same bones.
+    _edit(root / "Skin/Animation/manifest.json", lambda value: value["physics_settings"][0].update(damping=2))
+    clip = load()
+    assert clip["secondary_bones"] == [1] and "secondary_chains" not in clip
+    # Bones without settings (an unreadable curve) are written without them.
+    monkeypatch.setattr(pipeline.nte_physics, "physics_bones", lambda *_args: ("Layer01", [1], None))
+    report, unsettled = _extract(tmp_path, client, root, record, "unsettled", layout=layout)
+    assert report["physics_settings"] is False and "physics_settings" not in _json(unsettled / "Animation/manifest.json")
+
+    # An unreadable layer is reported and leaves the key-statistics fallback.
+    def fail(*_args):
+        raise ValueError("The game holds more physics layers than the extractor reads.")
+    monkeypatch.setattr(pipeline.nte_physics, "physics_bones", fail)
+    report, failed = _extract(tmp_path, client, root, record, "failed", layout=layout)
+    assert report["physics_error"].startswith("The game holds") and report["physics_bones"] == 0
+    assert "physics_layer" not in report and "physics_bones" not in _json(failed / "Animation/manifest.json")
+
+
 def test_originals_are_the_indexed_assets_below_the_asset_folder(tmp_path, monkeypatch):
     (tmp_path / "Original").mkdir()
     indexes = {str(tmp_path): {"assets": [{"path": "Original"}, {"path": "../escape"}, {"path": "Missing"}, "invalid"]}}

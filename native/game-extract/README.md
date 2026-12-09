@@ -11,8 +11,8 @@ NTE uses the same protocol with a different launch form:
 on the command line. NTE packages appear under the virtual `Client/Content/` namespace, and
 texture exports read the `base` tier.
 
-The private protocol supports WuWa package search (`SkeletalMesh`,
-`AnimSequence` and `AnimMontage`, whose property JSON export feeds authored sequences), child folders, property JSON, highest-detail UEFormat skeletal
+The private protocol supports package search (`SkeletalMesh`,
+`AnimSequence`, `AnimMontage`, whose property JSON export feeds authored sequences, and `AnimBlueprintGeneratedClass` for NTE physics layers), child folders, property JSON, highest-detail UEFormat skeletal
 meshes with morph targets and ActorX animations. For prop textures it also writes one
 Texture2D's stored top mip as raw bytes with its size, pixel format and sRGB flag. Textures are
 read from a quality-tier folder (`HD` or `UHD` beside `Paks`), mounted lazily as a
