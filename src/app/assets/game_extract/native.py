@@ -74,8 +74,11 @@ class Reader(BytesIO):
         return result
 
 
-def read_mesh(file, *, normals=False):
-    """Highest-detail UEFormat geometry; ``normals`` also reads per-vertex unit normals when present."""
+def read_mesh(file, *, normals=False, static=False):
+    """Highest-detail UEFormat geometry; ``normals`` also reads per-vertex unit normals when present.
+
+    ``static`` reads a static mesh: it has no skeleton or skin, so it gets one identity root bone
+    that every vertex follows fully; a skeletal mesh missing either stays an error."""
     reader = Reader(read_limited(file, MAX_MESH_BYTES, "Native mesh"))
     if reader.take(8) != b"UEFORMAT" or reader.string() != "UEMODEL" or reader.take(1) != b"\x0a":
         raise ValueError("Unsupported native mesh format.")
@@ -97,14 +100,18 @@ def read_mesh(file, *, normals=False):
         raise ValueError("Native mesh has no geometry.")
     lods.string()
     level = lods.attributes()
-    skeleton = Reader(attributes["SKELETON"]).attributes()
-    source = Reader(skeleton["BONES"])
-    bones = []
-    for _ in range(source.count(4096)):
-        bone_name, parent = source.string(), source.integer()
-        values = struct.unpack("<3f4f3f", source.take(40))
-        bones.append(dict(name=bone_name, parent=parent, translation=list(values[:3]),
-                          rotation=list(values[3:7]), scale=list(values[7:])))
+    if static:
+        if "SKELETON" in attributes or "WEIGHTS" in level:
+            raise ValueError("A static mesh carries no skeleton or skin.")
+        bones = [dict(name="Root", parent=-1, translation=[0.0, 0.0, 0.0], rotation=[0.0, 0.0, 0.0, 1.0], scale=[1.0, 1.0, 1.0])]
+    else:
+        source = Reader(Reader(attributes["SKELETON"]).attributes()["BONES"])
+        bones = []
+        for _ in range(source.count(4096)):
+            bone_name, parent = source.string(), source.integer()
+            values = struct.unpack("<3f4f3f", source.take(40))
+            bones.append(dict(name=bone_name, parent=parent, translation=list(values[:3]),
+                              rotation=list(values[3:7]), scale=list(values[7:])))
     vertices = Reader(level["VERTICES"])
     positions = [struct.unpack("<3f", vertices.take(12)) for _ in range(vertices.count(MAX_VERTICES))]
     if not positions or not all(math.isfinite(v) for row in positions for v in row):
@@ -127,19 +134,20 @@ def read_mesh(file, *, normals=False):
         source.string()
         source.string()
         sections.append((source.integer(), source.count(MAX_INDICES // 3) * 3))
-    weights = [[] for _ in positions]
-    source = Reader(level["WEIGHTS"])
+    weights = [[(0, 255)] if static else [] for _ in positions]
     influences = bytearray(len(positions))
-    for _ in range(source.count(MAX_VERTICES * MAX_INFLUENCES)):
-        bone, vertex, weight = struct.unpack("<Hif", source.take(10))
-        if not 0 <= vertex < len(positions) or bone >= len(bones) or not math.isfinite(weight) or not 0 <= weight <= 1:
-            raise ValueError("Native mesh weights are invalid.")
-        if influences[vertex] == MAX_INFLUENCES:
-            raise ValueError("Native mesh has too many influences per vertex.")
-        influences[vertex] += 1
-        quantized = round(weight * 255)
-        if quantized:
-            weights[vertex].append((bone, quantized))
+    if not static:
+        source = Reader(level["WEIGHTS"])
+        for _ in range(source.count(MAX_VERTICES * MAX_INFLUENCES)):
+            bone, vertex, weight = struct.unpack("<Hif", source.take(10))
+            if not 0 <= vertex < len(positions) or bone >= len(bones) or not math.isfinite(weight) or not 0 <= weight <= 1:
+                raise ValueError("Native mesh weights are invalid.")
+            if influences[vertex] == MAX_INFLUENCES:
+                raise ValueError("Native mesh has too many influences per vertex.")
+            influences[vertex] += 1
+            quantized = round(weight * 255)
+            if quantized:
+                weights[vertex].append((bone, quantized))
     morphs = {}
     if "MORPHTARGETS" in level:
         source = Reader(level["MORPHTARGETS"])

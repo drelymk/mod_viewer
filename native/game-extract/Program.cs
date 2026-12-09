@@ -5,6 +5,7 @@ using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Animation;
 using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Objects.Core.Misc;
 using CUE4Parse.UE4.Objects.UObject;
@@ -277,6 +278,33 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         };
     }
 
+    // Every export as JSON. With ``tolerant`` (NTE), a sub-object whose properties the parser cannot read
+    // (a notify with an instanced-struct array) becomes an explicit unreadable row instead of failing the
+    // whole package; the package's own asset must always read.
+    private static void WriteExports(IPackage package, JsonWriter writer, bool tolerant)
+    {
+        var serializer = JsonSerializer.CreateDefault();
+        writer.WriteStartArray();
+        for (var index = 0; index < package.ExportsLazy.Length; index++)
+        {
+            if (!tolerant)
+            {
+                serializer.Serialize(writer, package.ExportsLazy[index].Value);
+                continue;
+            }
+            JToken token;
+            try { token = JToken.FromObject(package.ExportsLazy[index].Value, serializer); }
+            catch
+            {
+                var resolved = package.ResolvePackageIndex(new FPackageIndex(package, index + 1));
+                if (resolved is null || resolved.Outer is null || resolved.Outer is ResolvedPackageObject) throw;
+                token = new JObject { ["Type"] = resolved.Class?.Name.Text, ["Name"] = resolved.Name.Text, ["Properties"] = null, ["Unreadable"] = true };
+            }
+            token.WriteTo(writer);
+        }
+        writer.WriteEndArray();
+    }
+
     private async Task<string[]> Export(string kind, string path, string destination)
     {
         var package = Load(path);
@@ -288,29 +316,22 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             {
                 using var stream = File.CreateText(target);
                 using var writer = new JsonTextWriter(stream);
-                var serializer = JsonSerializer.CreateDefault();
-                writer.WriteStartArray();
-                foreach (var export in package.ExportsLazy) serializer.Serialize(writer, export.Value);
-                writer.WriteEndArray();
+                WriteExports(package, writer, layout.UserKey);
                 return [target];
             }
             // Package names inside the export use the game's own mount prefix; report the virtual one.
             var buffer = new StringWriter();
-            using (var writer = new JsonTextWriter(buffer))
-            {
-                var serializer = JsonSerializer.CreateDefault();
-                writer.WriteStartArray();
-                foreach (var export in package.ExportsLazy) serializer.Serialize(writer, export.Value);
-                writer.WriteEndArray();
-            }
+            using (var writer = new JsonTextWriter(buffer)) WriteExports(package, writer, layout.UserKey);
             await File.WriteAllTextAsync(target, buffer.ToString().Replace(layout.RealPrefix, Contract.VirtualPrefix));
             return [target];
         }
         var roots = package.ExportsLazy.Select(export => export.Value)
-            .Where(export => kind == "mesh" ? export is USkeletalMesh : export is UAnimSequence).ToArray();
+            .Where(export => kind == "mesh" ? export is USkeletalMesh or UStaticMesh : export is UAnimSequence).ToArray();
         if (roots.Length != 1) throw new InvalidDataException();
         Contract.Segment(roots[0].Name);
-        ExporterBase exporter = kind == "mesh" ? new SkinnedAssetExporter((USkinnedAsset)roots[0]) : new AnimationExporter((UAnimSequence)roots[0]);
+        ExporterBase exporter = kind == "mesh"
+            ? roots[0] is UStaticMesh staticMesh ? new StaticMeshExporter(staticMesh) : new SkinnedAssetExporter((USkinnedAsset)roots[0])
+            : new AnimationExporter((UAnimSequence)roots[0]);
         if (!Contract.Package(layout.Virtual(exporter.PackagePath)).Equals(path, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
         var session = new ExportSession { MaxDegreeOfParallelism = 1 };
         session.Add(exporter);
