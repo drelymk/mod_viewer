@@ -1,0 +1,55 @@
+"""Find the original character an outfit mesh shares its Skeleton with.
+
+Some games ship alternate outfits as extra skeletal meshes on the original character's Skeleton,
+whose clips live beside that Skeleton. Such a skin never converts clips: its Asset stores the rig and
+a pointer to the original's extracted Asset, whose clips are read in place and mapped onto the skin's
+bones at load (see ``shared_animations.from_original``).
+"""
+
+import json
+from pathlib import Path
+
+from app.assets import paths, shared_animations
+
+
+def borrows(skeleton, character_root):
+    """Whether a mesh in *character_root* declares a Skeleton owned by another character folder."""
+    return skeleton.rsplit("/", 1)[0] != character_root
+
+
+def _report(asset):
+    file = paths.safe_asset_path(str(asset), "RigExtraction.json")
+    if not file or Path(file).stat().st_size > 4 * 1024 * 1024:
+        return {}
+    report = json.loads(Path(file).read_text(encoding="utf-8-sig"))
+    return report if isinstance(report, dict) else {}
+
+
+def find_original(root, candidates, skeleton, rig):
+    """``(pointer, library)`` of an extracted original on *skeleton* that can play on *rig*.
+
+    An original is an Asset below *root* whose own extraction matched a mesh in the Skeleton's folder;
+    skins that borrowed the Skeleton are never originals. Raises when the original has not been
+    extracted, or its rig or animation library cannot serve this skin.
+    """
+    folder = skeleton.rsplit("/", 1)[0]
+    name = folder.rsplit("/", 1)[-1]
+    matched = False
+    for asset in candidates:
+        try:
+            report = _report(asset)
+            relative = Path(asset).resolve().relative_to(Path(root).resolve()).as_posix()
+        except (OSError, ValueError):
+            continue
+        if report.get("skeleton") != skeleton or str(report.get("mesh", "")).rsplit("/", 1)[0] != folder or relative == ".":
+            continue
+        matched = True
+        link = dict(asset=relative, label=Path(asset).name[:64])
+        library = shared_animations.from_original(str(root), link, rig)
+        if library:
+            return link, library
+    if matched:
+        raise ValueError(f"The extracted '{name}' cannot be used for this skin: its rig or animation library does not match. "
+                         f"Re-extract '{name}', then retry.")
+    raise ValueError(f"This skin uses the skeleton and animations of '{name}'. "
+                     f"Extract the rig and animations of '{name}' first, in this Asset Folder, then extract this skin.")

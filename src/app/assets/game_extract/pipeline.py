@@ -13,7 +13,7 @@ from app.assets.animation_conversion import ReferencePoseMismatch, convert_clip,
 from app.assets import animation_keys
 from app.assets.animations import read_clip
 from app.assets.rig import validate_rig
-from . import montage_sequences, nte_runtime, runtime, shared_layers
+from . import montage_sequences, nte_runtime, runtime, shared_layers, skin_reuse
 from .native import capture, float_noise_bound, make_rig, match_components, read_mesh, read_limited
 from .runtime import ExtractionCancelled, check_cancelled, list_packages
 from .morphs import export_morphs, sample_curves
@@ -322,6 +322,14 @@ def source_skeleton(client, skeleton):
     the extra entries can change a bone's mode, and the converter verifies every
     exported bone against this reference.
     """
+    return skeleton_and_virtual_bones(client, skeleton)[0]
+
+
+def skeleton_and_virtual_bones(client, skeleton):
+    """``source_skeleton`` bones with the number of virtual bones the Skeleton declares.
+
+    Unreal appends virtual bones after the real ones, so an authored track index from the real bone
+    count up to that many more addresses a virtual bone: derived at runtime, not a rig bone."""
     rows = document(client.export("json", skeleton, client.work / "source-skeleton")[0])
     sources = [row for row in rows if row.get("Type") == "Skeleton"]
     if len(sources) != 1:
@@ -335,11 +343,12 @@ def source_skeleton(client, skeleton):
             or any(not isinstance(mode, dict) or mode.get("TranslationRetargetingMode") != "EBoneTranslationRetargetingMode::Animation"
                    for mode in modes)):
         raise ValueError("The animation source skeleton requires unsupported retargeting.")
+    virtual = source.get("Properties", {}).get("VirtualBones")
     return [dict(name=info["Name"], parent=info["ParentIndex"],
                  translation=[pose["Translation"][axis] for axis in ("X", "Y", "Z")],
                  rotation=[pose["Rotation"][axis] for axis in ("X", "Y", "Z", "W")],
                  scale=[pose["Scale3D"][axis] for axis in ("X", "Y", "Z")])
-            for info, pose in zip(infos, poses)]
+            for info, pose in zip(infos, poses)], len(virtual) if isinstance(virtual, list) else 0
 
 
 def folded_paths(paths):
@@ -682,7 +691,31 @@ def adopt_companions(client, captured, primary, primary_package, proven, charact
     return {index: rows[0] for index, rows in found.items() if len(rows) == 1}
 
 
-def build(client, root, record, output, query, progress, cancel, index=None, *, layout=WUWA_LAYOUT):
+def _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head):
+    """Install a skin's rig and a pointer to the extracted original on its Skeleton; the clips stay there."""
+    link, offered = skin_reuse.find_original(root, originals(), skeleton, rig)
+    output.mkdir(parents=True, exist_ok=True)
+    library = output / "Animation"
+    library.mkdir()
+    entries = preserve_library(asset, library, rig, previous, validated_morphs=validated_morphs)
+    for key, entry in list(entries.items()):
+        # Clips converted from the game for this skin are replaced by the original's; user clips stay.
+        metadata = document(library / entry["file"])
+        if metadata.get("source"):
+            del entries[key]
+            (library / entry["file"]).unlink()
+            (library / metadata["data_file"]).unlink(missing_ok=True)
+    write_document(library / "manifest.json", dict(
+        format="mod-viewer-animations", version=1, skeleton_id=rig["id"], clips=list(entries.values()), sequences=[],
+        runtime_bones=[], shared_layers=[], shared_layer_masks=[], layer_bones=[], original=link), 1024 * 1024)
+    write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
+    report = dict(head, reused_from=link["asset"], bones=len(rig["bones"]), clips=len(offered["clips"]), imported=0,
+                  secondary=0, skipped=0, rest_adjusted_bones=len(offered["moved"]))
+    (output / "RigExtraction.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return report
+
+
+def build(client, root, record, output, query, progress, cancel, index=None, *, layout=WUWA_LAYOUT, originals=None):
     validated_morphs = set()
     asset = Path(root) / record["path"]
     captured, fingerprints = capture(root, record)
@@ -733,7 +766,13 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     skeleton = package_name(meshes[0].get("Properties", {}).get("Skeleton", {}).get("ObjectPath")) if len(meshes) == 1 else ""
     if not skeleton:
         raise ValueError("The matching mesh does not declare a usable source skeleton.")
+    head = dict(format="mod-viewer-rig-extraction", version=1, game=layout.game, mesh=mesh_package,
+                skeleton=skeleton, skeleton_id=rig["id"], proven_components=len(proven), unmatched_components=len(captured) - len(proven),
+                companion_meshes=sorted({package for package, _ in companions.values()}))
     progress("animations", 0, 0)
+    # A game that offers extracted originals reuses them for a mesh on another character folder's Skeleton.
+    if originals is not None and skin_reuse.borrows(skeleton, character_root):
+        return _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head), fingerprints
     anim_root = character_root if layout.animation_root is None else layout.animation_root(skeleton)
     packages = list_packages(client, "AnimSequence", anim_root, cancel)
     if not packages:
@@ -746,8 +785,9 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     # The declared Skeleton is read once: its order decides how authored track maps are read, and
     # an unusable one is reported only when a clip needs it.
     order = source_bones = reference_failure = None
+    virtual = 0
     try:
-        source_bones = source_skeleton(client, skeleton)
+        source_bones, virtual = skeleton_and_virtual_bones(client, skeleton)
         order = skeleton_order(source_bones, rig["bones"])
     except ExtractionCancelled:
         raise
@@ -775,6 +815,12 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
         if package_name(properties.get("Skeleton", {}).get("ObjectPath")) != skeleton:
             other_skeletons.add(package)
             continue
+        if source_bones and virtual and isinstance(properties.get("TrackToSkeletonMapTable"), list):
+            # Tracks on the Skeleton's virtual bones are not rig bones; any other index stays and is validated later.
+            real = len(source_bones)
+            properties["TrackToSkeletonMapTable"] = [
+                row for row in properties["TrackToSkeletonMapTable"]
+                if not (type(row["BoneTreeIndex"]) is int and real <= row["BoneTreeIndex"] < real + virtual)]
         if inverse is not None and isinstance(properties.get("TrackToSkeletonMapTable"), list):
             # Authored track maps index the Skeleton; every later stage works in rig order.
             properties["TrackToSkeletonMapTable"] = [
@@ -1033,9 +1079,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
         manifest["props"] = manifest_props(props)
     write_document(library / "manifest.json", manifest, 1024 * 1024)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
-    report = dict(format="mod-viewer-rig-extraction", version=1, game=layout.game, mesh=mesh_package,
-                  skeleton=skeleton, skeleton_id=rig["id"], proven_components=len(proven), unmatched_components=len(captured) - len(proven),
-                  companion_meshes=sorted({package for package, _ in companions.values()}), animations=provenance,
+    report = dict(head, animations=provenance,
                   bones=len(rig["bones"]), clips=len(entries), imported=imported, secondary=secondary,
                   skipped=len(skipped_items), skipped_layers=sum(item["kind"] == "layer" for item in skipped_items.values()),
                   skipped_details=list(skipped_items.values()),

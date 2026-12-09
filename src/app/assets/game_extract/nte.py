@@ -8,7 +8,7 @@ the only discovery step and it is stored in the Asset Folder's index.
 import json
 from pathlib import Path
 
-from app.assets import paths
+from app.assets import index as asset_index, paths
 from app.assets.loader.component_metadata import _metadata_paths
 from app.settings import game_folders
 from core.games.registry import extraction_profile
@@ -66,8 +66,19 @@ def recorded_character(root, record):
     return None
 
 
+def _originals(root):
+    """Every indexed Asset folder of this game below the Asset Folder *root*."""
+    try:
+        records = (asset_index.load_index(_asset_type(), root) or {}).get("assets", ())
+    except (OSError, ValueError):
+        return []
+    folders = [paths.safe_asset_dir(root, str(record.get("path", ""))) if isinstance(record, dict) else None for record in records]
+    return [Path(folder) for folder in folders if folder]
+
+
 def build(client, root, record, output, query, progress, cancel, index=None):
     character = recorded_character(root, record)
     if character:
         query = f"{character} skin"
-    return pipeline.build(client, root, record, output, query, progress, cancel, index, layout=pipeline.NTE_LAYOUT)
+    return pipeline.build(client, root, record, output, query, progress, cancel, index, layout=pipeline.NTE_LAYOUT,
+                          originals=lambda: _originals(root))

@@ -206,6 +206,25 @@ def test_build_asset_writes_proven_components_with_shared_texture(tmp_path, monk
     assert second_vb[68 + 20:68 + 28] == bytes([200, 55, 0, 0, 1, 0, 0, 0])
 
 
+def test_build_asset_skips_sections_with_empty_material_slots(tmp_path, monkeypatch):
+    rows, _materials, shared = _rows()
+    rows[MESH][0]["SkeletalMaterials"][1] = {"Material": None}
+    mesh = _mesh()
+    monkeypatch.setattr(nte_assets, "read_mesh", lambda file, normals=False: mesh)
+    client = FakeClient(tmp_path / "work", rows,
+                        {shared: (bytes(range(8)), dict(format="PF_DXT1", width=4, height=4, srgb=False))},
+                        {f"{PLAYER}/synthetic_char": [MESH]})
+    report = nte_assets.build_asset(client, "synthetic_char", tmp_path / "asset", threading.Event())
+
+    assert report["components"] == 1
+    assert [(item["material"], "empty" in item["reason"]) for item in report["skipped_sections"]][0] == (None, True)
+
+    for slot in rows[MESH][0]["SkeletalMaterials"]:
+        slot["Material"] = None
+    with pytest.raises(ValueError, match="has no materials"):
+        nte_assets.build_asset(client, "synthetic_char", tmp_path / "empty", threading.Event())
+
+
 def test_build_asset_writes_one_texture_per_object_and_names_by_components(tmp_path, monkeypatch):
     rows, materials, shared = _rows()
     rows[materials[2]] = _material(OPAQUE, shared)

@@ -228,7 +228,9 @@ def _sections(state, package, mesh, folder):
             raise ValueError("The game mesh sections do not match its material slots.")
         material = package_name(((materials[slot] or {}).get("Material") or {}).get("ObjectPath"))
         if not material:
-            raise ValueError("The game mesh section has no material.")
+            # An empty slot has no blend mode or texture to prove, so the section is not drawn.
+            state.skipped.append(dict(mesh=package, material=None, reason="The mesh section's material slot is empty."))
+            continue
         facts = state.material(material)
         base = facts["params"].get("BaseColor")
         reason, texture = None, None
@@ -328,6 +330,8 @@ def build_asset(client, character, payload_dir, cancel):
             state.meshes.append(entry)
     components = sum(entry["components"] for entry in state.meshes)
     if not components:
+        if state.skipped and all(item["material"] is None for item in state.skipped):
+            raise ValueError("This character has no materials. Try another variant.")
         raise ValueError("No drawn game sections were found for this character.")
     report = dict(format="mod-viewer-nte-asset", version=1, game=nte_runtime.EXTRACTION, character=character,
                   hashes=SYNTHETIC_HASH_NOTE, meshes=state.meshes, components=components,

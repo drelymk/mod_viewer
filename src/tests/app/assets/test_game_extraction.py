@@ -341,20 +341,25 @@ def test_clip_rows_follow_the_rig_order_through_the_proven_bone_order(scales):
         convert_clip(data, rig, 1, order=[0, 1, 2])  # rows really are in another order
 
 
-def _reordered_skeleton_client(client, bones, *, rename=None):
-    """Serve the mesh's Skeleton with its bones listed in reverse and clips stored in that order."""
+def _reordered_skeleton_client(client, bones, *, rename=None, virtual=False):
+    """Serve the mesh's Skeleton with its bones listed in reverse and clips stored in that order.
+
+    With ``virtual`` the Skeleton declares one virtual bone and every clip also keys it (index 2)."""
     listed = [dict(bones[1], parent=1), dict(bones[0])]
     if rename:
         listed[0]["name"] = rename
     source = dict(Type="Skeleton",
-                  Properties=dict(BoneTree=[dict(TranslationRetargetingMode="EBoneTranslationRetargetingMode::Animation")] * 2),
+                  Properties=dict(BoneTree=[dict(TranslationRetargetingMode="EBoneTranslationRetargetingMode::Animation")] * 2,
+                                  VirtualBones=[dict(VirtualBoneName="VB synthetic")] if virtual else []),
                   ReferenceSkeleton=dict(
                       FinalRefBoneInfo=[dict(Name=bone["name"], ParentIndex=bone["parent"]) for bone in listed],
                       FinalRefBonePose=[dict(Translation=dict(zip(("X", "Y", "Z"), bone["translation"])),
                                              Rotation=dict(zip(("X", "Y", "Z", "W"), bone["rotation"])),
                                              Scale3D=dict(zip(("X", "Y", "Z"), bone["scale"]))) for bone in listed]))
     original_export, original_batch = client.export, client.batch
-    tables = {BASE: 1, LAYER: 0}  # the same two bones, indexed in Skeleton order
+    tables = {BASE: [1], LAYER: [0]}  # the same two bones, indexed in Skeleton order
+    if virtual:
+        tables = {package: [*table, len(listed)] for package, table in tables.items()}
 
     def export(kind, package, destination, format=None):
         if package == SKELETON:
@@ -370,7 +375,7 @@ def _reordered_skeleton_client(client, bones, *, rename=None):
             file = Path(result[package]["rootFiles"][0])
             if kind == "json":
                 rows = json.loads(file.read_text())
-                rows[0]["Properties"]["TrackToSkeletonMapTable"] = [dict(BoneTreeIndex=tables[package])]
+                rows[0]["Properties"]["TrackToSkeletonMapTable"] = [dict(BoneTreeIndex=index) for index in tables[package]]
                 file.write_text(json.dumps(rows))
             else:
                 rows = client.rows[package]
@@ -380,11 +385,12 @@ def _reordered_skeleton_client(client, bones, *, rename=None):
     client.export, client.batch = export, batch
 
 
-def test_clips_on_a_reordered_skeleton_are_mapped_to_rig_bones_by_name(tmp_path):
+@pytest.mark.parametrize("virtual", [False, True])
+def test_clips_on_a_reordered_skeleton_are_mapped_to_rig_bones_by_name(tmp_path, virtual):
     root, _asset, record, client, _ = fixture(tmp_path)
     baseline, _ = pipeline.build(client, str(root), record, tmp_path / "baseline", "Character01", lambda *_: None, threading.Event())
     bones = read_mesh(client.export("mesh", MESH, client.work / "original")[0])["bones"]
-    _reordered_skeleton_client(client, bones)
+    _reordered_skeleton_client(client, bones, virtual=virtual)
     result, _ = pipeline.build(client, str(root), record, tmp_path / "reordered", "Character01", lambda *_: None, threading.Event())
     assert result["imported"] == baseline["imported"] and result["secondary"] == baseline["secondary"] == 1
     assert (tmp_path / "reordered/Animation/Clip01.bin").read_bytes() == (tmp_path / "baseline/Animation/Clip01.bin").read_bytes()
