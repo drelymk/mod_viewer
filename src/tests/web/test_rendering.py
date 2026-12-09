@@ -650,6 +650,61 @@ def test_genshin_light_map_preserves_glossy_response_outside_toon_mode(module_pa
     assert abs(result['restored'] - result['glossy']) <= 3, result
 
 
+def test_translucent_materials_blend_over_what_is_behind_them_and_opaque_ones_do_not(module_page):
+    result = module_page.evaluate("""async () => {
+      const T = await import('three/webgpu');
+      const M = await import('./js/mesh/material-profile.js');
+      const renderer = new T.WebGPURenderer();
+      await renderer.init();
+      const scene = new T.Scene();
+      const camera = new T.OrthographicCamera(-1,1,1,-1,0.1,10);
+      camera.position.z = 2;
+      scene.add(new T.AmbientLight(0xffffff,2));
+      const light = new T.DirectionalLight(0xffffff,1);
+      light.position.set(0,0,2); scene.add(light);
+      const back = M.createGameMaterial(null,0x0000ff,{hasUv:false});
+      const backMesh = new T.Mesh(new T.PlaneGeometry(2,2),back); scene.add(backMesh);
+      const texture = (alpha) => {
+        const data = new T.DataTexture(new Uint8Array([255,0,0,alpha]),1,1);
+        data.colorSpace = T.SRGBColorSpace; data.needsUpdate = true; return data;
+      };
+      const target = new T.RenderTarget(4,4,{depthBuffer:true});
+      renderer.setRenderTarget(target);
+      const sample = async (options, alpha) => {
+        const front = M.createGameMaterial(null,0xff0000,{hasUv:true,...options});
+        M.setGameMaterialRimEnabled(front,false);
+        const mesh = new T.Mesh(new T.PlaneGeometry(2,2),front);
+        mesh.position.z = 0.5; scene.add(mesh);
+        const map = texture(alpha);
+        M.updateGameMaterialTextures(mesh,{diffuse:map});
+        renderer.render(scene,camera);
+        const pixels = await renderer.readRenderTargetPixelsAsync(target,0,0,4,4);
+        const flags = {transparent:front.transparent,depthWrite:front.depthWrite};
+        scene.remove(mesh); mesh.geometry.dispose(); M.disposeGameMaterial(front); front.dispose(); map.dispose();
+        return {red:pixels[0],blue:pixels[2],...flags};
+      };
+      try {
+        const opaque = await sample({},255);
+        const solid = await sample({translucent:true,opacity:1},255);
+        const half = await sample({translucent:true,opacity:0.5},255);
+        const textureAlpha = await sample({translucent:true,opacity:1},0);
+        const unset = await sample({translucent:true},255);
+        return {opaque,solid,half,textureAlpha,unset,webgpu:renderer.backend.isWebGPUBackend===true};
+      } finally {
+        renderer.setRenderTarget(null); target.dispose();
+        backMesh.geometry.dispose(); M.disposeGameMaterial(back); back.dispose(); renderer.dispose();
+      }
+    }""")
+    assert result['webgpu']
+    assert (result['opaque']['transparent'], result['opaque']['depthWrite']) == (False, True)
+    assert (result['half']['transparent'], result['half']['depthWrite']) == (True, False)
+    assert result['opaque']['blue'] < 10 and result['opaque']['red'] > 100, result
+    assert result['solid']['blue'] < 10 and result['solid']['red'] > 100, result
+    assert result['unset']['blue'] < 10, result
+    assert result['half']['red'] > 40 and result['half']['blue'] > 40, result
+    assert result['textureAlpha']['red'] < 10 and result['textureAlpha']['blue'] > 100, result
+
+
 def test_shared_texture_uploads_preserve_role_specific_color_spaces(viewer):
     payload = textured_payload(2)
     payload['textures']['normal_map::texture-01.png'] = solid_texture((128, 128, 255))

@@ -61,16 +61,25 @@ def _clear_texture():
     ("BLEND_Masked", 0.3333, {"format": "PF_BC7", "data": bytes(16)}, None),
     ("BLEND_Masked", 0.3333, {"format": "PF_DXT5", "data": _block(255, 0, 0)}, None),
     ("BLEND_Masked", 0.3333, _clear_texture(), "clips every texel"),
-    ("BLEND_Translucent", 0.3333, None, "translucent"),
-    ("BLEND_Additive", 0.3333, None, "translucent"),
+    ("BLEND_Translucent", 0.3333, None, None),
+    ("BLEND_TranslucentGreyTransmittance", 0.3333, _clear_texture(), None),
+    ("BLEND_Additive", 0.3333, None, None),
 ])
-def test_section_exclusion_uses_blend_mode_and_alpha_evidence(blend, clip, texture, reason):
+def test_section_exclusion_uses_only_the_masked_alpha_evidence(blend, clip, texture, reason):
     result = nte_assets.skip_reason(blend, clip, texture)
 
     if reason is None:
         assert result is None
     else:
         assert reason in result
+
+
+@pytest.mark.parametrize("blend, mode", [
+    ("BLEND_Opaque", "opaque"), ("BLEND_Masked", "masked"), ("BLEND_Translucent", "translucent"),
+    ("BLEND_TranslucentGreyTransmittance", "translucent"), ("BLEND_Additive", "translucent"),
+])
+def test_blend_mode_names_the_viewer_blend(blend, mode):
+    assert nte_assets.blend_mode(blend) == mode
 
 
 class FakeClient:
@@ -111,13 +120,14 @@ def _object(package):
     return package + "." + package.rsplit("/", 1)[-1]
 
 
-def _material(blend, texture=None):
+def _material(blend, texture=None, opacity=None):
     overrides = {"BlendMode": blend}
     parameters = []
     if texture:
         parameters.append({"ParameterInfo": {"Name": "BaseColor"}, "ParameterValue": {"ObjectPath": _object(texture)}})
+    scalars = [] if opacity is None else [{"ParameterInfo": {"Name": "Opacity"}, "ParameterValue": opacity}]
     return [{"Type": "MaterialInstanceConstant", "Properties": {
-        "BasePropertyOverrides": overrides, "TextureParameterValues": parameters}}]
+        "BasePropertyOverrides": overrides, "TextureParameterValues": parameters, "ScalarParameterValues": scalars}}]
 
 
 def _mesh():
@@ -148,7 +158,7 @@ def _rows():
         MESH: [skeletal],
         materials[0]: _material(OPAQUE, shared),
         materials[1]: _material(OPAQUE, shared),
-        materials[2]: _material(TRANSLUCENT, shared),
+        materials[2]: _material(TRANSLUCENT, shared, opacity=0.5),
     }, materials, shared
 
 
@@ -172,20 +182,21 @@ def test_build_asset_writes_proven_components_with_shared_texture(tmp_path, monk
     folder = payload / vb0
     digest = hashlib.sha256(texture).hexdigest()[:8]
 
-    assert report["components"] == 2
-    assert [(item["mesh"], item["material"]) for item in report["skipped_sections"]] == [(MESH, materials[2])]
-    assert "translucent" in report["skipped_sections"][0]["reason"]
-    assert json.loads((payload / "extraction_report.json").read_text(encoding="utf-8"))["components"] == 2
+    assert report["components"] == 3 and report["skipped_sections"] == []
+    assert json.loads((payload / "extraction_report.json").read_text(encoding="utf-8"))["components"] == 3
 
     metadata = json.loads((folder / "Metadata.json").read_text(encoding="utf-8"))
     assert metadata["vb0_hash"] == vb0 and metadata["source"] == {
         "game": "nte", "character": "synthetic_char", "mesh": MESH}
-    first, second = metadata["components"]
+    first, second, third = metadata["components"]
+    # Translucent sections are drawn; their blend mode and the material's own opacity are recorded.
+    assert [(item["blend_mode"], item.get("opacity")) for item in (first, second, third)] == [
+        ("opaque", None), ("opaque", None), ("translucent", 0.5)]
     assert (first["index_offset"], first["index_count"], first["vertex_count"]) == (0, 6, 4)
     assert (second["index_offset"], second["index_count"], second["vertex_count"]) == (6, 3, 3)
     assert first["component_name"].startswith(f"Object_{vb0} Component001 ")
-    texture_name = f"Components-0-1 t={digest}.dds"
-    assert first["texture_hashes"] == second["texture_hashes"] == [[["TextureSlot00", ".dds", digest, texture_name, "Diffuse"]]]
+    texture_name = f"Components-0-1-2 t={digest}.dds"
+    assert first["texture_hashes"] == second["texture_hashes"] == third["texture_hashes"] == [[["TextureSlot00", ".dds", digest, texture_name, "Diffuse"]]]
     assert (folder / texture_name).is_file()
     assert sorted(path.name for path in folder.glob("*.dds")) == [texture_name]
 
@@ -216,8 +227,8 @@ def test_build_asset_skips_sections_with_empty_material_slots(tmp_path, monkeypa
                         {f"{PLAYER}/synthetic_char": [MESH]})
     report = nte_assets.build_asset(client, "synthetic_char", tmp_path / "asset", threading.Event())
 
-    assert report["components"] == 1
-    assert [(item["material"], "empty" in item["reason"]) for item in report["skipped_sections"]][0] == (None, True)
+    assert report["components"] == 2
+    assert [(item["material"], "empty" in item["reason"]) for item in report["skipped_sections"]] == [(None, True)]
 
     for slot in rows[MESH][0]["SkeletalMaterials"]:
         slot["Material"] = None
@@ -239,6 +250,22 @@ def test_build_asset_writes_one_texture_per_object_and_names_by_components(tmp_p
     folder = tmp_path / "asset" / hashlib.sha256(MESH.encode("utf-8")).hexdigest()[:8]
     names = sorted(path.name for path in folder.glob("*.dds"))
     assert len(names) == 1 and names[0].startswith("Components-0-1-2 t=")
+
+
+@pytest.mark.parametrize("opacity", [1.5, -0.1, True, "0.5"])
+def test_build_asset_records_no_opacity_outside_the_unit_range(tmp_path, monkeypatch, opacity):
+    rows, materials, shared = _rows()
+    rows[materials[2]] = _material(TRANSLUCENT, shared, opacity=opacity)
+    mesh = _mesh()
+    monkeypatch.setattr(nte_assets, "read_mesh", lambda file, normals=False: mesh)
+    client = FakeClient(tmp_path / "work", rows, {shared: (bytes(8), dict(format="PF_DXT1", width=4, height=4, srgb=False))},
+                        {f"{PLAYER}/synthetic_char": [MESH]})
+
+    nte_assets.build_asset(client, "synthetic_char", tmp_path / "asset", threading.Event())
+
+    folder = tmp_path / "asset" / hashlib.sha256(MESH.encode("utf-8")).hexdigest()[:8]
+    third = json.loads((folder / "Metadata.json").read_text(encoding="utf-8"))["components"][2]
+    assert third["blend_mode"] == "translucent" and "opacity" not in third
 
 
 def test_build_asset_rejects_unsafe_character_ids(tmp_path):

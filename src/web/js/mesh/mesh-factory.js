@@ -520,10 +520,16 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   }
 
   const fallback = 0xcccccc;
-  const mat = createGameMaterial(materialProfile, fallback, { hasUv: !!data.uv });
+  const translucent = data.blend_mode === 'translucent';
+  const mat = createGameMaterial(materialProfile, fallback, {
+    hasUv: !!data.uv,
+    translucent,
+    opacity: data.opacity,
+  });
 
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.layers.enable(CHARACTER_AO_LAYER);
+  // The AO pre-pass packs normals into an opaque target, so blended parts stay out of it.
+  if (!translucent) mesh.layers.enable(CHARACTER_AO_LAYER);
   mesh.userData.basePositions = new Float32Array(geo.attributes.position.array);
   // Keep immutable rest positions for the primary geometry-fitted humanoid
   // control rig and its binding diagnostics.
@@ -559,6 +565,9 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.component = data.component || null;
   mesh.userData.materialProfileId = data.material_profile_id || 'none';
   mesh.userData.materialProfile = materialProfile;
+  // Authored alpha blending survives material replacement (profile swaps rebuild the material).
+  mesh.userData.translucent = translucent;
+  mesh.userData.materialOpacity = data.opacity;
   mesh.userData.normalMapEnabled = data.normal_map_enabled !== false;
   mesh.userData.normalMapYSign = Number.isFinite(data.normal_map_y_sign) ? data.normal_map_y_sign : -1;
   // Keep the authored normal-map default even while a packed profile hides

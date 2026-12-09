@@ -84,13 +84,16 @@ def alpha_block(block):
     return [palette[(bits >> (3 * texel)) & 7] for texel in range(16)]
 
 
+def blend_mode(blend):
+    """The viewer blend mode of an engine blend name: ``opaque``, ``masked`` or ``translucent`` (every other family)."""
+    return {OPAQUE_BLEND: "opaque", MASKED_BLEND: "masked"}.get(blend, "translucent")
+
+
 def skip_reason(blend, clip, texture):
     """Why a section is not drawn, or None. ``texture`` is the decoded BaseColor ``{"format", "data"}`` or None.
 
-    Translucent families are not drawn as opaque asset parts, and a masked part whose BC3 alpha never
-    reaches its clip value is clipped away in game."""
-    if blend not in (OPAQUE_BLEND, MASKED_BLEND):
-        return f"The material uses a translucent blend mode ({blend})."
+    Translucent families are drawn (alpha blended by the viewer). A masked part whose BC3 alpha never
+    reaches its clip value is clipped away in game, so it is not drawn."""
     if blend == MASKED_BLEND and texture is not None and texture.get("format") == "PF_DXT5":
         threshold = round(clip * 255)
         if not bc3_reaches(texture["data"], threshold):
@@ -138,10 +141,16 @@ def _blend_name(value):
     return value.rsplit("::", 1)[-1] if isinstance(value, str) and value else None
 
 
-def _clip(value):
+def _unit(value):
+    """*value* as a float when it is a number in [0, 1], else None."""
     if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1:
         return float(value)
-    return DEFAULT_CLIP
+    return None
+
+
+def _clip(value):
+    unit = _unit(value)
+    return DEFAULT_CLIP if unit is None else unit
 
 
 class _State:
@@ -166,8 +175,11 @@ class _State:
             return self.materials[package]
         folder = self.work / "materials" / hashlib.sha256(package.encode("utf-8")).hexdigest()[:12]
         rows = self.rows(package, folder)
-        params = {}
+        params, opacity = {}, None
         for row in rows:
+            for entry in _properties(row).get("ScalarParameterValues") or []:
+                if isinstance(entry, dict) and (entry.get("ParameterInfo") or {}).get("Name") == "Opacity":
+                    opacity = _unit(entry.get("ParameterValue"))
             for entry in _properties(row).get("TextureParameterValues") or []:
                 if not isinstance(entry, dict):
                     continue
@@ -189,7 +201,7 @@ class _State:
             if not parent:
                 break
             current = self.rows(parent, folder)
-        facts = dict(blend=blend or OPAQUE_BLEND, clip=clip, params=params)
+        facts = dict(blend=blend or OPAQUE_BLEND, clip=clip, params=params, opacity=opacity)
         self.materials[package] = facts
         return facts
 
@@ -211,7 +223,7 @@ class _State:
 
 
 def _sections(state, package, mesh, folder):
-    """The mesh's drawn sections as (first, count, material package, BaseColor package), recording skips."""
+    """The mesh's drawn sections as (first, count, material package, BaseColor package, blend mode, opacity), recording skips."""
     rows = state.rows(package, folder / "meta")
     skeletal = [row for row in rows if isinstance(row, dict) and row.get("Type") == "SkeletalMesh"]
     lods = skeletal[0].get("LODModels") if len(skeletal) == 1 else None
@@ -243,7 +255,7 @@ def _sections(state, package, mesh, folder):
         if reason:
             state.skipped.append(dict(mesh=package, material=material, reason=reason))
             continue
-        kept.append((first, count, material, base))
+        kept.append((first, count, material, base, blend_mode(facts["blend"]), facts["opacity"]))
     return kept
 
 
@@ -257,7 +269,7 @@ def _write_object(state, package, payload):
     if not kept:
         return None
     parts = []
-    for ordinal, (first, count, material, base) in enumerate(kept):
+    for ordinal, (first, count, material, base, mode, opacity) in enumerate(kept):
         indices = mesh["indices"][first:first + count]
         native = list(dict.fromkeys(indices))
         local = {vertex: number for number, vertex in enumerate(native)}
@@ -265,7 +277,7 @@ def _write_object(state, package, payload):
         if len(palette) > MAX_PALETTE:
             raise ValueError("A game mesh part uses more bones than one component can hold.")
         slots = {bone: number for number, bone in enumerate(palette)}
-        parts.append(dict(ordinal=ordinal, count=count, native=native, material=material, base=base,
+        parts.append(dict(ordinal=ordinal, count=count, native=native, material=material, base=base, mode=mode, opacity=opacity,
                           vb=_vertex_buffer(mesh, native, slots),
                           ib=struct.pack(f"<{count}I", *(local[index] for index in indices))))
     # One file per texture per object, named by the ordinals of the components that reference it.
@@ -299,9 +311,12 @@ def _write_object(state, package, payload):
             digest, name, dds = textures[part["base"]]
             (out / name).write_bytes(dds)
             rows.append(["TextureSlot00", ".dds", digest, name, "Diffuse"])
-        components.append(dict(component_name=f"Object_{vb0} Component{number + 1:03d} {part['material'].rsplit('/', 1)[-1]}",
-                               classification="A", index_offset=index_total, index_count=part["count"],
-                               vertex_count=len(part["native"]), ib_hash=vb0, texture_hashes=[rows]))
+        component = dict(component_name=f"Object_{vb0} Component{number + 1:03d} {part['material'].rsplit('/', 1)[-1]}",
+                         classification="A", index_offset=index_total, index_count=part["count"],
+                         vertex_count=len(part["native"]), ib_hash=vb0, texture_hashes=[rows], blend_mode=part["mode"])
+        if part["opacity"] is not None:
+            component["opacity"] = part["opacity"]
+        components.append(component)
         index_total += part["count"]
         vertex_total += len(part["native"])
     metadata = dict(format="mod-viewer", components=components, vb0_hash=vb0, vertex_count=vertex_total,

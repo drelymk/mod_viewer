@@ -38,6 +38,19 @@ def _integer(value, default=None):
     return value if value >= 0 else default
 
 
+BLEND_MODES = ("opaque", "masked", "translucent")
+
+
+def _blend_mode(value):
+    return value if value in BLEND_MODES else None
+
+
+def _opacity(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if 0.0 <= value <= 1.0 else None
+
+
 def _format(value):
     return str(value or "").strip().upper().removeprefix("DXGI_FORMAT_")
 
@@ -392,7 +405,9 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                 index_count=index_count, positions=pos, indices=packed_indices,
                 uvs=uv, normals=normal, textures=textures, texture_candidates=candidates,
                 metadata_path=metadata_relative, metadata_entry=ordinal,
-                skinning=capture_skinning(root, files["vb"], layout, used_vertices)))
+                skinning=capture_skinning(root, files["vb"], layout, used_vertices),
+                blend_mode=_blend_mode(component.get("blend_mode")),
+                opacity=_opacity(component.get("opacity"))))
     if not parts:
         raise AssetLoadError("Component-metadata Asset contains no renderable components.")
     return AssetAdapterResult(tuple(parts), tuple(warnings))

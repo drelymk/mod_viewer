@@ -399,6 +399,11 @@ function materialIdDebugColor(materialIdNode) {
   return materialIdNode.lessThan(2).select(color(0x2e86de), id2);
 }
 
+/** A material opacity scalar, defaulting to fully opaque when absent or out of range. */
+function unitOpacity(value) {
+  return Number.isFinite(value) && value >= 0 && value <= 1 ? value : 1;
+}
+
 function setStableMaterialNodes(material, state, fallbackColor) {
   const { bindings, hasUv, profile } = state;
   const fallbackNormal = orientedGeometryNormal;
@@ -415,6 +420,14 @@ function setStableMaterialNodes(material, state, fallbackColor) {
   }
   material.colorNode = createDebugOutputNode(state, baseColor);
   material.emissiveNode = state.emissionNode;
+  if (state.translucent) {
+    // Authored alpha is the diffuse alpha scaled by the material's own opacity; a part with no
+    // active diffuse sample keeps only the material opacity.
+    const diffuseAlpha = hasUv
+      ? bindings.diffuse.enabledNode.select(bindings.diffuse.textureNode.a, float(1))
+      : float(1);
+    material.opacityNode = diffuseAlpha.mul(float(state.opacity));
+  }
 
   if (!state.packedResponse) return;
 
@@ -784,11 +797,19 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
     roughness: 1.0,
     metalness: 0.0,
     color: fallbackColor,
+    // A translucent part blends over what is behind it and never hides it by depth.
+    ...(options.translucent === true ? { transparent: true, depthWrite: false } : {}),
   };
   const material = packedResponse
     ? new GamePhysicalNodeMaterial({ ...materialOptions, specularIntensity: 1.0 })
     : new GameStandardNodeMaterial(materialOptions);
-  configureGameMaterial(material, profile, { packedResponse, hasUv, fallbackColor });
+  configureGameMaterial(material, profile, {
+    packedResponse,
+    hasUv,
+    fallbackColor,
+    translucent: options.translucent,
+    opacity: options.opacity,
+  });
   return material;
 }
 
@@ -818,6 +839,8 @@ export function configureGameMaterial(material, profile, options = {}) {
     normalPacking: profileNormalXY(resolvedProfile) ? 'rg' : 'rgb',
     packedResponse,
     hasUv,
+    translucent: options.translucent === true,
+    opacity: unitOpacity(options.opacity),
     bindings: createBindings(hasUv),
     normalScaleNode: uniform(new Vector2(1, -1)),
     shadowThresholdNode: uniform(numericOr(profile?.shadow_threshold, 0.5)),

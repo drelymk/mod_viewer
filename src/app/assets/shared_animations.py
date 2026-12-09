@@ -228,7 +228,9 @@ def from_original(root, pointer, rig):
     A skin on the original character's Skeleton stores only a pointer (``asset`` is the original's
     folder below *root*, ``label`` its listed name). The two rigs must have the same bones, so every
     bone maps by index; a bone whose rest pose differs between the meshes holds this rig's rest rows
-    in clips that do not key it (see ``animations._read_shared_clip``). ``runtime`` holds the original's physics-driven bones.
+    in clips that do not key it (see ``animations._read_shared_clip``). ``runtime`` holds the bones the
+    original's clips leave to physics that deform *this* rig: the original's own manifest list is not used,
+    since an outfit skins chains (cloth) its original's mesh does not.
     """
     try:
         relative, label = (pointer.get("asset"), pointer.get("label")) if isinstance(pointer, dict) else (None, None)
@@ -267,7 +269,7 @@ def from_original(root, pointer, rig):
                     source=dict(id=source["id"], bones=source["bones"]),
                     mapping={bone: bone for bone in range(count)}, source_bones=identity, target_bones=identity,
                     moved=[bone for bone, (a, b) in enumerate(zip(source["bones"], rig["bones"])) if not same_rest(a, b)],
-                    runtime=animation_keys.bone_list(manifest.get("runtime_bones"), count) or [],
+                    runtime=animation_keys.runtime_bones(rig, clips),
                     sequences=_renamed_sequences(manifest.get("sequences"), name, {clip["id"] for clip in clips}))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return None
