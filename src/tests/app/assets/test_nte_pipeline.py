@@ -1,4 +1,5 @@
 import json
+import struct
 
 from app.assets.game_extract import pipeline
 
@@ -16,13 +17,18 @@ def _properties(**extra):
 
 
 def test_sequence_reads_unreal5_frame_count_and_track_map(tmp_path):
+    keys = [dict(Time=time, Value=time, ArriveTangent=0, LeaveTangent=0, InterpMode="RCIM_Linear",
+                 TangentWeightMode="RCTWM_WeightedNone") for time in (0, 1)]
     file = _sequence_file(tmp_path, dict(
         Properties=_properties(), CompressedDataStructure=dict(CompressedNumberOfFrames=3),
-        CompressedTrackToSkeletonMapTable=[0, 2]))
+        CompressedTrackToSkeletonMapTable=[0, 2], CompressedCurveNames=[dict(DisplayName="Smile")],
+        CompressedCurveData=dict(FloatCurves=[dict(FloatCurve=dict(Keys=keys))])))
 
-    item = pipeline.sequence(file, skeleton=SKELETON)
+    item = pipeline.sequence(file, ("Smile",), skeleton=SKELETON)
 
     assert item["Properties"]["NumFrames"] == 3
+    # Morph curves sample at the compressed frame count too.
+    assert item["MorphWeights"] == dict(names=["Smile"], data=struct.pack("<3f", 0, .5, 1))
     assert item["Properties"]["TrackToSkeletonMapTable"] == [dict(BoneTreeIndex=0), dict(BoneTreeIndex=2)]
     assert pipeline.is_base_clip(item)
 
@@ -48,7 +54,7 @@ def test_sequence_ignores_compressed_track_maps_that_are_not_integers(tmp_path):
 
 
 def test_morph_sampling_failure_keeps_the_clip(tmp_path, monkeypatch):
-    def failing(sequence, names):
+    def failing(sequence, names, frames=None):
         raise ValueError("Synthetic curve data is malformed.")
 
     monkeypatch.setattr(pipeline, "sample_curves", failing)

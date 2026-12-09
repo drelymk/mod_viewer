@@ -5,11 +5,59 @@ import math
 import struct
 
 
-def sample_curves(sequence, names):
+WEIGHT_MODES = ("RCTWM_WeightedNone", "RCTWM_WeightedArrive", "RCTWM_WeightedLeave", "RCTWM_WeightedBoth")
+LEAVE_WEIGHTED = ("RCTWM_WeightedLeave", "RCTWM_WeightedBoth")
+ARRIVE_WEIGHTED = ("RCTWM_WeightedArrive", "RCTWM_WeightedBoth")
+
+
+def _bounded(value):
+    return type(value) in (int, float) and math.isfinite(value) and abs(value) <= 1e6
+
+
+def _weighted(left, right, alpha):
+    """Unreal's weighted cubic segment: a Bezier in time and value. Each handle points along its
+    key's tangent; its length is the stored weight on a weighted side, else a third of the
+    tangent-scaled span. Like Unreal, take the largest Bezier parameter in [0, 1] at ``alpha``."""
+    span = right["Time"] - left["Time"]
+
+    def handle(tangent, weighted, weight):
+        angle = math.atan(tangent)
+        length = weight if weighted else math.hypot(span, tangent * span) / 3
+        return math.cos(angle) * length, math.sin(angle) * length
+
+    dx1, dy1 = handle(left["LeaveTangent"], left["TangentWeightMode"] in LEAVE_WEIGHTED,
+                      left.get("LeaveTangentWeight"))
+    dx2, dy2 = handle(right["ArriveTangent"], right["TangentWeightMode"] in ARRIVE_WEIGHTED,
+                      right.get("ArriveTangentWeight"))
+    x1, x2 = dx1 / span, 1 - dx2 / span
+
+    def offset(s):
+        return 3 * (1 - s) ** 2 * s * x1 + 3 * (1 - s) * s * s * x2 + s ** 3 - alpha
+
+    # Inside a segment offset(0) < 0 < offset(1); overshooting handles can add roots, so step down
+    # from 1 to the last crossing and bisect it.
+    step = 63
+    while offset(step / 64) > 0:
+        step -= 1
+    low, high = step / 64, (step + 1) / 64
+    for _ in range(24):
+        middle = (low + high) / 2
+        low, high = (low, middle) if offset(middle) > 0 else (middle, high)
+    root = (low + high) / 2
+    rest = 1 - root
+    return (rest ** 3 * left["Value"] + 3 * rest * rest * root * (left["Value"] + dy1)
+            + 3 * rest * root * root * (right["Value"] - dy2) + root ** 3 * right["Value"])
+
+
+def sample_curves(sequence, names, frames=None):
+    """Named float curves sampled at ``frames`` evenly spaced times (default: the sequence's
+    ``NumFrames``; Unreal 5 cooked sequences keep their count elsewhere, so callers pass it)."""
     if not names:
         return None
     properties = sequence.get("Properties", {})
-    frames, duration = properties.get("NumFrames"), properties.get("SequenceLength")
+    if frames is None:
+        frames = properties.get("NumFrames")
+    duration = properties.get("SequenceLength")
     curves = sequence.get("CompressedCurveData", {}).get("FloatCurves", [])
     labels = sequence.get("CompressedCurveNames", [])
     if not curves:
@@ -27,14 +75,20 @@ def sample_curves(sequence, names):
             raise ValueError("Morph curve identity is ambiguous.")
         used.add(name)
         for index, key in enumerate(keys):
-            if (any(type(key.get(field)) not in (int, float) or not math.isfinite(key[field])
-                    or abs(key[field]) > 1e6 for field in ("Time", "Value", "ArriveTangent", "LeaveTangent"))
+            if (not all(_bounded(key.get(field)) for field in ("Time", "Value", "ArriveTangent", "LeaveTangent"))
                     or key["Time"] < 0 or key["Time"] > duration + 1e-4
                     or (index and key["Time"] <= keys[index - 1]["Time"])):
                 raise ValueError("Invalid morph curve keys.")
         if any(key.get("InterpMode") not in ("RCIM_Linear", "RCIM_Constant", "RCIM_Cubic")
-               or key.get("TangentWeightMode") != "RCTWM_WeightedNone" for key in keys):
+               or key.get("TangentWeightMode") not in WEIGHT_MODES for key in keys):
             continue
+        # Stored weights matter only on weighted sides of cubic segments, as in Unreal.
+        weights = [(left, "LeaveTangentWeight") for left in keys[:-1] if left["InterpMode"] == "RCIM_Cubic"
+                   and left["TangentWeightMode"] in LEAVE_WEIGHTED]
+        weights += [(right, "ArriveTangentWeight") for left, right in zip(keys, keys[1:])
+                    if left["InterpMode"] == "RCIM_Cubic" and right["TangentWeightMode"] in ARRIVE_WEIGHTED]
+        if not all(_bounded(key.get(field)) for key, field in weights):
+            raise ValueError("Invalid morph curve keys.")
         if not any(key["Value"] or key["ArriveTangent"] or key["LeaveTangent"] for key in keys):
             continue
         values, index = [], 0
@@ -50,6 +104,9 @@ def sample_curves(sequence, names):
                 alpha = (time - left["Time"]) / span
                 if left["InterpMode"] == "RCIM_Linear":
                     value += (right["Value"] - value) * alpha
+                elif left["InterpMode"] == "RCIM_Cubic" and (left["TangentWeightMode"] in LEAVE_WEIGHTED
+                                                             or right["TangentWeightMode"] in ARRIVE_WEIGHTED):
+                    value = _weighted(left, right, alpha)
                 elif left["InterpMode"] == "RCIM_Cubic":
                     value = ((2 * alpha ** 3 - 3 * alpha ** 2 + 1) * value
                              + (alpha ** 3 - 2 * alpha ** 2 + alpha) * span * left["LeaveTangent"]

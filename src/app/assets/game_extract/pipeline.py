@@ -413,7 +413,7 @@ def sequence(file, morph_names=(), *, skeleton=None):
     elif isinstance(compressed_table, list) and all(type(index) is int for index in compressed_table):
         slim["TrackToSkeletonMapTable"] = [dict(BoneTreeIndex=index) for index in compressed_table]
     try:
-        morphs = sample_curves(matches[0], morph_names)
+        morphs = sample_curves(matches[0], morph_names, slim.get("NumFrames"))
     except ValueError:
         # Morph curves are optional: a clip keeps its pose without them.
         morphs = None
