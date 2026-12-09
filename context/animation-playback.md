@@ -113,6 +113,13 @@ and props as the viewer plays them. How each game produces them is in the
   descendants are skinned). A clip's `secondary_bones` = runtime minus its keys;
   `secondary-motion.js` simulates exactly those, rewriting only their local
   rotations. Never select by name; libraries without this evidence get none.
+- A manifest's `physics_bones` (the game's own chains, see game-extract-nte.md) replaces runtime
+  bones for its clips and an original's clips on a skin, and they simulate even where a clip keys them.
+  Valid `physics_settings` reach clips as `secondary_chains`; a particle (aimed child or leaf `tip`)
+  with settings runs the game's chain update in the rig top bone's frame: Verlet motion kept by
+  (1 - damping) per game frame, the frame's travel/turn felt by (1 - world damping), half gravity,
+  soft leg contact, pull to the pose tail by stiffness per game frame, limit angle from the pose
+  direction, bone length. Other bones keep the spring; any invalid entry drops all settings.
 - A bone aims at the child with the most simulated descendants; chain ends follow
   rigidly. Tails spring toward their clip pose under the simulated parent, damped
   relative to that moving target, feel only part of the anchor's travel and keep

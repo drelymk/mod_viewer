@@ -320,25 +320,29 @@ def _unique_bone_map(candidates):
     return mapping
 
 
-_HUMANOID_NAMES = dict(pelvis="Bip001Pelvis", chest="Bip001Spine2", neck="Bip001Neck", head="Bip001Head")
-for _side, _key in (("L", "left"), ("R", "right")):
-    _HUMANOID_NAMES.update({
-        _key + "Shoulder": f"Bip001{_side}UpperArm", _key + "Elbow": f"Bip001{_side}Forearm",
-        _key + "Hand": f"Bip001{_side}Hand", _key + "Hip": f"Bip001{_side}Thigh",
-        _key + "Knee": f"Bip001{_side}Calf", _key + "Foot": f"Bip001{_side}Foot"})
+# The game biped joints, as WuWa (``Bip001LThigh``) and NTE (``Bip001-L-Thigh``) write them.
+_HUMANOID_NAMINGS = []
+for _join in ("", "-"):
+    _names = dict(pelvis="Pelvis", chest="Spine2", neck="Neck", head="Head")
+    for _side, _key in (("L", "left"), ("R", "right")):
+        _names.update({_key + control: _side + _join + joint for control, joint in (
+            ("Shoulder", "UpperArm"), ("Elbow", "Forearm"), ("Hand", "Hand"), ("Hip", "Thigh"), ("Knee", "Calf"), ("Foot", "Foot"))})
+    _HUMANOID_NAMINGS.append({key: "Bip001" + _join + joint for key, joint in _names.items()})
 
 
 def humanoid_controls(raw):
-    """Map the exact game Bip001 biped joints; any missing name or hierarchy mismatch yields None."""
+    """Map the exact game Bip001 biped joints in either naming; a missing name or hierarchy mismatch yields None."""
     index = {bone["name"]: number for number, bone in enumerate(raw["bones"])}
-    if not all(name in index for name in _HUMANOID_NAMES.values()):
-        return None
-    controls = {key: index[name] for key, name in _HUMANOID_NAMES.items()}
-    try:
-        humanoid_hierarchy(controls, raw["bones"])
-    except ValueError:
-        return None
-    return controls
+    for names in _HUMANOID_NAMINGS:
+        if not all(name in index for name in names.values()):
+            continue
+        controls = {key: index[name] for key, name in names.items()}
+        try:
+            humanoid_hierarchy(controls, raw["bones"])
+        except ValueError:
+            return None
+        return controls
+    return None
 
 
 def make_rig(mesh, palettes, previous=None):

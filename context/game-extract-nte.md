@@ -87,3 +87,29 @@ is `pipeline.NTE_LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
   ids and the bones its clips leave unkeyed left to physics (`runtime`, derived from the original's
   `keyed_bones` against the skin's own rig, so outfit cloth the original never skins still simulates);
   they carry no morphs or root motion.
+
+## Physics layers (`nte_physics.py`)
+
+- The game simulates outfit chains with KawaiiPhysics nodes in an anim layer under
+  `Client/Content/Characters/AnimInterface/Physics` (helper search type `AnimBlueprintGeneratedClass`).
+  The AnimBP's link to it is unreadable with the shipped mappings, so the layer is chosen by evidence:
+  its `TargetSkeleton` is the mesh's Skeleton, it is not a platform variant (`Mobile`/`UI` name token;
+  skin evidence cannot separate those), and its chain bones have the unique best Jaccard overlap with
+  the candidates' chain bones this mesh deforms. No unique best means no layer.
+- A chain is an enabled node's root or additional root and its subtree, stopping at excluded bones
+  (an additional root's override excludes when set). Bones are kept when they deform the mesh, lead to
+  a chain bone that does, or are the child a deforming chain bone aims at. Originals and skins both
+  write them as manifest `physics_bones` (report `physics_layer`, `physics_bones`; a read failure is
+  `physics_error` and writes none).
+- `physics_settings` (aligned with `physics_bones`) holds each bone's node settings as a particle:
+  damping, stiffness, world dampings and limit angle times the node's curve (external CurveFloat or
+  inline keys, Unreal rich-curve evaluation) at the bone's share of the node's chain length (bind
+  lengths, dummy tips included), the node's gravity and frame rate, and for chain leaves with a
+  `DummyBoneLength` a `tip` (local offset along `BoneForwardAxis`). The first node covering a bone
+  sets it. NTE rigs are the game's component space (cm, Z up), so lengths and gravity are unchanged.
+  An unreadable curve writes the bones without settings (report `physics_settings: false`).
+- NTE names its biped joints with hyphens (`Bip001-Pelvis`, `Bip001-L-Thigh`); rig extraction maps them to
+  `humanoid_controls` like the unhyphenated form. Secondary motion takes its unit scale from them:
+  without them a centimeter rig's teleport guard resets every chain on ordinary motion.
+- Not modeled: AnimDynamics nodes, per-chain collision limits, planar constraints, bone constraints,
+  wind and external forces.

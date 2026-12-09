@@ -218,7 +218,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
     private object Search(JObject request)
     {
         var kind = (string?)request["type"];
-        if (kind is not ("SkeletalMesh" or "AnimSequence" or "AnimMontage")) throw new InvalidDataException();
+        if (kind is not ("SkeletalMesh" or "AnimSequence" or "AnimMontage" or "AnimBlueprintGeneratedClass")) throw new InvalidDataException();
         var prefix = Contract.Package((string?)request["under"]) + "/";
         var recursive = (bool?)request["recursive"] ?? true;
         var terms = ((string?)request["query"] ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);

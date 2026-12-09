@@ -1087,6 +1087,12 @@ def test_biped_humanoid_controls_require_exact_names_and_hierarchy():
     controls = humanoid_controls(dict(bones=bones))
     assert len(controls) == 16 and controls["pelvis"] == 2 and controls["rightFoot"] == len(tree) - 1
     assert humanoid_controls(dict(bones=bones[:-1])) is None
+    # NTE writes the same joints with hyphens; a mixed or unhyphenated side name is not a biped.
+    hyphenated = [dict(bone, name=bone["name"].replace("Bip001", "Bip001-").replace("-L", "-L-").replace("-R", "-R-"))
+                  for bone in bones]
+    assert hyphenated[7]["name"] == "Bip001-L-Forearm" and humanoid_controls(dict(bones=hyphenated)) == controls
+    hyphenated[7]["name"] = "Bip001-LForearm"
+    assert humanoid_controls(dict(bones=hyphenated)) is None
     bones[6]["parent"] = 2
     assert humanoid_controls(dict(bones=bones)) is None
 
