@@ -60,7 +60,9 @@ is `pipeline.NTE_LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
 - Track-map indices from the Skeleton's real bone count up to that count plus its `VirtualBones`
   address virtual bones (derived at runtime, not rig bones); they are dropped before the authored
   bone check, and any index beyond them still fails it.
-- Morph curve sampling failures are non-fatal: the clip keeps its pose without morphs.
+- Morph curves sample at the same resolved frame count (Unreal 5 omits `Properties.NumFrames`). Keys
+  carry Unreal tangent weights; weighted cubic segments evaluate as Unreal's weighted Bezier. Sampling
+  failures are non-fatal: the clip keeps its pose without morphs.
 - The helper may export a clip on an older revision of its Skeleton than the mesh's, listing only the
   first N bones. Such a clip converts only when its rows are exactly the declared Skeleton's first N
   bones (so the track map indexes them), each unique name is a rig bone under the same parent name, and

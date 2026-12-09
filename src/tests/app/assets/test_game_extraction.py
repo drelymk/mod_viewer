@@ -1,6 +1,7 @@
 import hashlib
 from copy import deepcopy
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -1504,7 +1505,7 @@ def test_texture_exports_reject_unsafe_requests_and_incomplete_results(tmp_path,
     assert bool(calls) == (request_kind == "texture-metadata")
 
 
-@pytest.mark.parametrize("curve_mode", ["supported", "weighted", "interpolation"])
+@pytest.mark.parametrize("curve_mode", ["supported", "weight-mode", "interpolation"])
 def test_morph_extraction_maps_native_vertices_and_upgrades_existing_clips(tmp_path, curve_mode):
     from app.assets.animations import read_clip
     from app.assets.animation_morphs import read_morphs
@@ -1552,8 +1553,8 @@ def test_morph_extraction_maps_native_vertices_and_upgrades_existing_clips(tmp_p
             rows[0]["CompressedCurveNames"] = [dict(DisplayName=name) for name in ("Shape01", "Unknown01")]
             keys = [dict(Time=time, Value=time, ArriveTangent=0, LeaveTangent=0,
                          InterpMode="RCIM_Linear", TangentWeightMode="RCTWM_WeightedNone") for time in (0, 1)]
-            if curve_mode == "weighted":
-                keys[0]["TangentWeightMode"] = "RCTWM_WeightedBoth"
+            if curve_mode == "weight-mode":
+                keys[0]["TangentWeightMode"] = "RCTWM_Unknown"
             elif curve_mode == "interpolation":
                 keys[0]["InterpMode"] = "RCIM_Unknown"
             rows[0]["CompressedCurveData"] = dict(FloatCurves=[dict(FloatCurve=dict(Keys=keys))] * 2)
@@ -1596,7 +1597,10 @@ def test_morph_curves_sample_authored_interpolation(mode, expected):
                     CompressedCurveData=dict(FloatCurves=[dict(FloatCurve=dict(Keys=keys))]))
     result = sample_curves(sequence, {"Shape01"})
     assert struct.unpack("<3f", result["data"]) == pytest.approx((0, expected, 1))
-    keys[0]["TangentWeightMode"] = "RCTWM_WeightedBoth"
+    # Weights at Unreal's default handle length (or on non-cubic keys) change nothing.
+    keys[0].update(TangentWeightMode="RCTWM_WeightedBoth", LeaveTangentWeight=math.hypot(1, 2) / 3, ArriveTangentWeight=0)
+    assert struct.unpack("<3f", sample_curves(sequence, {"Shape01"})["data"]) == pytest.approx((0, expected, 1))
+    keys[0]["TangentWeightMode"] = "RCTWM_Unknown"
     assert sample_curves(sequence, {"Shape01"}) is None
     keys[0]["TangentWeightMode"] = "RCTWM_WeightedNone"
     keys[0]["InterpMode"] = "RCIM_Unknown"
@@ -1610,6 +1614,34 @@ def test_morph_curves_sample_authored_interpolation(mode, expected):
     keys[0]["Value"] = float("nan")
     with pytest.raises(ValueError, match="Invalid morph curve"):
         sample_curves(sequence, {"Shape01"})
+
+
+def test_morph_curves_sample_unreal5_weighted_tangents():
+    from app.assets.game_extract.morphs import sample_curves
+
+    # Zero-length handles make Unreal's weighted Bezier linear in time; unweighted Hermite would ease.
+    keys = [dict(Time=0, Value=0, ArriveTangent=0, LeaveTangent=0, InterpMode="RCIM_Cubic",
+                 TangentWeightMode="RCTWM_WeightedLeave", LeaveTangentWeight=0),
+            dict(Time=1, Value=1, ArriveTangent=0, LeaveTangent=0, InterpMode="RCIM_Cubic",
+                 TangentWeightMode="RCTWM_WeightedArrive", ArriveTangentWeight=0)]
+    # Unreal 5 cooked sequences omit NumFrames; the caller passes the compressed frame count.
+    sequence = dict(Properties=dict(SequenceLength=1), CompressedCurveNames=[dict(DisplayName="Shape01")],
+                    CompressedCurveData=dict(FloatCurves=[dict(FloatCurve=dict(Keys=keys))]))
+    with pytest.raises(ValueError, match="timing is invalid"):
+        sample_curves(sequence, {"Shape01"})
+    result = sample_curves(sequence, {"Shape01"}, 5)
+    assert struct.unpack("<5f", result["data"]) == pytest.approx((0, .25, .5, .75, 1))
+    # Overshooting handles take the latest matching Bezier parameter, as Unreal does.
+    keys[0]["LeaveTangentWeight"], keys[1]["ArriveTangentWeight"] = 2, 2
+    # Mid-span the time cubic has roots near .113, .5 and .887; .887 gives smoothstep(.887).
+    assert struct.unpack("<5f", sample_curves(sequence, {"Shape01"}, 5)["data"]) == pytest.approx(
+        (0, .0064249, .9647580, .9935751, 1), abs=1e-6)
+    keys[0]["LeaveTangentWeight"] = float("nan")
+    with pytest.raises(ValueError, match="Invalid morph curve"):
+        sample_curves(sequence, {"Shape01"}, 5)
+    # A linear segment ignores its stored weights.
+    keys[0]["InterpMode"] = "RCIM_Linear"
+    assert sample_curves(sequence, {"Shape01"}, 5) == result
 
 
 def test_character_ribbon_layers_pair_with_shared_clips_by_name_and_exact_timing(tmp_path):
