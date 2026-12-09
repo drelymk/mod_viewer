@@ -11,6 +11,10 @@ NTE uses the same protocol with a different launch form:
 on the command line. NTE packages appear under the virtual `Client/Content/` namespace, and
 texture exports read the `base` tier.
 
+For NTE only, JSON export tolerates a sub-object the pinned parser cannot read (notify objects with
+instanced-struct arrays): it is written as a row with `"Unreadable": true` and no properties, so one
+unsupported notify no longer fails the whole montage. The package's own asset must still read.
+
 The private protocol supports package search (`SkeletalMesh`,
 `AnimSequence`, `AnimMontage`, whose property JSON export feeds authored sequences, and `AnimBlueprintGeneratedClass` for NTE physics layers), child folders, property JSON, highest-detail UEFormat skeletal
 meshes with morph targets and ActorX animations. For prop textures it also writes one
@@ -67,7 +71,7 @@ license and [vulnerability advisories](https://www.nuget.org/packages/SixLabors.
 At the pinned parser revision, ImageSharp operations belong to landscape
 heightmap conversion (`LandscapeMeshDto` and `LandscapeMeshExporter`), which
 the helper never instantiates. Mesh export explicitly uses `SkinnedAssetExporter`
-and UEFormat; `MeshExporter.EnqueueMaterials` returns immediately when
+(or `StaticMeshExporter` for a static mesh) and UEFormat; `MeshExporter.EnqueueMaterials` returns immediately when
 `ExportMaterials` is false. Animation export uses ActorX. Search, property
 JSON and the raw texture read deserialize packages without invoking image decoding,
 encoding or processing.

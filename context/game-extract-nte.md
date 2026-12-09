@@ -67,9 +67,13 @@ is `pipeline.NTE_LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
   every untracked row still equals the file's own reference pose. Rig bones without a row (appended
   outfit cloth) keep their rest pose and are not `keyed_bones`; their authored motion is not recoverable.
 - Clips and montages are discovered under the animation folder beside the skeleton
-  (`<skeleton folder>/animation`), not under the character folder. Props and shared ribbon
-  layers are not extracted for NTE (`props`, `shared_layers` and `structural_fallback` are off
-  in its layout), so only the mesh-proven rig, clips and montage sequences are written.
+  (`<skeleton folder>/animation`), not under the character folder. WuWa-style props and shared
+  ribbon layers are not extracted for NTE (`props`, `shared_layers` and `structural_fallback` are
+  off in its layout); spawned props are below.
+- The helper's JSON export is tolerant for NTE only: a sub-object the pinned parser cannot read (an
+  `AnimNotify_PlayParticleEffectEx` with an instanced-struct array) becomes a row with `Unreadable: true`
+  and no properties instead of failing the package (the package's own asset must still read). Without
+  this every combat montage failed to export. Notify readers must treat such a row as unreadable.
 
 ## Skins on another character's Skeleton
 
@@ -113,3 +117,46 @@ is `pipeline.NTE_LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
   without them a centimeter rig's teleport guard resets every chain on ordinary motion.
 - Not modeled: AnimDynamics nodes, per-chain collision limits, planar constraints, bone constraints,
   wind and external forces.
+
+## Spawned props (`nte_props.py`)
+
+- Evidence is a `BP_SpawnClientActorNS_C` notify state on a clip, or on a montage that plays exactly one
+  converted clip from its start at rate 1 (`pipeline.single_clip`; multi-segment montages such as the phone
+  are not mapped). Notify times: trigger = `LinkValue + TriggerTimeOffset`, end = `EndLink.LinkValue`,
+  both absolute seconds; montage times map 1:1 to the clip. A clip's notify and its montage's agreeing
+  within 0.05 s are one spawn; the n-th spawn of a clip is the n-th prop instance.
+- The prop shows for the notify window (clamped to the clip) only when `EndNotifyDestroy` is on; a missing
+  one (the selfie phone) leaves the lifetime unreadable, and a `SpanLife` shorter than the window may cut it
+  earlier, so both are skipped. Notify properties the reader does not know (`bShowForkWeapon`,
+  `FashionAdaptClassName`) refuse the prop.
+- Socket: a `SkeletalMeshSocket` of the character Skeleton (bone + relative transform) wins over a bone of
+  the same name (case-insensitive, unique); `OffsetTransform` composes on top; Unreal space is mirrored in Y
+  to asset space like WuWa effect props. The prop is baked at that rest world and follows the bone.
+- Geometry: the spawn Blueprint (plus ancestors) must declare exactly one skeletal- or static-mesh component
+  on the default scene root, without relative offset, visible by default; its `OverrideMaterials` replace mesh
+  materials. A static mesh (the helper exports it as UEFormat without skeleton or skin; `read_mesh(static=True)`
+  gives it one identity root bone) is always a still, single-bone prop. Parent-Blueprint components or `ParentSocketMap` are not modeled. Textures are each material's
+  `BaseColor` as diffuse from the base tier (other roles and masking are not modeled).
+- Animation only when proven: a one-bone mesh without animation is still; else the notify's `MontageToPlay`
+  (or the Blueprint's `WeaponSkillMontageMap` entry for `WeaponMeshTag`) on the mesh's Skeleton, one segment
+  at rate 1 from time 0 (a named `StartSection` must start at 0); a montage for another Skeleton cannot play,
+  so the animation Blueprint decides: root <- default slot <- one sequence player, nothing else. A montage
+  on the mesh's Skeleton the notify does not select makes it ambiguous (refused). The animation must cover
+  the whole window (what follows its end is unreadable) and must not be authored in character space. The
+  prop sequence converts like WuWa props, so a mesh whose rest scale differs from its Skeleton's is refused.
+- Equipped weapon (`nte_props.weapon_spawns`): shown only in clips whose weapon notifies (`BP_PlayWeaponAnimNS_C`,
+  own or a single-clip montage's) hide it or play it for the weapon's tag: nothing else in the data says the
+  weapon is drawn (the game decides in ability logic that cannot be read: compiled graphs, and the ability
+  defaults fail to parse), so no folder or combat-state rule is used. The weapon is the character's
+  `Weapon_Player_<Name>` Blueprint (name from the `<number>_<name>` character folder), with an `UnEquipSocketMap`
+  and one mesh component whose tag is in `ParentSocketMap` (that value is the socket). The mesh is the
+  Blueprint's own when it is in the character folder, else the folder's one `*weapon*` mesh on the skeleton the
+  Blueprint's animation Blueprint targets. In such a clip it is shown for the whole clip except the hide
+  windows (`bHideWeapon`, or `BeginMeshHiddenMap` entries restored by `EndMeshHiddenMap`); a play window
+  (`PlayAnimWeaponTag` + `PlaySectionName`, via the weapon montage's section `LinkedSequence`) animates it for
+  the section's length, the rest is the weapon mesh at rest (its animation Blueprint's idle graph is not
+  modeled). Unreadable/untimed/unknown weapon notifies, montages whose windows cannot be placed on one clip
+  (several clips; each clip they play gets no weapon) and non-1x montages skip the clip.
+  `CheckEquipWeapon` is not modeled.
+- Everything refused is reported in `skipped_props` (`kind: spawn`) with its reason; nothing is guessed.
+  Skin-reuse builds (outfits on another Skeleton) copy no clips, so they show no props.

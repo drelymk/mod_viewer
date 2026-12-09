@@ -14,7 +14,7 @@ from .bundle import runtime_directory
 
 EXTRACTION = "wuwa"  # game-folder extraction id; also the persisted report `game`
 PARSER_COMMIT = "cb909733773daea9015a67f6955d6f2ec24d3629"
-VERSION = "direct-7-" + PARSER_COMMIT[:12]
+VERSION = "direct-9-" + PARSER_COMMIT[:12]
 # Helper changes that leave discovery metadata unchanged keep existing game indexes valid.
 INDEX_VERSION = "direct-4-" + PARSER_COMMIT[:12]
 MAX_RESPONSE = 32 * 1024 * 1024

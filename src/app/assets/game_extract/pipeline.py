@@ -111,6 +111,98 @@ def effect_notifies(row, rows):
     return found
 
 
+# NTE: a notify state that spawns a Blueprint actor on a socket for its window.
+SPAWN_NOTIFY = "BP_SpawnClientActorNS_C"
+# The spawn notify's properties extraction understands; any other one is kept in ``extra`` so the
+# prop can be refused rather than approximated.
+SPAWN_SETTINGS = frozenset(("SpawnSoftDefaultClass", "SocketName", "OffsetTransform", "SpanLife", "EndNotifyDestroy",
+                            "MontageToPlay", "WeaponMeshTag", "StartSection"))
+MAX_SPAWN_NOTIFIES = 64
+ABSOLUTE_LINK = "EAnimLinkMethod::Absolute"
+
+
+def _soft_package(value):
+    return package_name(value.get("AssetPathName")) if isinstance(value, dict) else ""
+
+
+def _notify_properties(target):
+    """(properties, readable) of an exported notify object; an unreadable one gives ({}, False)."""
+    properties = target.get("Properties") if isinstance(target, dict) else None
+    return (properties, True) if isinstance(properties, dict) else ({}, False)
+
+
+def spawn_notifies(row, rows):
+    """The actor spawn notify states of one exported sequence or montage ``row`` as plain facts:
+    ``[{blueprint, socket, offset, span_life, end_destroy, montage, tag, section, start, end, extra,
+    unreadable}]``. ``start``/``end`` are the notify's trigger and end times in the asset's own
+    seconds (None unless both ends are timed in absolute seconds); ``extra`` names the properties
+    this reader does not understand; ``unreadable`` is true when the notify object could not be
+    parsed (its other fields are then empty). Nothing here is validated."""
+    found = []
+    for notify, target in notify_states(row, rows, SPAWN_NOTIFY):
+        properties, readable = _notify_properties(target)
+        start, end = _notify_window(notify)
+        socket = properties.get("SocketName")
+        found.append(dict(
+            blueprint=_soft_package(properties.get("SpawnSoftDefaultClass")),
+            socket=socket if isinstance(socket, str) and socket not in ("", "None") else None,
+            offset=properties.get("OffsetTransform"), span_life=properties.get("SpanLife"),
+            end_destroy=properties.get("EndNotifyDestroy"), montage=_soft_package(properties.get("MontageToPlay")),
+            tag=properties.get("WeaponMeshTag"), section=properties.get("StartSection"),
+            start=start, end=end,
+            extra=sorted(name for name in properties if name not in SPAWN_SETTINGS), unreadable=not readable))
+        if len(found) == MAX_SPAWN_NOTIFIES:
+            break
+    return found
+
+
+def _notify_window(notify):
+    """(start, end) seconds of a notify state, or (None, None) unless both ends are timed in absolute seconds."""
+    end = notify.get("EndLink")
+    begin = notify.get("LinkValue")
+    shift = notify.get("TriggerTimeOffset", 0.0)
+    end_value, end_shift = (end.get("LinkValue"), notify.get("EndTriggerTimeOffset", 0.0)) if isinstance(end, dict) else (None, 0.0)
+    timed = (notify.get("LinkMethod") == ABSOLUTE_LINK and isinstance(end, dict) and end.get("LinkMethod") == ABSOLUTE_LINK
+             and all(type(number) in (int, float) for number in (begin, shift, end_value, end_shift)))
+    return (max(0.0, float(begin + shift)), float(end_value + end_shift)) if timed else (None, None)
+
+
+# NTE: a notify state that hides the equipped weapon or plays its animation montage section.
+WEAPON_NOTIFY = "BP_PlayWeaponAnimNS_C"
+WEAPON_SETTINGS = frozenset(("bHideWeapon", "BeginMeshHiddenMap", "EndMeshHiddenMap", "PlayAnimWeaponTag", "PlaySectionName",
+                             "bEndStopWeaponMontage"))
+
+
+def weapon_notifies(row, rows):
+    """The weapon notify states of one exported sequence or montage ``row`` as plain facts:
+    ``[{hides, plays, start, end, extra, unreadable}]``. ``hides`` lists the weapon tags the window hides
+    (``"*"`` for ``bHideWeapon``, which names none; a tag in ``BeginMeshHiddenMap`` only when
+    ``EndMeshHiddenMap`` shows it again); ``plays`` is ``(tag, section)`` when the window plays a weapon
+    montage section, else None. ``extra`` names unknown properties. Nothing here is validated."""
+    found = []
+    for notify, target in notify_states(row, rows, WEAPON_NOTIFY):
+        properties, readable = _notify_properties(target)
+        start, end = _notify_window(notify)
+        hides = ["*"] if properties.get("bHideWeapon") is True else []
+        begin, after = (_flags(properties.get(key)) for key in ("BeginMeshHiddenMap", "EndMeshHiddenMap"))
+        hides += sorted(tag for tag, hidden in begin.items() if hidden and after.get(tag) is False)
+        tag, section = properties.get("PlayAnimWeaponTag"), properties.get("PlaySectionName")
+        plays = (tag, section) if isinstance(tag, str) and tag not in ("", "None") and isinstance(section, str) and section not in ("", "None") else None
+        extra = sorted(name for name in properties if name not in WEAPON_SETTINGS)
+        # A hidden-map entry that is not restored when the window ends is not a window this reader understands.
+        extra += sorted(tag for tag, hidden in begin.items() if hidden and after.get(tag) is not False)
+        found.append(dict(hides=hides, plays=plays, start=start, end=end, extra=extra, unreadable=not readable))
+        if len(found) == MAX_SPAWN_NOTIFIES:
+            break
+    return found
+
+
+def _flags(value):
+    """{key: bool} of an exported ``TMap<name, bool>`` (a list of Key/Value pairs); other shapes give {}."""
+    return {item["Key"]: item["Value"] for item in value if isinstance(item, dict) and isinstance(item.get("Key"), str)
+            and isinstance(item.get("Value"), bool)} if isinstance(value, list) else {}
+
+
 SUBMESH_NOTIFY = "TsAnimNotifyStateSubMeshControl_C"
 # The notify's "visible at start" flag (the game's own Chinese property name).
 SUBMESH_VISIBLE = "开始是否可见"
@@ -184,11 +276,17 @@ def submesh_windows(row, rows, length):
     return sorted(found)
 
 
-def montage_windows(row, rows, clips):
-    """(clip id, ``submesh_windows`` in clip seconds) of an exported montage ``row`` that plays
-    exactly one converted clip from its start (notify times are montage seconds, so a play rate
-    scales them to clip seconds), or None for any other montage. ``clips`` maps an
-    AnimSequence package to (clip id, duration)."""
+def _segment_source(segment):
+    """The package a montage segment plays, or None. Packages are keyed by their virtual name; "/Game/..." references are the same package."""
+    reference = segment.get("AnimReference") if isinstance(segment, dict) else None
+    path = reference.get("ObjectPath") if isinstance(reference, dict) else None
+    return (package_name(path) or path.rsplit(".", 1)[0]) if isinstance(path, str) and "." in path else None
+
+
+def single_clip(row, clips):
+    """(clip id, clip duration, play rate) of an exported montage ``row`` that plays exactly one
+    converted clip from its start, or None for any other montage. ``clips`` maps an AnimSequence
+    package to (clip id, duration)."""
     properties = row.get("Properties") if isinstance(row.get("Properties"), dict) else {}
     tracks = properties.get("SlotAnimTracks")
     track = tracks[0].get("AnimTrack") if isinstance(tracks, list) and len(tracks) == 1 and isinstance(tracks[0], dict) else None
@@ -196,17 +294,62 @@ def montage_windows(row, rows, clips):
     if not isinstance(segments, list) or len(segments) != 1 or not isinstance(segments[0], dict):
         return None
     segment = segments[0]
-    reference = segment.get("AnimReference")
-    path = reference.get("ObjectPath") if isinstance(reference, dict) else None
-    source = path.rsplit(".", 1)[0] if isinstance(path, str) and "." in path else None
+    source = _segment_source(segment)
     numbers = [segment.get(key, default) for key, default in (("StartPos", 0.0), ("AnimStartTime", 0.0), ("AnimPlayRate", 1.0))]
     if (source not in clips or any(type(number) not in (int, float) for number in numbers)
             or numbers[0] != 0 or numbers[1] != 0 or not 0.1 <= numbers[2] <= 10 or segment.get("LoopingCount", 1) != 1):
         return None
     clip_id, duration = clips[source]
-    rate = float(numbers[2])
+    return clip_id, duration, float(numbers[2])
+
+
+def montage_windows(row, rows, clips):
+    """(clip id, ``submesh_windows`` in clip seconds) of an exported montage ``row`` that plays
+    exactly one converted clip from its start (notify times are montage seconds, so a play rate
+    scales them to clip seconds), or None for any other montage. ``clips`` maps an
+    AnimSequence package to (clip id, duration)."""
+    played = single_clip(row, clips)
+    if played is None:
+        return None
+    clip_id, duration, rate = played
     return clip_id, [(name, round(start * rate, 6), round(end * rate, 6))
                      for name, start, end in submesh_windows(row, rows, duration / rate)]
+
+
+def _scaled(facts, rate):
+    """``facts`` (notify facts with ``start``/``end`` montage seconds) in clip seconds, each with the play ``rate``."""
+    result = []
+    for fact in facts:
+        scaled = dict(fact, rate=rate)
+        for key in ("start", "end"):
+            if fact[key] is not None:
+                scaled[key] = round(fact[key] * rate, 6)
+        result.append(scaled)
+    return result
+
+
+def montage_notifies(row, rows, clips, notifies):
+    """(clip id, ``notifies(row, rows)`` facts in clip seconds, each with the montage's play ``rate``) of an
+    exported montage ``row`` that plays exactly one converted clip from its start, or None.
+    ``notifies`` is ``spawn_notifies`` or ``weapon_notifies``."""
+    played = single_clip(row, clips)
+    if played is None:
+        return None
+    return played[0], _scaled(notifies(row, rows), played[2])
+
+
+def montage_clips(row, clips):
+    """Sorted ids of the converted clips any segment of an exported montage ``row`` plays; ``clips`` maps an
+    AnimSequence package to (clip id, duration)."""
+    properties = row.get("Properties") if isinstance(row.get("Properties"), dict) else {}
+    found = set()
+    for track in properties.get("SlotAnimTracks") if isinstance(properties.get("SlotAnimTracks"), list) else []:
+        segments = (track.get("AnimTrack") or {}).get("AnimSegments") if isinstance(track, dict) else None
+        for segment in segments if isinstance(segments, list) else []:
+            source = _segment_source(segment)
+            if source in clips:
+                found.add(clips[source][0])
+    return sorted(found)
 
 
 # Montages of one clip that show a component at different times are not guessed between.
@@ -275,7 +418,8 @@ def sequence(file, morph_names=(), *, skeleton=None):
         # Morph curves are optional: a clip keeps its pose without them.
         morphs = None
     return dict(Type="AnimSequence", Name=matches[0].get("Name"), Properties=slim,
-                MorphWeights=morphs, Effects=effect_notifies(matches[0], rows),
+                MorphWeights=morphs, Effects=effect_notifies(matches[0], rows), Spawns=spawn_notifies(matches[0], rows),
+                Weapon=weapon_notifies(matches[0], rows),
                 Shown=shown_components(matches[0], rows), Placed=placed_components(matches[0], rows),
                 Windows=submesh_windows(matches[0], rows, properties.get("SequenceLength")) if type(properties.get("SequenceLength")) in (int, float) else [])
 
@@ -475,13 +619,15 @@ class Layout:
     structural_fallback: bool
     # The outfit's own physics anim layer names the bones the game simulates (see nte_physics).
     physics_layers: bool = False
+    # Props the game spawns on a socket from a clip notify (NTE; see nte_props).
+    spawn_props: bool = False
 
 
 WUWA_LAYOUT = Layout(game=runtime.EXTRACTION, search_root=ROLE_ROOT, character_root=_wuwa_character_root,
                      animation_root=None, props=True, shared_layers=True, structural_fallback=True)
 NTE_LAYOUT = Layout(game=nte_runtime.EXTRACTION, search_root="Client/Content/Characters/Player",
                     character_root=_nte_character_root, animation_root=_nte_animation_root,
-                    props=False, shared_layers=False, structural_fallback=False, physics_layers=True)
+                    props=False, shared_layers=False, structural_fallback=False, physics_layers=True, spawn_props=True)
 
 
 def section_shapes(file):
@@ -1049,6 +1195,10 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     sequences, skipped_sequences, sequence_error = [], [], None
     # Component show windows of the montages that play one clip as it is, per clip id.
     montage_lists = collections.defaultdict(list)
+    # Spawn notifies of the montages that play one clip as it is, per clip id.
+    montage_spawn_lists = collections.defaultdict(list)
+    # Weapon notifies of those montages, and the montages with some that map to no single clip.
+    montage_weapon_lists, unmapped_weapon = collections.defaultdict(list), []
     try:
         montages = sorted(list_packages(client, "AnimMontage", anim_root, cancel))[:montage_sequences.MAX_MONTAGES]
         montage_dir = client.work / "montage-metadata"
@@ -1067,6 +1217,13 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
             mapped = montage_windows(found[0], exports, converted)
             if mapped and mapped[1]:
                 montage_lists[mapped[0]].append(mapped[1])
+            if layout.spawn_props:
+                for notifies, lists in ((spawn_notifies, montage_spawn_lists), (weapon_notifies, montage_weapon_lists)):
+                    mapped = montage_notifies(found[0], exports, converted, notifies)
+                    if mapped:
+                        lists[mapped[0]].extend(dict(fact, source=package) for fact in mapped[1])
+                    elif mapped is None and notifies is weapon_notifies and weapon_notifies(found[0], exports):
+                        unmapped_weapon.append((package, montage_clips(found[0], converted)))
         sequences, rejected = montage_sequences.sequences(loaded, converted, anim_root)
         skipped_sequences += rejected
     except ExtractionCancelled:
@@ -1106,6 +1263,28 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                 client, Path(root), record, captured, {index: palette_by_component[index] for index in proven if index not in companions},
                 mesh_package, mesh_document, rig, own_clips, clip_effects, library, cancel, shown=clip_shown,
                 placed=clip_placed, windows=clip_windows)
+        except ExtractionCancelled:
+            raise
+        except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
+            prop_error = str(error) if isinstance(error, ValueError) else "The props could not be extracted."
+    elif layout.spawn_props:
+        from . import nte_props
+        # The clips' own spawn notifies plus those of the single-clip montages that play them.
+        clip_spawns = {item["id"]: (entries[item["id"]]["duration"],
+                                    [dict(spawn, source=item["source"]) for spawn in bases[item["source"]].get("Spawns") or []]
+                                    + montage_spawn_lists.get(item["id"], []))
+                       for item in provenance}
+        # The equipped weapon: each clip's weapon notifies (their own plus their montages'); a clip without
+        # any cannot show it.
+        clip_weapon = {}
+        for item in provenance:
+            facts = ([dict(fact, source=item["source"]) for fact in bases[item["source"]].get("Weapon") or []]
+                     + montage_weapon_lists.get(item["id"], []))
+            if facts:
+                clip_weapon[item["id"]] = (entries[item["id"]]["duration"], facts)
+        try:
+            props, skipped_props = nte_props.extract(client, rig, skeleton, clip_spawns, library, cancel,
+                                                     weapon=(clip_weapon, unmapped_weapon))
         except ExtractionCancelled:
             raise
         except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
