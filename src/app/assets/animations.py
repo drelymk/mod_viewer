@@ -619,7 +619,8 @@ class AnimationSessions:
                             and not targets.intersection(layer["bone_ids"])):
                         entry["layer"] = layer
                     entries[key] = entry
-            sequences = _sequences([*((raw.get("sequences") if raw else None) or []), *(origin["sequences"] if origin else [])], entries)
+            # A skin's own manifest has no sequences; it lists the original's under the shared clip ids.
+            sequences = _sequences(origin["sequences"] if origin else raw.get("sequences") if raw else None, entries)
             if not entries or not is_current():
                 return empty
             token = uuid.uuid4().hex

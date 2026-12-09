@@ -12,15 +12,15 @@ from app.assets.game_extract import nte, pipeline
 from app.assets.rig import validate_rig
 from .test_game_extraction import CHARACTER, SKELETON, fixture
 
-SKIN = dataclasses.replace(pipeline.WUWA_LAYOUT, original_skeleton=True)
 SEQUENCE = dict(id="Sequence01", name="Sequence01", cyclic=False, restart=0, steps=[
     dict(clip="Clip01", start=0, leave=.5, fade=0), dict(clip="Clip01", start=0, leave=1, fade=0)])
 
 
-def _extract(tmp_path, client, root, record, name, layout=pipeline.WUWA_LAYOUT, originals=()):
+def _extract(tmp_path, client, root, record, name, originals=None, layout=pipeline.WUWA_LAYOUT):
+    """Extract *name*; any *originals* (even none) enable skin reuse, as NTE does."""
     output = tmp_path / name
     result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(),
-                               layout=layout, originals=lambda: list(originals))
+                               layout=layout, originals=None if originals is None else lambda: list(originals))
     return result, output
 
 
@@ -71,7 +71,7 @@ def _play(root, name, rig, published):
 def test_skin_on_another_characters_skeleton_reads_the_original_in_place(tmp_path, published):
     root, _asset, record, client, _rows = fixture(tmp_path)
     with pytest.raises(ValueError, match="Extract the rig and animations of 'Model' first"):
-        _extract(tmp_path, client, root, record, "missing", SKIN)
+        _extract(tmp_path, client, root, record, "missing", [])
     assert not (tmp_path / "missing").exists()
 
     base, built = _extract(tmp_path, client, root, record, "built")
@@ -79,9 +79,9 @@ def test_skin_on_another_characters_skeleton_reads_the_original_in_place(tmp_pat
     shutil.copytree(built, root / "Original")
     shutil.copytree(built, tmp_path / "elsewhere")
     with pytest.raises(ValueError, match="Extract the rig and animations of 'Model' first"):  # not in this Asset Folder
-        _extract(tmp_path, client, root, record, "outside", SKIN, [tmp_path / "elsewhere"])
+        _extract(tmp_path, client, root, record, "outside", [tmp_path / "elsewhere"])
 
-    result, skin = _extract(tmp_path, client, root, record, "skin", SKIN, [root / "Original"])
+    result, skin = _extract(tmp_path, client, root, record, "skin", [root / "Original"])
     assert (result["reused_from"], result["clips"], result["imported"], result["rest_adjusted_bones"]) == ("Original", 1, 0, 0)
     assert sorted(path.relative_to(skin).as_posix() for path in skin.rglob("*") if path.is_file()) == [
         "Animation/manifest.json", "Rig.json", "RigExtraction.json"]
@@ -96,9 +96,9 @@ def test_skin_on_another_characters_skeleton_reads_the_original_in_place(tmp_pat
     assert np.array_equal(frames, stored)
 
     # A mesh on its own character folder extracts normally even when originals are offered.
-    own = dataclasses.replace(SKIN, character_root=lambda mesh: SKELETON.rsplit("/", 1)[0],
+    own = dataclasses.replace(pipeline.WUWA_LAYOUT, character_root=lambda mesh: SKELETON.rsplit("/", 1)[0],
                               animation_root=lambda skeleton: CHARACTER + "/CommonAnim")
-    assert "reused_from" not in _extract(tmp_path, client, root, record, "own", own, [root / "Original"])[0]
+    assert "reused_from" not in _extract(tmp_path, client, root, record, "own", [root / "Original"], own)[0]
 
 
 @pytest.mark.parametrize("change, message", [
@@ -113,7 +113,7 @@ def test_an_unusable_original_is_reported_before_any_output(tmp_path, change, me
     shutil.copytree(built, root / "Original")
     change(root / "Original")
     with pytest.raises(ValueError, match=message):
-        _extract(tmp_path, client, root, record, "skin", SKIN, [root / "Original"])
+        _extract(tmp_path, client, root, record, "skin", [root / "Original"])
     assert not (tmp_path / "skin").exists()
 
 

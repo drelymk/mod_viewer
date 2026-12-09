@@ -472,15 +472,13 @@ class Layout:
     props: bool
     shared_layers: bool
     structural_fallback: bool
-    # A mesh on another character folder's Skeleton reuses that original's extracted animations.
-    original_skeleton: bool = False
 
 
 WUWA_LAYOUT = Layout(game=runtime.EXTRACTION, search_root=ROLE_ROOT, character_root=_wuwa_character_root,
                      animation_root=None, props=True, shared_layers=True, structural_fallback=True)
 NTE_LAYOUT = Layout(game=nte_runtime.EXTRACTION, search_root="Client/Content/Characters/Player",
                     character_root=_nte_character_root, animation_root=_nte_animation_root,
-                    props=False, shared_layers=False, structural_fallback=False, original_skeleton=True)
+                    props=False, shared_layers=False, structural_fallback=False)
 
 
 def section_shapes(file):
@@ -693,11 +691,9 @@ def adopt_companions(client, captured, primary, primary_package, proven, charact
     return {index: rows[0] for index, rows in found.items() if len(rows) == 1}
 
 
-def _reuse_original(root, asset, output, rig, previous, mesh_package, skeleton, captured, proven, companions,
-                    fingerprints, validated_morphs, layout, originals, progress):
+def _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head):
     """Install a skin's rig and a pointer to the extracted original on its Skeleton; the clips stay there."""
-    progress("animations", 0, 0)
-    link, offered = skin_reuse.find_original(root, originals() if originals else (), skeleton, rig)
+    link, offered = skin_reuse.find_original(root, originals(), skeleton, rig)
     output.mkdir(parents=True, exist_ok=True)
     library = output / "Animation"
     library.mkdir()
@@ -713,13 +709,10 @@ def _reuse_original(root, asset, output, rig, previous, mesh_package, skeleton, 
         format="mod-viewer-animations", version=1, skeleton_id=rig["id"], clips=list(entries.values()), sequences=[],
         runtime_bones=[], shared_layers=[], shared_layer_masks=[], layer_bones=[], original=link), 1024 * 1024)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
-    report = dict(format="mod-viewer-rig-extraction", version=1, game=layout.game, mesh=mesh_package,
-                  skeleton=skeleton, skeleton_id=rig["id"], proven_components=len(proven), unmatched_components=len(captured) - len(proven),
-                  companion_meshes=sorted({package for package, _ in companions.values()}), reused_from=link["asset"],
-                  bones=len(rig["bones"]), clips=len(offered["clips"]), imported=0, secondary=0, skipped=0,
-                  rest_adjusted_bones=len(offered["moved"]))
+    report = dict(head, reused_from=link["asset"], bones=len(rig["bones"]), clips=len(offered["clips"]), imported=0,
+                  secondary=0, skipped=0, rest_adjusted_bones=len(offered["moved"]))
     (output / "RigExtraction.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    return report, fingerprints
+    return report
 
 
 def build(client, root, record, output, query, progress, cancel, index=None, *, layout=WUWA_LAYOUT, originals=None):
@@ -773,10 +766,13 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     skeleton = package_name(meshes[0].get("Properties", {}).get("Skeleton", {}).get("ObjectPath")) if len(meshes) == 1 else ""
     if not skeleton:
         raise ValueError("The matching mesh does not declare a usable source skeleton.")
-    if layout.original_skeleton and skin_reuse.borrows(skeleton, character_root):
-        return _reuse_original(root, asset, output, rig, previous, mesh_package, skeleton, captured, proven, companions,
-                               fingerprints, validated_morphs, layout, originals, progress)
+    head = dict(format="mod-viewer-rig-extraction", version=1, game=layout.game, mesh=mesh_package,
+                skeleton=skeleton, skeleton_id=rig["id"], proven_components=len(proven), unmatched_components=len(captured) - len(proven),
+                companion_meshes=sorted({package for package, _ in companions.values()}))
     progress("animations", 0, 0)
+    # A game that offers extracted originals reuses them for a mesh on another character folder's Skeleton.
+    if originals is not None and skin_reuse.borrows(skeleton, character_root):
+        return _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head), fingerprints
     anim_root = character_root if layout.animation_root is None else layout.animation_root(skeleton)
     packages = list_packages(client, "AnimSequence", anim_root, cancel)
     if not packages:
@@ -1083,9 +1079,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
         manifest["props"] = manifest_props(props)
     write_document(library / "manifest.json", manifest, 1024 * 1024)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
-    report = dict(format="mod-viewer-rig-extraction", version=1, game=layout.game, mesh=mesh_package,
-                  skeleton=skeleton, skeleton_id=rig["id"], proven_components=len(proven), unmatched_components=len(captured) - len(proven),
-                  companion_meshes=sorted({package for package, _ in companions.values()}), animations=provenance,
+    report = dict(head, animations=provenance,
                   bones=len(rig["bones"]), clips=len(entries), imported=imported, secondary=secondary,
                   skipped=len(skipped_items), skipped_layers=sum(item["kind"] == "layer" for item in skipped_items.values()),
                   skipped_details=list(skipped_items.values()),
