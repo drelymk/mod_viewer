@@ -10,6 +10,7 @@ import struct
 
 from core.geometry.migoto_format import parse_fmt
 from app.assets import paths
+from app.assets.shared_animations import same_hierarchy, same_rest
 from app.assets.loader.component_metadata import _metadata_paths
 from app.assets.rig import validate_rig, _humanoid_controls as humanoid_hierarchy
 
@@ -358,12 +359,8 @@ def make_rig(mesh, palettes, previous=None):
     normalized = validate_rig(raw)
     if previous:
         old = validate_rig(previous)
-        compatible = len(old["bones"]) == len(normalized["bones"]) and old["components"] == normalized["components"]
-        for left, right in zip(old["bones"], normalized["bones"]):
-            compatible = compatible and left["name"] == right["name"] and left["parent"] == right["parent"]
-            compatible = compatible and all(abs(a - b) <= 1e-5 * abs(b) for a, b in zip(left["scale"], right["scale"]))
-            compatible = compatible and max(abs(a - b) for a, b in zip(left["translation"], right["translation"])) < .0001
-            compatible = compatible and min(sum((a - sign * b) ** 2 for a, b in zip(left["rotation"], right["rotation"])) for sign in (-1, 1)) < .00000001
+        compatible = (old["components"] == normalized["components"] and same_hierarchy(old["bones"], normalized["bones"])
+                      and all(same_rest(left, right) for left, right in zip(old["bones"], normalized["bones"])))
         if compatible:
             if "humanoid_controls" in old or not controls:
                 return old

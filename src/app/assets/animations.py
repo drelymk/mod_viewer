@@ -250,6 +250,10 @@ def _read_shared_clip(library, entry, rig, animation_dir=None):
     if keyed is None or not shared_animations.structural_bones(library["source"]["bones"], keyed) <= set(mapping):
         raise ValueError("Shared animation does not match the loaded rig.")
     frames = shared_animations.retarget(data, raw["frame_count"], library, rig)
+    # A bone whose rest pose differs between the two meshes holds this rig's rest in clips that do not key it.
+    unkeyed = sorted(set(library.get("moved", ())) - set(keyed))
+    if unkeyed:
+        frames[:, unkeyed] = [[*rig["bones"][bone]["translation"], *rig["bones"][bone]["rotation"]] for bone in unkeyed]
     keyed = {mapping[bone] for bone in keyed if bone in mapping}
     layer = entry.get("layer")
     if layer is not None:
@@ -586,17 +590,23 @@ class AnimationSessions:
         empty = {"animations": [], "animation_session": None, "animation_sequences": []}
         try:
             animation_dir, entries, raw = self._asset_catalog(root, asset, rig)
-            sequences = _sequences(raw.get("sequences"), entries) if raw else []
             runtime = animation_keys.bone_list(raw.get("runtime_bones"), len(rig["bones"])) if raw else None
             layers = _shared_layers(raw, len(rig["bones"])) if raw else {}
             layer_bones = (animation_keys.bone_list(raw.get("layer_bones"), len(rig["bones"])) or []) if raw else []
             props = _props(raw) if raw else {}
             # Game-wide libraries at the Asset Folder root follow the Asset's own clips.
-            for library in shared_animations.discover(root, rig):
+            libraries = shared_animations.discover(root, rig)
+            # A skin on another Asset's Skeleton plays that Asset's own clips in place, listed first.
+            origin = shared_animations.from_original(root, raw.get("original"), rig) if raw else None
+            if origin:
+                libraries.insert(0, origin)
+            for library in libraries:
                 targets = set(library["mapping"].values())
                 # Shared clips drive the Asset's runtime and layer-authored chains with physics where no
-                # baked layer covers them; mapped body joints always follow the clip.
-                library["secondary_pool"] = sorted((set(runtime or ()) | set(layer_bones)) - targets)
+                # baked layer covers them; mapped body joints always follow the clip. The original's own clips
+                # leave its runtime bones to physics, as they do for the original.
+                library["secondary_pool"] = sorted(library["runtime"] if "runtime" in library
+                                                   else (set(runtime or ()) | set(layer_bones)) - targets)
                 for clip in library["clips"]:
                     key = shared_animations.catalog_id(library["name"], clip["id"])
                     if key in entries or len(entries) >= 4096:
@@ -609,6 +619,7 @@ class AnimationSessions:
                             and not targets.intersection(layer["bone_ids"])):
                         entry["layer"] = layer
                     entries[key] = entry
+            sequences = _sequences([*((raw.get("sequences") if raw else None) or []), *(origin["sequences"] if origin else [])], entries)
             if not entries or not is_current():
                 return empty
             token = uuid.uuid4().hex

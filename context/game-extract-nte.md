@@ -45,6 +45,9 @@ is `pipeline.NTE_LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
 - A `BLEND_Masked` section is skipped when its BaseColor texture is `PF_DXT5` and no BC3 alpha
   texel decodes to at least `round(clip * 255)`, where the clip is the material's
   `OpacityMaskClipValue` (default 0.3333). The alpha decoder follows the BC3 alpha block rules.
+- A section whose material slot is empty has nothing to prove and is skipped and recorded. Some
+  character folders hold only a stub skin mesh with every slot empty (the playable variant lives
+  in a sibling folder); that build fails with a message saying so.
 - Blend mode and clip come from the material instance, following its parent chain (at most four
   levels) and stopping at a `Material` row. Every skipped section is recorded with its reason.
 
@@ -52,8 +55,26 @@ is `pipeline.NTE_LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
 
 - Frame count comes from `CompressedDataStructure.CompressedNumberOfFrames` and the track map
   from top-level `CompressedTrackToSkeletonMapTable` when the properties omit them.
+- Track-map indices from the Skeleton's real bone count up to that count plus its `VirtualBones`
+  address virtual bones (derived at runtime, not rig bones); they are dropped before the authored
+  bone check, and any index beyond them still fails it.
 - Morph curve sampling failures are non-fatal: the clip keeps its pose without morphs.
 - Clips and montages are discovered under the animation folder beside the skeleton
   (`<skeleton folder>/animation`), not under the character folder. Props and shared ribbon
   layers are not extracted for NTE (`props`, `shared_layers` and `structural_fallback` are off
   in its layout), so only the mesh-proven rig, clips and montage sequences are written.
+
+## Skins on another character's Skeleton
+
+- Outfit meshes in their own folder (`<id>_<outfit>`) may declare the original character's Skeleton.
+  Such a skin never converts or copies clips: it needs the original already extracted (an Asset of
+  the same Asset Folder whose own mesh sits in the Skeleton's folder and whose `RigExtraction.json`
+  names that Skeleton), else the job fails before writing, naming the original to extract first.
+  The skin installs its rig and an `Animation/manifest.json` with no clips and an `original`
+  pointer (`asset` below the Asset Folder, `label`); the original's clips are read in place.
+- Bone names, parents and rest scales must equal the original's. At load the original's clips are a
+  shared-style library (`shared_animations.from_original`): every bone maps by index, a bone whose
+  rest translation or rotation differs holds the skin's rest row in clips that do not key it, and
+  keyed rows apply as authored. Clips without `keyed_bones` are not offered. The clips list as
+  `<label> / <clip>` in the Shared group, with the original's montage sequences renamed to those
+  ids and its runtime bones left to physics; they carry no morphs or root motion.

@@ -15,8 +15,9 @@ import re
 
 import numpy as np
 
-from . import paths
+from . import animation_keys, paths
 from .animation_conversion import _near, _same_rotation
+from .rig import validate_rig
 
 
 DIRECTORY = "SharedAnimation"
@@ -27,6 +28,8 @@ MAX_LIBRARIES = 64
 MAX_CLIPS = 1024
 MAX_BONES = 4096
 MAX_MANIFEST_BYTES = 8 * 1024 * 1024
+MAX_RIG_BYTES = 64 * 1024 * 1024
+MAX_CLIP_BYTES = 1024 * 1024
 # Clip metadata sits directly in its library; loading re-checks real containment.
 _CLIP_FILE = re.compile(r"[A-Za-z0-9_-]{1,64}\.json")
 
@@ -203,3 +206,78 @@ def retarget(data, frames, library, rig):
     output = np.repeat(rest[np.newaxis], frames, axis=0)
     output[:, library["target_bones"]] = rows[:, library["source_bones"]]
     return output
+
+
+def same_hierarchy(left, right):
+    """Whether two validated bone lists name the same bones, parents and rest scales in the same order."""
+    return len(left) == len(right) and all(
+        a["name"] == b["name"] and a["parent"] == b["parent"]
+        and all(abs(x - y) <= 1e-5 * abs(y) for x, y in zip(a["scale"], b["scale"]))
+        for a, b in zip(left, right))
+
+
+def same_rest(a, b):
+    """Whether two bones share a rest translation and rotation (the sign of a quaternion is free)."""
+    return (max(abs(x - y) for x, y in zip(a["translation"], b["translation"])) < .0001
+            and min(sum((x - sign * y) ** 2 for x, y in zip(a["rotation"], b["rotation"])) for sign in (-1, 1)) < .00000001)
+
+
+def from_original(root, pointer, rig):
+    """Another Asset's own clips as a library mapped onto *rig*, read in place; None when unusable.
+
+    A skin on the original character's Skeleton stores only a pointer (``asset`` is the original's
+    folder below *root*, ``label`` its listed name). The two rigs must have the same bones, so every
+    bone maps by index; a bone whose rest pose differs between the meshes holds this rig's rest rows
+    in clips that do not key it (see ``animations._read_shared_clip``). ``runtime`` holds the original's physics-driven bones.
+    """
+    try:
+        relative, label = (pointer.get("asset"), pointer.get("label")) if isinstance(pointer, dict) else (None, None)
+        if not isinstance(relative, str) or not isinstance(label, str) or not 1 <= len(label) <= 64:
+            return None
+        asset = paths.safe_asset_dir(root, relative)
+        animation = paths.safe_asset_dir(asset, "Animation") if asset else None
+        if not animation:
+            return None
+        source = validate_rig(_json(paths.safe_asset_path(asset, "Rig.json"), MAX_RIG_BYTES))
+        manifest = _json(paths.safe_asset_path(animation, "manifest.json"), MAX_MANIFEST_BYTES)
+        if (not isinstance(manifest, dict) or manifest.get("format") != "mod-viewer-animations" or manifest.get("version") != 1
+                or manifest.get("skeleton_id") != source["id"] or not isinstance(manifest.get("clips"), list)
+                or len(manifest["clips"]) > MAX_CLIPS or not same_hierarchy(source["bones"], rig["bones"])):
+            return None
+        count, clips, seen = len(rig["bones"]), [], set()
+        for entry in manifest["clips"]:
+            key, name, file, duration = (entry.get(field) for field in ("id", "name", "file", "duration"))
+            if (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key) or key in seen
+                    or not isinstance(name, str) or not 1 <= len(name) <= 128
+                    or type(duration) not in (int, float) or not math.isfinite(duration) or not 0 < duration <= 3600
+                    or not isinstance(file, str) or not _CLIP_FILE.fullmatch(file)):
+                return None
+            seen.add(key)
+            metadata = _json(paths.safe_asset_path(animation, file), MAX_CLIP_BYTES)
+            keyed = metadata.get("keyed_bones") if isinstance(metadata, dict) else None
+            # A clip without key evidence cannot tell which bones hold a rest pose, so it is not offered.
+            if (isinstance(keyed, list) and len(set(keyed)) == len(keyed)
+                    and all(type(bone) is int and 0 <= bone < count for bone in keyed)):
+                clips.append(dict(id=key, name=name, file=file, duration=duration, keyed_bones=sorted(keyed)))
+        if not clips:
+            return None
+        identity = np.arange(count, dtype=np.intp)
+        name = "original-" + hashlib.sha256(relative.encode()).hexdigest()[:12]
+        return dict(name=name, directory=animation, label=label, clips=clips,
+                    source=dict(id=source["id"], bones=source["bones"]),
+                    mapping={bone: bone for bone in range(count)}, source_bones=identity, target_bones=identity,
+                    moved=[bone for bone, (a, b) in enumerate(zip(source["bones"], rig["bones"])) if not same_rest(a, b)],
+                    runtime=animation_keys.bone_list(manifest.get("runtime_bones"), count) or [],
+                    sequences=_renamed_sequences(manifest.get("sequences"), name, {clip["id"] for clip in clips}))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return None
+
+
+def _renamed_sequences(sequences, library, known):
+    """The montage sequences whose clips are all in *known*, with steps renamed to catalog ids."""
+    result = []
+    for sequence in sequences if isinstance(sequences, list) else ():
+        steps = sequence.get("steps") if isinstance(sequence, dict) else None
+        if isinstance(steps, list) and steps and all(isinstance(step, dict) and step.get("clip") in known for step in steps):
+            result.append({**sequence, "steps": [{**step, "clip": catalog_id(library, step["clip"])} for step in steps]})
+    return result
