@@ -1,16 +1,18 @@
 import dataclasses
 from copy import deepcopy
+import hashlib
 import json
 import shutil
+import struct
 import threading
 
 import numpy as np
 import pytest
 
 from app.assets import animations, shared_animations
-from app.assets.game_extract import nte, pipeline
+from app.assets.game_extract import native, nte, pipeline
 from app.assets.rig import validate_rig
-from .test_game_extraction import CHARACTER, SKELETON, fixture
+from .test_game_extraction import CHARACTER, SKELETON, attributes, fixture, string
 
 SEQUENCE = dict(id="Sequence01", name="Sequence01", cyclic=False, restart=0, steps=[
     dict(clip="Clip01", start=0, leave=.5, fade=0), dict(clip="Clip01", start=0, leave=1, fade=0)])
@@ -92,6 +94,7 @@ def test_skin_on_another_characters_skeleton_reads_the_original_in_place(tmp_pat
     shutil.copytree(skin, root / "Skin")
     catalog, frames = _play(root, "Skin", rig, published)
     assert [clip["name"] for clip in catalog["animations"]] == ["Original / Clip01"] and catalog["animations"][0]["shared"]
+    assert catalog["animations"][0]["clip"] == "Clip01"
     stored = np.frombuffer((built / "Animation/Clip01.bin").read_bytes(), "<f4").reshape(frames.shape)
     assert np.array_equal(frames, stored)
 
@@ -203,3 +206,71 @@ def test_originals_are_the_indexed_assets_below_the_asset_folder(tmp_path, monke
     monkeypatch.setattr(nte.asset_index, "load_index", lambda asset_type, folder: indexes.get(folder))
     assert nte._originals(str(tmp_path)) == [tmp_path / "Original"]
     assert nte._originals(str(tmp_path / "other")) == []
+
+
+def test_a_skin_plays_the_originals_face_weights_on_targets_of_its_own_mesh(tmp_path, published):
+    root, _asset, record, client, _rows = fixture(tmp_path)
+    _, built = _extract(tmp_path, client, root, record, "built")
+    original = root / "Original"
+    shutil.copytree(built, original)
+    # The original's clip drives one facial shape whose targets are bound to the original's own capture.
+    frames = _json(original / "Animation/Clip01.json")["frame_count"]
+    targets = struct.pack("<I6f", 1, 0, 0, 9, 0, 9, 0)
+    (original / "Animation/Morph01.bin").write_bytes(targets)
+    binary = (original / "Animation/Clip01.bin").read_bytes() + struct.pack(f"<{frames}f", *range(frames))
+    (original / "Animation/Clip01.bin").write_bytes(binary)
+    _edit(original / "Animation/Clip01.json", lambda clip: clip.update(sha256=hashlib.sha256(binary).hexdigest(), morphs=dict(
+        names=["Shape01"], file="Morph01.bin", sha256=hashlib.sha256(targets).hexdigest(),
+        components=[dict(vertex_sha256="b" * 64, index_sha256="c" * 64, vertex_count=3,
+                         targets=[dict(name="Shape01", offset=0, count=1)])])))
+
+    # The skin's mesh carries its own morph targets, addressed by that mesh's rows.
+    export = client.export
+
+    def with_targets(kind, package, destination, format=None):
+        files = export(kind, package, destination, format)
+        if kind == "mesh":
+            reader = native.Reader(files[0].read_bytes())
+            reader.take(8)
+            reader.string()
+            reader.take(1)
+            reader.string()
+            reader.string()
+            reader.take(1)
+            header = reader.getvalue()[:reader.tell()]
+            outer = reader.attributes()
+            levels = native.Reader(outer["LODS"])
+            levels.integer()
+            name = levels.string()
+            level = levels.attributes()
+            level["MORPHTARGETS"] = struct.pack("<i", 1) + string("Shape01") + struct.pack("<i6fI", 1, 0, 0, 2, 0, .5, 0, 2)
+            outer["LODS"] = struct.pack("<i", 1) + string(name) + attributes(level)
+            files[0].write_bytes(header + attributes(outer))
+        return files
+
+    client.export = with_targets
+    result, skin = _extract(tmp_path, client, root, record, "skin", [original])
+    assert result["morph_components"] == 1
+    manifest = _json(skin / "Animation/manifest.json")
+    assert [target["name"] for target in manifest["morph_targets"]["components"][0]["targets"]] == ["Shape01"]
+
+    rig = validate_rig(_json(skin / "Rig.json"))
+    shutil.copytree(skin, root / "Skin")
+    sessions = animations.AnimationSessions()
+    catalog = sessions.catalog(str(root), "Skin", rig, lambda: True)
+    published.clear()
+    clip = sessions.load(catalog["animation_session"], catalog["animations"][0]["id"])["clip"]
+    own = manifest["morph_targets"]["components"][0]
+    assert clip["morphs"]["names"] == ["Shape01"] and clip["morphs"]["components"] == [own]
+    assert own["vertex_sha256"] != "b" * 64
+    # Frames (bones only plus weights), then the skin's targets rather than the original's.
+    assert published[0][-frames * 4:] == struct.pack(f"<{frames}f", *range(frames))
+    assert published[1] == (skin / "Animation" / manifest["morph_targets"]["file"]).read_bytes() != targets
+
+    # A skin extracted without targets of its own plays the clip skeleton-only: the original's never apply.
+    bare = _json(root / "Skin/Animation/manifest.json")
+    del bare["morph_targets"]
+    (root / "Skin/Animation/manifest.json").write_text(json.dumps(bare))
+    sessions = animations.AnimationSessions()
+    catalog = sessions.catalog(str(root), "Skin", rig, lambda: True)
+    assert "morphs" not in sessions.load(catalog["animation_session"], catalog["animations"][0]["id"])["clip"]

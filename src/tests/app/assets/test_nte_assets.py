@@ -85,15 +85,17 @@ def test_blend_mode_names_the_viewer_blend(blend, mode):
 class FakeClient:
     """Serves synthetic export rows, textures and searches; no game files are read."""
 
-    def __init__(self, work, rows, textures, searches, folders=()):
+    def __init__(self, work, rows, textures, searches, folders=None):
         self.work = work
-        self.rows, self.textures, self.searches, self._folders = rows, textures, searches, list(folders)
+        self.rows, self.textures, self.searches, self._folders = rows, textures, searches, dict(folders or {})
 
     def folders(self, folder):
-        return list(self._folders)
+        return list(self._folders.get(folder, []))
 
     def search(self, query, kind, under, *, recursive=True):
-        return list(self.searches.get(under, []))
+        # Like the helper: paths compare case-insensitively and every query term must occur in the package path.
+        packages = [path for key, paths in self.searches.items() if key.casefold() == under.casefold() for path in paths]
+        return [path for path in packages if all(term in path for term in query.split())]
 
     def export(self, kind, package, destination, format=None):
         destination.mkdir(parents=True, exist_ok=True)
@@ -273,14 +275,25 @@ def test_build_asset_rejects_unsafe_character_ids(tmp_path):
         nte_assets.build_asset(FakeClient(tmp_path, {}, {}, {}), "../escape", tmp_path / "asset", threading.Event())
 
 
-def test_list_characters_keeps_folders_with_skin_meshes_sorted(tmp_path):
+def test_list_characters_across_player_roots(tmp_path):
+    other = nte_assets.PLAYER_ROOTS[1]
     client = FakeClient(tmp_path, {}, {}, {
-        f"{PLAYER}/b_char": [f"{PLAYER}/b_char/b_skin"],
+        f"{PLAYER}/b_char": [f"{PLAYER}/b_char/b_skin", f"{PLAYER}/b_char/b_prop"],
         f"{PLAYER}/a_char": [f"{PLAYER}/a_char/z_skin", f"{PLAYER}/a_char/a_skin"],
+        f"{PLAYER}/c_outfit": [f"{PLAYER}/c_outfit/player_c_outfit"],
         f"{PLAYER}/empty": [],
-    }, folders=["b_char", "empty", "a_char"])
+        # An outfit whose folder in the first root holds only animations; its meshes are in the second root.
+        f"{other}/d_outfit": [f"{other}/d_outfit/d_outfit_skin"],
+        f"{PLAYER}/twice": [f"{PLAYER}/twice/twice_skin"],
+        f"{other}/Twice": [f"{other}/Twice/twice_skin"],
+    }, folders={PLAYER: ["b_char", "empty", "c_outfit", "a_char", "d_outfit", "twice"], other: ["d_outfit", "Twice"]})
 
+    # skin meshes win over props; a folder without one offers its every mesh; a name in both roots is ambiguous.
     assert nte_assets.list_characters(client, threading.Event()) == [
         {"id": "a_char", "meshes": [f"{PLAYER}/a_char/a_skin", f"{PLAYER}/a_char/z_skin"]},
         {"id": "b_char", "meshes": [f"{PLAYER}/b_char/b_skin"]},
+        {"id": "c_outfit", "meshes": [f"{PLAYER}/c_outfit/player_c_outfit"]},
+        {"id": "d_outfit", "meshes": [f"{other}/d_outfit/d_outfit_skin"]},
     ]
+    with pytest.raises(ValueError, match="more than one game folder"):
+        nte_assets.build_asset(client, "twice", tmp_path / "asset", threading.Event())

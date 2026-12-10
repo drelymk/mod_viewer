@@ -621,11 +621,14 @@ class Layout:
     physics_layers: bool = False
     # Props the game spawns on a socket from a clip notify (NTE; see nte_props).
     spawn_props: bool = False
+    # Further folders searched like search_root when there is no game index (NTE ships outfits in a second tree).
+    extra_search_roots: tuple = ()
 
 
 WUWA_LAYOUT = Layout(game=runtime.EXTRACTION, search_root=ROLE_ROOT, character_root=_wuwa_character_root,
                      animation_root=None, props=True, shared_layers=True, structural_fallback=True)
 NTE_LAYOUT = Layout(game=nte_runtime.EXTRACTION, search_root="Client/Content/Characters/Player",
+                    extra_search_roots=("Client/Content/Maps_4N/Characters/Player",),
                     character_root=_nte_character_root, animation_root=_nte_animation_root,
                     props=False, shared_layers=False, structural_fallback=False, physics_layers=True, spawn_props=True)
 
@@ -848,8 +851,11 @@ def _physics_fields(physics):
     return dict(physics_bones=bones, **({"physics_settings": settings} if settings else {}))
 
 
-def _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics):
-    """Install a skin's rig and a pointer to the extracted original on its Skeleton; the clips stay there."""
+def _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics, export_targets):
+    """Install a skin's rig and a pointer to the extracted original on its Skeleton; the clips stay there.
+
+    The face morph weights come with the original's clips, but a skin is its own mesh with its own capture, so
+    its morph targets are extracted from that mesh (``export_targets(directory)``) and bind to its own vertices."""
     link, offered = skin_reuse.find_original(root, originals(), skeleton, rig)
     output.mkdir(parents=True, exist_ok=True)
     library = output / "Animation"
@@ -862,13 +868,16 @@ def _reuse_original(root, asset, output, rig, previous, validated_morphs, skelet
             del entries[key]
             (library / entry["file"]).unlink()
             (library / metadata["data_file"]).unlink(missing_ok=True)
+    targets = export_targets(library)
     manifest = dict(
         format="mod-viewer-animations", version=1, skeleton_id=rig["id"], clips=list(entries.values()), sequences=[],
-        runtime_bones=[], shared_layers=[], shared_layer_masks=[], layer_bones=[], original=link, **_physics_fields(physics))
+        runtime_bones=[], shared_layers=[], shared_layer_masks=[], layer_bones=[], original=link, **_physics_fields(physics),
+        **({"morph_targets": targets} if targets else {}))
     write_document(library / "manifest.json", manifest, 1024 * 1024)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
     report = dict(head, reused_from=link["asset"], bones=len(rig["bones"]), clips=len(offered["clips"]), imported=0,
-                  secondary=0, skipped=0, rest_adjusted_bones=len(offered["moved"]))
+                  secondary=0, skipped=0, rest_adjusted_bones=len(offered["moved"]),
+                  morph_components=len(targets["components"]) if targets else 0)
     (output / "RigExtraction.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report
 
@@ -883,7 +892,8 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     if query:
         try:
             named = (index.search(query, layout.search_root) if index is not None
-                     else client.search(query, "SkeletalMesh", layout.search_root))
+                     else [package for root in (layout.search_root, *layout.extra_search_roots)
+                           for package in client.search(query, "SkeletalMesh", root)])
         except ExtractionCancelled:
             raise
         except ValueError:
@@ -943,7 +953,12 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     progress("animations", 0, 0)
     # A game that offers extracted originals reuses them for a mesh on another character folder's Skeleton.
     if originals is not None and skin_reuse.borrows(skeleton, character_root):
-        return _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics), fingerprints
+        def export_targets(directory):
+            return export_morphs(mesh, [{**captured[index], "first_index": palette_by_component[index]["native_first_index"]}
+                                        for index in proven if index not in companions], directory)
+
+        return _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics,
+                               export_targets), fingerprints
     anim_root = character_root if layout.animation_root is None else layout.animation_root(skeleton)
     packages = list_packages(client, "AnimSequence", anim_root, cancel)
     if not packages:

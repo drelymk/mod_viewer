@@ -19,8 +19,14 @@ is `pipeline.NTE_LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
 
 - Packages appear under the virtual `Client/Content/…` namespace; the helper mounts the
   main archives only. Textures are read from the base tier (`tier: "base"`), never HD/UHD.
-- Characters are the folders under `Client/Content/Characters/Player` that hold skin
-  `SkeletalMesh` packages (non-recursive search, `skin` query). The list is stored in the
+- Characters are the folders under the player roots that hold top-level `SkeletalMesh` packages:
+  `Client/Content/Characters/Player` and `Client/Content/Maps_4N/Characters/Player` (many outfits'
+  meshes live in the second while their animations stay in a same-named folder of the first). The
+  id is the folder name (compared case-insensitively); a name with meshes under both roots is
+  ambiguous, so it is not listed and builds refuse it. A folder offers its `skin`-named meshes, or
+  every one when it has none (some outfits name the body after the folder; a `skin` folder's other
+  meshes are props). Rig builds search `Player/<id>/` under both roots and let geometry pick the
+  mesh (`Layout.extra_search_roots`). `TagPatchPaks` holds only voice audio and is not mounted. The list is stored in the
   Asset Folder's index as `characters`, so rebuilds re-read it and extraction only offers
   listed ids. The index has no geometry, so `index_status` reports `unsupported`.
 
@@ -95,7 +101,13 @@ is `pipeline.NTE_LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
   `<label> / <clip>` in the Shared group, with the original's montage sequences renamed to those
   ids and the bones its clips leave unkeyed left to physics (`runtime`, derived from the original's
   `keyed_bones` against the skin's own rig, so outfit cloth the original never skins still simulates);
-  they carry no morphs or root motion.
+  they carry no root motion but keep the original's facial morph *weights*. A skin is its own mesh with its own
+  capture (row order and float noise differ from the original's), so its morph *targets* are extracted from
+  its own game mesh against its own capture (`export_morphs`) into `Animation/morphs-<digest>.bin`, listed as
+  the manifest's `morph_targets` (`file`, `sha256`, `components`). At load they replace the original clip's
+  targets under its weight columns, binding by the skin's own fingerprints; nothing is matched by position.
+  A skin without `morph_targets` (extracted before this, or its mesh has none) plays skeletal only: the
+  original's targets are never applied to it. Re-extract such a skin.
 
 ## Physics layers (`nte_physics.py`)
 

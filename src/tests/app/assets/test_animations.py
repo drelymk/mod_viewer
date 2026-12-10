@@ -283,14 +283,31 @@ def test_invalid_animation_sequences_drop_all_sequences_and_keep_clips(tmp_path,
     assert catalog["animation_sequences"] == []
 
 
+@pytest.mark.parametrize("asset_type, library, clip, listed, label", [
+    ("NTE", "Mint", "char_mint_base_run_L", "Mint / base_run_L", "base_run_L"),
+    ("NTE", "Mint", "volleyball_mint_serve", "Mint / volleyball_mint_serve", "volleyball_mint_serve"),
+    ("ZZMI", "Family", "Avatar_Type01_Name01_Ani_Idle_Loop", "Family / Idle_Loop", "Idle_Loop"),
+    ("GIMI", "Family", "Avatar_Type01_Name01_Ani_Idle_Loop", "Family / Avatar_Type01_Name01_Ani_Idle_Loop",
+     "Avatar_Type01_Name01_Ani_Idle_Loop"),
+])
+def test_shared_clips_keep_their_library_folder_and_label_the_clip_part(asset_type, library, clip, listed, label):
+    entry = dict(name=f"{library} / {clip}", clip_name=clip, shared=dict(label=library))
+    assert animations._listed_name(asset_type, entry) == listed
+    assert animations._clip_label(asset_type, clip) == label
+
+
 @pytest.mark.parametrize("asset_type, stored, listed", [
     ("ZZMI", "Avatar_Type01_Name01_Ani_Idle_Loop", "Idle_Loop"),
     ("ZZMI", "Idle_Loop", "Idle_Loop"),
     ("ZZMI", "Avatar_Type01_Name01_Ani_", "Avatar_Type01_Name01_Ani_"),
+    ("NTE", "char_name01_base_run_L", "base_run_L"),
+    ("NTE", "char_player_1019_Mahjong_Stand_Right", "1019_Mahjong_Stand_Right"),
+    ("NTE", "volleyball_name01_serve", "volleyball_name01_serve"),
+    ("NTE", "char_name01_", "char_name01_"),
     ("GIMI", "Avatar_Type01_Name01_Ani_Idle_Loop", "Avatar_Type01_Name01_Ani_Idle_Loop"),
     (None, "Avatar_Type01_Name01_Ani_Idle_Loop", "Avatar_Type01_Name01_Ani_Idle_Loop"),
 ])
-def test_zzz_clips_are_listed_by_their_label_without_changing_the_stored_name(tmp_path, asset_type, stored, listed):
+def test_clips_are_listed_by_the_profile_label_pattern_without_changing_the_stored_name(tmp_path, asset_type, stored, listed):
     rig = dict(id="rig01", bones=[dict(name="Root", parent=-1, translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1])] * 2)
     directory = tmp_path / "Asset01" / "Animation"
     directory.mkdir(parents=True)

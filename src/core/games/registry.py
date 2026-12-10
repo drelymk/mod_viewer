@@ -50,7 +50,7 @@ ASSET_FOLDER_FIELDS = frozenset({"game_folder", "aes_key", "mappings"})
 GAME_SETTINGS_FIELDS = frozenset({"default_animation", "aes_key", "mappings"})
 _VIEW_KEYS = frozenset({"upright_rotation", "initial_rotation_y_deg", "notes"})
 _ASSET_KEYS = frozenset({
-    "type", "layout", "index_dialect", "texture_api", "clip_label_separator",
+    "type", "layout", "index_dialect", "texture_api", "clip_label_pattern",
     "extraction", "capture", "add_fields", "folder_fields", "settings_fields", "notes", *_ASSET_CAPABILITIES})
 
 _TOP_LEVEL_KEYS = frozenset({
@@ -92,7 +92,7 @@ class AssetSpec:
     weightless_attachment: bool = False
     merged_skeleton_layout: bool = False
     rig_rest_positions: bool = False
-    clip_label_separator: str | None = None
+    clip_label_pattern: re.Pattern | None = None  # full match of a stored clip name; group 1 is its listed label
     extraction: str | None = None
     capture: str | None = None
     add_fields: tuple = ()  # Add/Update Asset dialog fields (ASSET_ADD_FIELDS)
@@ -284,9 +284,14 @@ def _parse_asset(value, source):
             _fail(source, f"asset.{name}", "only allowed with hash_components")
         values[name] = asset[name]
 
-    separator = asset.get("clip_label_separator")
-    if separator is not None and (not isinstance(separator, str) or not separator):
-        _fail(source, "asset.clip_label_separator", "must be null or a non-empty string")
+    label_pattern = asset.get("clip_label_pattern")
+    if label_pattern is not None:
+        try:
+            label_pattern = re.compile(label_pattern) if isinstance(label_pattern, str) else None
+        except re.error:
+            label_pattern = None
+        if label_pattern is None or label_pattern.groups != 1:
+            _fail(source, "asset.clip_label_pattern", "must be null or a regular expression with exactly one group")
 
     for name, allowed in (("extraction", ASSET_EXTRACTION_BACKENDS), ("capture", ASSET_CAPTURE_FAMILIES)):
         if name in asset and (not isinstance(asset[name], str) or asset[name] not in allowed):
@@ -306,7 +311,7 @@ def _parse_asset(value, source):
         layout=layout,
         index_dialect=index_dialect,
         texture_api=texture_api,
-        clip_label_separator=separator,
+        clip_label_pattern=label_pattern,
         extraction=asset.get("extraction"),
         capture=asset.get("capture"),
         **fields,
