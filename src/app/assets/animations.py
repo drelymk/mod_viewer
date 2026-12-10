@@ -252,16 +252,14 @@ def _read_shared_clip(library, entry, rig, animation_dir=None):
     raw, data, _ = _read_clip(library["directory"], entry, library["source"], full_validation=False, skeletal_only=True)
     if raw["version"] != 1 or raw.get("root_motion") is not None:
         raise ValueError("Shared animations carry only skeletal tracks.")
-    weights = raw["morphs"]["names"] if own is not None and raw.get("morphs") is not None else None
-    tail = data[raw["frame_count"] * len(library["source"]["bones"]) * 28:] if weights else b""
-    raw = {key: value for key, value in raw.items() if key != "morphs"}
-    morph_data = None
-    if weights:
-        if not animation_dir:
-            raise ValueError("The skin's morph targets are unavailable.")
-        document = {**own, "names": weights}
-        morph_data = read_morphs(animation_dir, document, full_validation=False)
-        raw["morphs"] = document
+    morphs = raw.pop("morphs", None)
+    names = morph_names(morphs) if own is not None else []
+    morph_data, tail = None, b""
+    if names:
+        raw["morphs"] = {**own, "names": names}
+        morph_data = read_morphs(animation_dir, raw["morphs"], full_validation=False)
+        # The weight columns follow the bone table (root motion is refused above).
+        tail = data[raw["frame_count"] * raw["bone_count"] * 28:]
     keyed = animation_keys.bone_list(raw.get("keyed_bones"), raw["bone_count"])
     mapping = library["mapping"]
     if keyed is None or not shared_animations.structural_bones(library["source"]["bones"], keyed) <= set(mapping):

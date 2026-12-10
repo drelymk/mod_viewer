@@ -95,7 +95,7 @@ class FakeClient:
     def search(self, query, kind, under, *, recursive=True):
         # Like the helper: paths compare case-insensitively and every query term must occur in the package path.
         packages = [path for key, paths in self.searches.items() if key.casefold() == under.casefold() for path in paths]
-        return [path for path in packages if all(term in path for term in query.split())]
+        return [path for path in packages if all(term.casefold() in path.casefold() for term in query.split())]
 
     def export(self, kind, package, destination, format=None):
         destination.mkdir(parents=True, exist_ok=True)

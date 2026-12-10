@@ -951,12 +951,13 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
             head["physics_settings"] = settings is not None
         head["physics_bones"] = len(physics[0]) if physics else 0
     progress("animations", 0, 0)
+
+    def export_targets(directory):
+        return export_morphs(mesh, [{**captured[index], "first_index": palette_by_component[index]["native_first_index"]}
+                                    for index in proven if index not in companions], directory)
+
     # A game that offers extracted originals reuses them for a mesh on another character folder's Skeleton.
     if originals is not None and skin_reuse.borrows(skeleton, character_root):
-        def export_targets(directory):
-            return export_morphs(mesh, [{**captured[index], "first_index": palette_by_component[index]["native_first_index"]}
-                                        for index in proven if index not in companions], directory)
-
         return _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics,
                                export_targets), fingerprints
     anim_root = character_root if layout.animation_root is None else layout.animation_root(skeleton)
@@ -1065,9 +1066,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     library = output / "Animation"
     library.mkdir()
     entries = preserve_library(asset, library, rig, previous, validated_morphs=validated_morphs)
-    morph_targets = export_morphs(mesh, [{**captured[index],
-                                       "first_index": palette_by_component[index]["native_first_index"]} for index in proven
-                                       if index not in companions], library)
+    morph_targets = export_targets(library)
     existing = {key: document(library / entry["file"]) for key, entry in entries.items()}
     used, imported, secondary = set(entries), 0, 0
     reference = None

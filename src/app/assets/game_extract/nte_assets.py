@@ -54,6 +54,10 @@ def _skin_meshes(client, under):
     return sorted(set(meshes))[:MAX_CHARACTER_MESHES]
 
 
+class AmbiguousCharacter(ValueError):
+    pass
+
+
 def _character_meshes(client, character, roots=PLAYER_ROOTS):
     """The meshes of the character folder *character*, from the one player root that holds meshes for it.
 
@@ -62,10 +66,6 @@ def _character_meshes(client, character, roots=PLAYER_ROOTS):
     if len(found) > 1:
         raise AmbiguousCharacter("This character folder exists in more than one game folder.")
     return found[0] if found else []
-
-
-class AmbiguousCharacter(ValueError):
-    pass
 
 
 def list_characters(client, cancel):
