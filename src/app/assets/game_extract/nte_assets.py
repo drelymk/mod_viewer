@@ -20,6 +20,8 @@ from .wuwa_props import _dds
 
 
 PLAYER_ROOT = NTE_LAYOUT.search_root
+# Character folders live under either root (many outfits ship in the second); a folder name is the character id.
+PLAYER_ROOTS = (PLAYER_ROOT, *NTE_LAYOUT.extra_search_roots)
 MAX_PALETTE = 256
 MAX_MATERIAL_DEPTH = 4
 DEFAULT_CLIP = 0.3333
@@ -45,16 +47,43 @@ def _format_text():
 FORMAT_TEXT = _format_text()
 
 
-def _skin_meshes(client, character):
-    return sorted(set(client.search("skin", "SkeletalMesh", f"{PLAYER_ROOT}/{character}", recursive=False)))[:MAX_CHARACTER_MESHES]
+def _skin_meshes(client, under):
+    """The folder's top-level ``skin`` meshes; a folder without one (some outfits name the body mesh after the
+    folder alone) offers every top-level skeletal mesh instead, so beside-skin props never join a skinned body."""
+    meshes = client.search("skin", "SkeletalMesh", under, recursive=False) or client.search("", "SkeletalMesh", under, recursive=False)
+    return sorted(set(meshes))[:MAX_CHARACTER_MESHES]
+
+
+class AmbiguousCharacter(ValueError):
+    pass
+
+
+def _character_meshes(client, character, roots=PLAYER_ROOTS):
+    """The meshes of the character folder *character*, from the one player root that holds meshes for it.
+
+    A folder name with meshes under more than one root names two characters; it is refused, not guessed."""
+    found = [meshes for root in roots if (meshes := _skin_meshes(client, f"{root}/{character}"))]
+    if len(found) > 1:
+        raise AmbiguousCharacter("This character folder exists in more than one game folder.")
+    return found[0] if found else []
 
 
 def list_characters(client, cancel):
-    """The character folders under the player root that hold skin meshes: ``[{"id", "meshes"}]``."""
+    """The character folders under the player roots that hold skin meshes: ``[{"id", "meshes"}]``.
+
+    Game paths compare case-insensitively, so folder names do too; an ambiguous name is left out."""
+    roots = {}
+    for root in PLAYER_ROOTS:
+        for name in client.folders(root):
+            roots.setdefault(name.casefold(), (name, []))[1].append(root)
     characters = []
-    for name in client.folders(PLAYER_ROOT):
+    for name, held in roots.values():
         check_cancelled(cancel)
-        if meshes := _skin_meshes(client, name):
+        try:
+            meshes = _character_meshes(client, name, held)
+        except AmbiguousCharacter:
+            continue
+        if meshes:
             characters.append({"id": name, "meshes": meshes})
     return sorted(characters, key=lambda item: item["id"])[:MAX_CHARACTERS]
 
@@ -332,7 +361,7 @@ def build_asset(client, character, payload_dir, cancel):
     Returns the report dict, which is also written as ``extraction_report.json`` in that folder."""
     if not isinstance(character, str) or not character or "/" in character or "\\" in character or character in (".", ".."):
         raise ValueError("Choose a character from the game list.")
-    meshes = _skin_meshes(client, character)
+    meshes = _character_meshes(client, character)
     if not meshes:
         raise ValueError("The selected character has no skeletal meshes.")
     state = _State(client, character, cancel)

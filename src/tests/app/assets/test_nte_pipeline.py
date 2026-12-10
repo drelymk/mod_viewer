@@ -80,3 +80,15 @@ def test_layouts_derive_character_and_animation_folders():
     assert pipeline.NTE_LAYOUT.animation_root(SKELETON) == "Client/Content/Synthetic/animation"
     assert (pipeline.NTE_LAYOUT.props, pipeline.NTE_LAYOUT.shared_layers,
             pipeline.NTE_LAYOUT.structural_fallback) == (False, False, False)
+
+
+def test_rig_build_searches_only_the_recorded_character_folder(monkeypatch, tmp_path):
+    from app.assets.game_extract import nte
+
+    calls = []
+    monkeypatch.setattr(nte, "recorded_character", lambda root, record: "001_synthetic")
+    monkeypatch.setattr(pipeline, "build", lambda *args, **kwargs: calls.append(args[4]))
+    nte.build(None, tmp_path, {"path": "Synthetic"}, tmp_path / "out", "typed name", None, None)
+
+    # A folder-scoped term: sibling outfit folders (001_synthetic_fashion1) and the mesh name do not matter.
+    assert calls == ["Player/001_synthetic/"]

@@ -102,6 +102,24 @@ def test_shared_library_maps_only_proven_joints_and_lists_after_asset_clips(tmp_
     assert sessions.load(catalog["animation_session"], clip_id)["status"] == "error"
 
 
+def test_shared_clip_with_source_morph_weights_plays_skeleton_only(tmp_path, monkeypatch):
+    published = []
+    monkeypatch.setattr("app.assets.animations.server.publish_geometry",
+                        lambda blob, **_: published.append(blob) or f"/geometry/{len(published)}")
+    monkeypatch.setattr("app.assets.animations.server.release_geometry", lambda url: None)
+    directory = write_library(tmp_path, "Body01-Set01-0123456789", clips={"Walk01": [0, 1]})
+    # Morph targets belong to the source's mesh: weights follow the bone table, the target file is never read.
+    (directory / "Walk01.bin").write_bytes((directory / "Walk01.bin").read_bytes() + struct.pack("<2f", 0, 1))
+    metadata = json.loads((directory / "Walk01.json").read_text())
+    metadata["morphs"] = dict(names=["Blink"], file="morphs-absent.bin", sha256="0" * 64, components=[])
+    (directory / "Walk01.json").write_text(json.dumps(metadata))
+    sessions = AnimationSessions()
+    catalog = sessions.catalog(str(tmp_path), "Asset01", RIG, lambda: True)
+    result = sessions.load(catalog["animation_session"], catalog["animations"][0]["id"])
+    assert result["status"] == "ok" and "morphs" not in result["clip"]
+    assert len(published[0]) == 2 * len(TARGET) * 28
+
+
 def test_asset_ribbon_layers_and_physics_cover_shared_clip_chains(tmp_path, monkeypatch):
     published = []
     monkeypatch.setattr("app.assets.animations.server.publish_geometry",

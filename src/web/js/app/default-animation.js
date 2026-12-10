@@ -21,7 +21,9 @@ export function findDefaultAnimationId(state, kind = viewerState.gameKind) {
   for (const entry of (defaults[kind] || '').toLowerCase().split(';')) {
     const wanted = entry.trim();
     if (!wanted) continue;
-    const named = (item) => item.name.trim().toLowerCase() === wanted;
+    // A shared clip is listed under its library folder (``<library> / <clip>``): its own label matches too.
+    const named = (item) =>
+      item.name.trim().toLowerCase() === wanted || (item.shared && item.clip?.trim().toLowerCase() === wanted);
     const found =
       state.clips.find((clip) => !clip.shared && named(clip)) ??
       state.sequences.find(named) ??

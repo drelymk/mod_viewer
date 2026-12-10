@@ -79,6 +79,8 @@ def _originals(root):
 def build(client, root, record, output, query, progress, cancel, index=None):
     character = recorded_character(root, record)
     if character:
-        query = f"{character} skin"
+        # The character folder's own packages (sibling outfit folders share its prefix; the trailing slash
+        # excludes them); geometry verification picks the mesh, whether or not its name says "skin".
+        query = f"Player/{character}/"
     return pipeline.build(client, root, record, output, query, progress, cancel, index, layout=pipeline.NTE_LAYOUT,
                           originals=lambda: _originals(root))

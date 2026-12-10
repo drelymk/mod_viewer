@@ -127,8 +127,11 @@ def _root_motion_bone(value, bones):
     return bone
 
 
-def _read_clip(directory, entry, rig, *, validated_morphs=None, full_validation=True):
-    """Read bounded playback data, with full validation for extraction."""
+def _read_clip(directory, entry, rig, *, validated_morphs=None, full_validation=True, skeletal_only=False):
+    """Read bounded playback data, with full validation for extraction.
+
+    ``skeletal_only`` leaves the morph weights unread (``morph_data`` is None): the caller's meshes are not
+    the ones the clip's morph targets were captured on."""
     raw = _json(paths.safe_asset_path(directory, entry["file"]))
     if not isinstance(raw, dict):
         raise ValueError("Invalid animation metadata.")
@@ -172,7 +175,7 @@ def _read_clip(directory, entry, rig, *, validated_morphs=None, full_validation=
     if full_validation and motion is not None and not _valid_transforms(data[stored_size + morph_size:], frames * 7 * 4, 7):
         raise ValueError("Animation contains an invalid root-motion track.")
     morph_data = None
-    if names:
+    if names and not skeletal_only:
         if full_validation and not bounded(np.frombuffer(data, "<f4", count=morph_size // 4, offset=stored_size)):
             raise ValueError("Animation contains invalid morph weights.")
         morph_data = read_morphs(directory, raw["morphs"], validated=validated_morphs, full_validation=full_validation)
@@ -242,9 +245,21 @@ def _shared_layers(raw, bone_count):
 
 def _read_shared_clip(library, entry, rig, animation_dir=None):
     """Read a source-skeleton clip, map it onto the loaded rig's proven joints and add the Asset's ribbon layer."""
-    raw, data, morph_data = _read_clip(library["directory"], entry, library["source"], full_validation=False)
-    if raw["version"] != 1 or morph_data is not None or raw.get("root_motion") is not None:
+    # Morph targets belong to one mesh capture, so only targets extracted from this skin's own mesh apply: they
+    # bind to its vertices under its own fingerprints, with the weight columns of the original's clip. Any
+    # other shared clip (another character's library, or a skin extracted without targets) plays skeletal only.
+    own = library.get("skin_morphs")
+    raw, data, _ = _read_clip(library["directory"], entry, library["source"], full_validation=False, skeletal_only=True)
+    if raw["version"] != 1 or raw.get("root_motion") is not None:
         raise ValueError("Shared animations carry only skeletal tracks.")
+    morphs = raw.pop("morphs", None)
+    names = morph_names(morphs) if own is not None else []
+    morph_data, tail = None, b""
+    if names:
+        raw["morphs"] = {**own, "names": names}
+        morph_data = read_morphs(animation_dir, raw["morphs"], full_validation=False)
+        # The weight columns follow the bone table (root motion is refused above).
+        tail = data[raw["frame_count"] * raw["bone_count"] * 28:]
     keyed = animation_keys.bone_list(raw.get("keyed_bones"), raw["bone_count"])
     mapping = library["mapping"]
     if keyed is None or not shared_animations.structural_bones(library["source"]["bones"], keyed) <= set(mapping):
@@ -271,7 +286,7 @@ def _read_shared_clip(library, entry, rig, animation_dir=None):
         frames[:, bones] = np.frombuffer(rows, "<f4").reshape(raw["frame_count"], len(bones), 7)
         keyed.update(bones)
     raw = {**raw, "skeleton_id": rig["id"], "bone_count": len(rig["bones"]), "keyed_bones": sorted(keyed)}
-    return raw, frames.tobytes(), None
+    return raw, frames.tobytes() + tail, morph_data
 
 
 _PROP_FILE = re.compile(r"Props/[0-9a-f]{32}\.bin")
@@ -318,13 +333,19 @@ def pack_prop(positions, normals, texcoords, joints, weights, triangles):
 def _listed_name(asset_type, entry):
     """The dropdown name of a catalog entry; the stored name, clip id and files are unchanged.
 
-    A ZZZ clip is stored as ``<Avatar family>_Ani_<label>`` and listed as its label."""
-    name = entry["name"]
+    The Asset type's profile ``clip_label_pattern`` selects the listed label from the stored name (ZZZ
+    ``<Avatar family>_Ani_<label>``, NTE ``char_<character>_<label>``); other names list as stored. A shared
+    clip keeps its library folder: ``<library label> / <clip label>``, the clip part labelled the same way."""
+    shared = entry.get("shared")
+    clip = _clip_label(asset_type, entry["clip_name"] if shared else entry["name"])
+    return f"{shared['label']} / {clip}"[:128] if shared else clip
+
+
+def _clip_label(asset_type, name):
     spec = asset_spec(asset_type)
-    separator = spec.clip_label_separator if spec is not None else None
-    if separator is None or entry.get("shared"):
-        return name
-    return name.partition(separator)[2] or name
+    pattern = spec.clip_label_pattern if spec is not None else None
+    match = pattern.fullmatch(name) if pattern is not None else None
+    return match.group(1) if match else name
 
 
 def _props(raw):
@@ -607,6 +628,8 @@ class AnimationSessions:
             # A skin on another Asset's Skeleton plays that Asset's own clips in place, listed first.
             origin = shared_animations.from_original(root, raw.get("original"), rig) if raw else None
             if origin:
+                # The skin's own mesh carries the face targets (see ``_read_shared_clip``).
+                origin["skin_morphs"] = raw.get("morph_targets")
                 libraries.insert(0, origin)
             for library in libraries:
                 targets = set(library["mapping"].values())
@@ -621,7 +644,7 @@ class AnimationSessions:
                     if key in entries or len(entries) >= 4096:
                         continue
                     entry = dict(id=key, name=f"{library['label']} / {clip['name']}"[:128], file=clip["file"],
-                                 duration=clip["duration"], shared=library)
+                                 duration=clip["duration"], shared=library, clip_name=clip["name"])
                     layer = layers.get((library["name"], clip["id"]))
                     # A layer baked against an older library build, or one overlapping the body, never applies.
                     if (layer is not None and layer["fingerprint"] == library["fingerprint"]
@@ -642,7 +665,9 @@ class AnimationSessions:
                                               idle_face=raw.get("idle_face") if raw else None)
             return {"animation_session": token,
                     "animations": [{"id": e["id"], "name": _listed_name(asset_type, e), "duration": e["duration"],
-                                    **({"shared": True} if e.get("shared") else {})}
+                                    # ``clip`` is the shared clip's label without its library folder.
+                                    **({"shared": True, "clip": _clip_label(asset_type, e["clip_name"])}
+                                       if e.get("shared") else {})}
                                    for e in entries.values()],
                     "animation_sequences": sequences,
                     "animation_props": [{"id": prop["id"], "name": prop["name"]} for prop in props.values()]}
@@ -740,7 +765,7 @@ class AnimationSessions:
             idle = _idle_face(session) if morph_data is None else None
             # A held facial expression gets the clip's own eye-closing shape as extra weight columns.
             face_names = blink = None
-            if morph_data is not None and not shared:
+            if morph_data is not None:
                 bone_bytes = raw["frame_count"] * raw["bone_count"] * (7 if raw["version"] == 1 else 10) * 4
                 found = static_face_blink(raw["morphs"], data, bone_bytes, raw["frame_count"])
                 if found:

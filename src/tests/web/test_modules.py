@@ -3600,7 +3600,7 @@ def test_default_animation_lookup_follows_name_list_priority_then_own_sequence_s
         {id: 'hsr', label: 'Honkai: Star Rail', assetType: null, view: {uprightRotation: false, initialRotationYDeg: 0}},
       ]});
       const state = {
-        clips: [{id: 'x1', name: 'Idle', shared: true}, {id: 'c1', name: 'Walk'}, {id: 'c2', name: 'Idle'}],
+        clips: [{id: 'x1', name: 'Idle', shared: true}, {id: 'x2', name: 'Lib / Dash', clip: 'Dash', shared: true}, {id: 'c1', name: 'Walk'}, {id: 'c2', name: 'Idle'}],
         sequences: [{id: 's1', name: 'Combo'}],
       };
       viewerState.gameKind = 'GIMI';
@@ -3614,11 +3614,13 @@ def test_default_animation_lookup_follows_name_list_priority_then_own_sequence_s
       const ordered = findDefaultAnimationId(state);
       setDefaultAnimations({GIMI: 'Missing'});
       const unmatched = findDefaultAnimationId(state);
+      setDefaultAnimations({GIMI: 'missing;dash'});
+      const sharedLabel = findDefaultAnimationId(state);
       setDefaultAnimations({});
       const unset = findDefaultAnimationId(state);
       viewerState.gameKind = null;
       return {
-        matched, sequence, listed, ordered, unmatched, unset,
+        matched, sequence, listed, ordered, unmatched, sharedLabel, unset,
         kinds: [
           gameKindFromPayload({asset: {type: 'WWMI'}}),
           gameKindFromPayload({game: {id: 'genshin'}}),
@@ -3629,7 +3631,7 @@ def test_default_animation_lookup_follows_name_list_priority_then_own_sequence_s
       };
     }''')
     assert result == {
-        'matched': 'c2', 'sequence': 's1', 'listed': 's1', 'ordered': 'c1', 'unmatched': None, 'unset': None,
+        'matched': 'c2', 'sequence': 's1', 'listed': 's1', 'ordered': 'c1', 'unmatched': None, 'sharedLabel': 'x2', 'unset': None,
         'kinds': ['WWMI', 'GIMI', 'ZZMI', 'WWMI', None],
     }
 

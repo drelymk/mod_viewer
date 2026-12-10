@@ -171,8 +171,9 @@ and props as the viewer plays them. How each game produces them is in the
   stay unmapped. Structural bones are the root plus keyed bones with a keyed child.
   A library applies only when the structural chain keyed by more than half its
   clips maps; a clip only when its own chain maps. Unmapped bones hold rest.
-- Shared clips carry no morphs or root motion, may use the library blink and report
-  only mapped keyed bones. Invalid libraries are skipped independently; discovery
+- Shared clips carry no morphs or root motion (source morph weights are skipped, a root-motion
+  clip is refused; a skin's original clips instead apply the skin's own extracted morph targets),
+  may use the library blink and report only mapped keyed bones. Invalid libraries are skipped independently; discovery
   validates manifests without per-clip checks; loads keep bounded contained reads.
 - Every compatible set is listed (which one a character uses is unreadable gameplay
   configuration); overlapping clip names stay distinct per set. Entries carry
