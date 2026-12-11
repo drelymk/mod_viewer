@@ -5,6 +5,7 @@ import { decodeF32, decodeU32 } from '../textures/decode.js';
 import {
   createGameMaterial,
   getGameMaterialSources,
+  setGameMaterialTranslucentMask,
   updateGameMaterialTextures,
   usesPackedNormal,
 } from './material-profile.js';
@@ -359,6 +360,31 @@ export function isDDSUri(uri) {
   return typeof uri === 'string' && /\.dds(?:[?#]|$)/i.test(uri);
 }
 
+/**
+ * Load a cutout part's see-through mask (its red channel, linear). Until it loads the material keeps the
+ * white placeholder; a failed load leaves that placeholder in place.
+ */
+function loadTranslucentMask(mesh, source) {
+  const state = { uri: source.uri, offset: source.offset, width: source.width, texture: null, ready: false };
+  const apply = () => {
+    if (!state.texture || !state.ready) return;
+    setGameMaterialTranslucentMask(mesh.material, state.texture);
+    requestRender();
+  };
+  const onReady = () => {
+    state.ready = true;
+    apply();
+  };
+  const onError = () => {};
+  state.texture = isDDSUri(source.uri)
+    ? loadDDSTexture(source.uri, onReady, onError)
+    : new THREE.TextureLoader().load(source.uri, onReady, undefined, onError);
+  state.texture.colorSpace = THREE.NoColorSpace;
+  // A texture that finished before it was assigned is applied now.
+  apply();
+  return state;
+}
+
 function getTexture(mesh, key) {
   const parsed = splitTextureKey(key);
   if (!parsed || !registry[key]) return null;
@@ -521,10 +547,16 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
 
   const fallback = 0xcccccc;
   const translucent = data.blend_mode === 'translucent';
+  // A masked part's see-through mask texture loads once per mesh; a diffuse-alpha mask has none to load.
+  const maskSource =
+    data.blend_mode === 'masked' && (data.translucent_mask?.uri || data.translucent_mask?.source === 'diffuse_alpha')
+      ? data.translucent_mask
+      : null;
   const mat = createGameMaterial(materialProfile, fallback, {
     hasUv: !!data.uv,
     translucent,
     opacity: data.opacity,
+    translucentMask: maskSource,
   });
 
   const mesh = new THREE.Mesh(geo, mat);
@@ -568,6 +600,7 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   // Authored alpha blending survives material replacement (profile swaps rebuild the material).
   mesh.userData.translucent = translucent;
   mesh.userData.materialOpacity = data.opacity;
+  mesh.userData.translucentMask = maskSource?.uri ? loadTranslucentMask(mesh, maskSource) : maskSource;
   mesh.userData.normalMapEnabled = data.normal_map_enabled !== false;
   mesh.userData.normalMapYSign = Number.isFinite(data.normal_map_y_sign) ? data.normal_map_y_sign : -1;
   // Keep the authored normal-map default even while a packed profile hides

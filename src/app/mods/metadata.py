@@ -615,6 +615,16 @@ def hydrate_textures(folder_path, payload, data=None, texture_source=None,
                 for field, _role in role_fields[1:]:
                     if option.get(field) and not textures.get(option[field]):
                         option.pop(field)
+        # A saved manual pick whose file is gone is not a choice the viewer
+        # can show; keeping it would pin the draw to a texture with no URL
+        # and hide the automatic (e.g. Asset) diffuse the list still names.
+        for entry in meshes.values():
+            if not isinstance(entry, dict) or "saved_texture_override" not in entry:
+                continue
+            pool = texture_pools.get(entry.get("texture_pool_id"), ())
+            if not any(option["tex_key"] == entry["saved_texture_override"]
+                       for option in pool):
+                del entry["saved_texture_override"]
 
     payload["texture_pools"] = texture_pools
 

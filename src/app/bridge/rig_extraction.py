@@ -9,6 +9,7 @@ import uuid
 
 import webview
 
+from app.assets import opacity as asset_opacity
 from app.assets import paths as asset_paths
 from app.assets.game_extract import backends, nte_runtime
 from app.assets.game_extract.runtime import ExtractionCancelled, check_cancelled
@@ -16,11 +17,13 @@ from app.assets.permissions import inherit_directory_permissions
 from app.settings import config, game_folders
 
 _OUTPUTS = ("Rig.json", "Animation", "RigExtraction.json")
+# Written only by games whose rig extraction reads component materials; an Asset that already has one keeps it otherwise.
+_OPTIONAL_OUTPUTS = (asset_opacity.FILENAME, asset_opacity.TEXTURE_FOLDER)
 
 
 def sidecar_revision(asset):
     result = {}
-    for name in _OUTPUTS:
+    for name in (*_OUTPUTS, *_OPTIONAL_OUTPUTS):
         path = Path(asset) / name
         if path.is_symlink():
             raise ValueError("Rig extraction cannot replace linked sidecars.")
@@ -48,7 +51,15 @@ def install_package(asset, output, stage):
         # An Asset made from a temp-staged directory keeps that owner-only protected ACL, and
         # sidecars published into it would inherit it; restore the Asset's own inheritance first.
         inherit_directory_permissions(asset, recursive=False)
-        for name in _OUTPUTS:
+        names = [*_OUTPUTS, *(name for name in _OPTIONAL_OUTPUTS if (output / name).exists())]
+        # A new Opacity.json owns its game textures: an older folder no entry names any more is set aside.
+        stale = asset / asset_opacity.TEXTURE_FOLDER
+        if asset_opacity.FILENAME in names and asset_opacity.TEXTURE_FOLDER not in names and stale.exists():
+            if stale.is_symlink():
+                raise ValueError("Rig extraction output changed before installation.")
+            stale.rename(backup / asset_opacity.TEXTURE_FOLDER)
+            saved.append(asset_opacity.TEXTURE_FOLDER)
+        for name in names:
             target = asset / name
             if target.is_symlink() or not (output / name).exists():
                 raise ValueError("Rig extraction output changed before installation.")

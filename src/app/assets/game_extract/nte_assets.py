@@ -11,10 +11,12 @@ import json
 from pathlib import Path
 import struct
 
+from app.assets import opacity as opacity_sidecar
 from app.assets.index.index import MAX_CHARACTER_MESHES, MAX_CHARACTERS
 from . import nte_runtime
+from .materials import MASKED_BLEND, MaterialReader, blend_mode, mesh_sections, section_material
 from .native import read_mesh
-from .pipeline import NTE_LAYOUT, document, package_name
+from .pipeline import NTE_LAYOUT, document
 from .runtime import ExtractionCancelled, check_cancelled
 from .wuwa_props import _dds
 
@@ -23,10 +25,7 @@ PLAYER_ROOT = NTE_LAYOUT.search_root
 # Character folders live under either root (many outfits ship in the second); a folder name is the character id.
 PLAYER_ROOTS = (PLAYER_ROOT, *NTE_LAYOUT.extra_search_roots)
 MAX_PALETTE = 256
-MAX_MATERIAL_DEPTH = 4
-DEFAULT_CLIP = 0.3333
-OPAQUE_BLEND = "BLEND_Opaque"
-MASKED_BLEND = "BLEND_Masked"
+OPACITY_SCALAR = "Opacity"
 SYNTHETIC_HASH_NOTE = "Object hashes are synthetic (SHA-256 of the game package path), not 3DMigoto hashes."
 STRIDE = 68
 # (semantic, index, format, byte offset) of the stride-68 vertex layout the WWMI component reader expects.
@@ -113,11 +112,6 @@ def alpha_block(block):
     return [palette[(bits >> (3 * texel)) & 7] for texel in range(16)]
 
 
-def blend_mode(blend):
-    """The viewer blend mode of an engine blend name: ``opaque``, ``masked`` or ``translucent`` (every other family)."""
-    return {OPAQUE_BLEND: "opaque", MASKED_BLEND: "masked"}.get(blend, "translucent")
-
-
 def skip_reason(blend, clip, texture):
     """Why a section is not drawn, or None. ``texture`` is the decoded BaseColor ``{"format", "data"}`` or None.
 
@@ -152,44 +146,17 @@ def _vertex_buffer(mesh, native, slots):
     return bytes(buffer)
 
 
-def _properties(row):
-    value = row.get("Properties") if isinstance(row, dict) else None
-    return value if isinstance(value, dict) else {}
-
-
-def _instance(rows):
-    return next((row for row in rows if isinstance(row, dict) and row.get("Type") == "MaterialInstanceConstant"), None)
-
-
-def _overrides(row):
-    value = _properties(row).get("BasePropertyOverrides")
-    return value if isinstance(value, dict) else {}
-
-
-def _blend_name(value):
-    return value.rsplit("::", 1)[-1] if isinstance(value, str) and value else None
-
-
-def _unit(value):
-    """*value* as a float when it is a number in [0, 1], else None."""
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1:
-        return float(value)
-    return None
-
-
-def _clip(value):
-    unit = _unit(value)
-    return DEFAULT_CLIP if unit is None else unit
-
-
 class _State:
     """Caches and report collections for one Asset build."""
 
     def __init__(self, client, character, cancel):
         self.client, self.character, self.cancel = client, character, cancel
         self.work = client.work / "nte-asset"
-        self.materials, self.textures = {}, {}
+        self.textures = {}
+        self.reader = MaterialReader(self.rows, self.work, OPACITY_SCALAR)
         self.skipped, self.texture_warnings, self.meshes = [], [], []
+        # Object folder -> the blend mode and opacity of each written component (the Opacity.json sidecar).
+        self.opacity = {}
 
     def rows(self, package, folder):
         check_cancelled(self.cancel)
@@ -197,42 +164,6 @@ class _State:
         if not isinstance(rows, list):
             raise ValueError("The game metadata is incomplete.")
         return rows
-
-    def material(self, package):
-        """Blend mode, alpha clip value and texture parameters of one material package (cached)."""
-        if package in self.materials:
-            return self.materials[package]
-        folder = self.work / "materials" / hashlib.sha256(package.encode("utf-8")).hexdigest()[:12]
-        rows = self.rows(package, folder)
-        params, opacity = {}, None
-        for row in rows:
-            for entry in _properties(row).get("ScalarParameterValues") or []:
-                if isinstance(entry, dict) and (entry.get("ParameterInfo") or {}).get("Name") == "Opacity":
-                    opacity = _unit(entry.get("ParameterValue"))
-            for entry in _properties(row).get("TextureParameterValues") or []:
-                if not isinstance(entry, dict):
-                    continue
-                name = (entry.get("ParameterInfo") or {}).get("Name")
-                value = package_name((entry.get("ParameterValue") or {}).get("ObjectPath"))
-                if isinstance(name, str) and value:
-                    params[name] = value
-        clip = _clip(_overrides(_instance(rows)).get("OpacityMaskClipValue"))
-        blend, current = None, rows
-        for _ in range(MAX_MATERIAL_DEPTH):
-            instance = _instance(current)
-            blend = _blend_name(_overrides(instance).get("BlendMode"))
-            if blend is None:
-                material = next((row for row in current if isinstance(row, dict) and row.get("Type") == "Material"), None)
-                blend = _blend_name(_properties(material).get("BlendMode"))
-            if blend is not None:
-                break
-            parent = package_name((_properties(instance).get("Parent") or {}).get("ObjectPath"))
-            if not parent:
-                break
-            current = self.rows(parent, folder)
-        facts = dict(blend=blend or OPAQUE_BLEND, clip=clip, params=params, opacity=opacity)
-        self.materials[package] = facts
-        return facts
 
     def texture(self, package):
         """The decoded top mip of one texture (cached); raises ValueError with a portable reason."""
@@ -253,26 +184,15 @@ class _State:
 
 def _sections(state, package, mesh, folder):
     """The mesh's drawn sections as (first, count, material package, BaseColor package, blend mode, opacity), recording skips."""
-    rows = state.rows(package, folder / "meta")
-    skeletal = [row for row in rows if isinstance(row, dict) and row.get("Type") == "SkeletalMesh"]
-    lods = skeletal[0].get("LODModels") if len(skeletal) == 1 else None
-    sections = lods[0].get("Sections") if isinstance(lods, list) and lods and isinstance(lods[0], dict) else None
-    materials = skeletal[0].get("SkeletalMaterials") if len(skeletal) == 1 else None
-    if not isinstance(sections, list) or not isinstance(materials, list):
-        raise ValueError("The game mesh metadata is incomplete.")
-    by_base = {section.get("BaseIndex"): section for section in sections if isinstance(section, dict)}
+    sections, slots = mesh_sections(state.rows(package, folder / "meta"))
     kept = []
     for first, count in mesh["sections"]:
-        section = by_base.get(first)
-        slot = section.get("MaterialIndex") if section else None
-        if type(slot) is not int or not 0 <= slot < len(materials):
-            raise ValueError("The game mesh sections do not match its material slots.")
-        material = package_name(((materials[slot] or {}).get("Material") or {}).get("ObjectPath"))
+        material = section_material(sections, slots, first)
         if not material:
             # An empty slot has no blend mode or texture to prove, so the section is not drawn.
             state.skipped.append(dict(mesh=package, material=None, reason="The mesh section's material slot is empty."))
             continue
-        facts = state.material(material)
+        facts = state.reader.facts(material)
         base = facts["params"].get("BaseColor")
         reason, texture = None, None
         try:
@@ -342,9 +262,9 @@ def _write_object(state, package, payload):
             rows.append(["TextureSlot00", ".dds", digest, name, "Diffuse"])
         component = dict(component_name=f"Object_{vb0} Component{number + 1:03d} {part['material'].rsplit('/', 1)[-1]}",
                          classification="A", index_offset=index_total, index_count=part["count"],
-                         vertex_count=len(part["native"]), ib_hash=vb0, texture_hashes=[rows], blend_mode=part["mode"])
-        if part["opacity"] is not None:
-            component["opacity"] = part["opacity"]
+                         vertex_count=len(part["native"]), ib_hash=vb0, texture_hashes=[rows])
+        state.opacity.setdefault(vb0, []).append(opacity_sidecar.entry(
+            index_total, part["count"], part["mode"], part["opacity"], part["material"].rsplit("/", 1)[-1]))
         components.append(component)
         index_total += part["count"]
         vertex_total += len(part["native"])
@@ -381,5 +301,6 @@ def build_asset(client, character, payload_dir, cancel):
                   hashes=SYNTHETIC_HASH_NOTE, meshes=state.meshes, components=components,
                   skipped_sections=state.skipped,
                   texture_warnings=[dict(item) for item in {(w["texture"], w["reason"]): w for w in state.texture_warnings}.values()])
+    opacity_sidecar.write(payload, state.opacity)
     (payload / "extraction_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report

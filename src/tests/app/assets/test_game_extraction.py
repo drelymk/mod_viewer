@@ -1164,6 +1164,196 @@ def test_library_survives_semantic_rig_fingerprint_change(tmp_path):
         assert json.loads((kept / entry["file"]).read_text())["skeleton_id"] == changed["id"]
 
 
+def _switches(**values):
+    return dict(StaticParameters=dict(StaticSwitchParameters=[
+        dict(ParameterInfo=dict(Name=name), Value=value, bOverride=True) for name, value in values.items()]))
+
+
+def _material_rows(blend, opacity=None, texture=None, switches=None, parent=None, mask=None):
+    scalars = [] if opacity is None else [dict(ParameterInfo=dict(Name="OpacityIntensity"), ParameterValue=opacity)]
+    textures = [] if texture is None else [dict(ParameterInfo=dict(Name="MainTex"), ParameterValue=dict(ObjectPath=texture + "." + texture.rsplit("/", 1)[-1]))]
+    if mask is not None:
+        textures.append(dict(ParameterInfo=dict(Name="TypeMask"), ParameterValue=dict(ObjectPath=mask + "." + mask.rsplit("/", 1)[-1])))
+    overrides = dict(BlendMode="EBlendMode::" + blend) if blend else {}
+    link = dict(Parent=dict(ObjectPath=parent + "." + parent.rsplit("/", 1)[-1])) if parent else {}
+    return [dict(Type="MaterialInstanceConstant", Properties=dict(
+        BasePropertyOverrides=overrides, ScalarParameterValues=scalars, TextureParameterValues=textures, **(switches or {}), **link))]
+
+
+def _mesh_rows(materials, sections):
+    return [dict(Type="SkeletalMesh", Properties=dict(Skeleton=dict(ObjectPath=SKELETON + ".0")),
+                 SkeletalMaterials=[dict(Material=dict(ObjectPath=path + "." + path.rsplit("/", 1)[-1])) if path else dict(Material=None)
+                                    for path in materials],
+                 LODModels=[dict(Sections=sections)])]
+
+
+def test_component_opacity_reads_each_sections_material_and_reports_unreadable_ones(tmp_path):
+    body, prop = CHARACTER + "/Model/Body01", CHARACTER + "/Model/Prop01"
+    glass, cloth = CHARACTER + "/Model/MI_Glass", CHARACTER + "/Model/MI_Cloth"
+    exports = {
+        prop: _mesh_rows([glass, None], [dict(BaseIndex=0, MaterialIndex=0, NumTriangles=2), dict(BaseIndex=6, MaterialIndex=1, NumTriangles=1)]),
+        glass: _material_rows("BLEND_Translucent", 0.5),
+        cloth: _material_rows("BLEND_Masked", 7),
+    }
+    asked = []
+
+    class Client:
+        work = tmp_path / "work"
+
+        def export(self, kind, package, destination, format=None):
+            asked.append(package)
+            destination.mkdir(parents=True, exist_ok=True)
+            file = destination / "rows.json"
+            file.write_text(json.dumps(exports[package]))
+            return [file]
+
+    captured = [dict(object="ObjectA", first_index=0, index_count=6), dict(object="ObjectA", first_index=6, index_count=3),
+                dict(object="ObjectB", first_index=0, index_count=9), dict(object="ObjectB", first_index=9, index_count=3)]
+    body_rows = {body: _mesh_rows([cloth], [dict(BaseIndex=12, MaterialIndex=0, NumTriangles=3)])}
+    sources = {0: (prop, 0), 1: (prop, 6), 2: (body, 12), 3: (body, 99)}
+    objects, unread, textures = pipeline.component_opacity(Client(), captured, sources, body_rows, "OpacityIntensity", threading.Event())
+
+    # The out-of-range opacity of the masked material is not recorded; the section index beyond the mesh is unread.
+    assert objects == {
+        "ObjectA": [dict(index_offset=0, index_count=6, blend_mode="translucent", opacity=0.5, material="MI_Glass")],
+        "ObjectB": [dict(index_offset=0, index_count=9, blend_mode="masked", material="MI_Cloth")]}
+    assert [(item["object"], item["index_offset"]) for item in unread] == [("ObjectA", 6), ("ObjectB", 9)]
+    assert "empty" in unread[0]["reason"] and "do not match" in unread[1]["reason"]
+    assert asked.count(prop) == 1 and body not in asked and textures == {}
+
+
+def test_translucent_sections_take_their_diffuse_from_the_game_material(tmp_path):
+    prop = CHARACTER + "/Model/Prop01"
+    glass, other, cloth = (CHARACTER + "/Model/MI_" + name for name in ("Glass", "Other", "Cloth"))
+    shared, broken = CHARACTER + "/Model/T_Glass_D", CHARACTER + "/Model/T_Broken_D"
+    exports = {
+        prop: _mesh_rows([glass, other, cloth, glass], [dict(BaseIndex=first, MaterialIndex=slot, NumTriangles=1)
+                                                          for slot, first in enumerate((0, 3, 6, 9))]),
+        glass: _material_rows("BLEND_Translucent", texture=shared),
+        other: _material_rows("BLEND_Translucent", texture=broken),
+        cloth: _material_rows("BLEND_Masked", texture=shared),
+    }
+    reads = []
+
+    class Client:
+        work = tmp_path / "work"
+
+        def export(self, kind, package, destination, format=None):
+            destination.mkdir(parents=True, exist_ok=True)
+            file = destination / "rows.json"
+            file.write_text(json.dumps(exports[package]))
+            return [file]
+
+    def read_texture(package):
+        reads.append(package)
+        if package == broken:
+            raise ValueError("The game texture could not be read from any quality tier.")
+        return b"dds bytes"
+
+    captured = [dict(object="ObjectA", first_index=3 * number, index_count=3) for number in range(4)]
+    objects, unread, textures = pipeline.component_opacity(
+        Client(), captured, {number: (prop, 3 * number) for number in range(4)}, {}, "OpacityIntensity", threading.Event(),
+        diffuse="MainTex", read_texture=read_texture)
+
+    name = "T_Glass_D-" + hashlib.sha256(b"dds bytes").hexdigest()[:8] + ".dds"
+    assert textures == {name: b"dds bytes"}
+    # Only translucent sections read a texture, a shared one is read once, and a failed read keeps the component.
+    assert [row.get("diffuse") for row in objects["ObjectA"]] == ["GameTextures/" + name, None, None, "GameTextures/" + name]
+    assert reads == [shared, broken]
+    assert [(item["index_offset"], item["texture"], "quality tier" in item["reason"]) for item in unread] == [(3, broken, True)]
+
+
+def test_a_masked_section_with_the_translucent_switch_records_its_see_through_mask(tmp_path):
+    prop = CHARACTER + "/Model/Prop01"
+    names = ("Sheer", "Inherited", "Off", "Opaque", "Unset")
+    materials = {name: CHARACTER + "/Model/MI_" + name for name in names}
+    base = CHARACTER + "/Model/MI_Base"
+    mask = CHARACTER + "/Texture/T_Sheer_FTM"
+    exports = {
+        prop: _mesh_rows(list(materials.values()), [dict(BaseIndex=3 * slot, MaterialIndex=slot, NumTriangles=1) for slot in range(5)]),
+        materials["Sheer"]: _material_rows("BLEND_Masked", switches=_switches(UseTranslucent=True), mask=mask),
+        # The switch comes from a parent; the child's own override wins over it.
+        materials["Inherited"]: _material_rows(None, parent=base),
+        materials["Off"]: _material_rows("BLEND_Masked", switches=_switches(UseTranslucent=False), parent=base),
+        materials["Opaque"]: _material_rows("BLEND_Opaque", switches=_switches(UseTranslucent=True)),
+        materials["Unset"]: _material_rows("BLEND_Masked", switches=_switches(UseOther=True)),
+        base: _material_rows("BLEND_Masked", switches=_switches(UseTranslucent=True)),
+    }
+
+    class Client:
+        work = tmp_path / "work"
+
+        def export(self, kind, package, destination, format=None):
+            destination.mkdir(parents=True, exist_ok=True)
+            file = destination / "rows.json"
+            file.write_text(json.dumps(exports[package]))
+            return [file]
+
+    captured = [dict(object="ObjectA", first_index=3 * number, index_count=3) for number in range(5)]
+    sources = {number: (prop, 3 * number) for number in range(5)}
+    objects, unread, textures = pipeline.component_opacity(
+        Client(), captured, sources, {}, "OpacityIntensity", threading.Event(), switch="UseTranslucent",
+        mask_parameter="TypeMask", mask_range=(0.0, 1.0), read_texture=lambda package: b"mask:" + package.encode("utf-8"))
+    # A switched masked section keeps its blend family and records the mask's red channel with the shader's remap.
+    assert unread == [] and [row["blend_mode"] for row in objects["ObjectA"]] == ["masked", "masked", "masked", "opaque", "masked"]
+    sheer, inherited = objects["ObjectA"][0], objects["ObjectA"][1]
+    mask_file = sheer["translucent_mask"]
+    assert mask_file.startswith("GameTextures/") and mask_file.endswith(".dds")
+    assert list(textures) == [mask_file.split("/", 1)[1]]
+    assert (sheer["mask_offset"], sheer["mask_width"]) == (0.0, 1.0)
+    assert "diffuse_alpha_mask" not in sheer
+    # The switched section without its own mask texture (the base default is black) takes its see-through from
+    # the diffuse alpha with the same remap; no other component records a mask.
+    assert "translucent_mask" not in inherited and inherited["diffuse_alpha_mask"] is True
+    assert (inherited["mask_offset"], inherited["mask_width"]) == (0.0, 1.0)
+    assert not any({"translucent_mask", "diffuse_alpha_mask"} & set(row) for row in objects["ObjectA"][2:])
+
+    # Without a configured switch (NTE) the blend family alone decides, and no row records a mask.
+    objects, _, _ = pipeline.component_opacity(Client(), captured, sources, {}, "OpacityIntensity", threading.Event())
+    assert [row["blend_mode"] for row in objects["ObjectA"]] == ["masked", "masked", "masked", "opaque", "masked"]
+    assert not any({"translucent_mask", "diffuse_alpha_mask", "mask_offset", "mask_width"} & set(row) for row in objects["ObjectA"])
+
+
+def test_rig_extraction_writes_component_opacity_beside_the_rig(tmp_path):
+    root, asset, record, client, _rows = fixture(tmp_path)
+    plain = pipeline.build(client, str(root), record, tmp_path / "plain", "Character01", lambda *_: None, threading.Event())[0]
+    # A mesh without section materials still extracts; the viewer then draws every component as opaque.
+    assert plain["opacity_components"] == 0 and len(plain["unread_opacity"]) == 1 and not (tmp_path / "plain/Opacity.json").exists()
+
+    material, texture = CHARACTER + "/Model/MI_Glass", CHARACTER + "/Model/T_Glass_D"
+    export = client.export
+
+    def with_materials(kind, package, destination, format=None):
+        if kind != "json" or package not in (MESH, material):
+            return export(kind, package, destination, format)
+        destination.mkdir(parents=True, exist_ok=True)
+        file = destination / "rows.json"
+        rows = (_mesh_rows([material], [dict(BaseIndex=0, MaterialIndex=0, NumTriangles=1, NumVertices=3)]) if package == MESH
+                else _material_rows("BLEND_Translucent", 0.25, texture))
+        file.write_text(json.dumps(rows))
+        return [file]
+
+    def read(package, destination, tier):
+        assert package == texture
+        if tier == "HD":
+            raise ValueError("The game texture tier is not installed.")
+        destination.mkdir(parents=True, exist_ok=True)
+        file = destination / "texture.bin"
+        file.write_bytes(bytes(range(8)))
+        return file, dict(format="PF_DXT1", width=4, height=4, srgb=True)
+
+    client.export, client.texture = with_materials, read
+    result = pipeline.build(client, str(root), record, tmp_path / "output", "Character01", lambda *_: None, threading.Event())[0]
+
+    assert result["opacity_components"] == 1 and result["unread_opacity"] == [] and "opacity_error" not in result
+    (dds,) = (tmp_path / "output/GameTextures").iterdir()
+    assert result["game_textures"] == [dds.name] and dds.name.startswith("T_Glass_D-") and dds.read_bytes()[:4] == b"DDS "
+    assert json.loads((tmp_path / "output/Opacity.json").read_text()) == dict(
+        format="mod-viewer-opacity", version=1, objects={"11111111": [
+            dict(index_offset=0, index_count=3, blend_mode="translucent", opacity=0.25, material="MI_Glass",
+                 diffuse="GameTextures/" + dds.name)]})
+
+
 def test_install_transaction_rolls_back_every_sidecar(tmp_path, monkeypatch):
     asset = tmp_path / "Asset01"
     asset.mkdir()
@@ -1194,6 +1384,40 @@ def test_install_transaction_rolls_back_every_sidecar(tmp_path, monkeypatch):
     install_package(asset, output, directory)
     assert (asset / "Rig.json").read_bytes() == b"new rig"
     assert (directory / "previous/Animation/manifest.json").read_bytes() == b"old animation"
+
+
+def test_install_replaces_optional_opacity_only_when_extraction_wrote_one(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.bridge.rig_extraction.inherit_directory_permissions", lambda *_, **__: None)
+    asset = tmp_path / "Asset01"
+    asset.mkdir()
+    (asset / "Opacity.json").write_bytes(b"old opacity")
+    assert "Opacity.json" in sidecar_revision(asset)
+
+    def stage(name, opacity):
+        directory = tmp_path / name
+        output = directory / "output"
+        (output / "Animation").mkdir(parents=True)
+        for file in ("Rig.json", "RigExtraction.json", "Animation/manifest.json"):
+            (output / file).write_bytes(b"new")
+        if opacity:
+            (output / "Opacity.json").write_bytes(opacity)
+        return directory, output
+
+    (asset / "GameTextures").mkdir()
+    (asset / "GameTextures/old.dds").write_bytes(b"old texture")
+    install_package(asset, *reversed(stage("without", None)))
+    assert (asset / "Opacity.json").read_bytes() == b"old opacity" and (asset / "GameTextures/old.dds").is_file()
+    # A new Opacity.json without textures sets the old texture folder aside; one with textures replaces it.
+    directory, output = stage("with", b"new opacity")
+    install_package(asset, output, directory)
+    assert (asset / "Opacity.json").read_bytes() == b"new opacity" and not (asset / "GameTextures").exists()
+    assert (directory / "previous/Opacity.json").read_bytes() == b"old opacity"
+    assert (directory / "previous/GameTextures/old.dds").read_bytes() == b"old texture"
+    directory, output = stage("textured", b"newest opacity")
+    (output / "GameTextures").mkdir()
+    (output / "GameTextures/new.dds").write_bytes(b"new texture")
+    install_package(asset, output, directory)
+    assert (asset / "GameTextures/new.dds").read_bytes() == b"new texture"
 
 
 def test_job_picker_authorization_cancellation_revision_and_save_lifecycle(tmp_path, monkeypatch):

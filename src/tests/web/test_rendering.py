@@ -650,7 +650,7 @@ def test_genshin_light_map_preserves_glossy_response_outside_toon_mode(module_pa
     assert abs(result['restored'] - result['glossy']) <= 3, result
 
 
-def test_translucent_materials_blend_over_what_is_behind_them_and_opaque_ones_do_not(module_page):
+def test_translucent_and_see_through_masked_materials_blend_over_what_is_behind_them(module_page):
     result = module_page.evaluate("""async () => {
       const T = await import('three/webgpu');
       const M = await import('./js/mesh/material-profile.js');
@@ -683,13 +683,47 @@ def test_translucent_materials_blend_over_what_is_behind_them_and_opaque_ones_do
         scene.remove(mesh); mesh.geometry.dispose(); M.disposeGameMaterial(front); front.dispose(); map.dispose();
         return {red:pixels[0],blue:pixels[2],...flags};
       };
+      // A see-through mask's red channel is the coverage the game's shader gives it. The target is 64x64 because
+      // 16-pixel rows read back misaligned; the mean red over the target is the coverage times the front's red.
+      const size = 64;
+      // With a diffuse-alpha mask the same coverage comes from the diffuse alpha and no mask texture is bound.
+      const masked = async (red, diffuseAlpha = false) => {
+        const remap = diffuseAlpha ? {offset:0,width:1,source:'diffuse_alpha'} : {offset:0,width:1};
+        const front = M.createGameMaterial(null,0xff0000,{hasUv:true,translucentMask:remap});
+        M.setGameMaterialRimEnabled(front,false);
+        const mesh = new T.Mesh(new T.PlaneGeometry(2,2),front);
+        mesh.position.z = 0.5; scene.add(mesh);
+        const map = texture(diffuseAlpha ? red : 255);
+        const mask = new T.DataTexture(new Uint8Array([red,0,0,255]),1,1);
+        mask.colorSpace = T.NoColorSpace; mask.needsUpdate = true;
+        M.updateGameMaterialTextures(mesh,{diffuse:map});
+        if (!diffuseAlpha) M.setGameMaterialTranslucentMask(front,mask);
+        const big = new T.RenderTarget(size,size,{depthBuffer:true});
+        renderer.setRenderTarget(big);
+        renderer.render(scene,camera);
+        const pixels = await renderer.readRenderTargetPixelsAsync(big,0,0,size,size);
+        let covered = 0, redSum = 0, blueSum = 0;
+        for (let index = 0; index < size*size; index++) {
+          if (pixels[index*4] > 100) covered++;
+          redSum += pixels[index*4]; blueSum += pixels[index*4+2];
+        }
+        const flags = {transparent:front.transparent,depthWrite:front.depthWrite};
+        renderer.setRenderTarget(target);
+        scene.remove(mesh); mesh.geometry.dispose(); M.disposeGameMaterial(front); front.dispose(); map.dispose(); mask.dispose(); big.dispose();
+        return {coverage:covered/(size*size),meanRed:redSum/(size*size),meanBlue:blueSum/(size*size),...flags};
+      };
       try {
         const opaque = await sample({},255);
         const solid = await sample({translucent:true,opacity:1},255);
         const half = await sample({translucent:true,opacity:0.5},255);
         const textureAlpha = await sample({translucent:true,opacity:1},0);
         const unset = await sample({translucent:true},255);
-        return {opaque,solid,half,textureAlpha,unset,webgpu:renderer.backend.isWebGPUBackend===true};
+        const maskedSolid = await masked(255);
+        const maskedHalf = await masked(128);
+        const maskedCut = await masked(0);
+        const alphaSolid = await masked(255, true);
+        const alphaCut = await masked(0, true);
+        return {opaque,solid,half,textureAlpha,unset,maskedSolid,maskedHalf,maskedCut,alphaSolid,alphaCut,webgpu:renderer.backend.isWebGPUBackend===true};
       } finally {
         renderer.setRenderTarget(null); target.dispose();
         backMesh.geometry.dispose(); M.disposeGameMaterial(back); back.dispose(); renderer.dispose();
@@ -703,6 +737,16 @@ def test_translucent_materials_blend_over_what_is_behind_them_and_opaque_ones_do
     assert result['unset']['blue'] < 10, result
     assert result['half']['red'] > 40 and result['half']['blue'] > 40, result
     assert result['textureAlpha']['red'] < 10 and result['textureAlpha']['blue'] > 100, result
+    # A see-through mask is blended with depth writes on: solid where the mask is 1, background where it is 0.
+    for case in ('maskedSolid', 'maskedHalf', 'maskedCut', 'alphaSolid', 'alphaCut'):
+        assert (result[case]['transparent'], result[case]['depthWrite']) == (True, True), result
+    assert result['maskedSolid']['coverage'] > 0.95, result
+    assert result['maskedCut']['coverage'] < 0.05, result
+    assert result['alphaSolid']['coverage'] > 0.95 and result['alphaCut']['coverage'] < 0.05, result
+    # Red 128 is a mask of about 0.5, so the coverage is 1.2 * smoothstep(0.5) = 0.6 of the solid front's red.
+    assert result['maskedHalf']['meanRed'] > 40 and result['maskedHalf']['meanBlue'] > 40, result
+    ratio = result['maskedHalf']['meanRed'] / result['maskedSolid']['meanRed']
+    assert abs(ratio - 0.6) < 0.08, result
 
 
 def test_shared_texture_uploads_preserve_role_specific_color_spaces(viewer):

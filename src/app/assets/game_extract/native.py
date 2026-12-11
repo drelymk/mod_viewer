@@ -9,7 +9,7 @@ from pathlib import Path
 import struct
 
 from core.geometry.migoto_format import parse_fmt
-from app.assets import paths
+from app.assets import opacity, paths
 from app.assets.shared_animations import same_hierarchy, same_rest
 from app.assets.loader.component_metadata import _metadata_paths
 from app.assets.rig import validate_rig, _humanoid_controls as humanoid_hierarchy
@@ -203,6 +203,7 @@ def capture(root, record):
                 files[str(file)] = hashlib.sha256(data).hexdigest()
                 resources[extension] = data if extension != "fmt" else parse_fmt(file)
             components.append(dict(geometry_hash=metadata["vb0_hash"], component_ordinal=ordinal,
+                object=opacity.object_key(record.get("path"), relative),
                 first_index=component["index_offset"], index_count=component["index_count"],
                 vertex_sha256=hashlib.sha256(resources["vb"]).hexdigest(),
                 index_sha256=hashlib.sha256(resources["ib"]).hexdigest(), resources=resources))

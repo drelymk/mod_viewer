@@ -87,6 +87,22 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   `name_sequences`. Names never pair, identify or admit clips; stems with several
   starts or loops are skipped.
 
+## Component materials
+
+- Rig extraction reads each proven component's section material (the body mesh, or its adopted
+  companion mesh) and records blend family and the `OpacityIntensity` scalar in `Opacity.json`
+  (game-extract.md). Other scalars (`WaterOpacity`) are not read: nothing proves they scale alpha.
+- A `BLEND_Masked` section whose material (through its parents) turns the static switch
+  `UseTranslucent` on stays masked and records its `TypeMask` texture's red channel as its
+  see-through mask (stored under GameTextures, remap offset 0, width 1). The character shader keeps
+  a pixel by dither with coverage `min(1, 1.2 * smoothstep(0, 1, R))`; the diffuse (MainTex) alpha
+  does not take part. A switched section whose chain sets no `TypeMask` (the base default is black,
+  which would hide it) records `diffuse_alpha_mask` instead: its MainTex alpha is the mask (the base
+  chain turns `UseMainTexA` on). The viewer blends at that coverage with depth writes on (materials.md).
+  Its shader also raises opacity under bright highlights, which the viewer omits.
+- A translucent section's `MainTex` is its authored base color: read from HD then UHD, written as
+  its Diffuse (at most 32 textures, 64 MiB). Opaque and masked sections keep their captured roles.
+
 ## Props
 
 - Export a prop only with evidence of both attachment and timing (blueprint and

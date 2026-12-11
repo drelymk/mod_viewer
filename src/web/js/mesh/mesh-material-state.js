@@ -5,6 +5,7 @@ import {
   createGameMaterial,
   disposeGameMaterial,
   restoreGameMaterialViewerState,
+  setGameMaterialTranslucentMask,
 } from './material-profile.js';
 import { setMeshTextureState } from './mesh-factory.js';
 import { initializeMeshRenderModes } from '../scene/render-modes.js';
@@ -67,12 +68,17 @@ export function replaceMeshMaterial(mesh, profile, metadata = {}, { render = tru
     hasUv: !!mesh.geometry?.attributes?.uv,
     translucent: mesh.userData.translucent === true,
     opacity: mesh.userData.materialOpacity,
+    translucentMask: mesh.userData.translucentMask,
   });
   try {
     mesh.material = nextMaterial;
     syncLoosePartMaterial(mesh);
     initializeMeshRenderModes(mesh);
     restoreGameMaterialViewerState(nextMaterial, viewerState);
+    // A see-through mask that already loaded is re-applied to the replacement material.
+    if (mesh.userData.translucentMask?.ready) {
+      setGameMaterialTranslucentMask(nextMaterial, mesh.userData.translucentMask.texture);
+    }
     updateMeshMaterialMetadata(mesh, metadata, profile);
     setMeshTextureState(
       mesh,

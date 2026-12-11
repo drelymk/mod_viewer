@@ -12,6 +12,7 @@ from core.geometry.migoto_format import MigotoFormatError, parse_fmt
 from core.geometry.vertex_attributes import VertexAttributeSource, decode_normals
 from core.textures.profiles import texture_profile_for
 
+from app.assets import opacity as asset_opacity
 from app.assets import paths as asset_paths
 from app.assets import textures as asset_textures
 from app.assets.skinning import capture_skinning
@@ -36,19 +37,6 @@ def _integer(value, default=None):
     except (TypeError, ValueError):
         return default
     return value if value >= 0 else default
-
-
-BLEND_MODES = ("opaque", "masked", "translucent")
-
-
-def _blend_mode(value):
-    return value if value in BLEND_MODES else None
-
-
-def _opacity(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value) if 0.0 <= value <= 1.0 else None
 
 
 def _format(value):
@@ -288,6 +276,11 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
     metadata_paths = _metadata_paths(record)
     if not metadata_paths:
         raise AssetLoadError("Component-metadata Asset has no indexed Metadata.json.")
+    try:
+        authored = asset_opacity.read(root, record.get("path"))
+    except ValueError as error:
+        authored = None
+        warnings.append(_warning(None, None, "opacity_invalid", f"{asset_opacity.FILENAME} ignored: {error}"))
 
     for metadata_relative in metadata_paths:
         try:
@@ -385,6 +378,10 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                 continue
 
             index_count = _integer(component.get("index_count"), len(indices))
+            authored_row = (authored or {}).get(
+                (asset_opacity.object_key(record.get("path"), metadata_relative), first_index, index_count),
+                asset_opacity.Component())
+            blend_mode, opacity, game_diffuse = authored_row.blend_mode, authored_row.opacity, authored_row.diffuse
             label = name or f"Part {ordinal + 1}"
             source_path = record.get("path")
             key = f"{source_path}::{label}::{geometry_hash or 'unknown'}::{ordinal}"
@@ -396,6 +393,30 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                     root, metadata_relative, component, ordinal, component_files, texture_source,
                     asset_paths.safe_asset_dir(root, record.get("path", "")), authored_only=raw.get("format") != FORMAT,
                     texture=texture)
+            if game_diffuse and not any(role.casefold() == "diffuse" for role in textures):
+                # The material's own base color, extracted from the game, stands in for a capture that bound none.
+                path = asset_paths.safe_asset_path(root, "/".join(filter(None, (record.get("path"), game_diffuse))))
+                role = texture.transport_role("diffuse")
+                game_texture = make_texture(root, path, role, texture_source=texture_source) if path and role else None
+                if game_texture:
+                    textures[role] = game_texture
+                else:
+                    warnings.append(_warning(name, ordinal, "opacity_texture_missing",
+                                             f"{name or f'Component {ordinal}'}: {game_diffuse} is not an Asset file."))
+            translucent_mask = None
+            if authored_row.diffuse_alpha_mask:
+                # The see-through mask is the active diffuse's alpha; there is no texture to publish.
+                translucent_mask = dict(source="diffuse_alpha", offset=authored_row.mask_offset, width=authored_row.mask_width)
+            elif authored_row.translucent_mask:
+                # The game's see-through mask is published for the cutout only; it is not a texture role.
+                mask_file = authored_row.translucent_mask
+                path = asset_paths.safe_asset_path(root, "/".join(filter(None, (record.get("path"), mask_file))))
+                uri = texture_source(path, "material_map") if path and texture_source else None
+                if uri:
+                    translucent_mask = dict(uri=uri, offset=authored_row.mask_offset, width=authored_row.mask_width)
+                else:
+                    warnings.append(_warning(name, ordinal, "opacity_texture_missing",
+                                             f"{name or f'Component {ordinal}'}: {mask_file} is not an Asset file."))
             parts.append(AssetMeshPart(
                 key=key, label=label, asset_type=asset_type, asset_path=source_path,
                 geometry_hash=geometry_hash, component_name=name,
@@ -406,8 +427,7 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                 uvs=uv, normals=normal, textures=textures, texture_candidates=candidates,
                 metadata_path=metadata_relative, metadata_entry=ordinal,
                 skinning=capture_skinning(root, files["vb"], layout, used_vertices),
-                blend_mode=_blend_mode(component.get("blend_mode")),
-                opacity=_opacity(component.get("opacity"))))
+                blend_mode=blend_mode, opacity=opacity, translucent_mask=translucent_mask))
     if not parts:
         raise AssetLoadError("Component-metadata Asset contains no renderable components.")
     return AssetAdapterResult(tuple(parts), tuple(warnings))

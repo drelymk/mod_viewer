@@ -198,12 +198,19 @@ export function resetMeshes({ preserveModelOrientation = false } = {}) {
       disposeGameMaterial(material);
       material.dispose();
     });
+    disposeTranslucentMask(mesh);
   });
   activeMeshes.length = 0;
   clearTextureRunGroups();
   resetModelOrientation({ preserveRotation: preserveModelOrientation });
   resetCharacterShadows();
   requestRender();
+}
+
+/** Release a cutout part's see-through mask texture, which the mesh owns. */
+function disposeTranslucentMask(mesh) {
+  mesh.userData.translucentMask?.texture?.dispose?.();
+  mesh.userData.translucentMask = null;
 }
 
 export function addMesh(mesh, conditions, sources, textureVariants, materialVariants = {}) {
@@ -246,6 +253,7 @@ export function removeMesh(mesh) {
     disposeGameMaterial(material);
     material?.dispose?.();
   });
+  disposeTranslucentMask(mesh);
   activeMeshes.splice(index, 1);
   forgetSceneModelMeshes([mesh]);
   return true;
