@@ -434,8 +434,8 @@ def skeleton_order(source, bones):
     names, target = [bone["name"].casefold() for bone in source], [bone["name"].casefold() for bone in bones]
     if names == target or len(set(names)) != len(names) or len(set(target)) != len(target) or not set(target) <= set(names):
         return None
-    parents = {bone["parent"] for bone in source if type(bone["parent"]) is int}
-    if any(name not in set(target) and index in parents for index, name in enumerate(names)):
+    known, parents = set(target), {bone["parent"] for bone in source if type(bone["parent"]) is int}
+    if any(name not in known and index in parents for index, name in enumerate(names)):
         return None
     row = {name: index for index, name in enumerate(names)}
     order = [row[name] for name in target]
@@ -1020,13 +1020,15 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                 if not (type(row["BoneTreeIndex"]) is int and real <= row["BoneTreeIndex"] < real + virtual)]
         if inverse is not None and isinstance(properties.get("TrackToSkeletonMapTable"), list):
             # Authored track maps index the Skeleton; every later stage works in rig order.
-            # A track on a leaf Skeleton bone the mesh lacks moves nothing in this rig: dropped.
-            properties["TrackToSkeletonMapTable"] = [
-                dict(BoneTreeIndex=inverse[row["BoneTreeIndex"]]
-                     if type(row["BoneTreeIndex"]) is int and 0 <= row["BoneTreeIndex"] < len(inverse) else row["BoneTreeIndex"])
-                for row in properties["TrackToSkeletonMapTable"]
-                if not (type(row["BoneTreeIndex"]) is int and 0 <= row["BoneTreeIndex"] < len(inverse)
-                        and inverse[row["BoneTreeIndex"]] is None)]
+            rig_tracks = []
+            for row in properties["TrackToSkeletonMapTable"]:
+                bone = row["BoneTreeIndex"]
+                if type(bone) is int and 0 <= bone < len(inverse):
+                    if inverse[bone] is None:
+                        continue  # a leaf Skeleton bone the mesh lacks moves nothing in this rig
+                    bone = inverse[bone]
+                rig_tracks.append(dict(BoneTreeIndex=bone))
+            properties["TrackToSkeletonMapTable"] = rig_tracks
         sequences[package] = item
     bases = {path: item for path, item in sequences.items() if is_base_clip(item)}
     if not bases:
@@ -1113,7 +1115,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                 raise ValueError(reference_failure) from error
         tracks = item["Properties"]["TrackToSkeletonMapTable"]
         return convert_clip(data, rig, duration, reference=reference, authored_bones=[row["BoneTreeIndex"] for row in tracks], order=order,
-                            file_bones=None if order is None else len(source_bones))
+                            file_bones=len(source_bones))
 
     provenance = []
     ordered = sorted(bases, key=lambda package: (not package.startswith(character_root + "/CommonAnim/"), package))

@@ -143,7 +143,7 @@ def export_morphs(mesh, captured, directory, *, normals=True):
             offset = len(data)
             for row in rows:
                 for local in inverse.get(row[-1], ()):
-                    data.extend(struct.pack("<I6f", local, *row[:6] if normals else (*row[:3], 0.0, 0.0, 0.0)))
+                    data.extend(struct.pack("<I6f", local, *(row[:6] if normals else (*row[:3], 0.0, 0.0, 0.0))))
                     if len(data) > 128 * 1024 * 1024:
                         raise ValueError("Captured morph data exceeds its size limit.")
             if len(data) > offset:

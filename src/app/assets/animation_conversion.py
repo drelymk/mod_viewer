@@ -241,13 +241,14 @@ def convert_clip(data, rig, duration, *, reference=None, authored_bones=None, sc
     output = bytearray(frames * bone_count * layout.size)
     for index, row in enumerate(struct.iter_unpack("<8f", keys)):
         bone_index = rig_rows[index % file_count]
-        sx, sy, sz, _time = next(scale_rows) if scale_rows is not None else (1, 1, 1, 0)
+        scale_row = next(scale_rows) if scale_rows is not None else None
         if bone_index is None:
             continue
         translation, rotation = _key(row, rig["bones"][bone_index]["parent"] < 0)
         scale = rig["bones"][bone_index].get("scale", [1, 1, 1])
         if scale_rows is not None:
             # Scale is not mirrored by the Y flip; fallback bones keep their rest scale.
+            sx, sy, sz, _time = scale_row
             if bone_index not in fallback:
                 if not all(math.isfinite(v) and abs(v) <= 1e6 for v in (sx, sy, sz)):
                     raise ValueError("Animation contains invalid transforms.")
