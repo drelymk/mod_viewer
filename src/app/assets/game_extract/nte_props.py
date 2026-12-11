@@ -34,11 +34,9 @@ import hashlib
 import json
 import re
 
-import struct
-
 import numpy as np
 
-from app.assets.animation_conversion import _chunks, _key, _near, _same_rotation
+from app.assets.animation_conversion import keys_hold_pose
 from app.assets.animations import MAX_PROP_BONES
 from . import wuwa_effect_settings as transforms
 from .native import read_limited, read_mesh
@@ -414,19 +412,20 @@ def weapon_spawns(client, character, clip_weapon, unmapped, cache, cancel):
             blocked.setdefault(clip, source)
     skipped += [(source, clip, "A montage with weapon notifies plays this clip among others, so its windows cannot be placed.")
                 for clip, source in sorted(blocked.items())]
+    tags = {piece["tag"] for piece in pieces}
     for clip, (duration, facts) in sorted(clip_weapon.items()):
         check_cancelled(cancel)
         if clip in blocked:
             continue
         found, reason = [], ""
         # A notify for any piece's tag (or every weapon) shows the weapon actor is drawn: every piece is held.
-        tags = {piece["tag"] for piece in pieces}
-        if not any("*" in fact["hides"] or tags & set(fact["hides"] + fact.get("holds", []) + fact.get("shows", []) + fact.get("reveals", []))
+        if not any("*" in fact["hides"] or tags & set(fact["hides"] + fact["holds"] + fact["shows"] + fact["reveals"])
                    or (fact["plays"] and fact["plays"][0] in tags)
                    or fact["unreadable"] or fact["blocked"] or fact["start"] is None or fact["end"] is None for fact in facts):
             continue
+        unverified = sorted({name for fact in facts for name in fact["unverified"]})
         for piece in pieces:
-            base = dict(unreadable=False, blocked=[], unverified=sorted({name for fact in facts for name in fact.get("unverified", [])}),
+            base = dict(unreadable=False, unverified=unverified,
                         attach=None, blueprint=package, socket=piece["socket"], offset=None, tag=None, montage="",
                         section=None, end_destroy=True, span_life=0.0, mesh=piece["mesh"], part=piece["part"])
             hides, plays, visible = [], [], [] if piece.get("hidden") else [(0.0, duration)]
@@ -440,15 +439,15 @@ def weapon_spawns(client, character, clip_weapon, unmapped, cache, cancel):
                 window = (fact["start"], min(fact["end"], duration))
                 if "*" in fact["hides"] or piece["tag"] in fact["hides"]:
                     hides.append(window)
-                if piece["tag"] in fact.get("holds", []):
+                if piece["tag"] in fact["holds"]:
                     # Hidden from the window's start and not shown again: readable only when the window reaches the clip end.
                     if window[1] < duration - AGREEMENT:
                         reason = "A weapon notify hides a weapon piece without showing it again before the clip ends."
                         break
                     hides.append((window[0], duration))
-                if piece["tag"] in fact.get("shows", []):
+                if piece["tag"] in fact["shows"]:
                     visible.append(window)
-                if piece.get("hidden") and piece["tag"] in fact.get("reveals", []):
+                if piece.get("hidden") and piece["tag"] in fact["reveals"]:
                     # Shown from the window's start and not hidden again: the same rule as a lasting hide.
                     if window[1] < duration - AGREEMENT:
                         reason = "A weapon notify shows a hidden weapon piece without hiding it again before the clip ends."
@@ -539,8 +538,6 @@ def _window(spawn, duration):
     """(start, end) clip seconds a spawn notify shows its prop, or a ValueError saying why not."""
     if spawn["unreadable"]:
         raise ValueError("The spawn notify could not be read.")
-    if spawn["blocked"]:
-        raise ValueError("The spawn notify has settings extraction cannot reproduce: " + ", ".join(spawn["blocked"]) + ".")
     if spawn.get("attach") not in (None, True, False):
         raise ValueError("The spawn notify's attachment setting is malformed.")
     if spawn.get("rate", 1.0) != 1.0:
@@ -806,28 +803,7 @@ def rest_only(client, sequence, bones):
     file = exported_file(client.batch("anim", [sequence], directory, "psa").get(sequence), directory, ".psa")
     if file is None:
         return False
-    chunks = _chunks(read_limited(file, MAX_ANIMATION_BYTES, "Native animation"))
-    size, count, names = chunks.get(b"BONENAMES", (0, 0, b""))
-    lowered = [bone["name"].casefold() for bone in bones]
-    rows = [names[index * size:index * size + 64].split(b"\0")[0].decode("utf-8", "replace").casefold() for index in range(count)]
-    if size != 120 or not count or any(lowered.count(name) != 1 for name in rows):
-        return False
-    rest = [bones[lowered.index(name)] for name in rows]
-    size, keys_count, keys = chunks.get(b"ANIMKEYS", (0, 0, b""))
-    scale_size, scale_count, scales = chunks.get(b"SCALEKEYS", (16, keys_count, None))
-    if size != 32 or not keys_count or keys_count % count or scale_size != 16 or scale_count != keys_count:
-        return False
-    for index, row in enumerate(struct.iter_unpack("<8f", keys)):
-        bone = rest[index % count]
-        try:
-            translation, rotation = _key(row, bone["parent"] < 0)
-        except ValueError:
-            return False
-        scale = struct.unpack_from("<3f", scales, index * 16) if scales is not None else (1.0, 1.0, 1.0)
-        if (not _near(translation, bone["translation"]) or not _same_rotation(rotation, bone["rotation"])
-                or not _near(scale, bone.get("scale", [1, 1, 1]))):
-            return False
-    return True
+    return keys_hold_pose(read_limited(file, MAX_ANIMATION_BYTES, "Native animation"), bones)
 
 
 def _animation(client, spawn, part, skeleton, bones, cache, cancel):

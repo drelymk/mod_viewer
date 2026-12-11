@@ -110,6 +110,32 @@ def _key(row, root):
     return (x, -y, z), (qx / length, -qy / length, qz / length, (-qw if root else qw) / length)
 
 
+def keys_hold_pose(data, bones):
+    """Whether every key of a PSA equals ``bones`` (matched by name, case-blind), scale keys compared as stored."""
+    chunks = _chunks(data)
+    size, count, names = chunks.get(b"BONENAMES", (0, 0, b""))
+    lowered = [bone["name"].casefold() for bone in bones]
+    rows = [names[index * size:index * size + 64].split(b"\0")[0].decode("utf-8", "replace").casefold() for index in range(count)]
+    if size != 120 or not count or any(lowered.count(name) != 1 for name in rows):
+        return False
+    rest = [bones[lowered.index(name)] for name in rows]
+    size, keys_count, keys = chunks.get(b"ANIMKEYS", (0, 0, b""))
+    scale_size, scale_count, scales = chunks.get(b"SCALEKEYS", (16, keys_count, None))
+    if size != 32 or not keys_count or keys_count % count or scale_size != 16 or scale_count != keys_count:
+        return False
+    for index, row in enumerate(struct.iter_unpack("<8f", keys)):
+        bone = rest[index % count]
+        try:
+            translation, rotation = _key(row, bone["parent"] < 0)
+        except ValueError:
+            return False
+        scale = struct.unpack_from("<3f", scales, index * 16) if scales is not None else (1.0, 1.0, 1.0)
+        if (not _near(translation, bone["translation"]) or not _same_rotation(rotation, bone["rotation"])
+                or not _near(scale, bone.get("scale", [1, 1, 1]))):
+            return False
+    return True
+
+
 def convert_partial_clip(data, rig, duration, authored_indices, source_names):
     """Convert a PSA whose skeleton lists only the first bones of the clip's declared Skeleton.
 

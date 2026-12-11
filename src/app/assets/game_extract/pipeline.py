@@ -136,11 +136,10 @@ def _notify_properties(target):
 
 def spawn_notifies(row, rows):
     """The actor spawn notify states of one exported sequence or montage ``row`` as plain facts:
-    ``[{blueprint, socket, offset, span_life, end_destroy, attach, montage, tag, section, start, end, blocked,
+    ``[{blueprint, socket, offset, span_life, end_destroy, attach, montage, tag, section, start, end,
     unverified, unreadable}]``. ``start``/``end`` are the notify's trigger and end times in the asset's own
     seconds (None unless both ends are timed in absolute seconds); ``attach`` is ``AttachToOwner`` (None when
-    omitted); ``unverified`` names the properties this reader does not model and ``blocked`` those it knows it
-    cannot reproduce (none for spawns); ``unreadable`` is true when the notify object could not be
+    omitted); ``unverified`` names the properties this reader does not model; ``unreadable`` is true when the notify object could not be
     parsed (its other fields are then empty). Nothing here is validated."""
     found = []
     for notify, target in notify_states(row, rows, SPAWN_NOTIFY):
@@ -154,7 +153,7 @@ def spawn_notifies(row, rows):
             end_destroy=properties.get("EndNotifyDestroy"), attach=properties.get("AttachToOwner"),
             montage=_soft_package(properties.get("MontageToPlay")),
             tag=properties.get("WeaponMeshTag"), section=properties.get("StartSection"),
-            start=start, end=end, blocked=[],
+            start=start, end=end,
             unverified=sorted(name for name in properties if name not in SPAWN_SETTINGS), unreadable=not readable))
         if len(found) == MAX_SPAWN_NOTIFIES:
             break

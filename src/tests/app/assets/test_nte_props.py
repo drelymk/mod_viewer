@@ -49,7 +49,7 @@ def test_spawn_notifies_read_times_flags_and_unknown_settings():
     assert (first["span_life"], first["end_destroy"], first["montage"], first["tag"], first["section"]) == (
         6.0, True, "Client/Content/Synthetic/Prop/Show", "Show", "Start")
     # A setting the reader does not model is listed for the report, never a reason to drop the prop.
-    assert first["unverified"] == ["bShowForkWeapon"] and first["blocked"] == [] and first["attach"] is None
+    assert first["unverified"] == ["bShowForkWeapon"] and first["attach"] is None
     assert not first["unreadable"]
     # An unreadable object and a notify not timed in absolute seconds carry no window.
     assert second["unreadable"] and second["start"] is None and second["end"] is None
@@ -91,7 +91,6 @@ def test_montage_notifies_follow_single_clip_montages_and_scale_by_rate():
     (dict(span_life=-1.0), "malformed"),
     (dict(span_life=True), "malformed"),
     (dict(unreadable=True), "could not be read"),
-    (dict(blocked=["SomeBlockingSetting"]), "SomeBlockingSetting"),
     (dict(unverified=["SomethingNew"], attach=False), (0.5, 4.0)),
     (dict(attach="yes"), "attachment setting is malformed"),
     (dict(rate=2.0), "another rate"),
@@ -100,7 +99,7 @@ def test_montage_notifies_follow_single_clip_montages_and_scale_by_rate():
     (dict(start=4.0, end=4.5), "empty"),
 ])
 def test_spawn_window_needs_proven_timing(changes, expected):
-    spawn = dict(unreadable=False, blocked=[], unverified=[], blueprint=BLUEPRINT, socket="HandSocket", start=0.5, end=9.0, end_destroy=True,
+    spawn = dict(unreadable=False, unverified=[], blueprint=BLUEPRINT, socket="HandSocket", start=0.5, end=9.0, end_destroy=True,
                  span_life=20.0)
     spawn.update(changes)
 
@@ -265,7 +264,7 @@ def test_spawned_props_follow_their_socket_for_the_notify_window(tmp_path, monke
     monkeypatch.setattr(nte_props, "_attach_textures", lambda client, library, props, cancel: [entry.update(textures={}) for entry, _ in props])
 
     def spawn(**fields):
-        return dict(dict(unreadable=False, blocked=[], unverified=[], blueprint=BLUEPRINT, socket="HandSocket", offset=None, tag=None, montage="", section=None,
+        return dict(dict(unreadable=False, unverified=[], blueprint=BLUEPRINT, socket="HandSocket", offset=None, tag=None, montage="", section=None,
                          start=0.0, end=2.0, end_destroy=True, span_life=20.0), **fields)
 
     clip_spawns = {
@@ -438,7 +437,7 @@ def test_the_weapon_is_the_one_weapon_class_the_character_blueprint_names(names,
 
 
 def _fact(start, end, hides=(), plays=None, holds=(), **fields):
-    return dict(dict(hides=list(hides), holds=list(holds), plays=plays, start=start, end=end, blocked=[], unverified=[], unreadable=False),
+    return dict(dict(hides=list(hides), holds=list(holds), shows=[], reveals=[], plays=plays, start=start, end=end, blocked=[], unverified=[], unreadable=False),
                 **fields)
 
 
