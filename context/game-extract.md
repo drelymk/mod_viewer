@@ -74,22 +74,25 @@ Rules every game backend follows. Per-game proof lives in
 ## Component opacity (`Opacity.json`)
 
 - The Asset folder's `Opacity.json` (`app/assets/opacity.py`) holds each component's authored
-  `blend_mode` and optional `opacity`, plus for a masked component a `translucent_mask` (a
-  GameTextures `.dds` whose red channel is the see-through mask) or `diffuse_alpha_mask: true` (the
-  diffuse alpha is the mask), with `mask_offset` ([-1, 1]) and `mask_width` ((0, 4]) remapping it. Keyed by object folder (relative to the Asset folder) plus
+  `blend_mode` and optional `opacity`, plus for a masked component `light_map_mask: true` (its light
+  map's red channel is the see-through mask) or `diffuse_alpha_mask: true` (the diffuse alpha is), with `mask_offset` ([-1, 1]) and `mask_width` ((0, 4]) remapping it. Keyed by object folder (relative to the Asset folder) plus
   `index_offset`/`index_count`, never by name. The loader reads only this file; `Metadata.json`
-  component fields are ignored, and an unusable file warns (`opacity_invalid`) and draws opaque.
+  component fields are ignored, and an unusable file (a legacy mask file path too) warns (`opacity_invalid`) and draws opaque.
 - A mod draw whose binding is exact on component and index range takes that Asset component's
   blend, `opacity` and see-through mask (`app.assets.opacity.for_draw`, set on the draw by
-  `mods.enrichment.apply_asset_opacity`); partial or unbound draws stay opaque. The mod keeps its own
-  textures, so `diffuse` is never substituted and a mask texture is published from the Asset folder.
+  `mods.enrichment.apply_asset_opacity`); partial or unbound draws stay opaque. The mask is a channel of
+  the draw's own resolved texture, so a mod's light map (hash, `ps-tN` or RabbitFX) is its mask.
 - Material facts come from `game_extract/materials.py` (blend family through the parent chain,
   scalar from the instance). NTE writes the file with its Asset; WuWa rig extraction writes
   it as an optional sidecar installed with the others and kept when a run writes none. A failed
   read is reported (`opacity_error`, `unread_opacity`) and never blocks clips.
-- An entry may name `diffuse`, a `.dds` below the Asset's `GameTextures` folder (the material's
-  base color, written unchanged). The loader uses it only for a part the capture bound no Diffuse
-  to. The folder installs with the file; a new `Opacity.json` without textures retires an old one.
+- Game textures become authored `Metadata.json` roles (`game_extract/component_textures.py`): the mask
+  is the `light_map` (replacing a light map with other pixels), a translucent base color fills only a
+  missing Diffuse (not read when one exists). Game textures are compared in memory. A captured texture with identical pixels takes the role (keeping its hash for mods),
+  else the game file goes into the object folder as a `TextureExtra` row (staged under `AssetFiles/`,
+  installed and rolled back with the sidecars); only such a new file's role is authored. The Metadata
+  must still match the capture's digest. A
+  new `Opacity.json` retires a legacy `GameTextures`.
 
 ## Installation
 

@@ -46,9 +46,11 @@ def apply_asset_opacity(groups, bindings):
     cache = {}
     for group, group_bindings in zip(groups, bindings):
         for draw, binding in zip(group.get("draws", ()), group_bindings):
-            # Always assigned, so a refresh clears a stale match.
-            draw.asset_opacity = (asset_opacity.for_draw(binding, cache)
-                                  if isinstance(binding, asset_resolver.AssetComponentBinding) else None)
+            value = (asset_opacity.for_draw(binding, cache)
+                     if isinstance(binding, asset_resolver.AssetComponentBinding) else None)
+            # A refresh clears a stale match; a draw that never had one (a control-state dict too) is left untouched.
+            if value is not None or getattr(draw, "asset_opacity", None) is not None:
+                draw.asset_opacity = value
 
 
 def _register_material_profile(table, profile):

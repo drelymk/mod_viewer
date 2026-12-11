@@ -90,8 +90,6 @@ function createPlaceholder(name, bytes, colorSpace) {
 const DIFFUSE_PLACEHOLDER = createPlaceholder('diffuse', [255, 255, 255, 255], SRGBColorSpace);
 const NORMAL_PLACEHOLDER = createPlaceholder('normal', [128, 128, 255, 255], NoColorSpace);
 const PACKED_PLACEHOLDER = createPlaceholder('packed', [0, 0, 0, 255], NoColorSpace);
-// White keeps an unbound see-through mask from remapping any alpha away.
-const MASK_PLACEHOLDER = createPlaceholder('translucent_mask', [255, 255, 255, 255], NoColorSpace);
 
 const PLACEHOLDERS = Object.freeze({
   diffuse: DIFFUSE_PLACEHOLDER,
@@ -100,7 +98,6 @@ const PLACEHOLDERS = Object.freeze({
   light_map: PACKED_PLACEHOLDER,
   material_map: PACKED_PLACEHOLDER,
   emission_map: PACKED_PLACEHOLDER,
-  translucent_mask: MASK_PLACEHOLDER,
 });
 
 function validRef(ref) {
@@ -197,8 +194,6 @@ function createBindings(hasUv) {
     light_map: createBinding('light_map', primaryUv),
     material_map: createBinding('material_map', primaryUv),
     emission_map: createBinding('emission_map', primaryUv),
-    // The game's see-through mask of a masked part: a plain sampled input, never a texture role.
-    translucent_mask: createBinding('translucent_mask', primaryUv),
   };
 }
 
@@ -416,14 +411,18 @@ function unitOpacity(value) {
  */
 const MASK_COVERAGE_GAIN = 1.2;
 
-/** A see-through mask remap ``{offset, width, diffuseAlpha}`` of a masked part, or null when absent or invalid. */
+/**
+ * A see-through mask remap ``{offset, width, diffuseAlpha}`` of a masked part, or null when absent or invalid.
+ * The mask is the red channel of the part's own light map (the game's TypeMask, so a mod's light map is its
+ * mask) or, for a ``diffuse_alpha`` source, the diffuse alpha.
+ */
 function translucentMaskRemap(value) {
-  return value && Number.isFinite(value.offset) && Number.isFinite(value.width) && value.width > 0
-    ? {
-        offset: value.offset,
-        width: value.width,
-        diffuseAlpha: value.diffuseAlpha === true || value.source === 'diffuse_alpha',
-      }
+  return value &&
+    ['light_map', 'diffuse_alpha'].includes(value.source) &&
+    Number.isFinite(value.offset) &&
+    Number.isFinite(value.width) &&
+    value.width > 0
+    ? { offset: value.offset, width: value.width, diffuseAlpha: value.source === 'diffuse_alpha' }
     : null;
 }
 
@@ -452,8 +451,8 @@ function setStableMaterialNodes(material, state, fallbackColor) {
     material.opacityNode = diffuseAlpha.mul(float(state.opacity));
   } else if (state.translucentMask) {
     // The game dithers these see-through garments in its depth-writing pass; the coverage is its dither's
-    // expected value. Until the mask (or diffuse) loads its placeholder is white, so the part shows fully.
-    const mask = state.translucentMask.diffuseAlpha ? bindings.diffuse : bindings.translucent_mask;
+    // expected value. Until the light map (or diffuse) loads the part shows fully.
+    const mask = state.translucentMask.diffuseAlpha ? bindings.diffuse : bindings.light_map;
     const remapped = (state.translucentMask.diffuseAlpha ? mask.textureNode.a : mask.textureNode.r)
       .sub(float(state.translucentMask.offset))
       .div(float(state.translucentMask.width))
@@ -853,24 +852,9 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
     fallbackColor,
     translucent: options.translucent,
     opacity: options.opacity,
-    translucentMask: seeThroughMask,
+    translucentMask: options.translucentMask,
   });
   return material;
-}
-
-/**
- * Bind a loaded see-through mask texture to a masked part's material (null restores the placeholder).
- * Returns whether anything changed.
- */
-export function setGameMaterialTranslucentMask(material, texture) {
-  const binding = material?.userData?.gameMaterial?.bindings?.translucent_mask;
-  if (!binding) return false;
-  const enabled = texture != null;
-  const value = enabled ? texture : binding.placeholder;
-  const changed = binding.textureNode.value !== value || binding.enabledNode.value !== enabled;
-  binding.textureNode.value = value;
-  binding.enabledNode.value = enabled;
-  return changed;
 }
 
 /** Attach stable profile-specific TSL nodes to a material. */
@@ -1033,6 +1017,12 @@ export function isGameMaterialTextureBound(material, role) {
 export function getGameMaterialTexture(material, role) {
   const binding = material?.userData?.gameMaterial?.bindings?.[role];
   return binding?.enabledNode?.value ? binding.textureNode.value : null;
+}
+
+/** Whether a masked part samples its see-through mask from its own light map. */
+export function usesLightMapMask(material) {
+  const mask = material?.userData?.gameMaterial?.translucentMask;
+  return Boolean(mask) && mask.diffuseAlpha !== true;
 }
 
 /** Return the packed roles sampled by this material's current node graph. */

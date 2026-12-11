@@ -1,13 +1,13 @@
 """Authored component blend mode and opacity: the ``Opacity.json`` sidecar of an extracted Asset.
 
 Game extraction reads each drawn section's material and records its blend family (``opaque``,
-``masked`` or ``translucent``) and, when the material sets one, its opacity scalar in [0, 1]. A
-component may also name the game's own base-color texture as ``diffuse``, a ``.dds`` file below
-``GameTextures`` in the Asset folder. The file lives in the Asset folder next to ``Metadata.json``'s
-object folders and keys every component by its object folder (relative to the Asset folder) plus the
-component's index range, so no name or basename ever identifies one. A masked entry may name a
-``translucent_mask`` texture whose red channel is its see-through mask, or set ``diffuse_alpha_mask`` when
-the see-through mask is its diffuse alpha; either is remapped by ``mask_offset`` and ``mask_width``.
+``masked`` or ``translucent``) and, when the material sets one, its opacity scalar in [0, 1]. The file
+lives in the Asset folder next to ``Metadata.json``'s object folders and keys every component by its
+object folder (relative to the Asset folder) plus the component's index range, so no name or basename
+ever identifies one. A masked entry sets ``light_map_mask`` when its see-through mask is the red channel of
+its light map (the game's TypeMask, recorded as the component's ``light_map`` role in ``Metadata.json``, so a
+mod's light map replaces it like any other role), or ``diffuse_alpha_mask`` when it is its diffuse alpha;
+either is remapped by ``mask_offset`` and ``mask_width``. Textures are ``Metadata.json`` roles, never entry fields.
 """
 
 import json
@@ -20,7 +20,6 @@ from . import paths
 
 
 FILENAME = "Opacity.json"
-TEXTURE_FOLDER = "GameTextures"
 FORMAT = "mod-viewer-opacity"
 BLEND_MODES = ("opaque", "masked", "translucent")
 MAX_BYTES = 4 * 1024 * 1024
@@ -38,21 +37,20 @@ class Component(NamedTuple):
 
     blend_mode: Optional[str] = None
     opacity: Optional[float] = None
-    diffuse: Optional[str] = None
-    translucent_mask: Optional[str] = None
+    light_map_mask: bool = False
     mask_offset: Optional[float] = None
     mask_width: Optional[float] = None
     diffuse_alpha_mask: bool = False
 
 
-def entry(index_offset, index_count, blend, opacity=None, material=None, diffuse=None,
-          translucent_mask=None, mask_offset=None, mask_width=None, diffuse_alpha_mask=False):
+def entry(index_offset, index_count, blend, opacity=None, material=None,
+          light_map_mask=False, mask_offset=None, mask_width=None, diffuse_alpha_mask=False):
     """One component's record; the optional fields are omitted when unknown."""
     value = dict(index_offset=index_offset, index_count=index_count, blend_mode=blend)
     if opacity is not None:
         value["opacity"] = opacity
-    if translucent_mask is not None:
-        value["translucent_mask"] = translucent_mask
+    if light_map_mask:
+        value["light_map_mask"] = True
     if diffuse_alpha_mask:
         value["diffuse_alpha_mask"] = True
     if mask_offset is not None:
@@ -61,8 +59,6 @@ def entry(index_offset, index_count, blend, opacity=None, material=None, diffuse
         value["mask_width"] = mask_width
     if material:
         value["material"] = material
-    if diffuse:
-        value["diffuse"] = diffuse
     return value
 
 
@@ -90,15 +86,6 @@ def _integer(value):
     return value
 
 
-def _texture_path(value, field="diffuse"):
-    """*value* when it names a ``.dds`` file below the texture folder, else a ValueError naming *field*."""
-    parts = value.split("/") if isinstance(value, str) else []
-    if (len(parts) < 2 or parts[0] != TEXTURE_FOLDER or any(part in ("", ".", "..") or "\\" in part or ":" in part for part in parts)
-            or not value.lower().endswith(".dds") or len(value) > 260):
-        raise ValueError(f"Opacity.json {field} must be a .dds file in the game texture folder.")
-    return value
-
-
 def _real(value, low, high, field, inclusive_low):
     """*value* as a float when it is a finite non-bool number inside the range, else a ValueError naming *field*."""
     if value is None:
@@ -116,8 +103,8 @@ def _real(value, low, high, field, inclusive_low):
 def validate(raw):
     """``{(object key, index_offset, index_count): Component}`` of a sidecar document; unset fields are None.
 
-    A masked entry may name a *translucent_mask* texture, or set *diffuse_alpha_mask*, with its *mask_offset*
-    in [-1, 1] and *mask_width* in (0, 4]; the viewer remaps the mask's red channel (or the diffuse alpha) by them.
+    A masked entry may set *light_map_mask* or *diffuse_alpha_mask*, with its *mask_offset* in [-1, 1] and
+    *mask_width* in (0, 4]; the viewer remaps the light map's red channel (or the diffuse alpha) by them.
     """
     objects = raw.get("objects") if isinstance(raw, dict) else None
     if not isinstance(raw, dict) or raw.get("format") != FORMAT or raw.get("version") != 1 or not isinstance(objects, dict):
@@ -133,22 +120,21 @@ def validate(raw):
             identity = key, _integer(row.get("index_offset")), _integer(row.get("index_count"))
             if identity in result:
                 raise ValueError("Opacity.json lists a component twice.")
-            diffuse = row.get("diffuse")
-            translucent_mask = row.get("translucent_mask")
+            if "translucent_mask" in row:
+                raise ValueError("Opacity.json names a mask texture file; run the game extraction again.")
             mask_offset = _real(row.get("mask_offset"), -1.0, 1.0, "mask_offset", True)
             mask_width = _real(row.get("mask_width"), 0.0, 4.0, "mask_width", False)
+            light_map_mask = row.get("light_map_mask", False)
             diffuse_alpha_mask = row.get("diffuse_alpha_mask", False)
-            if type(diffuse_alpha_mask) is not bool or (diffuse_alpha_mask and translucent_mask is not None):
-                raise ValueError("Opacity.json diffuse_alpha_mask must be a boolean and excludes translucent_mask.")
-            if (translucent_mask is not None or diffuse_alpha_mask) and (row["blend_mode"] != "masked"
-                                                                         or mask_offset is None or mask_width is None):
-                raise ValueError("Opacity.json translucent_mask and diffuse_alpha_mask need a masked component "
+            if type(light_map_mask) is not bool or type(diffuse_alpha_mask) is not bool or (
+                    light_map_mask and diffuse_alpha_mask):
+                raise ValueError("Opacity.json light_map_mask and diffuse_alpha_mask are exclusive booleans.")
+            if (light_map_mask or diffuse_alpha_mask) and (row["blend_mode"] != "masked"
+                                                          or mask_offset is None or mask_width is None):
+                raise ValueError("Opacity.json light_map_mask and diffuse_alpha_mask need a masked component "
                                  "with mask_offset and mask_width.")
             result[identity] = Component(
-                row["blend_mode"], opacity,
-                None if diffuse is None else _texture_path(diffuse),
-                None if translucent_mask is None else _texture_path(translucent_mask, "translucent_mask"),
-                mask_offset, mask_width, diffuse_alpha_mask)
+                row["blend_mode"], opacity, light_map_mask, mask_offset, mask_width, diffuse_alpha_mask)
             if len(result) > MAX_ENTRIES:
                 raise ValueError("Opacity.json lists too many components.")
     return result
@@ -175,7 +161,7 @@ def for_draw(binding, cache):
     Only a binding proven on component and index range counts; the sidecar is keyed by that range, never
     a name. *cache* maps ``(root, asset)`` to the sidecar read once per load; an unusable sidecar is ignored.
     The result is a plain mapping of ``blend_mode``, ``opacity`` and, for a masked part, ``translucent_mask``
-    (``{"path", "offset", "width"}`` for a texture in the Asset folder, or ``{"source": "diffuse_alpha", ...}``).
+    (:func:`mask`).
     """
     if (binding.status, binding.component_status, binding.range_status) != ("exact",) * 3:
         return None
@@ -192,10 +178,14 @@ def for_draw(binding, cache):
     if row is None:
         return None
     value = dict(blend_mode=row.blend_mode, opacity=row.opacity)
-    if row.diffuse_alpha_mask:
-        value["translucent_mask"] = dict(source="diffuse_alpha", offset=row.mask_offset, width=row.mask_width)
-    elif row.translucent_mask:
-        path = paths.safe_asset_path(binding.root, "/".join((binding.asset, row.translucent_mask)))
-        if path:
-            value["translucent_mask"] = dict(path=path, offset=row.mask_offset, width=row.mask_width)
+    if mask(row):
+        value["translucent_mask"] = mask(row)
     return value
+
+
+def mask(row):
+    """A component's see-through mask ``{"source", "offset", "width"}``, or None when it has none.
+
+    The source is the texture role whose channel holds it: ``light_map`` (red) or ``diffuse_alpha``."""
+    source = "light_map" if row.light_map_mask else "diffuse_alpha" if row.diffuse_alpha_mask else None
+    return dict(source=source, offset=row.mask_offset, width=row.mask_width) if source else None

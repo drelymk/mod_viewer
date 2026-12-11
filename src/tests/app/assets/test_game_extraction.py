@@ -14,12 +14,14 @@ import numpy as np
 import pytest
 
 from app.assets import index
-from app.assets.game_extract import native, pipeline, runtime, unity_dds, wuwa_props
+from app.assets.game_extract import component_textures, native, pipeline, runtime, unity_dds, wuwa_props
+from app.assets.loader import load_asset
 from app.assets.game_extract.native import capture, read_mesh, match_components, make_rig, humanoid_controls
 from app.assets.rig import validate_rig
 from app.bridge.api import ModViewerAPI
 from app.bridge.rig_extraction import RigExtraction, install_package, sidecar_revision
 from app.settings import paths
+from core.geometry.transport import GeometryBlob
 from .test_loader import _fmt
 
 
@@ -1211,7 +1213,8 @@ def test_component_opacity_reads_each_sections_material_and_reports_unreadable_o
                 dict(object="ObjectB", first_index=0, index_count=9), dict(object="ObjectB", first_index=9, index_count=3)]
     body_rows = {body: _mesh_rows([cloth], [dict(BaseIndex=12, MaterialIndex=0, NumTriangles=3)])}
     sources = {0: (prop, 0), 1: (prop, 6), 2: (body, 12), 3: (body, 99)}
-    objects, unread, textures = pipeline.component_opacity(Client(), captured, sources, body_rows, "OpacityIntensity", threading.Event())
+    objects, unread, roles = pipeline.component_opacity(
+        Client(), captured, sources, body_rows, "OpacityIntensity", threading.Event())
 
     # The out-of-range opacity of the masked material is not recorded; the section index beyond the mesh is unread.
     assert objects == {
@@ -1219,7 +1222,7 @@ def test_component_opacity_reads_each_sections_material_and_reports_unreadable_o
         "ObjectB": [dict(index_offset=0, index_count=9, blend_mode="masked", material="MI_Cloth")]}
     assert [(item["object"], item["index_offset"]) for item in unread] == [("ObjectA", 6), ("ObjectB", 9)]
     assert "empty" in unread[0]["reason"] and "do not match" in unread[1]["reason"]
-    assert asked.count(prop) == 1 and body not in asked and textures == {}
+    assert asked.count(prop) == 1 and body not in asked and roles == {}
 
 
 def test_translucent_sections_take_their_diffuse_from_the_game_material(tmp_path):
@@ -1251,14 +1254,16 @@ def test_translucent_sections_take_their_diffuse_from_the_game_material(tmp_path
         return b"dds bytes"
 
     captured = [dict(object="ObjectA", first_index=3 * number, index_count=3) for number in range(4)]
-    objects, unread, textures = pipeline.component_opacity(
+    objects, unread, roles = pipeline.component_opacity(
         Client(), captured, {number: (prop, 3 * number) for number in range(4)}, {}, "OpacityIntensity", threading.Event(),
-        diffuse="MainTex", read_texture=read_texture)
+        diffuse="MainTex", read_texture=read_texture, has_diffuse={3})
 
     name = "T_Glass_D-" + hashlib.sha256(b"dds bytes").hexdigest()[:8] + ".dds"
-    assert textures == {name: b"dds bytes"}
-    # Only translucent sections read a texture, a shared one is read once, and a failed read keeps the component.
-    assert [row.get("diffuse") for row in objects["ObjectA"]] == ["GameTextures/" + name, None, None, "GameTextures/" + name]
+    # Only translucent sections offer a base color, a shared one is read once, and a failed read keeps the component.
+    # A component whose Asset already names a Diffuse is never read for one. The base color is a Metadata
+    # texture role, so no entry names it.
+    assert roles == {0: {"diffuse": (name, b"dds bytes")}}
+    assert len(objects["ObjectA"]) == 4 and not any("diffuse" in row for row in objects["ObjectA"])
     assert reads == [shared, broken]
     assert [(item["index_offset"], item["texture"], "quality tier" in item["reason"]) for item in unread] == [(3, broken, True)]
 
@@ -1291,32 +1296,33 @@ def test_a_masked_section_with_the_translucent_switch_records_its_see_through_ma
 
     captured = [dict(object="ObjectA", first_index=3 * number, index_count=3) for number in range(5)]
     sources = {number: (prop, 3 * number) for number in range(5)}
-    objects, unread, textures = pipeline.component_opacity(
+    objects, unread, roles = pipeline.component_opacity(
         Client(), captured, sources, {}, "OpacityIntensity", threading.Event(), switch="UseTranslucent",
         mask_parameter="TypeMask", mask_range=(0.0, 1.0), read_texture=lambda package: b"mask:" + package.encode("utf-8"))
     # A switched masked section keeps its blend family and records the mask's red channel with the shader's remap.
     assert unread == [] and [row["blend_mode"] for row in objects["ObjectA"]] == ["masked", "masked", "masked", "opaque", "masked"]
     sheer, inherited = objects["ObjectA"][0], objects["ObjectA"][1]
-    mask_file = sheer["translucent_mask"]
-    assert mask_file.startswith("GameTextures/") and mask_file.endswith(".dds")
-    assert list(textures) == [mask_file.split("/", 1)[1]]
-    assert (sheer["mask_offset"], sheer["mask_width"]) == (0.0, 1.0)
+    # The mask texture is offered as the component's light map, which the entry names as its mask.
+    assert list(roles) == [0] and list(roles[0]) == ["light_map"]
+    name, data = roles[0]["light_map"]
+    assert name.startswith("T_Sheer_FTM-") and name.endswith(".dds") and data == b"mask:" + mask.encode("utf-8")
+    assert sheer["light_map_mask"] is True and (sheer["mask_offset"], sheer["mask_width"]) == (0.0, 1.0)
     assert "diffuse_alpha_mask" not in sheer
     # The switched section without its own mask texture (the base default is black) takes its see-through from
     # the diffuse alpha with the same remap; no other component records a mask.
-    assert "translucent_mask" not in inherited and inherited["diffuse_alpha_mask"] is True
+    assert "light_map_mask" not in inherited and inherited["diffuse_alpha_mask"] is True
     assert (inherited["mask_offset"], inherited["mask_width"]) == (0.0, 1.0)
-    assert not any({"translucent_mask", "diffuse_alpha_mask"} & set(row) for row in objects["ObjectA"][2:])
+    assert not any({"light_map_mask", "diffuse_alpha_mask"} & set(row) for row in objects["ObjectA"][2:])
     # The mask controls the intensity, so a masked component records no opacity scalar; an unmasked one keeps it.
     assert "opacity" not in sheer and "opacity" not in inherited and objects["ObjectA"][2]["opacity"] == 0.4
 
     # Without a configured switch (NTE) the blend family alone decides, and no row records a mask.
     objects, _, _ = pipeline.component_opacity(Client(), captured, sources, {}, "OpacityIntensity", threading.Event())
     assert [row["blend_mode"] for row in objects["ObjectA"]] == ["masked", "masked", "masked", "opaque", "masked"]
-    assert not any({"translucent_mask", "diffuse_alpha_mask", "mask_offset", "mask_width"} & set(row) for row in objects["ObjectA"])
+    assert not any({"light_map_mask", "diffuse_alpha_mask", "mask_offset", "mask_width"} & set(row) for row in objects["ObjectA"])
 
 
-def test_rig_extraction_writes_component_opacity_beside_the_rig(tmp_path):
+def test_rig_extraction_writes_component_opacity_beside_the_rig(tmp_path, monkeypatch):
     root, asset, record, client, _rows = fixture(tmp_path)
     plain = pipeline.build(client, str(root), record, tmp_path / "plain", "Character01", lambda *_: None, threading.Event())[0]
     # A mesh without section materials still extracts; the viewer then draws every component as opaque.
@@ -1345,15 +1351,74 @@ def test_rig_extraction_writes_component_opacity_beside_the_rig(tmp_path):
         return file, dict(format="PF_DXT1", width=4, height=4, srgb=True)
 
     client.export, client.texture = with_materials, read
-    result = pipeline.build(client, str(root), record, tmp_path / "output", "Character01", lambda *_: None, threading.Event())[0]
+    stage = root / "stage01"
+    output = stage / "output"
+    result = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event())[0]
 
     assert result["opacity_components"] == 1 and result["unread_opacity"] == [] and "opacity_error" not in result
-    (dds,) = (tmp_path / "output/GameTextures").iterdir()
-    assert result["game_textures"] == [dds.name] and dds.name.startswith("T_Glass_D-") and dds.read_bytes()[:4] == b"DDS "
-    assert json.loads((tmp_path / "output/Opacity.json").read_text()) == dict(
+    assert json.loads((output / "Opacity.json").read_text()) == dict(
         format="mod-viewer-opacity", version=1, objects={"11111111": [
-            dict(index_offset=0, index_count=3, blend_mode="translucent", opacity=0.25, material="MI_Glass",
-                 diffuse="GameTextures/" + dds.name)]})
+            dict(index_offset=0, index_count=3, blend_mode="translucent", opacity=0.25, material="MI_Glass")]})
+    # The base color goes into the object folder, and Metadata, which names no Diffuse, gains a row for it.
+    (dds,) = (output / "AssetFiles/11111111").glob("T_Glass_D-*.dds")
+    assert dds.read_bytes()[:4] == b"DDS " and not (output / "GameTextures").exists()
+    assert result["game_textures"] == ["11111111/Metadata.json", "11111111/" + dds.name]
+    component = json.loads((output / "AssetFiles/11111111/Metadata.json").read_text())["components"][0]
+    assert component["texture_hashes"] == [[["TextureExtra01", ".dds", "", dds.name, "Diffuse"]]]
+    assert component["texture_assignment_roles"] == {"0": ["diffuse"]}
+    assert not list((asset / "11111111").glob("T_Glass_D-*"))
+
+    # Installed with the sidecars, the Asset loads the game base color as the component's diffuse.
+    monkeypatch.setattr("app.bridge.rig_extraction.inherit_directory_permissions", lambda *_, **__: None)
+    install_package(asset, output, stage)
+    (part,) = load_asset("WWMI", str(root), record, geometry=GeometryBlob()).parts
+    assert Path(part.textures["diffuse"].path).name == dds.name
+
+
+def test_game_textures_become_component_roles_keeping_matching_captured_hashes(tmp_path):
+    asset = tmp_path / "Asset01"
+    folder = asset / "ObjectA"
+    folder.mkdir(parents=True)
+    game, mask, other = (unity_dds.wrap(4, 4, 28, data) for data in (bytes(range(64)), bytes(range(1, 65)), bytes(64)))
+    (folder / "Components-1 t=aaaa1111.dds").write_bytes(game)
+    (folder / "Components-1 t=cccc3333.dds").write_bytes(mask)
+    (folder / "Components-0-1-2 t=bbbb2222.dds").write_bytes(other)
+    unrelated = ["TextureSlot00", ".dds", "bbbb2222", "Components-0-1-2 t=bbbb2222.dds"]
+    captured_mask = ["TextureSlot01", ".dds", "cccc3333", "Components-1 t=cccc3333.dds"]
+    components = [
+        dict(index_offset=0, index_count=3, texture_hashes=[[unrelated]]),
+        dict(index_offset=3, index_count=3, texture_hashes=[[
+            [*unrelated, "LightMap"], captured_mask, ["TextureSlot03", ".dds", "aaaa1111", "Components-1 t=aaaa1111.dds"]]]),
+        dict(index_offset=6, index_count=3, texture_hashes=[[[*unrelated, "Diffuse"], [*captured_mask, "LightMap"]]])]
+    metadata = folder / "Metadata.json"
+    metadata.write_text(json.dumps(dict(format="mod-viewer", vb0_hash="11111111", components=components)))
+    fingerprints = {str(metadata): hashlib.sha256(metadata.read_bytes()).hexdigest()}
+    captured = [dict(object="ObjectA", component_ordinal=ordinal) for ordinal in range(3)]
+    roles = {ordinal: {"diffuse": ("T_Glass_D-1.dds", game), "light_map": ("T_Sheer_FTM-2.dds", mask)} for ordinal in range(3)}
+    # Extraction skips reading a base color for a component that already names a Diffuse.
+    assert component_textures.with_role(asset, captured, "diffuse") == {2}
+    assert component_textures.with_role(asset, captured + [dict(object="Missing", component_ordinal=0)], "light_map") == {1, 2}
+
+    written = component_textures.stage(asset, captured, fingerprints, roles, tmp_path / "output")
+    assert sorted(written) == ["ObjectA/Metadata.json", "ObjectA/T_Glass_D-1.dds", "ObjectA/T_Sheer_FTM-2.dds"]
+    staged = json.loads((tmp_path / "output/AssetFiles/ObjectA/Metadata.json").read_text())["components"]
+    # Only files the Asset does not hold are written. No captured texture matches: the game files are added.
+    assert staged[0]["texture_hashes"] == [[unrelated, ["TextureExtra01", ".dds", "", "T_Sheer_FTM-2.dds", "LightMap"],
+                                            ["TextureExtra02", ".dds", "", "T_Glass_D-1.dds", "Diffuse"]]]
+    # Captured textures with the same pixels take the roles and keep their native hashes for mod replacements;
+    # the game proves the mask, so it replaces a different light map.
+    assert staged[1]["texture_hashes"] == [[unrelated, [*captured_mask, "LightMap"],
+                                            ["TextureSlot03", ".dds", "aaaa1111", "Components-1 t=aaaa1111.dds", "Diffuse"]]]
+    # A captured Diffuse and a light map that already is the mask are left alone.
+    assert staged[2] == components[2]
+    # Only roles on added files are authored; a captured file's role label already loads it.
+    assert [component.get("texture_assignment_roles") for component in staged] == [
+        {"0": ["diffuse", "light_map"]}, None, None]
+
+    # Metadata that changed since the capture is never rewritten.
+    metadata.write_text(json.dumps(dict(format="mod-viewer", vb0_hash="11111111", components=components[:1])))
+    with pytest.raises(ValueError, match="changed during extraction"):
+        component_textures.stage(asset, captured, fingerprints, {0: roles[0]}, tmp_path / "output2")
 
 
 def test_install_transaction_rolls_back_every_sidecar(tmp_path, monkeypatch):
@@ -1426,14 +1491,15 @@ def test_install_continues_when_the_asset_folder_permissions_cannot_be_reset(tmp
     assert (asset / "Rig.json").read_bytes() == b"new"
 
 
-def test_install_replaces_optional_opacity_only_when_extraction_wrote_one(tmp_path, monkeypatch):
+def test_install_replaces_optional_opacity_and_object_folder_files_together(tmp_path, monkeypatch):
     monkeypatch.setattr("app.bridge.rig_extraction.inherit_directory_permissions", lambda *_, **__: None)
     asset = tmp_path / "Asset01"
-    asset.mkdir()
+    (asset / "ObjectA").mkdir(parents=True)
+    (asset / "ObjectA/Metadata.json").write_bytes(b"old metadata")
     (asset / "Opacity.json").write_bytes(b"old opacity")
     assert "Opacity.json" in sidecar_revision(asset)
 
-    def stage(name, opacity):
+    def stage(name, opacity, files=()):
         directory = tmp_path / name
         output = directory / "output"
         (output / "Animation").mkdir(parents=True)
@@ -1441,23 +1507,41 @@ def test_install_replaces_optional_opacity_only_when_extraction_wrote_one(tmp_pa
             (output / file).write_bytes(b"new")
         if opacity:
             (output / "Opacity.json").write_bytes(opacity)
+        for file in files:
+            (output / "AssetFiles" / file).parent.mkdir(parents=True, exist_ok=True)
+            (output / "AssetFiles" / file).write_bytes(b"new " + file.encode())
         return directory, output
 
     (asset / "GameTextures").mkdir()
     (asset / "GameTextures/old.dds").write_bytes(b"old texture")
     install_package(asset, *reversed(stage("without", None)))
     assert (asset / "Opacity.json").read_bytes() == b"old opacity" and (asset / "GameTextures/old.dds").is_file()
-    # A new Opacity.json without textures sets the old texture folder aside; one with textures replaces it.
-    directory, output = stage("with", b"new opacity")
+    # A new Opacity.json sets an older extraction's texture folder aside; staged files land in their object folder.
+    directory, output = stage("with", b"new opacity", ("ObjectA/Metadata.json", "ObjectA/T_Glass_D-1.dds"))
     install_package(asset, output, directory)
     assert (asset / "Opacity.json").read_bytes() == b"new opacity" and not (asset / "GameTextures").exists()
-    assert (directory / "previous/Opacity.json").read_bytes() == b"old opacity"
+    assert (asset / "ObjectA/Metadata.json").read_bytes() == b"new ObjectA/Metadata.json"
+    assert (asset / "ObjectA/T_Glass_D-1.dds").read_bytes() == b"new ObjectA/T_Glass_D-1.dds"
     assert (directory / "previous/GameTextures/old.dds").read_bytes() == b"old texture"
-    directory, output = stage("textured", b"newest opacity")
-    (output / "GameTextures").mkdir()
-    (output / "GameTextures/new.dds").write_bytes(b"new texture")
-    install_package(asset, output, directory)
-    assert (asset / "GameTextures/new.dds").read_bytes() == b"new texture"
+    assert (directory / "previous/AssetFiles/ObjectA/Metadata.json").read_bytes() == b"old metadata"
+
+    # A file that cannot be installed rolls back every sidecar and object folder file.
+    before = {file: file.read_bytes() for file in asset.rglob("*") if file.is_file()}
+    directory, output = stage("failing", b"newer opacity", ("ObjectA/Metadata.json", "ObjectA/T_Mask-2.dds"))
+
+    def fail(path, **_):
+        if Path(path).name == "T_Mask-2.dds":
+            raise OSError("synthetic permission failure")
+
+    monkeypatch.setattr("app.bridge.rig_extraction.inherit_directory_permissions", fail)
+    with pytest.raises(OSError):
+        install_package(asset, output, directory)
+    assert {file: file.read_bytes() for file in asset.rglob("*") if file.is_file()} == before
+    # A staged file never creates an object folder the Asset does not have.
+    directory, output = stage("unknown", b"newest opacity", ("ObjectB/T_Glass_D-1.dds",))
+    with pytest.raises(ValueError, match="changed before installation"):
+        install_package(asset, output, directory)
+    assert {file: file.read_bytes() for file in asset.rglob("*") if file.is_file()} == before
 
 
 def test_job_picker_authorization_cancellation_revision_and_save_lifecycle(tmp_path, monkeypatch):

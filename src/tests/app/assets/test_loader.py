@@ -724,14 +724,12 @@ def _opacity_document(*rows, key="ObjectA"):
     return {"format": "mod-viewer-opacity", "version": 1, "objects": {key: list(rows)}}
 
 
-def _opacity_row(blend, opacity=None, first=0, count=3, translucent_mask=None, mask_offset=None, mask_width=None):
+def _opacity_row(blend, opacity=None, first=0, count=3, mask=None, mask_offset=None, mask_width=None):
     row = {"index_offset": first, "index_count": count, "blend_mode": blend}
     if opacity is not None:
         row["opacity"] = opacity
-    if translucent_mask == "diffuse_alpha":
-        row.update(diffuse_alpha_mask=True, mask_offset=mask_offset, mask_width=mask_width)
-    elif translucent_mask is not None:
-        row.update(translucent_mask=translucent_mask, mask_offset=mask_offset, mask_width=mask_width)
+    if mask is not None:
+        row.update({f"{mask}_mask": True, "mask_offset": mask_offset, "mask_width": mask_width})
     return row
 
 
@@ -771,78 +769,24 @@ def test_wwmi_component_blend_mode_and_opacity_come_from_the_sidecar(tmp_path, s
     assert ("opacity_invalid" in reasons) is invalid
 
 
-@pytest.mark.parametrize("mask_file, expected_mask", [
-    # The see-through mask is published for the cutout, never as a texture role of the part.
-    ("GameTextures/TypeMask-4e5f6a7b.dds", {"offset": 0.0, "width": 1.0}),
-    # A mask file the Asset does not hold is reported and the cutout keeps no mask.
-    ("GameTextures/Missing-4e5f6a7b.dds", None),
-    # A diffuse-alpha mask has no texture to publish; the cutout samples its active diffuse alpha.
-    ("diffuse_alpha", {"source": "diffuse_alpha", "offset": 0.0, "width": 1.0}),
-])
-def test_wwmi_component_see_through_mask_is_published_beside_the_cutout(tmp_path, mask_file, expected_mask):
+@pytest.mark.parametrize("source", ["light_map", "diffuse_alpha"])
+def test_wwmi_component_see_through_mask_names_a_channel_of_its_own_textures(tmp_path, source):
     root = tmp_path / "assets"
     asset = root / "Asset01"
     object_dir = asset / "ObjectA"
     object_dir.mkdir(parents=True)
     _wwmi_triangle(object_dir)
-    (asset / "GameTextures").mkdir()
-    (asset / "GameTextures/TypeMask-4e5f6a7b.dds").write_bytes(b"mask")
     _write_json(asset / "Opacity.json", _opacity_document(_opacity_row(
-        "masked", 1, translucent_mask=mask_file, mask_offset=0, mask_width=1)))
+        "masked", 1, mask=source, mask_offset=0, mask_width=1)))
     record = {"path": "Asset01", "geometry": [{"hash": "11111111", "metadata": "Asset01/ObjectA/Metadata.json"}]}
 
     result = load_asset("WWMI", str(root), record, geometry=GeometryBlob(),
                         texture_source=lambda path, role: f"uri:{role}:{path}")
 
+    # Nothing extra is published: the cutout samples the part's own light map red channel or diffuse alpha.
     (part,) = result.parts
-    mesh = result.payload["meshes"][part.key]
-    assert mesh["translucent_mask"] == part.translucent_mask
-    if expected_mask is None:
-        assert part.translucent_mask is None
-        assert "opacity_texture_missing" in [item["reason"] for item in result.payload["metadata"]["asset"]["warnings"]]
-        return
-    if mask_file == "diffuse_alpha":
-        assert part.translucent_mask == expected_mask
-        return
-    uri = part.translucent_mask.pop("uri")
-    assert uri.startswith("uri:material_map:") and uri.endswith("TypeMask-4e5f6a7b.dds")
-    assert part.translucent_mask == expected_mask
-    assert all(texture.uri != uri for texture in part.textures.values())
-
-
-@pytest.mark.parametrize("captured, stored, expected", [
-    # The game's own base color fills in a part the capture bound no Diffuse to.
-    (False, True, "GameTextures/Glass-1a2b3c4d.dds"),
-    # A captured Diffuse is evidence and is never replaced.
-    (True, True, "ObjectA/Components-0 t=abc.dds"),
-    (False, False, None),
-])
-def test_wwmi_component_diffuse_comes_from_the_game_texture_when_the_capture_has_none(tmp_path, captured, stored, expected):
-    root = tmp_path / "assets"
-    asset = root / "Asset01"
-    object_dir = asset / "ObjectA"
-    object_dir.mkdir(parents=True)
-    _wwmi_triangle(object_dir)
-    metadata = json.loads((object_dir / "Metadata.json").read_text(encoding="utf-8"))
-    metadata["format"] = "mod-viewer"
-    if captured:
-        metadata["components"][0]["texture_hashes"] = [[["TextureSlot00", ".dds", "abc", "Components-0 t=abc.dds", "Diffuse"]]]
-        (object_dir / "Components-0 t=abc.dds").write_bytes(b"captured")
-    _write_json(object_dir / "Metadata.json", metadata)
-    if stored:
-        (asset / "GameTextures").mkdir()
-        (asset / "GameTextures/Glass-1a2b3c4d.dds").write_bytes(b"game")
-    _write_json(asset / "Opacity.json", _opacity_document(
-        {**_opacity_row("translucent", 1), "diffuse": "GameTextures/Glass-1a2b3c4d.dds"}))
-    record = {"path": "Asset01", "geometry": [{"hash": "11111111", "metadata": "Asset01/ObjectA/Metadata.json"}]}
-
-    result = load_asset("WWMI", str(root), record, geometry=GeometryBlob())
-
-    (part,) = result.parts
-    diffuse = part.textures.get("diffuse")
-    assert (diffuse.path.replace("\\", "/").split("Asset01/", 1)[1] if diffuse else None) == expected
-    reasons = [item["reason"] for item in result.payload["metadata"]["asset"]["warnings"]]
-    assert ("opacity_texture_missing" in reasons) is (not captured and not stored)
+    assert part.translucent_mask == {"source": source, "offset": 0.0, "width": 1.0}
+    assert result.payload["meshes"][part.key]["translucent_mask"] == part.translucent_mask
 
 
 def test_wwmi_skips_corrupt_metadata_and_loads_valid_sibling(tmp_path):

@@ -12,18 +12,22 @@ import webview
 from app.assets import opacity as asset_opacity
 from app.assets import paths as asset_paths
 from app.assets.game_extract import backends, nte_runtime
+from app.assets.game_extract.component_textures import ASSET_FILES
 from app.assets.game_extract.runtime import ExtractionCancelled, check_cancelled
 from app.assets.permissions import inherit_directory_permissions
 from app.settings import config, game_folders
 
 _OUTPUTS = ("Rig.json", "Animation", "RigExtraction.json")
 # Written only by games whose rig extraction reads component materials; an Asset that already has one keeps it otherwise.
-_OPTIONAL_OUTPUTS = (asset_opacity.FILENAME, asset_opacity.TEXTURE_FOLDER)
+_OPTIONAL_OUTPUTS = (asset_opacity.FILENAME,)
+# Older extractions kept game textures in this folder; a new Opacity.json, whose textures live in the object
+# folders, sets it aside.
+_RETIRED = "GameTextures"
 
 
 def sidecar_revision(asset):
     result = {}
-    for name in (*_OUTPUTS, *_OPTIONAL_OUTPUTS):
+    for name in (*_OUTPUTS, *_OPTIONAL_OUTPUTS, _RETIRED):
         path = Path(asset) / name
         if path.is_symlink():
             raise ValueError("Rig extraction cannot replace linked sidecars.")
@@ -40,7 +44,7 @@ def sidecar_revision(asset):
 
 
 def install_package(asset, output, stage):
-    """Rollback all sidecars together, retaining recovery data if rollback fails."""
+    """Install the sidecars and the staged Asset files together, retaining recovery data if rollback fails."""
     asset, output, stage = Path(asset).resolve(), Path(output).resolve(), Path(stage).resolve()
     if not output.is_relative_to(stage) or stage.parent != asset.parent:
         raise ValueError("Rig staging must be beside its Asset on the destination volume.")
@@ -57,29 +61,39 @@ def install_package(asset, output, stage):
             # the sidecars still inherit it and are reset individually below.
             pass
         names = [*_OUTPUTS, *(name for name in _OPTIONAL_OUTPUTS if (output / name).exists())]
-        # A new Opacity.json owns its game textures: an older folder no entry names any more is set aside.
-        stale = asset / asset_opacity.TEXTURE_FOLDER
-        if asset_opacity.FILENAME in names and asset_opacity.TEXTURE_FOLDER not in names and stale.exists():
+        stale = asset / _RETIRED
+        if asset_opacity.FILENAME in names and stale.exists():
             if stale.is_symlink():
                 raise ValueError("Rig extraction output changed before installation.")
-            stale.rename(backup / asset_opacity.TEXTURE_FOLDER)
-            saved.append(asset_opacity.TEXTURE_FOLDER)
-        for name in names:
-            target = asset / name
-            if target.is_symlink() or not (output / name).exists():
+            stale.rename(backup / _RETIRED)
+            saved.append((stale, backup / _RETIRED))
+        moves = [(output / name, asset / name, backup / name) for name in names]
+        files = output / ASSET_FILES
+        for source in sorted(files.rglob("*")) if files.is_dir() else ():
+            if source.is_dir():
+                continue
+            relative = source.relative_to(files)
+            target = asset / relative
+            # A staged file goes into an existing object folder reached without links, never a new one.
+            if not target.parent.is_dir() or target.parent.resolve() != asset.joinpath(*relative.parts[:-1]):
+                raise ValueError("Rig extraction output changed before installation.")
+            moves.append((source, target, backup / ASSET_FILES / relative))
+        for source, target, held in moves:
+            if target.is_symlink() or source.is_symlink() or not source.exists():
                 raise ValueError("Rig extraction output changed before installation.")
             if target.exists():
-                target.rename(backup / name)
-                saved.append(name)
-            (output / name).rename(target)
-            installed.append(name)
+                held.parent.mkdir(parents=True, exist_ok=True)
+                target.rename(held)
+                saved.append((target, held))
+            source.rename(target)
+            installed.append((target, source))
             inherit_directory_permissions(target)
     except BaseException:
         try:
-            for name in reversed(installed):
-                (asset / name).rename(output / name)
-            for name in reversed(saved):
-                (backup / name).rename(asset / name)
+            for target, source in reversed(installed):
+                target.rename(source)
+            for target, held in reversed(saved):
+                held.rename(target)
         except OSError as error:
             raise ValueError(f"Rig installation could not be rolled back. Recovery files were retained in {stage}.") from error
         raise

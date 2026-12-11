@@ -121,12 +121,10 @@ def _opacity_asset(root):
     """An Asset with one object whose three components are masked, translucent and opaque."""
     from app.assets import opacity
     asset = root / "AssetA"
-    (asset / "GameTextures").mkdir(parents=True)
-    (asset / "GameTextures" / "Mask.dds").write_bytes(b"synthetic mask")
-    (asset / "ObjectA").mkdir()
+    (asset / "ObjectA").mkdir(parents=True)
     opacity.write(asset, {"ObjectA": [
         opacity.entry(0, 6, "translucent", 0.5),
-        opacity.entry(6, 6, "masked", 0.75, translucent_mask="GameTextures/Mask.dds", mask_offset=0.0, mask_width=1.0),
+        opacity.entry(6, 6, "masked", 0.75, light_map_mask=True, mask_offset=0.0, mask_width=1.0),
         opacity.entry(12, 6, "masked", diffuse_alpha_mask=True, mask_offset=0.25, mask_width=2.0)]})
     return asset
 
@@ -164,18 +162,12 @@ def test_mod_draws_take_the_opacity_of_the_asset_component_they_exactly_match(tm
     apply_asset_opacity([group], bindings)
     assert [draw.asset_opacity is not None for draw in draws] == [True, True, True, False, False, False, False]
 
-    published = []
-
-    def register(path, role):
-        published.append((path.replace("\\", "/").rsplit("/", 1)[-1], role))
-        return "/texture/mask"
-
-    meshes = build_mesh_result([group], str(tmp_path), geometry=GeometryBlob(), texture_source=register).meshes
+    meshes = build_mesh_result([group], str(tmp_path), geometry=GeometryBlob()).meshes
     assert (meshes["glass"]["blend_mode"], meshes["glass"]["opacity"]) == ("translucent", 0.5)
     assert "translucent_mask" not in meshes["glass"]
     assert (meshes["mask"]["blend_mode"], meshes["mask"]["opacity"]) == ("masked", 0.75)
-    assert meshes["mask"]["translucent_mask"] == {"uri": "/texture/mask", "offset": 0.0, "width": 1.0}
-    assert published == [("Mask.dds", "material_map")]
+    # The mask is a channel of the draw's own light map, so a mod's replacement light map is its mask.
+    assert meshes["mask"]["translucent_mask"] == {"source": "light_map", "offset": 0.0, "width": 1.0}
     assert meshes["alpha"]["translucent_mask"] == {"source": "diffuse_alpha", "offset": 0.25, "width": 2.0}
     assert "opacity" not in meshes["alpha"]
     # The draws with no exact match are identical, so they share one entry that carries no authored blend.
