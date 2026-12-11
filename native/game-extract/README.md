@@ -15,8 +15,13 @@ For NTE only, JSON export tolerates a sub-object the pinned parser cannot read (
 instanced-struct arrays): it is written as a row with `"Unreadable": true` and no properties, so one
 unsupported notify no longer fails the whole montage. The package's own asset must still read.
 
+After mounting, every IoStore package id is pointed at the copy a path lookup returns (the archive
+read last). The parser indexes ids in mount order, so an import (a clip's Skeleton) could otherwise
+load a base-archive copy that a live patch replaced, and the clip would be decoded on the old bones.
+
 The private protocol supports package search (`SkeletalMesh`,
-`AnimSequence`, `AnimMontage`, whose property JSON export feeds authored sequences, and `AnimBlueprintGeneratedClass` for NTE physics layers), child folders, property JSON, highest-detail UEFormat skeletal
+`AnimSequence`, `AnimMontage`, whose property JSON export feeds authored sequences, and `AnimBlueprintGeneratedClass` for NTE physics layers), child folders, a package's name table (NTE character Blueprints whose class
+defaults the parser cannot read still name their weapon class there), property JSON, highest-detail UEFormat skeletal
 meshes with morph targets and ActorX animations. For prop textures it also writes one
 Texture2D's stored top mip as raw bytes with its size, pixel format and sRGB flag. Textures are
 read from a quality-tier folder (`HD` or `UHD` beside `Paks`), mounted lazily as a

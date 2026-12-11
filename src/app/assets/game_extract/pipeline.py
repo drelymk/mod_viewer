@@ -113,10 +113,13 @@ def effect_notifies(row, rows):
 
 # NTE: a notify state that spawns a Blueprint actor on a socket for its window.
 SPAWN_NOTIFY = "BP_SpawnClientActorNS_C"
-# The spawn notify's properties extraction understands; any other one is kept in ``extra`` so the
-# prop can be refused rather than approximated.
+# The spawn notify's properties extraction models. Any other one is listed in ``unverified`` and reported on the
+# prop instead of refusing it, so a setting a game update adds does not drop every prop that uses it. The game's
+# other settings (2026-12 survey of every player clip and montage) touch rendering or outfit choice, not where or
+# when the prop shows: ForceNewSpawn (always a new actor, as modeled), ForceMipStreaming, BoundsScale,
+# FashionAdaptClassName (an outfit's class swap) and bShowForkWeapon (the equipped weapon, not the prop).
 SPAWN_SETTINGS = frozenset(("SpawnSoftDefaultClass", "SocketName", "OffsetTransform", "SpanLife", "EndNotifyDestroy",
-                            "MontageToPlay", "WeaponMeshTag", "StartSection"))
+                            "MontageToPlay", "WeaponMeshTag", "StartSection", "AttachToOwner"))
 MAX_SPAWN_NOTIFIES = 64
 ABSOLUTE_LINK = "EAnimLinkMethod::Absolute"
 
@@ -133,10 +136,11 @@ def _notify_properties(target):
 
 def spawn_notifies(row, rows):
     """The actor spawn notify states of one exported sequence or montage ``row`` as plain facts:
-    ``[{blueprint, socket, offset, span_life, end_destroy, montage, tag, section, start, end, extra,
-    unreadable}]``. ``start``/``end`` are the notify's trigger and end times in the asset's own
-    seconds (None unless both ends are timed in absolute seconds); ``extra`` names the properties
-    this reader does not understand; ``unreadable`` is true when the notify object could not be
+    ``[{blueprint, socket, offset, span_life, end_destroy, attach, montage, tag, section, start, end, blocked,
+    unverified, unreadable}]``. ``start``/``end`` are the notify's trigger and end times in the asset's own
+    seconds (None unless both ends are timed in absolute seconds); ``attach`` is ``AttachToOwner`` (None when
+    omitted); ``unverified`` names the properties this reader does not model and ``blocked`` those it knows it
+    cannot reproduce (none for spawns); ``unreadable`` is true when the notify object could not be
     parsed (its other fields are then empty). Nothing here is validated."""
     found = []
     for notify, target in notify_states(row, rows, SPAWN_NOTIFY):
@@ -147,10 +151,11 @@ def spawn_notifies(row, rows):
             blueprint=_soft_package(properties.get("SpawnSoftDefaultClass")),
             socket=socket if isinstance(socket, str) and socket not in ("", "None") else None,
             offset=properties.get("OffsetTransform"), span_life=properties.get("SpanLife"),
-            end_destroy=properties.get("EndNotifyDestroy"), montage=_soft_package(properties.get("MontageToPlay")),
+            end_destroy=properties.get("EndNotifyDestroy"), attach=properties.get("AttachToOwner"),
+            montage=_soft_package(properties.get("MontageToPlay")),
             tag=properties.get("WeaponMeshTag"), section=properties.get("StartSection"),
-            start=start, end=end,
-            extra=sorted(name for name in properties if name not in SPAWN_SETTINGS), unreadable=not readable))
+            start=start, end=end, blocked=[],
+            unverified=sorted(name for name in properties if name not in SPAWN_SETTINGS), unreadable=not readable))
         if len(found) == MAX_SPAWN_NOTIFIES:
             break
     return found
@@ -171,14 +176,21 @@ def _notify_window(notify):
 WEAPON_NOTIFY = "BP_PlayWeaponAnimNS_C"
 WEAPON_SETTINGS = frozenset(("bHideWeapon", "BeginMeshHiddenMap", "EndMeshHiddenMap", "PlayAnimWeaponTag", "PlaySectionName",
                              "bEndStopWeaponMontage"))
+# Weapon settings known to move the animation or the weapon elsewhere (another actor or socket): set at all, they
+# refuse the clip. Any other unmodeled one (an opacity fade instead of a cut, saved runtime state) is reported only.
+WEAPON_BLOCKING = frozenset(("PlayAnimWeaponType", "WeaponSocketName"))
 
 
 def weapon_notifies(row, rows):
     """The weapon notify states of one exported sequence or montage ``row`` as plain facts:
-    ``[{hides, plays, start, end, extra, unreadable}]``. ``hides`` lists the weapon tags the window hides
+    ``[{hides, holds, shows, reveals, plays, start, end, blocked, unverified, unreadable}]``. ``hides`` lists the weapon tags the window hides
     (``"*"`` for ``bHideWeapon``, which names none; a tag in ``BeginMeshHiddenMap`` only when
-    ``EndMeshHiddenMap`` shows it again); ``plays`` is ``(tag, section)`` when the window plays a weapon
-    montage section, else None. ``extra`` names unknown properties. Nothing here is validated."""
+    ``EndMeshHiddenMap`` shows it again); ``holds`` the tags ``BeginMeshHiddenMap`` hides without showing them
+    again (hidden from the window's start on); ``shows`` the tags ``BeginMeshHiddenMap`` shows for the window
+    (``EndMeshHiddenMap`` hides them again) and ``reveals`` those it shows without hiding them again (shown from the
+    window's start on), which matter for pieces hidden by default; ``plays`` is ``(tag, section)`` when the window plays a weapon
+    montage section, else None. ``blocked`` names set ``WEAPON_BLOCKING`` settings and ``unverified`` the other
+    properties this reader does not model. Nothing here is validated."""
     found = []
     for notify, target in notify_states(row, rows, WEAPON_NOTIFY):
         properties, readable = _notify_properties(target)
@@ -188,10 +200,13 @@ def weapon_notifies(row, rows):
         hides += sorted(tag for tag, hidden in begin.items() if hidden and after.get(tag) is False)
         tag, section = properties.get("PlayAnimWeaponTag"), properties.get("PlaySectionName")
         plays = (tag, section) if isinstance(tag, str) and tag not in ("", "None") and isinstance(section, str) and section not in ("", "None") else None
-        extra = sorted(name for name in properties if name not in WEAPON_SETTINGS)
-        # A hidden-map entry that is not restored when the window ends is not a window this reader understands.
-        extra += sorted(tag for tag, hidden in begin.items() if hidden and after.get(tag) is not False)
-        found.append(dict(hides=hides, plays=plays, start=start, end=end, extra=extra, unreadable=not readable))
+        blocked = sorted(name for name in properties if name in WEAPON_BLOCKING)
+        unverified = sorted(name for name in properties if name not in WEAPON_SETTINGS | WEAPON_BLOCKING)
+        holds = sorted(tag for tag, hidden in begin.items() if hidden and after.get(tag) is not False)
+        shows = sorted(tag for tag, hidden in begin.items() if hidden is False and after.get(tag) is True)
+        reveals = sorted(tag for tag, hidden in begin.items() if hidden is False and after.get(tag) is not True)
+        found.append(dict(hides=hides, holds=holds, shows=shows, reveals=reveals, plays=plays, start=start, end=end,
+                          blocked=blocked, unverified=unverified, unreadable=not readable))
         if len(found) == MAX_SPAWN_NOTIFIES:
             break
     return found
@@ -283,6 +298,18 @@ def _segment_source(segment):
     return (package_name(path) or path.rsplit(".", 1)[0]) if isinstance(path, str) and "." in path else None
 
 
+def clip_of(clips, source):
+    """``clips[source]`` (``clips`` maps AnimSequence packages to values), or None. Unreal package paths are
+    case-insensitive and a montage may spell a folder another way than the clip's package (``skill`` for
+    ``Skill``), so a miss falls back to the one key equal ignoring case."""
+    if source is None:
+        return None
+    if source in clips:
+        return clips[source]
+    folded = [value for key, value in clips.items() if key.casefold() == source.casefold()]
+    return folded[0] if len(folded) == 1 else None
+
+
 def single_clip(row, clips):
     """(clip id, clip duration, play rate) of an exported montage ``row`` that plays exactly one
     converted clip from its start, or None for any other montage. ``clips`` maps an AnimSequence
@@ -294,12 +321,12 @@ def single_clip(row, clips):
     if not isinstance(segments, list) or len(segments) != 1 or not isinstance(segments[0], dict):
         return None
     segment = segments[0]
-    source = _segment_source(segment)
+    played = clip_of(clips, _segment_source(segment))
     numbers = [segment.get(key, default) for key, default in (("StartPos", 0.0), ("AnimStartTime", 0.0), ("AnimPlayRate", 1.0))]
-    if (source not in clips or any(type(number) not in (int, float) for number in numbers)
+    if (played is None or any(type(number) not in (int, float) for number in numbers)
             or numbers[0] != 0 or numbers[1] != 0 or not 0.1 <= numbers[2] <= 10 or segment.get("LoopingCount", 1) != 1):
         return None
-    clip_id, duration = clips[source]
+    clip_id, duration = played
     return clip_id, duration, float(numbers[2])
 
 
@@ -346,9 +373,9 @@ def montage_clips(row, clips):
     for track in properties.get("SlotAnimTracks") if isinstance(properties.get("SlotAnimTracks"), list) else []:
         segments = (track.get("AnimTrack") or {}).get("AnimSegments") if isinstance(track, dict) else None
         for segment in segments if isinstance(segments, list) else []:
-            source = _segment_source(segment)
-            if source in clips:
-                found.add(clips[source][0])
+            played = clip_of(clips, _segment_source(segment))
+            if played is not None:
+                found.add(played[0])
     return sorted(found)
 
 

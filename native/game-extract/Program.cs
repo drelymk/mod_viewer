@@ -2,6 +2,7 @@ using CUE4Parse;
 using CUE4Parse.Compression;
 using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
+using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Animation;
 using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
@@ -15,6 +16,7 @@ using CUE4Parse_Conversion;
 using CUE4Parse_Conversion.Options;
 using CUE4Parse_Conversion.Exporters;
 using CUE4Parse.UE4.Assets.Exports.Engine;
+using CUE4Parse.UE4.IO.Objects;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System.Diagnostics.CodeAnalysis;
@@ -150,9 +152,24 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             if (mounted.UnloadedVfs.Count > 0) await mounted.MountAsync();
             mounted.PostMount();
             mounted.LoadVirtualPaths();
+            PreferPatchedPackages(mounted);
             return mounted;
         }
         catch { mounted.Dispose(); throw; }
+    }
+
+    // A package imported by another (a clip's Skeleton) is found by its id, which the parser indexes in mount
+    // order, while a path lookup takes the archive read last. When a live patch replaces a package (NTE's
+    // PatchPaks), both must be the patched copy: a clip decoded against the base copy of a since-extended
+    // Skeleton puts its tracks on the wrong bones. Point every id at the copy its path resolves to.
+    private static void PreferPatchedPackages(DefaultFileProvider mounted)
+    {
+        var corrections = new Dictionary<FPackageId, GameFile>();
+        foreach (var (id, file) in mounted.FilesById.ToArray())
+            if (mounted.Files.TryGetValue(file.Path, out var winner) && !ReferenceEquals(winner, file)
+                && winner is FIoStoreEntry { IsPackageData: true, IsOptionalPackage: false } entry && entry.ChunkId.AsPackageId().Equals(id))
+                corrections[id] = winner;
+        if (corrections.Count > 0) mounted.Files.AddFiles(new Dictionary<string, GameFile>(), 0, corrections);
     }
 
     // Character textures ship in separate quality-tier archives beside the main Paks
@@ -183,8 +200,15 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             userKey = new FAesKey(Contract.Key((string?)request["key"]));
             return new { ok = true };
         }
-        if (operation is not ("search" or "folders" or "export" or "batch")) throw new InvalidDataException();
+        if (operation is not ("search" or "folders" or "names" or "export" or "batch")) throw new InvalidDataException();
         await Mount();
+        if (operation == "names")
+        {
+            // A package's name table: the only readable trace of soft references held by exports the parser cannot read.
+            var names = Load(Contract.Package((string?)request["path"])).NameMap.Select(entry => entry.Name ?? "").ToArray();
+            if (names.Length > 65536) throw new InvalidDataException();
+            return new { names };
+        }
         if (operation == "folders")
         {
             var prefix = Contract.Package((string?)request["folder"]) + "/";
