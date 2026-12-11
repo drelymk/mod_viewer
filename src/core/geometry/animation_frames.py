@@ -25,7 +25,7 @@ _ANIMATION_STATIC_FIELDS = (
     "light_map_default_file", "light_map_variants",
     "material_map_default_file", "material_map_variants",
     "emission_map_default_file", "emission_map_variants",
-    "asset_texture_defaults",
+    "asset_texture_defaults", "asset_opacity",
 )
 
 

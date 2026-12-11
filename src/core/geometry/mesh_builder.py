@@ -64,15 +64,12 @@ def _apply_asset_opacity(entry, value, registry):
     if value.get("opacity") is not None:
         entry["opacity"] = value["opacity"]
     mask = value.get("translucent_mask")
-    if not mask:
-        return
-    remap = dict(offset=mask["offset"], width=mask["width"])
-    if mask.get("source"):
-        entry["translucent_mask"] = dict(source=mask["source"], **remap)
-    elif registry.texture_source:
+    if mask and "path" not in mask:
+        entry["translucent_mask"] = dict(mask)
+    elif mask and registry.texture_source:
         uri = registry.texture_source(mask["path"], "material_map")
         if uri:
-            entry["translucent_mask"] = dict(uri=uri, **remap)
+            entry["translucent_mask"] = dict(uri=uri, offset=mask["offset"], width=mask["width"])
 
 
 def build_mesh_result(groups, mod_dir, max_draws=0, geometry=None,

@@ -179,8 +179,7 @@ def for_draw(binding, cache):
     """
     if (binding.status, binding.component_status, binding.range_status) != ("exact",) * 3:
         return None
-    if not (binding.root and binding.asset and binding.metadata) or binding.first_index is None \
-            or binding.index_count is None:
+    if not (binding.root and binding.asset):
         return None
     place = binding.root, binding.asset
     if place not in cache:

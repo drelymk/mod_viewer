@@ -149,7 +149,7 @@ def test_mod_draws_take_the_opacity_of_the_asset_component_they_exactly_match(tm
     (tmp_path / "p.buf").write_bytes(struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0))
     (tmp_path / "t.buf").write_bytes(struct.pack("<6f", 0, 0, 1, 0, 0, 1))
     (tmp_path / "i.buf").write_bytes(struct.pack("<3I", 0, 1, 2))
-    labels = ("glass", "mask", "alpha", "partial", "other_range", "other_asset", "unbound")
+    labels = ("glass", "mask", "alpha", "unlisted", "partial", "other_asset", "unbound")
     draws = [DrawCall(label=label, count=3, start=0, base=0, ib_file="i.buf", index_size=4,
                       position_file="p.buf", position_stride=12, texcoord_file="t.buf", texcoord_stride=8)
              for label in labels]
