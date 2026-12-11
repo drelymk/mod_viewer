@@ -63,12 +63,21 @@ is `pipeline.NTE_LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
 
 - Frame count comes from `CompressedDataStructure.CompressedNumberOfFrames` and the track map
   from top-level `CompressedTrackToSkeletonMapTable` when the properties omit them.
+- Skeleton-to-mesh bone links compare names case-insensitively, as Unreal does (Zero's Skeleton spells `Mouth` where its mesh
+  says `mouth`, and orders five leg bones differently); a case-sensitive match rejected every clip as incompatible.
 - Track-map indices from the Skeleton's real bone count up to that count plus its `VirtualBones`
   address virtual bones (derived at runtime, not rig bones); they are dropped before the authored
   bone check, and any index beyond them still fails it.
 - Morph curves sample at the same resolved frame count (Unreal 5 omits `Properties.NumFrames`). Keys
   carry Unreal tangent weights; weighted cubic segments evaluate as Unreal's weighted Bezier. Sampling
   failures are non-fatal: the clip keeps its pose without morphs.
+- Morph targets are written with zero normal deltas (`Layout.morph_normals` is off). The `jawOpen_<Expr>_OP`/`_CLO` pairs
+  nearly cancel in position but not in normal (CLO swings a lip-corner normal by about 90 degrees), and at equal clip weights that
+  shaded a dark pocket beside the mouth; with base normals the geometry is unchanged and the pocket is gone. Re-extract after this.
+- A Skeleton may list more bones than the mesh (Jin's lists five left-finger `Nub` bones the mesh omits), and the helper writes every
+  one into each clip. Such a clip converts when the mesh's bones are a named subset (`skeleton_order`, case-blind, same parent names) and
+  every extra bone is a leaf (no bone has it as a parent). Their rows and authored tracks are dropped: nothing skins them. Any other
+  difference in bone count still fails with `Animation skeleton size differs from the Asset.`
 - The helper may export a clip on an older revision of its Skeleton than the mesh's, listing only the
   first N bones. Such a clip converts only when its rows are exactly the declared Skeleton's first N
   bones (so the track map indexes them), each unique name is a rig bone under the same parent name, and

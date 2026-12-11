@@ -303,10 +303,13 @@ def _bone(name, parent, translation=(0, 0, 0)):
     (["Root", "A", "C"], None),                        # a different bone
     (["Root", "A", "A"], None),                        # duplicate names
     (["B", "Root", "A", "A"], None),
+    (["Root", "A", "B", "Nub"], [0, 1, 2]),             # an extra leaf bone: the rig is still a named subset
+    (["Nub", "B", "Root", "A"], [2, 3, 1]),             # also reordered
+    (["Root", "A", "B", "X", "Y"], None),               # X has a child, so it is not a leaf
 ])
 def test_skeleton_order_is_proven_by_unique_names_and_parent_names(source, expected):
     rig = [_bone("Root", -1), _bone("A", 0), _bone("B", 1)]
-    parents = {"Root": None, "A": "Root", "B": "A", "C": "Root"}
+    parents = {"Root": None, "A": "Root", "B": "A", "C": "Root", "Nub": "B", "X": "Root", "Y": "X"}
     listed = [_bone(name, -1 if parents[name] is None else source.index(parents[name])) for name in source]
     assert pipeline.skeleton_order(listed, rig) == expected
     if expected:
@@ -314,6 +317,25 @@ def test_skeleton_order_is_proven_by_unique_names_and_parent_names(source, expec
         assert pipeline.skeleton_order(listed, rig) is None
         listed[source.index("B")]["parent"] = 99
         assert pipeline.skeleton_order(listed, rig) is None
+
+
+def test_a_skeleton_spelling_a_bone_in_another_case_still_links_by_name():
+    from app.assets.animation_conversion import _animation_reference
+
+    rig = dict(bones=[_bone("Root", -1), _bone("Mouth", 0), _bone("B", 1)])
+    # Unreal compares bone names case-insensitively, so the mesh's "Mouth" is the Skeleton's "mouth".
+    shuffled = [_bone("B", 2), _bone("Root", -1), _bone("mouth", 1)]
+    order = pipeline.skeleton_order(shuffled, rig["bones"])
+    assert order == [1, 2, 0]
+    reference = dict(bones=[{**shuffled[row], "parent": bone["parent"]} for bone, row in zip(rig["bones"], order)])
+    assert _animation_reference(rig, reference, [0, 1, 2])[1] == set()
+    # The same order with a different spelling needs no reordering, only the case-blind name check.
+    same_order = [_bone("Root", -1), _bone("mouth", 0), _bone("B", 1)]
+    assert pipeline.skeleton_order(same_order, rig["bones"]) is None
+    assert _animation_reference(rig, dict(bones=same_order), [0, 1, 2])[1] == set()
+    # Names that collide once case is ignored prove nothing.
+    assert pipeline.skeleton_order([_bone("Root", -1), _bone("a", 0), _bone("A", 0)],
+                                   [_bone("Root", -1), _bone("A", 0), _bone("a", 0)]) is None
 
 
 @pytest.mark.parametrize("scales", [False, True])
@@ -340,6 +362,29 @@ def test_clip_rows_follow_the_rig_order_through_the_proven_bone_order(scales):
             convert_clip(data, rig, 1, order=bad)
     with pytest.raises(ValueError, match="reference skeleton"):
         convert_clip(data, rig, 1, order=[0, 1, 2])  # rows really are in another order
+
+
+@pytest.mark.parametrize("scales", [False, True])
+def test_clip_rows_of_leaf_bones_the_rig_lacks_are_skipped(scales):
+    from app.assets.animation_conversion import convert_clip
+
+    rig = dict(bones=[_bone("Root", -1), _bone("A", 0, (1, 0, 0))])
+    listed = [dict(rig["bones"][1], parent=1), dict(rig["bones"][0]), _bone("Nub", 0)]  # A, Root, then an extra leaf
+    frames = [[(11, 21, 3, 0, 0, 0, 1), (10, 20, 3, 0, 0, 0, 1), (99, 99, 99, 0, 0, 0, 2)],
+              [(13, 23, 3, 0, 0, 0, 1), (12, 22, 3, 0, 0, 0, 1), (98, 98, 98, 0, 0, 0, 2)]]  # the extra row is not even a unit rotation
+    data = psa(listed, [row for frame in frames for row in frame], scales=[(2, 2, 2), (3, 3, 3), (9, 9, 9)] * 2 if scales else None)
+    order = pipeline.skeleton_order(listed, rig["bones"])
+    assert order == [1, 0]
+    result_frames, binary = convert_clip(data, rig, 1, order=order, file_bones=3, scales=scales)
+    values = list(struct.iter_unpack("<%df" % (10 if scales else 7), binary))
+    assert result_frames == 2 and [row[0] for row in values] == [10, 11, 12, 13]
+    if scales:
+        assert [row[7:] for row in values] == [(3, 3, 3), (2, 2, 2)] * 2
+    with pytest.raises(ValueError, match="size differs"):
+        convert_clip(data, rig, 1, order=order)  # the file lists a bone the caller did not account for
+    for bad in ([0, 3], [0, 0]):
+        with pytest.raises(ValueError, match="bone order is invalid"):
+            convert_clip(data, rig, 1, order=bad, file_bones=3)
 
 
 def test_clip_on_a_named_subset_of_the_rig_skeleton_keeps_rest_for_the_other_bones():
@@ -417,15 +462,18 @@ def test_clips_on_a_partial_skeleton_import_the_named_bones_and_keep_the_rest_po
     assert [row[:3] for row in values] == [base_rows[0][:3], (1, 2, 3), base_rows[2][:3], (1, 2, 3)]
 
 
-def _reordered_skeleton_client(client, bones, *, rename=None, virtual=False):
+def _reordered_skeleton_client(client, bones, *, rename=None, virtual=False, extra=False):
     """Serve the mesh's Skeleton with its bones listed in reverse and clips stored in that order.
 
-    With ``virtual`` the Skeleton declares one virtual bone and every clip also keys it (index 2)."""
+    With ``virtual`` the Skeleton declares one virtual bone and every clip also keys it (after the bones).
+    With ``extra`` it also lists a leaf bone the mesh lacks, last, which every clip stores and keys."""
     listed = [dict(bones[1], parent=1), dict(bones[0])]
     if rename:
         listed[0]["name"] = rename
+    if extra:
+        listed.append(dict(name="Nub", parent=1, translation=[4, 5, 6], rotation=[0, 0, 0, 1], scale=[1, 1, 1]))
     source = dict(Type="Skeleton",
-                  Properties=dict(BoneTree=[dict(TranslationRetargetingMode="EBoneTranslationRetargetingMode::Animation")] * 2,
+                  Properties=dict(BoneTree=[dict(TranslationRetargetingMode="EBoneTranslationRetargetingMode::Animation")] * len(listed),
                                   VirtualBones=[dict(VirtualBoneName="VB synthetic")] if virtual else []),
                   ReferenceSkeleton=dict(
                       FinalRefBoneInfo=[dict(Name=bone["name"], ParentIndex=bone["parent"]) for bone in listed],
@@ -434,6 +482,8 @@ def _reordered_skeleton_client(client, bones, *, rename=None, virtual=False):
                                              Scale3D=dict(zip(("X", "Y", "Z"), bone["scale"]))) for bone in listed]))
     original_export, original_batch = client.export, client.batch
     tables = {BASE: [1], LAYER: [0]}  # the same two bones, indexed in Skeleton order
+    if extra:
+        tables = {package: [*table, 2] for package, table in tables.items()}
     if virtual:
         tables = {package: [*table, len(listed)] for package, table in tables.items()}
 
@@ -455,18 +505,21 @@ def _reordered_skeleton_client(client, bones, *, rename=None, virtual=False):
                 file.write_text(json.dumps(rows))
             else:
                 rows = client.rows[package]
-                file.write_bytes(psa(listed, [rows[number ^ 1] for number in range(len(rows))]))
+                swapped = [rows[number ^ 1] for number in range(len(rows))]
+                if extra:
+                    swapped = [row for number in range(0, len(swapped), 2) for row in (*swapped[number:number + 2], (7, 7, 7, 0, 0, 0, 1))]
+                file.write_bytes(psa(listed, swapped))
         return result
 
     client.export, client.batch = export, batch
 
 
-@pytest.mark.parametrize("virtual", [False, True])
-def test_clips_on_a_reordered_skeleton_are_mapped_to_rig_bones_by_name(tmp_path, virtual):
+@pytest.mark.parametrize("virtual, extra", [(False, False), (True, False), (False, True), (True, True)])
+def test_clips_on_a_reordered_skeleton_are_mapped_to_rig_bones_by_name(tmp_path, virtual, extra):
     root, _asset, record, client, _ = fixture(tmp_path)
     baseline, _ = pipeline.build(client, str(root), record, tmp_path / "baseline", "Character01", lambda *_: None, threading.Event())
     bones = read_mesh(client.export("mesh", MESH, client.work / "original")[0])["bones"]
-    _reordered_skeleton_client(client, bones, virtual=virtual)
+    _reordered_skeleton_client(client, bones, virtual=virtual, extra=extra)
     result, _ = pipeline.build(client, str(root), record, tmp_path / "reordered", "Character01", lambda *_: None, threading.Event())
     assert result["imported"] == baseline["imported"] and result["secondary"] == baseline["secondary"] == 1
     assert (tmp_path / "reordered/Animation/Clip01.bin").read_bytes() == (tmp_path / "baseline/Animation/Clip01.bin").read_bytes()

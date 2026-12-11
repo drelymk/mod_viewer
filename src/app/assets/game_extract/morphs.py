@@ -123,7 +123,9 @@ def sample_curves(sequence, names, frames=None):
     return dict(names=[name for name, _ in sampled], data=bytes(data))
 
 
-def export_morphs(mesh, captured, directory):
+def export_morphs(mesh, captured, directory, *, normals=True):
+    """Sparse per-component targets. ``normals=False`` writes zero normal deltas, so a shape keeps the
+    base normal (see ``Layout.morph_normals``)."""
     if not mesh.get("morphs"):
         return None
     data, components = bytearray(), []
@@ -141,7 +143,7 @@ def export_morphs(mesh, captured, directory):
             offset = len(data)
             for row in rows:
                 for local in inverse.get(row[-1], ()):
-                    data.extend(struct.pack("<I6f", local, *row[:6]))
+                    data.extend(struct.pack("<I6f", local, *(row[:6] if normals else (*row[:3], 0.0, 0.0, 0.0))))
                     if len(data) > 128 * 1024 * 1024:
                         raise ValueError("Captured morph data exceeds its size limit.")
             if len(data) > offset:
