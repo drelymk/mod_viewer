@@ -191,9 +191,14 @@ def test_build_asset_writes_proven_components_with_shared_texture(tmp_path, monk
     assert metadata["vb0_hash"] == vb0 and metadata["source"] == {
         "game": "nte", "character": "synthetic_char", "mesh": MESH}
     first, second, third = metadata["components"]
-    # Translucent sections are drawn; their blend mode and the material's own opacity are recorded.
-    assert [(item["blend_mode"], item.get("opacity")) for item in (first, second, third)] == [
-        ("opaque", None), ("opaque", None), ("translucent", 0.5)]
+    # Translucent sections are drawn; their blend mode and the material's own opacity go to Opacity.json.
+    assert all("blend_mode" not in item and "opacity" not in item for item in (first, second, third))
+    sidecar = json.loads((payload / "Opacity.json").read_text(encoding="utf-8"))
+    assert sidecar["format"] == "mod-viewer-opacity"
+    assert sidecar["objects"] == {vb0: [
+        {"index_offset": 0, "index_count": 6, "blend_mode": "opaque", "material": "mat_a"},
+        {"index_offset": 6, "index_count": 3, "blend_mode": "opaque", "material": "mat_b"},
+        {"index_offset": 9, "index_count": 3, "blend_mode": "translucent", "opacity": 0.5, "material": "mat_c"}]}
     assert (first["index_offset"], first["index_count"], first["vertex_count"]) == (0, 6, 4)
     assert (second["index_offset"], second["index_count"], second["vertex_count"]) == (6, 3, 3)
     assert first["component_name"].startswith(f"Object_{vb0} Component001 ")
@@ -265,8 +270,8 @@ def test_build_asset_records_no_opacity_outside_the_unit_range(tmp_path, monkeyp
 
     nte_assets.build_asset(client, "synthetic_char", tmp_path / "asset", threading.Event())
 
-    folder = tmp_path / "asset" / hashlib.sha256(MESH.encode("utf-8")).hexdigest()[:8]
-    third = json.loads((folder / "Metadata.json").read_text(encoding="utf-8"))["components"][2]
+    vb0 = hashlib.sha256(MESH.encode("utf-8")).hexdigest()[:8]
+    third = json.loads((tmp_path / "asset" / "Opacity.json").read_text(encoding="utf-8"))["objects"][vb0][2]
     assert third["blend_mode"] == "translucent" and "opacity" not in third
 
 

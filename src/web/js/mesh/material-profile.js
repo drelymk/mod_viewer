@@ -90,6 +90,8 @@ function createPlaceholder(name, bytes, colorSpace) {
 const DIFFUSE_PLACEHOLDER = createPlaceholder('diffuse', [255, 255, 255, 255], SRGBColorSpace);
 const NORMAL_PLACEHOLDER = createPlaceholder('normal', [128, 128, 255, 255], NoColorSpace);
 const PACKED_PLACEHOLDER = createPlaceholder('packed', [0, 0, 0, 255], NoColorSpace);
+// White keeps an unbound see-through mask from remapping any alpha away.
+const MASK_PLACEHOLDER = createPlaceholder('translucent_mask', [255, 255, 255, 255], NoColorSpace);
 
 const PLACEHOLDERS = Object.freeze({
   diffuse: DIFFUSE_PLACEHOLDER,
@@ -98,6 +100,7 @@ const PLACEHOLDERS = Object.freeze({
   light_map: PACKED_PLACEHOLDER,
   material_map: PACKED_PLACEHOLDER,
   emission_map: PACKED_PLACEHOLDER,
+  translucent_mask: MASK_PLACEHOLDER,
 });
 
 function validRef(ref) {
@@ -194,6 +197,8 @@ function createBindings(hasUv) {
     light_map: createBinding('light_map', primaryUv),
     material_map: createBinding('material_map', primaryUv),
     emission_map: createBinding('emission_map', primaryUv),
+    // The game's see-through mask of a masked part: a plain sampled input, never a texture role.
+    translucent_mask: createBinding('translucent_mask', primaryUv),
   };
 }
 
@@ -404,6 +409,19 @@ function unitOpacity(value) {
   return Number.isFinite(value) && value >= 0 && value <= 1 ? value : 1;
 }
 
+/**
+ * The game keeps a see-through pixel when its smoothstep value plus a dither in [0, 5/6) reaches 5/6,
+ * so the kept share is 6/5 of that value. The coverage is min(1, 1.2 * smoothstep(0, 1, red)).
+ */
+const MASK_COVERAGE_GAIN = 1.2;
+
+/** A see-through mask remap ``{offset, width}`` of a masked part, or null when absent or invalid. */
+function translucentMaskRemap(value) {
+  return value && Number.isFinite(value.offset) && Number.isFinite(value.width) && value.width > 0
+    ? { offset: value.offset, width: value.width }
+    : null;
+}
+
 function setStableMaterialNodes(material, state, fallbackColor) {
   const { bindings, hasUv, profile } = state;
   const fallbackNormal = orientedGeometryNormal;
@@ -427,6 +445,17 @@ function setStableMaterialNodes(material, state, fallbackColor) {
       ? bindings.diffuse.enabledNode.select(bindings.diffuse.textureNode.a, float(1))
       : float(1);
     material.opacityNode = diffuseAlpha.mul(float(state.opacity));
+  } else if (state.translucentMask) {
+    // The game dithers these see-through garments in its depth-writing pass; the coverage is its dither's
+    // expected value. Until the mask loads its placeholder is white, so the part shows fully.
+    const mask = bindings.translucent_mask;
+    const remapped = mask.textureNode.r
+      .sub(float(state.translucentMask.offset))
+      .div(float(state.translucentMask.width))
+      .clamp(0, 1);
+    const maskValue = mask.enabledNode.select(remapped, float(1));
+    const coverage = min(float(MASK_COVERAGE_GAIN).mul(smoothstep(float(0), float(1), maskValue)), float(1));
+    material.opacityNode = coverage.mul(float(state.opacity));
   }
 
   if (!state.packedResponse) return;
@@ -461,7 +490,10 @@ export function setViewerRimLook({ color: tint, strength }) {
 
 /** The active rim look, for diagnostics and tests. */
 export function getViewerRimLook() {
-  return { color: viewerRimTintNode.value.getHex(), strength: viewerRimScaleNode.value };
+  return {
+    color: viewerRimTintNode.value.getHex(),
+    strength: viewerRimScaleNode.value,
+  };
 }
 
 function applyViewerRim(state, result) {
@@ -792,6 +824,7 @@ class GameStandardNodeMaterial extends MeshStandardNodeMaterial {
 export function createGameMaterial(profile, fallbackColor, options = {}) {
   const hasUv = options.hasUv !== false;
   const packedResponse = hasPackedResponse(profile) && hasUv;
+  const seeThroughMask = hasUv && options.translucent !== true ? translucentMaskRemap(options.translucentMask) : null;
   const materialOptions = {
     side: DoubleSide,
     roughness: 1.0,
@@ -799,9 +832,15 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
     color: fallbackColor,
     // A translucent part blends over what is behind it and never hides it by depth.
     ...(options.translucent === true ? { transparent: true, depthWrite: false } : {}),
+    // A masked part with a see-through mask blends by the game's coverage while still writing depth, so its
+    // solid areas sort like an opaque part. A masked part without one ignores alpha.
+    ...(seeThroughMask ? { transparent: true, depthWrite: true, alphaTest: 0.001 } : {}),
   };
   const material = packedResponse
-    ? new GamePhysicalNodeMaterial({ ...materialOptions, specularIntensity: 1.0 })
+    ? new GamePhysicalNodeMaterial({
+        ...materialOptions,
+        specularIntensity: 1.0,
+      })
     : new GameStandardNodeMaterial(materialOptions);
   configureGameMaterial(material, profile, {
     packedResponse,
@@ -809,8 +848,24 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
     fallbackColor,
     translucent: options.translucent,
     opacity: options.opacity,
+    translucentMask: options.translucentMask,
   });
   return material;
+}
+
+/**
+ * Bind a loaded see-through mask texture to a masked part's material (null restores the placeholder).
+ * Returns whether anything changed.
+ */
+export function setGameMaterialTranslucentMask(material, texture) {
+  const binding = material?.userData?.gameMaterial?.bindings?.translucent_mask;
+  if (!binding) return false;
+  const enabled = texture != null;
+  const value = enabled ? texture : binding.placeholder;
+  const changed = binding.textureNode.value !== value || binding.enabledNode.value !== enabled;
+  binding.textureNode.value = value;
+  binding.enabledNode.value = enabled;
+  return changed;
 }
 
 /** Attach stable profile-specific TSL nodes to a material. */
@@ -841,6 +896,7 @@ export function configureGameMaterial(material, profile, options = {}) {
     hasUv,
     translucent: options.translucent === true,
     opacity: unitOpacity(options.opacity),
+    translucentMask: hasUv && options.translucent !== true ? translucentMaskRemap(options.translucentMask) : null,
     bindings: createBindings(hasUv),
     normalScaleNode: uniform(new Vector2(1, -1)),
     shadowThresholdNode: uniform(numericOr(profile?.shadow_threshold, 0.5)),

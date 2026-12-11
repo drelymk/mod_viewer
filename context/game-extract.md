@@ -71,6 +71,22 @@ Rules every game backend follows. Per-game proof lives in
   `*_error` fields); a failed optional stage (props, sequences, facial curves,
   layers) never blocks clips.
 
+## Component opacity (`Opacity.json`)
+
+- The Asset folder's `Opacity.json` (`app/assets/opacity.py`) holds each component's authored
+  `blend_mode` and optional `opacity`, plus for a masked component a `translucent_mask` (a
+  GameTextures `.dds` whose red channel is the see-through mask), `mask_offset` ([-1, 1]) and
+  `mask_width` ((0, 4]) remapping it. Keyed by object folder (relative to the Asset folder) plus
+  `index_offset`/`index_count`, never by name. The loader reads only this file; `Metadata.json`
+  component fields are ignored, and an unusable file warns (`opacity_invalid`) and draws opaque.
+- Material facts come from `game_extract/materials.py` (blend family through the parent chain,
+  scalar from the instance). NTE writes the file with its Asset; WuWa rig extraction writes
+  it as an optional sidecar installed with the others and kept when a run writes none. A failed
+  read is reported (`opacity_error`, `unread_opacity`) and never blocks clips.
+- An entry may name `diffuse`, a `.dds` below the Asset's `GameTextures` folder (the material's
+  base color, written unchanged). The loader uses it only for a part the capture bound no Diffuse
+  to. The folder installs with the file; a new `Opacity.json` without textures retires an old one.
+
 ## Installation
 
 - Stage all sidecars, then revalidate registry, geometry and sidecar revisions

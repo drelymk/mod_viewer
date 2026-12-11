@@ -51,6 +51,8 @@ class AssetMeshPart:
     # Authored viewer blend (``opaque``/``masked``/``translucent``) and material opacity in [0, 1].
     blend_mode: str | None = None
     opacity: float | None = None
+    # The game's see-through mask texture ({"uri", "offset", "width"}) of a masked part; not a texture role.
+    translucent_mask: dict | None = None
 
     @property
     def asset_source(self):
@@ -173,6 +175,7 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
             "material_profile_id": profile.id,
             "blend_mode": part.blend_mode,
             "opacity": part.opacity,
+            "translucent_mask": part.translucent_mask,
             "asset_source": part.asset_source,
             "asset_fill": asset_fill,
             "fill_reason": ("missing_mod_coverage" if asset_fill

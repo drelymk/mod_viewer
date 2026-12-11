@@ -547,6 +547,36 @@ def test_metadata_migration_rejects_ambiguous_legacy_key(tmp_path, kind):
                for mesh in payload["meshes"].values())
 
 
+def test_saved_manual_texture_is_dropped_when_its_file_is_gone(tmp_path):
+    """A stale pin must not hide the automatic texture it no longer matches."""
+    (tmp_path / "kept.png").write_bytes(b"synthetic image")
+    payload = _migration_payload()
+    payload["meshes"]["component-02"] = {
+        "identity": {"version": 5, "key": (
+            'mesh:[5,"source-02.ini","Component02",null,null,'
+            '[3,0,0],[null,null,null,null,null,null,null]]')},
+        "component": "Component02", "drawindexed": [3, 0, 0],
+        "texture_options": [],
+    }
+    keys = {name: entry["identity"]["key"]
+            for name, entry in payload["meshes"].items()}
+    saved = {"textures": {
+        keys["component-01"]: {"tex_key": "kept.png", "label": "Kept",
+                               "manual": True},
+        keys["component-02"]: {"tex_key": "gone.png", "label": "Gone",
+                               "manual": True},
+    }}
+
+    def publish(path, _role):
+        return "/texture/kept" if os.path.isfile(path) else None
+
+    metadata.hydrate_textures(
+        str(tmp_path), payload, saved, texture_source=publish)
+    assert payload["meshes"]["component-01"]["saved_texture_override"] == \
+        "diffuse::kept.png"
+    assert "saved_texture_override" not in payload["meshes"]["component-02"]
+
+
 def test_mesh_semantics_include_conditional_texture_roles_without_geometry(
         tmp_path):
     for name in ("base.png", "alt.png", "normal.png", "normal-alt.png",
