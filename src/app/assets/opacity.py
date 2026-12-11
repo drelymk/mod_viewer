@@ -126,10 +126,7 @@ def validate(raw):
         for row in rows:
             if not isinstance(row, dict) or row.get("blend_mode") not in BLEND_MODES:
                 raise ValueError("Opacity.json components need a supported blend mode.")
-            opacity = row.get("opacity")
-            if opacity is not None and (isinstance(opacity, bool) or not isinstance(opacity, (int, float))
-                                        or not 0.0 <= opacity <= 1.0):
-                raise ValueError("Opacity.json opacity must be a number in [0, 1].")
+            opacity = _real(row.get("opacity"), 0.0, 1.0, "opacity", True)
             identity = key, _integer(row.get("index_offset")), _integer(row.get("index_count"))
             if identity in result:
                 raise ValueError("Opacity.json lists a component twice.")
@@ -141,7 +138,7 @@ def validate(raw):
                                                  or mask_offset is None or mask_width is None):
                 raise ValueError("Opacity.json translucent_mask needs a masked component with mask_offset and mask_width.")
             result[identity] = Component(
-                row["blend_mode"], None if opacity is None else float(opacity),
+                row["blend_mode"], opacity,
                 None if diffuse is None else _texture_path(diffuse),
                 None if translucent_mask is None else _texture_path(translucent_mask, "translucent_mask"),
                 mask_offset, mask_width)

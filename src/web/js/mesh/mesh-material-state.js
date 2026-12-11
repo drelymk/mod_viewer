@@ -68,9 +68,7 @@ export function replaceMeshMaterial(mesh, profile, metadata = {}, { render = tru
     hasUv: !!mesh.geometry?.attributes?.uv,
     translucent: mesh.userData.translucent === true,
     opacity: mesh.userData.materialOpacity,
-    translucentMask: mesh.userData.translucentMask
-      ? { offset: mesh.userData.translucentMask.offset, width: mesh.userData.translucentMask.width }
-      : undefined,
+    translucentMask: mesh.userData.translucentMask,
   });
   try {
     mesh.material = nextMaterial;

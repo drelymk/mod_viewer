@@ -930,6 +930,19 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
             total += len(data)
         return f"{opacity_sidecar.TEXTURE_FOLDER}/{stored[texture]}"
 
+    def stored_texture(component, texture, failure):
+        """:func:`stored_name` of *texture*, or None when there is none to read or it cannot be read (recorded)."""
+        if not texture or read_texture is None:
+            return None
+        try:
+            return stored_name(texture)
+        except ExtractionCancelled:
+            raise
+        except (ValueError, KeyError, TypeError, OSError) as error:
+            unread.append(dict(object=component["object"], index_offset=component["first_index"], texture=texture,
+                               reason=str(error) if isinstance(error, ValueError) else failure))
+            return None
+
     for index in sorted(sources):
         package, first = sources[index]
         component = captured[index]
@@ -947,33 +960,18 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
             unread.append(dict(object=component["object"], index_offset=component["first_index"],
                                reason=str(error) if isinstance(error, ValueError) else "The material could not be read."))
             continue
-        name = mask = None
         mode = blend_mode(facts["blend"])
         texture = facts["params"].get(diffuse) if diffuse and mode == "translucent" else None
         switched = mode == "masked" and bool(facts["switch"])
         mask_texture = facts["params"].get(mask_parameter) if switched and mask_parameter else None
-        if texture and read_texture is not None:
-            try:
-                name = stored_name(texture)
-            except ExtractionCancelled:
-                raise
-            except (ValueError, KeyError, TypeError, OSError) as error:
-                unread.append(dict(object=component["object"], index_offset=component["first_index"], texture=texture,
-                                   reason=str(error) if isinstance(error, ValueError) else "The material texture could not be read."))
-        if mask_texture and read_texture is not None:
-            try:
-                mask = stored_name(mask_texture)
-            except ExtractionCancelled:
-                raise
-            except (ValueError, KeyError, TypeError, OSError) as error:
-                unread.append(dict(object=component["object"], index_offset=component["first_index"], texture=mask_texture,
-                                   reason=str(error) if isinstance(error, ValueError)
-                                   else "The translucent mask texture could not be read."))
+        name = stored_texture(component, texture, "The material texture could not be read.")
+        mask = stored_texture(component, mask_texture, "The translucent mask texture could not be read.")
         objects.setdefault(component["object"], []).append(opacity_sidecar.entry(
             component["first_index"], component["index_count"], mode, facts["opacity"],
             material.rsplit("/", 1)[-1], name, translucent_mask=mask,
             mask_offset=mask_range[0] if mask else None, mask_width=mask_range[1] if mask else None))
     return objects, unread, textures
+
 
 def _game_texture_reader(client, cancel):
     """``read(package)`` giving a game texture's stored top mip as DDS bytes, trying the HD then the UHD tier."""

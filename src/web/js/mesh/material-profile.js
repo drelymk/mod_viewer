@@ -848,7 +848,7 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
     fallbackColor,
     translucent: options.translucent,
     opacity: options.opacity,
-    translucentMask: options.translucentMask,
+    translucentMask: seeThroughMask,
   });
   return material;
 }

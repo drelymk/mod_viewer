@@ -553,7 +553,7 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
     hasUv: !!data.uv,
     translucent,
     opacity: data.opacity,
-    translucentMask: maskSource ? { offset: maskSource.offset, width: maskSource.width } : undefined,
+    translucentMask: maskSource,
   });
 
   const mesh = new THREE.Mesh(geo, mat);

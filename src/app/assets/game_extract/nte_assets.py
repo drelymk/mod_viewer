@@ -165,10 +165,6 @@ class _State:
             raise ValueError("The game metadata is incomplete.")
         return rows
 
-    def material(self, package):
-        """Blend mode, alpha clip value, opacity and texture parameters of one material package (cached)."""
-        return self.reader.facts(package)
-
     def texture(self, package):
         """The decoded top mip of one texture (cached); raises ValueError with a portable reason."""
         if package not in self.textures:
@@ -196,7 +192,7 @@ def _sections(state, package, mesh, folder):
             # An empty slot has no blend mode or texture to prove, so the section is not drawn.
             state.skipped.append(dict(mesh=package, material=None, reason="The mesh section's material slot is empty."))
             continue
-        facts = state.material(material)
+        facts = state.reader.facts(material)
         base = facts["params"].get("BaseColor")
         reason, texture = None, None
         try:
