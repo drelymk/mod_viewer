@@ -46,11 +46,11 @@ clip a further prop); a prop with none for that clip shows for its whole track.
 
 import numpy as np
 
-from app.assets.animation_conversion import ReferencePoseMismatch, convert_clip
+from app.assets.animation_conversion import ReferencePoseMismatch, convert_clip, inverse_order
 from app.assets.animations import MAX_PROP_BONES, PROP_AFFINE_TRACK_LAYOUT
 from .mecanim import qfrom_basis
 from .native import read_limited
-from .pipeline import MAX_ANIMATION_BYTES, document, exported_file, package_name, rest_worlds, sequence, source_skeleton
+from .pipeline import MAX_ANIMATION_BYTES, document, exported_file, package_name, rest_worlds, sequence, skeleton_order, source_skeleton
 from .runtime import ExtractionCancelled, check_cancelled, list_packages
 from .wuwa_props import CHARACTER_ROOT, mesh_parts
 
@@ -253,9 +253,20 @@ def convert(client, package, item, bones, cache):
         skeleton = package_name(properties.get("Skeleton", {}).get("ObjectPath"))
         if skeleton not in cache:
             cache[skeleton] = dict(bones=source_skeleton(client, skeleton))
-        frames, binary = convert_clip(data, dict(bones=bones), properties["SequenceLength"], reference=cache[skeleton],
-                                      authored_bones=[row["BoneTreeIndex"] for row in properties["TrackToSkeletonMapTable"]],
-                                      scales=True)
+        source = cache[skeleton]["bones"]
+        authored = [row["BoneTreeIndex"] for row in properties["TrackToSkeletonMapTable"]]
+        # A Skeleton may list the mesh's bones in another order (proven by name, as for character clips):
+        # the reference and the track map are then read in mesh order.
+        order = skeleton_order(source, bones)
+        if order is not None:
+            inverse = inverse_order(order, len(bones), len(source))
+            if any(type(bone) is not int or not 0 <= bone < len(inverse) or inverse[bone] is None for bone in authored):
+                raise ValueError("The prop animation tracks a bone its mesh lacks.")
+            source = [{**source[row], "parent": bone["parent"]} for bone, row in zip(bones, order)]
+            authored = [inverse[bone] for bone in authored]
+        frames, binary = convert_clip(data, dict(bones=bones), properties["SequenceLength"], reference=dict(bones=source),
+                                      authored_bones=authored, scales=True, order=order,
+                                      file_bones=None if order is None else len(cache[skeleton]["bones"]))
     if frames != properties["NumFrames"]:
         raise ValueError("Prop animation frame count differs from its sequence metadata.")
     return frames, binary

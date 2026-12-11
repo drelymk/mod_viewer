@@ -22,6 +22,10 @@ Rules every game backend follows. Per-game proof lives in
   commands, while waiting and on completion; exceeding per-file or cumulative
   output budgets terminates through the failure path (polling may overshoot; it is
   not a quota).
+- A package imported by another (a clip's Skeleton) must resolve to the same copy as a path lookup:
+  the helper points every IoStore package id at the copy its path resolves to (the archive read
+  last, so live patches win). Otherwise a clip decodes against a base copy of a since-extended
+  Skeleton and its tracks land on the wrong bones (NTE `PatchPaks`).
 - Never publish private configuration, keys or native logs.
 - NTE is the one exception to pinned keys: its AES key is user-supplied and stored only in local
   config (see [game-extract-nte.md](game-extract-nte.md)).

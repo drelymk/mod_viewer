@@ -55,7 +55,8 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   both lists hold the same unique names under the same parent names
   (`pipeline.skeleton_order`); the clip's own rows must still match that Skeleton, and
   track maps, keyed bones, layer masks and output rows are all in rig order. Any other
-  difference stays incompatible.
+  difference stays incompatible. Prop sequences (`wuwa_blueprint_props.convert`, shared by NTE) use the
+  same mapping against the prop mesh's bones.
 
 ## Secondary layers
 

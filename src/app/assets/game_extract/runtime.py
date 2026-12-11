@@ -14,7 +14,7 @@ from .bundle import runtime_directory
 
 EXTRACTION = "wuwa"  # game-folder extraction id; also the persisted report `game`
 PARSER_COMMIT = "cb909733773daea9015a67f6955d6f2ec24d3629"
-VERSION = "direct-10-" + PARSER_COMMIT[:12]
+VERSION = "direct-12-" + PARSER_COMMIT[:12]
 # Helper changes that leave discovery metadata unchanged keep existing game indexes valid.
 INDEX_VERSION = "direct-4-" + PARSER_COMMIT[:12]
 MAX_RESPONSE = 32 * 1024 * 1024
@@ -192,6 +192,13 @@ class Client:
         if any(not isinstance(package, str) or not package.startswith("Client/Content/") for package in packages):
             raise ValueError("The game search returned unsupported package identities.")
         return packages
+
+    def names(self, package):
+        """The strings of a package's name table (bounded)."""
+        names = self.call("names", path=package).get("names")
+        if not isinstance(names, list) or len(names) > 65536 or any(not isinstance(name, str) or len(name) > 1024 for name in names):
+            raise ValueError("The game name table is unsupported.")
+        return names
 
     def folders(self, folder):
         result = self.call("folders", folder=folder)

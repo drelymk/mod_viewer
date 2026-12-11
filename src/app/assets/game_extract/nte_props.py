@@ -1,12 +1,14 @@
 """Neverness To Everness props a clip's spawn notify puts on a socket.
 
 A clip (or a montage that plays one clip as it is) can carry a ``BP_SpawnClientActorNS_C``
-notify state: it spawns a Blueprint on a socket of the character for the notify's window and
-destroys it when the notify ends. Everything is read from the game data:
+notify state: it spawns a Blueprint on a socket of the character, which lives until the notify ends
+or its life span runs out. Everything is read from the game data:
 
-- Window: the notify's trigger and end times. A prop is exported only when the notify is timed in
-  absolute seconds and ``EndNotifyDestroy`` is on, and a ``SpanLife`` shorter than the notify (which
-  may cut the prop earlier) is refused rather than guessed.
+- Window: the window runs from the notify's trigger to the earliest of the notify end (when
+  ``EndNotifyDestroy`` is on), the trigger plus ``SpanLife`` (the spawned actor's life span; 0 means
+  none), and the clip end. A prop is exported only when the notify is timed in absolute seconds and
+  something ends it. Rows omit settings equal to the class default: an omitted ``SpanLife`` is 0 and an
+  omitted ``EndNotifyDestroy`` false (the game only ever stores them non-zero and true).
 - Placement: the notify's socket is a ``SkeletalMeshSocket`` of the character's Skeleton (bone plus
   relative transform), or a bone; the notify's ``OffsetTransform`` composes on top.
 - Geometry: the Blueprint's single skeletal- or static-mesh component (construction script, no
@@ -34,11 +36,12 @@ import re
 
 import numpy as np
 
+from app.assets.animation_conversion import keys_hold_pose
 from app.assets.animations import MAX_PROP_BONES
 from . import wuwa_effect_settings as transforms
-from .native import read_mesh
+from .native import read_limited, read_mesh
 from .nte_assets import _State
-from .pipeline import document, package_name, rest_worlds
+from .pipeline import MAX_ANIMATION_BYTES, document, exported_file, package_name, rest_worlds
 from .runtime import ExtractionCancelled, check_cancelled, list_packages
 from .wuwa_blueprint_props import _identity, _still_sets, in_component_space, prepare, sequence_items, skeleton_of, write_tracks
 from .wuwa_effect_props import ClipPoses
@@ -48,6 +51,7 @@ MAX_USES = 512
 MAX_BLUEPRINT_DEPTH = 4
 MAX_MONTAGES = 8
 WEAPON_FOLDER = "Client/Content/Blueprints/Weapon/Player/"
+CHARACTER_BLUEPRINTS = "Client/Content/Blueprints/Character/Player/"
 SOCKET_ROW = "SkeletalMeshSocket"
 COMPONENTS = ("SkeletalMeshComponent", "StaticMeshComponent")
 VARIABLE_SUFFIX = "_GEN_VARIABLE"
@@ -171,9 +175,10 @@ def _chain(client, package, cache, cancel):
         if rows is None:
             break
         chain.append(rows)
-        parents = {package_name(row["SuperStruct"].get("ObjectPath")) for row in rows
+        parents = {package_name(parent.get("ObjectPath")) for row in rows
                    if isinstance(row, dict) and row.get("Type") == "BlueprintGeneratedClass"
-                   and isinstance(row.get("SuperStruct"), dict)}
+                   for parent in (row.get("Super"), row.get("SuperStruct")) if isinstance(parent, dict)}
+        parents.discard("")
         package = next(iter(parents)) if len(parents) == 1 else ""
     return chain
 
@@ -194,13 +199,51 @@ def _name_map(value):
     return {item["Key"]: item.get("Value") for item in value if isinstance(item, dict) and isinstance(item.get("Key"), str)}
 
 
-def blueprint(client, package, cache, cancel):
-    """``{mesh, static, anim_class, overrides, montages, tags, sockets, equippable}`` of a spawn Blueprint; a ValueError says why not.
+def _component(node, template, roots, hidden_ok=False):
+    """``{mesh, static, anim_class, overrides, tags, single_node, hidden}`` of one mesh component; a ValueError says why
+    not. A component hidden by default is refused unless ``hidden_ok``."""
+    parent = node.get("ParentComponentOrVariableName")
+    if template is None or parent not in (None, "DefaultSceneRoot") or not _identity(template) or not _identity(roots.get(parent or "", {})):
+        raise ValueError("The prop component has its own offset or an unsupported parent.")
+    hidden = template.get("bVisible") is False or template.get("bHiddenInGame") is True
+    if hidden and not hidden_ok:
+        raise ValueError("The prop component is hidden by default.")
+    static = "StaticMeshComponent" in str(node["ComponentClass"].get("ObjectName", ""))
+    mesh = template.get("StaticMesh" if static else "SkeletalMesh")
+    mesh = package_name(mesh.get("ObjectPath")) if isinstance(mesh, dict) else ""
+    if not mesh:
+        raise ValueError("The prop component names no readable mesh.")
+    anim = template.get("AnimClass")
+    anim = package_name(anim.get("ObjectPath")) if isinstance(anim, dict) else ""
+    mode = template.get("AnimationMode")
+    single = None
+    if mode == "EAnimationMode::AnimationSingleNode":
+        data = template.get("AnimationData")
+        data = data if isinstance(data, dict) else {}
+        played = data.get("AnimToPlay")
+        single = package_name(played.get("ObjectPath")) if isinstance(played, dict) else ""
+        if data.get("SavedPosition", 0.0) != 0 or data.get("SavedPlayRate", 1.0) != 1 or data.get("bSavedPlaying") is False:
+            raise ValueError("The prop's single animation does not play from its start at normal speed.")
+    elif mode not in (None, "EAnimationMode::AnimationBlueprint"):
+        raise ValueError("The prop component uses an animation mode extraction cannot reproduce.")
+    overrides = [package_name(item.get("ObjectPath")) if isinstance(item, dict) else "" for item in template.get("OverrideMaterials") or []]
+    tags = template.get("ComponentTags")
+    return dict(mesh=mesh, static=static, anim_class=anim, overrides=overrides,
+                tags=[tag for tag in tags if isinstance(tag, str)] if isinstance(tags, list) else [], single_node=single, hidden=hidden)
+
+
+def blueprint(client, package, cache, cancel, *, several=False):
+    """``{mesh, static, anim_class, overrides, montages, tags, sockets, equippable, single_node}`` of a spawn Blueprint;
+    a ValueError says why not.
 
     The Blueprint (with its ancestors) must declare exactly one skeletal- or static-mesh component, attached to
     the default scene root, without a relative offset, visible by default. ``montages`` maps the
     Blueprint's ``WeaponSkillMontageMap`` keys to montage packages; ``tags`` are its mesh component's tags,
-    ``sockets`` its ``ParentSocketMap`` and ``equippable`` whether it has an ``UnEquipSocketMap``."""
+    ``sockets`` its ``ParentSocketMap``, ``equippable`` whether it has an ``UnEquipSocketMap``, and ``single_node``
+    the component's animation: None in animation Blueprint mode, "" in single-node mode with no sequence, else the
+    single-node sequence package (played from its start at normal speed). With ``several`` the Blueprint may
+    declare any number of such components (at least one), hidden by default or not (``hidden``): they are listed under
+    ``components`` instead."""
     chain = _chain(client, package, cache, cancel)
     if not chain:
         raise ValueError("The prop blueprint could not be read.")
@@ -220,63 +263,84 @@ def blueprint(client, package, cache, cancel):
             elif kind == "SceneComponent" and isinstance(name, str) and name.endswith(VARIABLE_SUFFIX):
                 roots[name[:-len(VARIABLE_SUFFIX)]] = properties
     montages, sockets, unequip = (_default(chain, key) for key in ("WeaponSkillMontageMap", "ParentSocketMap", "UnEquipSocketMap"))
-    if len(nodes) != 1:
+    if not nodes or (len(nodes) != 1 and not several):
         raise ValueError("The prop blueprint does not have exactly one mesh component.")
-    variable, node = next(iter(nodes.items()))
-    template = templates.get(variable)
-    parent = node.get("ParentComponentOrVariableName")
-    if template is None or parent not in (None, "DefaultSceneRoot") or not _identity(template) or not _identity(roots.get(parent or "", {})):
-        raise ValueError("The prop component has its own offset or an unsupported parent.")
-    if template.get("bVisible") is False or template.get("bHiddenInGame") is True:
-        raise ValueError("The prop component is hidden by default.")
-    static = "StaticMeshComponent" in str(node["ComponentClass"].get("ObjectName", ""))
-    mesh = template.get("StaticMesh" if static else "SkeletalMesh")
-    mesh = package_name(mesh.get("ObjectPath")) if isinstance(mesh, dict) else ""
-    if not mesh:
-        raise ValueError("The prop component names no readable mesh.")
-    anim = template.get("AnimClass")
-    anim = package_name(anim.get("ObjectPath")) if isinstance(anim, dict) else ""
-    overrides = [package_name(item.get("ObjectPath")) if isinstance(item, dict) else "" for item in template.get("OverrideMaterials") or []]
+    parts = [_component(node, templates.get(variable), roots, several) for variable, node in sorted(nodes.items())]
     keyed = {key: package_name(value.get("ObjectPath")) for key, value in _name_map(montages).items() if isinstance(value, dict)}
-    tags = template.get("ComponentTags")
-    return dict(mesh=mesh, static=static, anim_class=anim, overrides=overrides, montages=keyed,
-                tags=[tag for tag in tags if isinstance(tag, str)] if isinstance(tags, list) else [],
-                sockets=_name_map(sockets), equippable=bool(_name_map(unequip)))
+    common = dict(montages=keyed, sockets=_name_map(sockets), equippable=bool(_name_map(unequip)))
+    return dict(common, components=parts) if several else dict(parts[0], **common)
 
 
-def weapon_package(character):
-    """The equipped weapon Blueprint package named after a character folder ``<number>_<name>``, or ""."""
-    name = re.match(r"\d+_([A-Za-z0-9]+)", character.rsplit("/", 1)[-1])
-    return f"{WEAPON_FOLDER}Weapon_Player_{name.group(1).capitalize()}" if name else ""
+def character_blueprint(character):
+    """The character Blueprint package of a character folder ``.../<number>_<name>`` (the game names it ``player_<folder>``)."""
+    folder = character.rsplit("/", 1)[-1]
+    return f"{CHARACTER_BLUEPRINTS}player_{folder}" if re.fullmatch(r"\d+_[A-Za-z0-9_]+", folder) else ""
+
+
+def weapon_package(names):
+    """The one weapon Blueprint a character Blueprint's name table references, or "".
+
+    The character Blueprint's class defaults hold the weapon as a soft class reference (their other fields do not
+    parse), so its name table keeps the weapon's package path and class name. A class ``<name>_C`` counts when the
+    table also holds ``/Game/<weapon folder>/<name>``, or that path without a trailing ``_<number>`` (Unreal stores
+    an FName's number apart from its string, so ``Weapon_Player_Mint_2`` is ``Weapon_Player_Mint`` plus 2)."""
+    folder = "/Game/" + WEAPON_FOLDER.removeprefix("Client/Content/")
+    paths = {name[len(folder):].casefold() for name in names if name.startswith(folder) and "/" not in name[len(folder):]}
+    found = set()
+    for name in names:
+        if not name.endswith("_C") or "/" in name:
+            continue
+        base = name[:-2]
+        numbered = re.fullmatch(r"(.+)_(0|[1-9]\d*)", base)
+        if base.casefold() in paths or (numbered and numbered.group(1).casefold() in paths):
+            found.add(WEAPON_FOLDER + base)
+    return found.pop() if len(found) == 1 else ""
 
 
 def equipped_weapon(client, character, cache, cancel):
-    """``{blueprint, tag, socket, mesh, montage}`` of the character's equipped weapon, or a ValueError saying why not.
+    """``(blueprint, [{tag, socket, mesh, montage, part}])`` of the character's equipped weapon, one entry per mesh
+    component, or a ValueError saying why not.
 
-    The Blueprint is ``Weapon_Player_<Name>`` for a character folder ``<number>_<name>``. It must be an
-    equippable weapon (it has an ``UnEquipSocketMap``) whose one mesh component's tag is in its
-    ``ParentSocketMap``; that entry is the socket the weapon is held on. The mesh is the Blueprint's own when
-    it lies in the character's folder, else the character folder's one weapon mesh on the skeleton the
-    Blueprint's animation Blueprint targets."""
-    package = weapon_package(character)
+    The Blueprint is the one weapon class the character Blueprint references (``weapon_package``). Each of its mesh
+    components must carry exactly one tag of its ``ParentSocketMap``; that entry is the socket the piece is held on
+    (dual weapons are two pieces, one per hand). A piece's mesh is the component's own when it lies in the character's
+    folder, else the character folder's one weapon mesh on the skeleton the component's animation Blueprint targets.
+    ``hidden`` marks a piece hidden by default (shown only where notifies show it)."""
+    owner = character_blueprint(character)
+    if not owner:
+        raise ValueError("The character folder names no character blueprint.")
+    try:
+        names = client.names(owner)
+    except ExtractionCancelled:
+        raise
+    except (ValueError, OSError) as error:
+        raise ValueError("The character blueprint could not be read.") from error
+    package = weapon_package(names)
     if not package:
-        raise ValueError("The character folder names no weapon blueprint.")
-    part = blueprint(client, package, cache, cancel)
-    tags = [tag for tag in part["tags"] if tag in part["sockets"]]
-    if not part["equippable"] or len(tags) != 1 or not part["sockets"][tags[0]]:
-        raise ValueError("The weapon blueprint is not an equippable weapon held on one socket.")
-    mesh = part["mesh"]
-    if not mesh.startswith(character + "/"):
-        rows = _rows(client, part["anim_class"], cache, cancel) if part["anim_class"] else None
-        targets = {package_name((_properties(row).get("TargetSkeleton") or {}).get("ObjectPath"))
-                   for row in rows or [] if isinstance(row, dict) and row.get("Type") == "AnimBlueprintGeneratedClass"}
-        meshes = [candidate for candidate in list_packages(client, "SkeletalMesh", character, cancel)
-                  if "weapon" in candidate.removeprefix(character + "/").casefold()
-                  and skeleton_of(_rows(client, candidate, cache, cancel) or []) in targets - {""}]
-        if len(meshes) != 1:
-            raise ValueError("The weapon mesh is not in the character's folder.")
-        mesh = meshes[0]
-    return dict(blueprint=package, tag=tags[0], socket=part["sockets"][tags[0]], mesh=mesh, montage=part["montages"].get(tags[0], ""))
+        raise ValueError("The character blueprint does not name one weapon blueprint.")
+    weapon = blueprint(client, package, cache, cancel, several=True)
+    pieces = []
+    for part in weapon["components"]:
+        tags = [tag for tag in part["tags"] if tag in weapon["sockets"]]
+        if len(tags) != 1 or not weapon["sockets"][tags[0]]:
+            raise ValueError("A weapon component is not held on exactly one socket.")
+        mesh = part["mesh"]
+        if not mesh.startswith(character + "/"):
+            rows = _rows(client, part["anim_class"], cache, cancel) if part["anim_class"] else None
+            targets = {package_name((_properties(row).get("TargetSkeleton") or {}).get("ObjectPath"))
+                       for row in rows or [] if isinstance(row, dict) and row.get("Type") == "AnimBlueprintGeneratedClass"}
+            meshes = [candidate for candidate in list_packages(client, "SkeletalMesh", character, cancel)
+                      if "weapon" in candidate.removeprefix(character + "/").casefold()
+                      and skeleton_of(_rows(client, candidate, cache, cancel) or []) in targets - {""}]
+            if len(meshes) != 1:
+                raise ValueError("The weapon mesh is not in the character's folder.")
+            # The Blueprint's material overrides belong to its own mesh.
+            part = dict(part, mesh=meshes[0], overrides=[])
+        pieces.append(dict(tag=tags[0], socket=weapon["sockets"][tags[0]], mesh=part["mesh"], hidden=part["hidden"],
+                           montage=weapon["montages"].get(tags[0], ""), part=dict(part, montages={}, sockets={}, equippable=False)))
+    if len({piece["tag"] for piece in pieces}) != len(pieces):
+        raise ValueError("Two weapon components share a tag.")
+    return package, pieces
 
 
 def _segments(properties):
@@ -324,73 +388,104 @@ def weapon_spawns(client, character, clip_weapon, unmapped, cache, cancel):
     """``({clip: [spawn]}, [(source, clip, reason)])``: the equipped weapon as spawn facts for ``extract``.
     ``unmapped`` lists ``(montage, [clip ids])`` of montages with weapon notifies that map to no single clip.
 
-    Only a clip with a weapon notify for the weapon's tag (or for every weapon) shows it; nothing else says
-    the weapon is drawn. Then it is held for the whole clip except where such a notify hides it (every window of
-    ``bHideWeapon``, or of a hidden-map entry for the weapon's tag). A notify that plays a weapon montage
-    section animates the weapon for the section's length (at most its window); the rest is the weapon at rest
-    on its socket. A clip with a weapon notify that is unreadable, untimed, has settings this reader does not
-    know, or plays a section that cannot be proven is left without the weapon."""
+    Each weapon piece (``equipped_weapon``) is its own spawn. Only a clip with a weapon notify for one of the pieces'
+    tags (or for every weapon) shows the weapon; nothing else says it is drawn. Then every piece is held for the whole
+    clip (a piece hidden by default only inside the windows whose hidden map shows its tag) except where such a notify
+    hides it (every window of ``bHideWeapon``, or of a hidden-map entry for the piece's tag; an entry the notify never
+    reverts lasts to the clip end, and is refused unless the window reaches that end). A
+    notify that plays a weapon montage section for the piece's tag animates it for the section's length (at most its
+    window); the rest is the piece at rest on its socket. A clip with a weapon notify that is unreadable, untimed, has
+    settings this reader does not know, or plays a section that cannot be proven is left without the weapon."""
     skipped, spawns = [], {}
-    package = weapon_package(character) or character
     try:
-        weapon = equipped_weapon(client, character, cache, cancel)
+        package, pieces = equipped_weapon(client, character, cache, cancel)
     except ExtractionCancelled:
         raise
     except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
         reason = str(error) if isinstance(error, ValueError) else "The weapon could not be read."
-        return {}, [(package, clip, reason) for clip in sorted(clip_weapon)]
+        return {}, [(character_blueprint(character) or character, clip, reason) for clip in sorted(clip_weapon)]
     # A montage that plays several clips, or one among others, times the weapon in montage seconds; the
     # windows cannot be placed on a clip, so those clips get no weapon rather than a wrong one.
     blocked = {}
     for source, clips in unmapped:
         for clip in clips:
             blocked.setdefault(clip, source)
-    base = dict(unreadable=False, extra=[], blueprint=weapon["blueprint"], socket=weapon["socket"], offset=None, tag=None, montage="",
-                section=None, end_destroy=True, span_life=None, mesh=weapon["mesh"])
     skipped += [(source, clip, "A montage with weapon notifies plays this clip among others, so its windows cannot be placed.")
                 for clip, source in sorted(blocked.items())]
+    tags = {piece["tag"] for piece in pieces}
     for clip, (duration, facts) in sorted(clip_weapon.items()):
         check_cancelled(cancel)
         if clip in blocked:
             continue
-        hides, plays, reason = [], [], ""
-        for fact in facts:
-            if fact["unreadable"] or fact["extra"] or fact["start"] is None or fact["end"] is None:
-                reason = "A weapon notify is unreadable, untimed or has settings extraction cannot reproduce."
+        found, reason = [], ""
+        # A notify for any piece's tag (or every weapon) shows the weapon actor is drawn: every piece is held.
+        if not any("*" in fact["hides"] or tags & set(fact["hides"] + fact["holds"] + fact["shows"] + fact["reveals"])
+                   or (fact["plays"] and fact["plays"][0] in tags)
+                   or fact["unreadable"] or fact["blocked"] or fact["start"] is None or fact["end"] is None for fact in facts):
+            continue
+        unverified = sorted({name for fact in facts for name in fact["unverified"]})
+        for piece in pieces:
+            base = dict(unreadable=False, unverified=unverified,
+                        attach=None, blueprint=package, socket=piece["socket"], offset=None, tag=None, montage="",
+                        section=None, end_destroy=True, span_life=0.0, mesh=piece["mesh"], part=piece["part"])
+            hides, plays, visible = [], [], [] if piece.get("hidden") else [(0.0, duration)]
+            for fact in facts:
+                if fact["unreadable"] or fact["start"] is None or fact["end"] is None:
+                    reason = "A weapon notify is unreadable or untimed."
+                    break
+                if fact["blocked"]:
+                    reason = "A weapon notify has settings extraction cannot reproduce: " + ", ".join(fact["blocked"]) + "."
+                    break
+                window = (fact["start"], min(fact["end"], duration))
+                if "*" in fact["hides"] or piece["tag"] in fact["hides"]:
+                    hides.append(window)
+                if piece["tag"] in fact["holds"]:
+                    # Hidden from the window's start and not shown again: readable only when the window reaches the clip end.
+                    if window[1] < duration - AGREEMENT:
+                        reason = "A weapon notify hides a weapon piece without showing it again before the clip ends."
+                        break
+                    hides.append((window[0], duration))
+                if piece["tag"] in fact["shows"]:
+                    visible.append(window)
+                if piece.get("hidden") and piece["tag"] in fact["reveals"]:
+                    # Shown from the window's start and not hidden again: the same rule as a lasting hide.
+                    if window[1] < duration - AGREEMENT:
+                        reason = "A weapon notify shows a hidden weapon piece without hiding it again before the clip ends."
+                        break
+                    visible.append((window[0], duration))
+                if fact["plays"] and fact["plays"][0] == piece["tag"] and window[1] - window[0] > TOLERANCE:
+                    if fact.get("rate", 1.0) != 1.0:
+                        reason = "The weapon montage plays at another rate than its clip."
+                        break
+                    try:
+                        if not piece["montage"]:
+                            raise ValueError("The weapon blueprint names no montage for its tag.")
+                        sequence, length = montage_section(client, piece["montage"], fact["plays"][1], cache, cancel)
+                    except ExtractionCancelled:
+                        raise
+                    except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
+                        reason = str(error) if isinstance(error, ValueError) else "The weapon montage could not be read."
+                        break
+                    plays.append((window[0], min(window[1], window[0] + length, duration), sequence, length))
+            if reason:
                 break
-            window = (fact["start"], min(fact["end"], duration))
-            if "*" in fact["hides"] or weapon["tag"] in fact["hides"]:
-                hides.append(window)
-            if fact["plays"] and fact["plays"][0] == weapon["tag"] and window[1] - window[0] > TOLERANCE:
-                if fact.get("rate", 1.0) != 1.0:
-                    reason = "The weapon montage plays at another rate than its clip."
-                    break
-                try:
-                    if not weapon["montage"]:
-                        raise ValueError("The weapon blueprint names no montage for its tag.")
-                    sequence, length = montage_section(client, weapon["montage"], fact["plays"][1], cache, cancel)
-                except ExtractionCancelled:
-                    raise
-                except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
-                    reason = str(error) if isinstance(error, ValueError) else "The weapon montage could not be read."
-                    break
-                plays.append((window[0], min(window[1], window[0] + length, duration), sequence, length))
+            if not visible:
+                continue
+            # Outside the piece's visible windows it is hidden as if by a notify.
+            hides = sorted(set(hides + _cut([(0.0, duration)], sorted(visible))))
+            # A clip's own notify and its montage's for one play agree within AGREEMENT: one animated window.
+            animated = []
+            for start, end, sequence, length in sorted(plays):
+                if not any(sequence == other and abs(start - low) <= AGREEMENT and abs(end - high) <= AGREEMENT
+                           for low, high, other, _length in animated):
+                    animated.append((start, end, sequence, length))
+            rest = _cut(_cut([(0.0, duration)], hides), [(start, end) for start, end, _sequence, _length in animated])
+            found += [dict(base, start=start, end=end, pose="rest") for start, end in rest]
+            for start, end, sequence, length in animated:
+                found += [dict(base, start=low, end=high, pose=("sequence", sequence, length)) for low, high in _cut([(start, end)], hides)]
         if reason:
-            skipped.append((weapon["blueprint"], clip, reason))
-            continue
-        if not hides and not plays:
-            continue
-        hides = sorted(set(hides))
-        # A clip's own notify and its montage's for one play agree within AGREEMENT: one animated window.
-        animated = []
-        for start, end, sequence, length in sorted(plays):
-            if not any(sequence == other and abs(start - low) <= AGREEMENT and abs(end - high) <= AGREEMENT for low, high, other, _length in animated):
-                animated.append((start, end, sequence, length))
-        rest = _cut(_cut([(0.0, duration)], hides), [(start, end) for start, end, _sequence, _length in animated])
-        found = [dict(base, start=start, end=end, pose="rest") for start, end in rest]
-        for start, end, sequence, length in animated:
-            found += [dict(base, start=low, end=high, pose=("sequence", sequence, length)) for low, high in _cut([(start, end)], hides)]
-        if found:
+            skipped.append((package, clip, reason))
+        elif found:
             spawns[clip] = found
     return spawns, skipped
 
@@ -443,8 +538,8 @@ def _window(spawn, duration):
     """(start, end) clip seconds a spawn notify shows its prop, or a ValueError saying why not."""
     if spawn["unreadable"]:
         raise ValueError("The spawn notify could not be read.")
-    if spawn["extra"]:
-        raise ValueError("The spawn notify has settings extraction cannot reproduce: " + ", ".join(spawn["extra"]) + ".")
+    if spawn.get("attach") not in (None, True, False):
+        raise ValueError("The spawn notify's attachment setting is malformed.")
     if spawn.get("rate", 1.0) != 1.0:
         raise ValueError("The montage plays its clip at another rate.")
     if not spawn["blueprint"] or not spawn["socket"]:
@@ -452,14 +547,25 @@ def _window(spawn, duration):
     start, end = spawn["start"], spawn["end"]
     if start is None or end is None:
         raise ValueError("The spawn notify is not timed in absolute seconds.")
-    if spawn["end_destroy"] is not True:
+    # Cooked rows omit a setting equal to its class default. The game's notifies only ever store
+    # EndNotifyDestroy as true, so a bool's omitted default is false; SpanLife is only ever stored
+    # non-zero, so an omitted one is the zero-initialized native default.
+    life, destroy = spawn["span_life"], spawn["end_destroy"] is True
+    life = 0.0 if life is None else life
+    if type(life) not in (int, float) or not np.isfinite(life) or life < 0:
+        raise ValueError("The prop's life span is malformed.")
+    # Unreal: a life span of 0 means the actor is never destroyed by age.
+    expires = start + life if life > 0 else None
+    ends = [duration]
+    if destroy:
+        ends.append(end)
+    elif expires is None:
         raise ValueError("The prop is not destroyed when its notify ends, so its lifetime is unreadable.")
-    end = min(end, duration)
+    if expires is not None:
+        ends.append(expires)
+    end = min(ends)
     if end - start <= TOLERANCE:
         raise ValueError("The spawn window is empty.")
-    life = spawn["span_life"]
-    if life is not None and (type(life) not in (int, float) or life < end - start - TOLERANCE):
-        raise ValueError("The prop's life span ends before its notify does.")
     return start, end
 
 
@@ -534,6 +640,23 @@ def extract(client, rig, skeleton, clip_spawns, library, cancel, weapon=None):
     poses = ClipPoses(library, rig)
     writer, skipped, cache = Writer(library), {}, {}
     sockets = None
+    # Track sets per prop: one mesh at one placement with one track layout is one prop for every clip it plays in.
+    instances = {}
+
+    def place(mesh, parts, bone, anchor, bone_count, extra, sets, unverified):
+        key = (mesh, bone, np.asarray(anchor, dtype=float).tobytes(), json.dumps([material for material, _geometry in parts], sort_keys=True, default=str), bone_count,
+               json.dumps(extra, sort_keys=True))
+        group = instances.setdefault(key, dict(mesh=mesh, parts=parts, bone=bone, bone_count=bone_count, extra=extra, sets=[], unverified=[]))
+        for tracks in sets:
+            # Each instance plays at most one window per clip: a set joins the first instance with none of its clips.
+            number = next((number for number, held in enumerate(group["sets"]) if not held.keys() & tracks.keys()), None)
+            if number is None:
+                number = len(group["sets"])
+                group["sets"].append({})
+                group["unverified"].append(set())
+            group["sets"][number].update(tracks)
+            # Settings to report are those of the notifies this very prop plays for.
+            group["unverified"][number].update(name for clip in tracks for name in unverified.get(clip, ()))
 
     def skip(source, clip, reason):
         skipped.setdefault((source, reason), set()).add(clip)
@@ -561,13 +684,23 @@ def extract(client, rig, skeleton, clip_spawns, library, cancel, weapon=None):
                     sockets = socket_table(client, skeleton, cache, cancel)
                 bone, local = resolve_socket(spawn["socket"], sockets, names)
                 anchor = worlds[bone] @ local @ offset_matrix(spawn["offset"])
-                part = blueprint(client, spawn["blueprint"], cache, cancel)
-                if spawn.get("mesh"):
-                    # The held weapon's mesh is the character's own; the Blueprint's overrides belong to its own mesh.
-                    part = dict(part, mesh=spawn["mesh"], overrides=[])
-                key = (spawn["blueprint"], bone, json.dumps(spawn["offset"], sort_keys=True), spawn["tag"], spawn["montage"], spawn["section"],
-                       spawn.get("mesh"), json.dumps(spawn.get("pose")))
-                windows = plans.setdefault(key, dict(spawn=spawn, bone=bone, anchor=anchor, part=part, windows={}))["windows"].setdefault(clip, [])
+                attached, loose = bone, None
+                if spawn.get("attach") is False:
+                    # Not attached: the actor is placed once at the socket's pose at spawn and stays in the world. While
+                    # the socket holds still for the window that is the attached prop; else the prop is placed for this
+                    # clip alone, at the socket's clip pose at spawn, without a socket.
+                    world, still = poses.socket(clip, bone, start, end)
+                    if not still:
+                        # Each spawn time is its own placement.
+                        attached, loose = None, (clip, start)
+                        anchor = world @ local @ offset_matrix(spawn["offset"])
+                # A weapon piece brings its own component; any other spawn reads its Blueprint's one component.
+                part = spawn.get("part") or blueprint(client, spawn["blueprint"], cache, cancel)
+                key = (spawn["blueprint"], attached, loose, json.dumps(spawn["offset"], sort_keys=True), spawn["tag"], spawn["montage"],
+                       spawn["section"], spawn.get("mesh"), json.dumps(spawn.get("pose")))
+                plan = plans.setdefault(key, dict(spawn=spawn, bone=attached, anchor=anchor, part=part, windows={}, unverified={}))
+                plan["unverified"].setdefault(clip, set()).update(spawn.get("unverified") or [])
+                windows = plan["windows"].setdefault(clip, [])
                 # A clip's notify and its montage's notify for one spawn agree on their window: one prop.
                 if not any(abs(start - other) <= AGREEMENT and abs(end - stop) <= AGREEMENT for other, stop in windows):
                     windows.append((start, end))
@@ -589,6 +722,9 @@ def extract(client, rig, skeleton, clip_spawns, library, cancel, weapon=None):
             pose = spawn.get("pose")
             animation = (None if part["static"] or pose == "rest" else pose[1:] if pose
                          else _animation(client, spawn, part, skeleton_of(exports), len(native["bones"]), cache, cancel))
+            if animation is not None and not pose and rest_only(client, animation[0], native["bones"]):
+                # The sequence holds the mesh as built: a still prop, even when its Skeleton's reference pose differs.
+                animation = None
         except ExtractionCancelled:
             raise
         except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
@@ -598,8 +734,8 @@ def extract(client, rig, skeleton, clip_spawns, library, cancel, weapon=None):
             continue
         if animation is None:
             # Still prop: the n-th window of each clip is the n-th instance.
-            for tracks in _still_sets(writer, len(native["bones"]), {clip: sorted(plan["windows"][clip]) for clip in clips}):
-                writer.add(part["mesh"], parts, socket=bone, bone_count=len(native["bones"]), tracks=tracks)
+            place(part["mesh"], parts, bone, anchor, len(native["bones"]), {},
+                  _still_sets(writer, len(native["bones"]), {clip: sorted(plan["windows"][clip]) for clip in clips}), plan["unverified"])
             continue
         sequence, covers = animation
         try:
@@ -609,7 +745,7 @@ def extract(client, rig, skeleton, clip_spawns, library, cancel, weapon=None):
             if differs(items[sequence], skeleton_of(exports)):
                 raise ValueError("The prop animation is for another skeleton.")
             frames, binary, length = prepare(client, sequence, items[sequence], native["bones"], {})
-            if any(in_space(poses, clip, bone, frames, binary, native["bones"], plan["windows"][clip]) for clip in clips):
+            if bone is not None and any(in_space(poses, clip, bone, frames, binary, native["bones"], plan["windows"][clip]) for clip in clips):
                 raise ValueError("The prop animation is authored in the character's space, which the socket would apply twice.")
             entries, failures, extra = write_tracks(writer, {sequence: (frames, binary, length, None)}, native["bones"], anchor)
             if sequence in failures:
@@ -629,10 +765,13 @@ def extract(client, rig, skeleton, clip_spawns, library, cancel, weapon=None):
         placed = {clip: sorted(plan["windows"][clip]) for clip in clips
                   if all(end - start <= reach for start, end in plan["windows"][clip])}
         # The n-th window of each clip is the n-th instance of the prop.
-        for number in range(max(map(len, placed.values()), default=0)):
-            tracks = {clip: dict(entry, start=windows[number][0], end=windows[number][1])
-                      for clip, windows in placed.items() if number < len(windows)}
-            writer.add(part["mesh"], parts, socket=bone, bone_count=len(native["bones"]), tracks=tracks, **extra)
+        place(part["mesh"], parts, bone, anchor, len(native["bones"]), extra,
+              [{clip: dict(entry, start=windows[number][0], end=windows[number][1]) for clip, windows in placed.items() if number < len(windows)}
+               for number in range(max(map(len, placed.values()), default=0))], plan["unverified"])
+    for group in instances.values():
+        for tracks, unverified in zip(group["sets"], group["unverified"], strict=True):
+            writer.add(group["mesh"], group["parts"], socket=group["bone"], bone_count=group["bone_count"], tracks=tracks, **group["extra"],
+                       **({"unverified_settings": sorted(unverified)} if unverified else {}))
     if writer.materials:
         _attach_textures(client, library, writer.materials, cancel)
     for (source, reason), clips in sorted(skipped.items()):
@@ -654,11 +793,25 @@ def in_space(poses, clip, bone, frames, binary, bones, windows):
         return False
 
 
+def rest_only(client, sequence, bones):
+    """Whether every key of a prop sequence equals the prop mesh's own rest pose, so it moves nothing.
+
+    Unreal applies a sequence's keys as absolute bone locals (scale included), so a sequence that keys
+    each bone at the mesh's rest leaves the mesh as built, whatever reference pose its Skeleton keeps.
+    An unexported sequence or a bone the mesh lacks is not proven still."""
+    directory = client.work / "prop-animations"
+    file = exported_file(client.batch("anim", [sequence], directory, "psa").get(sequence), directory, ".psa")
+    if file is None:
+        return False
+    return keys_hold_pose(read_limited(file, MAX_ANIMATION_BYTES, "Native animation"), bones)
+
+
 def _animation(client, spawn, part, skeleton, bones, cache, cancel):
     """None for a still prop, else (sequence package, seconds the animation covers); a ValueError says why not.
 
     The notify's own ``MontageToPlay`` wins; else the Blueprint's montage for the notify's tag when it is on the
-    mesh's skeleton (a montage for another skeleton cannot play); else the animation Blueprint's one sequence."""
+    mesh's skeleton (a montage for another skeleton cannot play); else the component's single-node sequence
+    (Unreal ignores the animation Blueprint in that mode); else the animation Blueprint's one sequence."""
     chosen, keyed = spawn["montage"], part["montages"]
     if not chosen and isinstance(spawn["tag"], str):
         chosen = keyed.get(spawn["tag"], "")
@@ -672,7 +825,12 @@ def _animation(client, spawn, part, skeleton, bones, cache, cancel):
             return played
         if spawn["montage"]:
             raise ValueError("The notify's montage is for another skeleton.")
-    if part["anim_class"]:
+    single = part.get("single_node")
+    if single is not None:
+        # Single-node mode plays AnimToPlay from the spawn and ignores the animation Blueprint.
+        if single:
+            return single, float("inf")
+    elif part["anim_class"]:
         sequence = single_sequence(client, part["anim_class"], cache, cancel)
         return sequence, float("inf")
     if bones == 1:
