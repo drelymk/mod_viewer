@@ -971,8 +971,10 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
         # see-through from the base color alpha instead.
         alpha_mask = switched and bool(mask_parameter) and not mask_texture
         remapped = bool(mask or alpha_mask)
+        # The mask alone controls a see-through garment's intensity, so its opacity scalar is not recorded.
+        opacity = None if remapped else facts["opacity"]
         objects.setdefault(component["object"], []).append(opacity_sidecar.entry(
-            component["first_index"], component["index_count"], mode, facts["opacity"],
+            component["first_index"], component["index_count"], mode, opacity,
             material.rsplit("/", 1)[-1], name, translucent_mask=mask, diffuse_alpha_mask=alpha_mask,
             mask_offset=mask_range[0] if remapped else None, mask_width=mask_range[1] if remapped else None))
     return objects, unread, textures

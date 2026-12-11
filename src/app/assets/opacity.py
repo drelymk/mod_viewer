@@ -167,3 +167,36 @@ def read(root, asset_path):
             return validate(json.load(stream))
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise ValueError("Opacity.json could not be read.") from error
+
+
+def for_draw(binding, cache):
+    """The authored blend a mod draw takes from the Asset component it exactly matches, else None.
+
+    Only a binding proven on component and index range counts; the sidecar is keyed by that range, never
+    a name. *cache* maps ``(root, asset)`` to the sidecar read once per load; an unusable sidecar is ignored.
+    The result is a plain mapping of ``blend_mode``, ``opacity`` and, for a masked part, ``translucent_mask``
+    (``{"path", "offset", "width"}`` for a texture in the Asset folder, or ``{"source": "diffuse_alpha", ...}``).
+    """
+    if (binding.status, binding.component_status, binding.range_status) != ("exact",) * 3:
+        return None
+    if not (binding.root and binding.asset and binding.metadata) or binding.first_index is None \
+            or binding.index_count is None:
+        return None
+    place = binding.root, binding.asset
+    if place not in cache:
+        try:
+            cache[place] = read(*place)
+        except ValueError:
+            cache[place] = None
+    row = (cache[place] or {}).get(
+        (object_key(binding.asset, binding.metadata), binding.first_index, binding.index_count))
+    if row is None:
+        return None
+    value = dict(blend_mode=row.blend_mode, opacity=row.opacity)
+    if row.diffuse_alpha_mask:
+        value["translucent_mask"] = dict(source="diffuse_alpha", offset=row.mask_offset, width=row.mask_width)
+    elif row.translucent_mask:
+        path = paths.safe_asset_path(binding.root, "/".join((binding.asset, row.translucent_mask)))
+        if path:
+            value["translucent_mask"] = dict(path=path, offset=row.mask_offset, width=row.mask_width)
+    return value

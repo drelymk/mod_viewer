@@ -79,6 +79,10 @@ Rules every game backend follows. Per-game proof lives in
   diffuse alpha is the mask), with `mask_offset` ([-1, 1]) and `mask_width` ((0, 4]) remapping it. Keyed by object folder (relative to the Asset folder) plus
   `index_offset`/`index_count`, never by name. The loader reads only this file; `Metadata.json`
   component fields are ignored, and an unusable file warns (`opacity_invalid`) and draws opaque.
+- A mod draw whose binding is exact on component and index range takes that Asset component's
+  blend, `opacity` and see-through mask (`app.assets.opacity.for_draw`, set on the draw by
+  `mods.enrichment.apply_asset_opacity`); partial or unbound draws stay opaque. The mod keeps its own
+  textures, so `diffuse` is never substituted and a mask texture is published from the Asset folder.
 - Material facts come from `game_extract/materials.py` (blend family through the parent chain,
   scalar from the instance). NTE writes the file with its Asset; WuWa rig extraction writes
   it as an optional sidecar installed with the others and kept when a run writes none. A failed

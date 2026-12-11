@@ -115,3 +115,69 @@ def test_exactly_matched_asset_game_overrides_unknown_or_misdetected_game(tmp_pa
     assert enrich("unknown", None).game == "unknown"
     assert enrich("genshin", "ZZMI").game == "zzz"
     assert enrich("genshin", None).game == "genshin"
+
+
+def _opacity_asset(root):
+    """An Asset with one object whose three components are masked, translucent and opaque."""
+    from app.assets import opacity
+    asset = root / "AssetA"
+    (asset / "GameTextures").mkdir(parents=True)
+    (asset / "GameTextures" / "Mask.dds").write_bytes(b"synthetic mask")
+    (asset / "ObjectA").mkdir()
+    opacity.write(asset, {"ObjectA": [
+        opacity.entry(0, 6, "translucent", 0.5),
+        opacity.entry(6, 6, "masked", 0.75, translucent_mask="GameTextures/Mask.dds", mask_offset=0.0, mask_width=1.0),
+        opacity.entry(12, 6, "masked", diffuse_alpha_mask=True, mask_offset=0.25, mask_width=2.0)]})
+    return asset
+
+
+def _binding(root, first_index, index_count, **fields):
+    from app.assets.resolver import AssetComponentBinding
+    values = dict(status="exact", component_status="exact", range_status="exact", root=str(root), asset="AssetA",
+                  metadata="AssetA/ObjectA/Metadata.json", first_index=first_index, index_count=index_count)
+    return AssetComponentBinding(**{**values, **fields})
+
+
+def test_mod_draws_take_the_opacity_of_the_asset_component_they_exactly_match(tmp_path):
+    import struct
+
+    from core.geometry.draw_call import DrawCall
+    from core.geometry.mesh_builder import GeometryBlob, build_mesh_result
+    from app.mods.enrichment import apply_asset_opacity
+
+    _opacity_asset(tmp_path)
+    (tmp_path / "p.buf").write_bytes(struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0))
+    (tmp_path / "t.buf").write_bytes(struct.pack("<6f", 0, 0, 1, 0, 0, 1))
+    (tmp_path / "i.buf").write_bytes(struct.pack("<3I", 0, 1, 2))
+    labels = ("glass", "mask", "alpha", "partial", "other_range", "other_asset", "unbound")
+    draws = [DrawCall(label=label, count=3, start=0, base=0, ib_file="i.buf", index_size=4,
+                      position_file="p.buf", position_stride=12, texcoord_file="t.buf", texcoord_stride=8)
+             for label in labels]
+    group = {"name": "Component0", "display_name": "Component0", "position_file": "p.buf", "position_stride": 12,
+             "texcoord_file": "t.buf", "texcoord_stride": 8, "ib_file": "i.buf", "index_size": 4, "draws": draws}
+    bindings = [[
+        _binding(tmp_path, 0, 6), _binding(tmp_path, 6, 6), _binding(tmp_path, 12, 6),
+        # A range the sidecar does not list, one only partly proven, another Asset, and no binding at all.
+        _binding(tmp_path, 18, 6), _binding(tmp_path, 0, 6, range_status="unknown"),
+        _binding(tmp_path, 0, 6, asset="AssetB", metadata="AssetB/ObjectA/Metadata.json"), None]]
+
+    apply_asset_opacity([group], bindings)
+    assert [draw.asset_opacity is not None for draw in draws] == [True, True, True, False, False, False, False]
+
+    published = []
+
+    def register(path, role):
+        published.append((path.replace("\\", "/").rsplit("/", 1)[-1], role))
+        return "/texture/mask"
+
+    meshes = build_mesh_result([group], str(tmp_path), geometry=GeometryBlob(), texture_source=register).meshes
+    assert (meshes["glass"]["blend_mode"], meshes["glass"]["opacity"]) == ("translucent", 0.5)
+    assert "translucent_mask" not in meshes["glass"]
+    assert (meshes["mask"]["blend_mode"], meshes["mask"]["opacity"]) == ("masked", 0.75)
+    assert meshes["mask"]["translucent_mask"] == {"uri": "/texture/mask", "offset": 0.0, "width": 1.0}
+    assert published == [("Mask.dds", "material_map")]
+    assert meshes["alpha"]["translucent_mask"] == {"source": "diffuse_alpha", "offset": 0.25, "width": 2.0}
+    assert "opacity" not in meshes["alpha"]
+    # The draws with no exact match are identical, so they share one entry that carries no authored blend.
+    unmatched = [entry for label, entry in meshes.items() if label not in labels[:3]]
+    assert unmatched and not any(key in entry for entry in unmatched for key in ("blend_mode", "opacity", "translucent_mask"))

@@ -50,7 +50,12 @@ def install_package(asset, output, stage):
     try:
         # An Asset made from a temp-staged directory keeps that owner-only protected ACL, and
         # sidecars published into it would inherit it; restore the Asset's own inheritance first.
-        inherit_directory_permissions(asset, recursive=False)
+        try:
+            inherit_directory_permissions(asset, recursive=False)
+        except OSError:
+            # An Asset folder this account may not reset (owned by another account) keeps its own ACL;
+            # the sidecars still inherit it and are reset individually below.
+            pass
         names = [*_OUTPUTS, *(name for name in _OPTIONAL_OUTPUTS if (output / name).exists())]
         # A new Opacity.json owns its game textures: an older folder no entry names any more is set aside.
         stale = asset / asset_opacity.TEXTURE_FOLDER

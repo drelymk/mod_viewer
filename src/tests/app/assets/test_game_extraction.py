@@ -1271,10 +1271,10 @@ def test_a_masked_section_with_the_translucent_switch_records_its_see_through_ma
     mask = CHARACTER + "/Texture/T_Sheer_FTM"
     exports = {
         prop: _mesh_rows(list(materials.values()), [dict(BaseIndex=3 * slot, MaterialIndex=slot, NumTriangles=1) for slot in range(5)]),
-        materials["Sheer"]: _material_rows("BLEND_Masked", switches=_switches(UseTranslucent=True), mask=mask),
+        materials["Sheer"]: _material_rows("BLEND_Masked", opacity=0.65, switches=_switches(UseTranslucent=True), mask=mask),
         # The switch comes from a parent; the child's own override wins over it.
-        materials["Inherited"]: _material_rows(None, parent=base),
-        materials["Off"]: _material_rows("BLEND_Masked", switches=_switches(UseTranslucent=False), parent=base),
+        materials["Inherited"]: _material_rows(None, opacity=0.65, parent=base),
+        materials["Off"]: _material_rows("BLEND_Masked", opacity=0.4, switches=_switches(UseTranslucent=False), parent=base),
         materials["Opaque"]: _material_rows("BLEND_Opaque", switches=_switches(UseTranslucent=True)),
         materials["Unset"]: _material_rows("BLEND_Masked", switches=_switches(UseOther=True)),
         base: _material_rows("BLEND_Masked", switches=_switches(UseTranslucent=True)),
@@ -1307,6 +1307,8 @@ def test_a_masked_section_with_the_translucent_switch_records_its_see_through_ma
     assert "translucent_mask" not in inherited and inherited["diffuse_alpha_mask"] is True
     assert (inherited["mask_offset"], inherited["mask_width"]) == (0.0, 1.0)
     assert not any({"translucent_mask", "diffuse_alpha_mask"} & set(row) for row in objects["ObjectA"][2:])
+    # The mask controls the intensity, so a masked component records no opacity scalar; an unmasked one keeps it.
+    assert "opacity" not in sheer and "opacity" not in inherited and objects["ObjectA"][2]["opacity"] == 0.4
 
     # Without a configured switch (NTE) the blend family alone decides, and no row records a mask.
     objects, _, _ = pipeline.component_opacity(Client(), captured, sources, {}, "OpacityIntensity", threading.Event())
@@ -1384,6 +1386,44 @@ def test_install_transaction_rolls_back_every_sidecar(tmp_path, monkeypatch):
     install_package(asset, output, directory)
     assert (asset / "Rig.json").read_bytes() == b"new rig"
     assert (directory / "previous/Animation/manifest.json").read_bytes() == b"old animation"
+
+
+def test_install_continues_when_the_asset_folder_permissions_cannot_be_reset(tmp_path, monkeypatch):
+    asset = tmp_path / "Asset01"
+    asset.mkdir()
+    (asset / "Rig.json").write_bytes(b"old rig")
+    reset = []
+
+    def inherit(path, recursive=True):
+        reset.append((Path(path).name, recursive))
+        if Path(path) == asset.resolve():
+            raise OSError("Could not apply destination permissions to the extracted Asset.")
+
+    monkeypatch.setattr("app.bridge.rig_extraction.inherit_directory_permissions", inherit)
+    directory = tmp_path / "stage"
+    output = directory / "output"
+    (output / "Animation").mkdir(parents=True)
+    for file in ("Rig.json", "RigExtraction.json", "Animation/manifest.json"):
+        (output / file).write_bytes(b"new")
+    install_package(asset, output, directory)
+    # The Asset folder's own reset is skipped, but every installed sidecar is still reset.
+    assert (asset / "Rig.json").read_bytes() == b"new" and (directory / "previous/Rig.json").read_bytes() == b"old rig"
+    assert reset[0] == ("Asset01", False) and [name for name, _ in reset[1:]] == ["Rig.json", "Animation", "RigExtraction.json"]
+
+    # A sidecar that cannot be reset still rolls the whole install back.
+    def fail_sidecar(path, recursive=True):
+        if Path(path).name == "RigExtraction.json":
+            raise OSError("Could not apply destination permissions to the extracted Asset.")
+
+    monkeypatch.setattr("app.bridge.rig_extraction.inherit_directory_permissions", fail_sidecar)
+    directory = tmp_path / "stage2"
+    output = directory / "output"
+    (output / "Animation").mkdir(parents=True)
+    for file in ("Rig.json", "RigExtraction.json", "Animation/manifest.json"):
+        (output / file).write_bytes(b"newer")
+    with pytest.raises(OSError):
+        install_package(asset, output, directory)
+    assert (asset / "Rig.json").read_bytes() == b"new"
 
 
 def test_install_replaces_optional_opacity_only_when_extraction_wrote_one(tmp_path, monkeypatch):

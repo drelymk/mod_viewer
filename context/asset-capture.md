@@ -20,7 +20,9 @@ rules they must follow.
   not temp-directory ACLs. Skip ACL resets only when the volume has no persistent
   ACL support; query, permission or apply failures abort and keep the prior Asset.
   Rig installs also restore the Asset folder's own inheritance first, so a
-  temp-staged protected Asset never passes owner-only ACLs to its sidecars.
+  temp-staged protected Asset never passes owner-only ACLs to its sidecars; an Asset
+  folder this account may not reset (owned by another account) is skipped, while a
+  sidecar that cannot be reset still rolls the install back.
 - Viewer exports carry the `mod-viewer` marker, which never identifies a game.
   ZZMI/GIMI keep `hash.json`; WWMI uses native `Metadata.json`, `TextureUsage.json`
   and `Component N.fmt/.vb/.ib`.

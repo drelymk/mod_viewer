@@ -7,6 +7,7 @@ from core.materials.kind import detect_material_kind
 from core.materials.profiles import material_profile_for
 
 from app.assets import enrichment as asset_enrichment
+from app.assets import opacity as asset_opacity
 from app.assets import resolver as asset_resolver
 from app.assets import textures as asset_textures
 
@@ -34,9 +35,22 @@ def enrich_mod_analysis(parsed, context):
         and availability.get("ready_roots", 0)
         == availability.get("configured_roots", 0))
     _apply_texture_enrichment(parsed, context, bindings, complete_index)
+    apply_asset_opacity(parsed.groups, bindings)
     asset_resolution = asset_resolver.summarize_groups(
         parsed.groups, bindings, availability).to_dict()
     return bindings, asset_resolution
+
+
+def apply_asset_opacity(groups, bindings):
+    """Give each draw the authored blend of the Asset component it exactly matches (None otherwise)."""
+    cache = {}
+    for group, group_bindings in zip(groups, bindings):
+        for draw, binding in zip(group.get("draws", ()), group_bindings):
+            value = (asset_opacity.for_draw(binding, cache)
+                     if isinstance(binding, asset_resolver.AssetComponentBinding) else None)
+            # A refresh clears a stale match; a draw that never had one is left untouched.
+            if value is not None or getattr(draw, "asset_opacity", None) is not None:
+                draw.asset_opacity = value
 
 
 def _register_material_profile(table, profile):

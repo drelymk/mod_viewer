@@ -96,7 +96,8 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   `UseTranslucent` on stays masked and records its `TypeMask` texture's red channel as its
   see-through mask (stored under GameTextures, remap offset 0, width 1). The character shader keeps
   a pixel by dither with coverage `min(1, 1.2 * smoothstep(0, 1, R))`; the diffuse (MainTex) alpha
-  does not take part. A switched section whose chain sets no `TypeMask` (the base default is black,
+  does not take part. The mask alone sets that section's intensity, so its `OpacityIntensity` scalar
+  is not recorded (the viewer's opacity defaults to 1). A switched section whose chain sets no `TypeMask` (the base default is black,
   which would hide it) records `diffuse_alpha_mask` instead: its MainTex alpha is the mask (the base
   chain turns `UseMainTexA` on). The viewer blends at that coverage with depth writes on (materials.md).
   Its shader also raises opacity under bright highlights, which the viewer omits.

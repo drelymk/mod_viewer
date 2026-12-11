@@ -58,6 +58,23 @@ class MeshBuildResult:
     diagnostics: dict | None = None
 
 
+def _apply_asset_opacity(entry, value, registry):
+    """Publish a matched Asset component's blend, opacity and see-through mask on a mesh entry."""
+    entry["blend_mode"] = value["blend_mode"]
+    if value.get("opacity") is not None:
+        entry["opacity"] = value["opacity"]
+    mask = value.get("translucent_mask")
+    if not mask:
+        return
+    remap = dict(offset=mask["offset"], width=mask["width"])
+    if mask.get("source"):
+        entry["translucent_mask"] = dict(source=mask["source"], **remap)
+    elif registry.texture_source:
+        uri = registry.texture_source(mask["path"], "material_map")
+        if uri:
+            entry["translucent_mask"] = dict(uri=uri, **remap)
+
+
 def build_mesh_result(groups, mod_dir, max_draws=0, geometry=None,
                       texture_source=None, game_profile=None, source=None,
                       animations=None, buffer_overrides=None,
@@ -255,6 +272,8 @@ def build_mesh_result(groups, mod_dir, max_draws=0, geometry=None,
             }
             if not geometry_only:
                 apply_draw_texture_bindings(entry, draw, registry=registry)
+                if draw.asset_opacity:
+                    _apply_asset_opacity(entry, draw.asset_opacity, registry)
             if animation_payload is not None:
                 animation_id = animation_payload["track_id"]
                 entry["animation_id"] = animation_id
