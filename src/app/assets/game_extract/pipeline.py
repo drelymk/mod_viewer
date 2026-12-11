@@ -425,11 +425,17 @@ def sequence(file, morph_names=(), *, skeleton=None):
 
 
 def skeleton_order(source, bones):
-    """Each rig bone's row in ``source`` when it lists exactly the rig's bones, each name once and
+    """Each rig bone's row in ``source`` when it lists the rig's bones, each name once and
     under the same parent name, in a different order (Unreal links animation tracks to mesh bones
-    by name through the Skeleton); None for the same order or any other difference."""
-    names, target = [bone["name"] for bone in source], [bone["name"] for bone in bones]
-    if names == target or len(set(names)) != len(names) or len(set(target)) != len(target) or set(names) != set(target):
+    by name through the Skeleton, whose names Unreal compares case-insensitively: a Skeleton may spell a
+    bone ``Mouth`` where the mesh says ``mouth``) or with extra bones; None for the same order or any
+    other difference. An extra Skeleton bone must be a leaf (nothing has it as a parent): the mesh does
+    not skin it and no other bone follows it, so a clip's rows for it are dropped."""
+    names, target = [bone["name"].casefold() for bone in source], [bone["name"].casefold() for bone in bones]
+    if names == target or len(set(names)) != len(names) or len(set(target)) != len(target) or not set(target) <= set(names):
+        return None
+    parents = {bone["parent"] for bone in source if type(bone["parent"]) is int}
+    if any(name not in set(target) and index in parents for index, name in enumerate(names)):
         return None
     row = {name: index for index, name in enumerate(names)}
     order = [row[name] for name in target]
@@ -451,9 +457,9 @@ def animation_reference(bones, rig):
     absolute-local behavior as Animation. Explicit other modes require native
     mesh-targeted conversion first.
     """
-    if len(bones) != len(rig["bones"]):
-        raise ValueError("The animation source skeleton requires unsupported retargeting.")
     order = skeleton_order(bones, rig["bones"])
+    if order is None and len(bones) != len(rig["bones"]):
+        raise ValueError("The animation source skeleton requires unsupported retargeting.")
     if order is not None:
         bones = [{**bones[row], "parent": bone["parent"]} for bone, row in zip(rig["bones"], order)]
     return validate_rig({**rig, "bones": bones})
@@ -623,6 +629,8 @@ class Layout:
     spawn_props: bool = False
     # Further folders searched like search_root when there is no game index (NTE ships outfits in a second tree).
     extra_search_roots: tuple = ()
+    # Whether morph targets carry the game's normal deltas (NTE's lip-corner pairs make them swing; see game-extract-nte.md).
+    morph_normals: bool = True
 
 
 WUWA_LAYOUT = Layout(game=runtime.EXTRACTION, search_root=ROLE_ROOT, character_root=_wuwa_character_root,
@@ -630,7 +638,8 @@ WUWA_LAYOUT = Layout(game=runtime.EXTRACTION, search_root=ROLE_ROOT, character_r
 NTE_LAYOUT = Layout(game=nte_runtime.EXTRACTION, search_root="Client/Content/Characters/Player",
                     extra_search_roots=("Client/Content/Maps_4N/Characters/Player",),
                     character_root=_nte_character_root, animation_root=_nte_animation_root,
-                    props=False, shared_layers=False, structural_fallback=False, physics_layers=True, spawn_props=True)
+                    props=False, shared_layers=False, structural_fallback=False, physics_layers=True, spawn_props=True,
+                    morph_normals=False)
 
 
 def section_shapes(file):
@@ -954,7 +963,8 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
 
     def export_targets(directory):
         return export_morphs(mesh, [{**captured[index], "first_index": palette_by_component[index]["native_first_index"]}
-                                    for index in proven if index not in companions], directory)
+                                    for index in proven if index not in companions], directory,
+                             normals=layout.morph_normals)
 
     # A game that offers extracted originals reuses them for a mesh on another character folder's Skeleton.
     if originals is not None and skin_reuse.borrows(skeleton, character_root):
@@ -980,7 +990,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
         raise
     except (ValueError, KeyError, TypeError) as error:
         reference_failure = str(error) if isinstance(error, ValueError) else "Animation source skeleton metadata is incomplete."
-    inverse = None if order is None else inverse_order(order, len(rig["bones"]))
+    inverse = None if order is None else inverse_order(order, len(rig["bones"]), len(source_bones))
 
     def reject(kind, source, reason, base=None):
         item = dict(kind=kind, source=source, reason=reason)
@@ -1010,10 +1020,13 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                 if not (type(row["BoneTreeIndex"]) is int and real <= row["BoneTreeIndex"] < real + virtual)]
         if inverse is not None and isinstance(properties.get("TrackToSkeletonMapTable"), list):
             # Authored track maps index the Skeleton; every later stage works in rig order.
+            # A track on a leaf Skeleton bone the mesh lacks moves nothing in this rig: dropped.
             properties["TrackToSkeletonMapTable"] = [
                 dict(BoneTreeIndex=inverse[row["BoneTreeIndex"]]
                      if type(row["BoneTreeIndex"]) is int and 0 <= row["BoneTreeIndex"] < len(inverse) else row["BoneTreeIndex"])
-                for row in properties["TrackToSkeletonMapTable"]]
+                for row in properties["TrackToSkeletonMapTable"]
+                if not (type(row["BoneTreeIndex"]) is int and 0 <= row["BoneTreeIndex"] < len(inverse)
+                        and inverse[row["BoneTreeIndex"]] is None)]
         sequences[package] = item
     bases = {path: item for path, item in sequences.items() if is_base_clip(item)}
     if not bases:
@@ -1099,7 +1112,8 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                 reference_failure = str(error) if isinstance(error, ValueError) else "Animation source skeleton metadata is incomplete."
                 raise ValueError(reference_failure) from error
         tracks = item["Properties"]["TrackToSkeletonMapTable"]
-        return convert_clip(data, rig, duration, reference=reference, authored_bones=[row["BoneTreeIndex"] for row in tracks], order=order)
+        return convert_clip(data, rig, duration, reference=reference, authored_bones=[row["BoneTreeIndex"] for row in tracks], order=order,
+                            file_bones=None if order is None else len(source_bones))
 
     provenance = []
     ordered = sorted(bases, key=lambda package: (not package.startswith(character_root + "/CommonAnim/"), package))

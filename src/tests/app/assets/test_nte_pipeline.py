@@ -1,7 +1,10 @@
 import json
 import struct
+from types import SimpleNamespace
 
-from app.assets.game_extract import pipeline
+import pytest
+
+from app.assets.game_extract import morphs, pipeline
 
 SKELETON = "Client/Content/Synthetic/Skeleton"
 
@@ -92,3 +95,18 @@ def test_rig_build_searches_only_the_recorded_character_folder(monkeypatch, tmp_
 
     # A folder-scoped term: sibling outfit folders (001_synthetic_fashion1) and the mesh name do not matter.
     assert calls == ["Player/001_synthetic/"]
+
+
+@pytest.mark.parametrize("normals, expected", [(True, (0.5, 0.25, 0.125)), (False, (0.0, 0.0, 0.0))])
+def test_morph_export_keeps_normal_deltas_only_where_the_layout_does(tmp_path, normals, expected):
+    mesh = dict(indices=[0, 1, 2], morphs=dict(Shape=[(1.0, 2.0, 3.0, 0.5, 0.25, 0.125, 1)]))
+    captured = [dict(resources=dict(fmt=SimpleNamespace(index_format="DXGI_FORMAT_R32_UINT"),
+                                    ib=struct.pack("<3I", 0, 1, 2)),
+                     first_index=0, index_count=3, vertex_sha256="a" * 64, index_sha256="b" * 64)]
+
+    result = morphs.export_morphs(mesh, captured, tmp_path, normals=normals)
+
+    row = struct.unpack("<I6f", (tmp_path / result["file"]).read_bytes())
+    assert row[1:4] == (1.0, 2.0, 3.0)
+    assert row[4:] == expected
+    assert pipeline.NTE_LAYOUT.morph_normals is False and pipeline.WUWA_LAYOUT.morph_normals is True
