@@ -411,14 +411,19 @@ function unitOpacity(value) {
 
 /**
  * The game keeps a see-through pixel when its smoothstep value plus a dither in [0, 5/6) reaches 5/6,
- * so the kept share is 6/5 of that value. The coverage is min(1, 1.2 * smoothstep(0, 1, red)).
+ * so the kept share is 6/5 of that value. The coverage is min(1, 1.2 * smoothstep(0, 1, value)), where the
+ * value is the mask's red channel or, for a ``diffuse_alpha`` mask, the diffuse alpha.
  */
 const MASK_COVERAGE_GAIN = 1.2;
 
-/** A see-through mask remap ``{offset, width}`` of a masked part, or null when absent or invalid. */
+/** A see-through mask remap ``{offset, width, diffuseAlpha}`` of a masked part, or null when absent or invalid. */
 function translucentMaskRemap(value) {
   return value && Number.isFinite(value.offset) && Number.isFinite(value.width) && value.width > 0
-    ? { offset: value.offset, width: value.width }
+    ? {
+        offset: value.offset,
+        width: value.width,
+        diffuseAlpha: value.diffuseAlpha === true || value.source === 'diffuse_alpha',
+      }
     : null;
 }
 
@@ -447,9 +452,9 @@ function setStableMaterialNodes(material, state, fallbackColor) {
     material.opacityNode = diffuseAlpha.mul(float(state.opacity));
   } else if (state.translucentMask) {
     // The game dithers these see-through garments in its depth-writing pass; the coverage is its dither's
-    // expected value. Until the mask loads its placeholder is white, so the part shows fully.
-    const mask = bindings.translucent_mask;
-    const remapped = mask.textureNode.r
+    // expected value. Until the mask (or diffuse) loads its placeholder is white, so the part shows fully.
+    const mask = state.translucentMask.diffuseAlpha ? bindings.diffuse : bindings.translucent_mask;
+    const remapped = (state.translucentMask.diffuseAlpha ? mask.textureNode.a : mask.textureNode.r)
       .sub(float(state.translucentMask.offset))
       .div(float(state.translucentMask.width))
       .clamp(0, 1);

@@ -35,8 +35,8 @@
   both authored in `Opacity.json`). The flag lives on the mesh so profile swaps keep it. Opaque
   and masked parts without a mask ignore alpha.
   Transparent parts are not on the AO pre-pass layer (its packed normal target is opaque).
-- A masked component with a `translucent_mask` (the game's see-through mask, its red channel
-  remapped by `mask_offset`/`mask_width`) gets the game's shader coverage
+- A masked component with a `translucent_mask` (the game's see-through mask, its red channel, or
+  with `diffuse_alpha_mask` the active diffuse alpha, remapped by `mask_offset`/`mask_width`) gets the game's shader coverage
   `min(1, 1.2 * smoothstep(0, 1, clamp((R - mask_offset) / mask_width)))` times `opacity`. It
   alpha blends with depth writes on, so its solid areas sort like opaque ones. The game keeps a
   pixel by dither with that expected coverage; the diffuse alpha does not take part. The shader

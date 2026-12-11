@@ -51,7 +51,8 @@ class AssetMeshPart:
     # Authored viewer blend (``opaque``/``masked``/``translucent``) and material opacity in [0, 1].
     blend_mode: str | None = None
     opacity: float | None = None
-    # The game's see-through mask texture ({"uri", "offset", "width"}) of a masked part; not a texture role.
+    # The game's see-through mask of a masked part: a texture ({"uri", "offset", "width"}; not a texture role)
+    # or the diffuse alpha ({"source": "diffuse_alpha", "offset", "width"}).
     translucent_mask: dict | None = None
 
     @property

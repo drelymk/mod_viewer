@@ -1301,13 +1301,17 @@ def test_a_masked_section_with_the_translucent_switch_records_its_see_through_ma
     assert mask_file.startswith("GameTextures/") and mask_file.endswith(".dds")
     assert list(textures) == [mask_file.split("/", 1)[1]]
     assert (sheer["mask_offset"], sheer["mask_width"]) == (0.0, 1.0)
-    # The switched section without its own mask texture records none, and no other component is masked.
-    assert "translucent_mask" not in inherited and not any("translucent_mask" in row for row in objects["ObjectA"][2:])
+    assert "diffuse_alpha_mask" not in sheer
+    # The switched section without its own mask texture (the base default is black) takes its see-through from
+    # the diffuse alpha with the same remap; no other component records a mask.
+    assert "translucent_mask" not in inherited and inherited["diffuse_alpha_mask"] is True
+    assert (inherited["mask_offset"], inherited["mask_width"]) == (0.0, 1.0)
+    assert not any({"translucent_mask", "diffuse_alpha_mask"} & set(row) for row in objects["ObjectA"][2:])
 
     # Without a configured switch (NTE) the blend family alone decides, and no row records a mask.
     objects, _, _ = pipeline.component_opacity(Client(), captured, sources, {}, "OpacityIntensity", threading.Event())
     assert [row["blend_mode"] for row in objects["ObjectA"]] == ["masked", "masked", "masked", "opaque", "masked"]
-    assert not any({"translucent_mask", "mask_offset", "mask_width"} & set(row) for row in objects["ObjectA"])
+    assert not any({"translucent_mask", "diffuse_alpha_mask", "mask_offset", "mask_width"} & set(row) for row in objects["ObjectA"])
 
 
 def test_rig_extraction_writes_component_opacity_beside_the_rig(tmp_path):

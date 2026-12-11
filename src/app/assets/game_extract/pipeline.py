@@ -903,7 +903,8 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
     the already exported rows of the primary mesh. A translucent section whose material has the *diffuse*
     texture parameter gets that texture as its Diffuse: ``read_texture(package)`` returns its DDS bytes.
     A masked section whose material turns the static *switch* on keeps its blend family and records the
-    *mask_parameter* texture (its red channel is the see-through mask) remapped by *mask_range* (offset, width).
+    *mask_parameter* texture (its red channel is the see-through mask), or the diffuse alpha when the material
+    sets no such texture, remapped by *mask_range* (offset, width).
     Returns ``(objects, unread, textures)``: ``{object key: [entries]}``, the components or textures that
     could not be read with their reasons, and ``{file name: DDS bytes}`` of the textures the entries name."""
     work = client.work / "materials"
@@ -966,10 +967,14 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
         mask_texture = facts["params"].get(mask_parameter) if switched and mask_parameter else None
         name = stored_texture(component, texture, "The material texture could not be read.")
         mask = stored_texture(component, mask_texture, "The translucent mask texture could not be read.")
+        # A switched section whose material sets no TypeMask of its own (the base default is black) takes its
+        # see-through from the base color alpha instead.
+        alpha_mask = switched and bool(mask_parameter) and not mask_texture
+        remapped = bool(mask or alpha_mask)
         objects.setdefault(component["object"], []).append(opacity_sidecar.entry(
             component["first_index"], component["index_count"], mode, facts["opacity"],
-            material.rsplit("/", 1)[-1], name, translucent_mask=mask,
-            mask_offset=mask_range[0] if mask else None, mask_width=mask_range[1] if mask else None))
+            material.rsplit("/", 1)[-1], name, translucent_mask=mask, diffuse_alpha_mask=alpha_mask,
+            mask_offset=mask_range[0] if remapped else None, mask_width=mask_range[1] if remapped else None))
     return objects, unread, textures
 
 

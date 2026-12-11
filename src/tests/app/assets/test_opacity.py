@@ -24,18 +24,22 @@ def test_sidecar_round_trips_and_is_only_written_when_it_has_components(tmp_path
     rows = [opacity.entry(0, 6, "translucent", 0.5, "MI_Glass", "GameTextures/Glass_D-0a1b2c3d.dds"),
             opacity.entry(6, 3, "opaque"),
             opacity.entry(9, 3, "masked", 1, translucent_mask="GameTextures/TypeMask-4e5f6a7b.dds",
-                          mask_offset=0.0, mask_width=1.0)]
+                          mask_offset=0.0, mask_width=1.0),
+            opacity.entry(12, 3, "masked", 0.5, diffuse_alpha_mask=True, mask_offset=0.0, mask_width=1.0)]
     assert opacity.write(tmp_path, {"ObjectA": rows, "ObjectB": []}) is True
     assert json.loads((tmp_path / opacity.FILENAME).read_text(encoding="utf-8"))["objects"] == {"ObjectA": [
         {"index_offset": 0, "index_count": 6, "blend_mode": "translucent", "opacity": 0.5,
          "material": "MI_Glass", "diffuse": "GameTextures/Glass_D-0a1b2c3d.dds"},
         {"index_offset": 6, "index_count": 3, "blend_mode": "opaque"},
         {"index_offset": 9, "index_count": 3, "blend_mode": "masked", "opacity": 1,
-         "translucent_mask": "GameTextures/TypeMask-4e5f6a7b.dds", "mask_offset": 0.0, "mask_width": 1.0}]}
+         "translucent_mask": "GameTextures/TypeMask-4e5f6a7b.dds", "mask_offset": 0.0, "mask_width": 1.0},
+        {"index_offset": 12, "index_count": 3, "blend_mode": "masked", "opacity": 0.5,
+         "diffuse_alpha_mask": True, "mask_offset": 0.0, "mask_width": 1.0}]}
     assert opacity.read(str(tmp_path), "") == {
         ("ObjectA", 0, 6): opacity.Component("translucent", 0.5, "GameTextures/Glass_D-0a1b2c3d.dds"),
         ("ObjectA", 6, 3): opacity.Component("opaque"),
-        ("ObjectA", 9, 3): opacity.Component("masked", 1.0, None, "GameTextures/TypeMask-4e5f6a7b.dds", 0.0, 1.0)}
+        ("ObjectA", 9, 3): opacity.Component("masked", 1.0, None, "GameTextures/TypeMask-4e5f6a7b.dds", 0.0, 1.0),
+        ("ObjectA", 12, 3): opacity.Component("masked", 0.5, mask_offset=0.0, mask_width=1.0, diffuse_alpha_mask=True)}
 
 
 def _masked(**fields):
@@ -53,6 +57,12 @@ def _masked(**fields):
     (_masked(translucent_mask="GameTextures/TypeMask.dds", mask_offset=2, mask_width=1), "mask_offset"),
     (_masked(translucent_mask="Other/TypeMask.dds", mask_offset=0, mask_width=1), "translucent_mask"),
     (_masked(translucent_mask=7, mask_offset=0, mask_width=1), "translucent_mask"),
+    # A diffuse-alpha mask needs the same remap, is a boolean and never also names a mask texture.
+    (_masked(diffuse_alpha_mask=True, mask_offset=0), "diffuse_alpha_mask"),
+    (_masked(blend_mode="opaque", diffuse_alpha_mask=True, mask_offset=0, mask_width=1), "diffuse_alpha_mask"),
+    (_masked(diffuse_alpha_mask=1, mask_offset=0, mask_width=1), "diffuse_alpha_mask"),
+    (_masked(diffuse_alpha_mask=True, translucent_mask="GameTextures/TypeMask.dds", mask_offset=0, mask_width=1),
+     "diffuse_alpha_mask"),
 ])
 def test_see_through_mask_is_only_valid_on_a_masked_component_with_a_texture_and_remap(document, match):
     with pytest.raises(ValueError, match=match):

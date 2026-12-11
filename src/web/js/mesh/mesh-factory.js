@@ -547,8 +547,11 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
 
   const fallback = 0xcccccc;
   const translucent = data.blend_mode === 'translucent';
-  // A masked part's see-through mask loads once per mesh.
-  const maskSource = data.blend_mode === 'masked' && data.translucent_mask?.uri ? data.translucent_mask : null;
+  // A masked part's see-through mask texture loads once per mesh; a diffuse-alpha mask has none to load.
+  const maskSource =
+    data.blend_mode === 'masked' && (data.translucent_mask?.uri || data.translucent_mask?.source === 'diffuse_alpha')
+      ? data.translucent_mask
+      : null;
   const mat = createGameMaterial(materialProfile, fallback, {
     hasUv: !!data.uv,
     translucent,
@@ -597,7 +600,7 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   // Authored alpha blending survives material replacement (profile swaps rebuild the material).
   mesh.userData.translucent = translucent;
   mesh.userData.materialOpacity = data.opacity;
-  mesh.userData.translucentMask = maskSource ? loadTranslucentMask(mesh, maskSource) : null;
+  mesh.userData.translucentMask = maskSource?.uri ? loadTranslucentMask(mesh, maskSource) : maskSource;
   mesh.userData.normalMapEnabled = data.normal_map_enabled !== false;
   mesh.userData.normalMapYSign = Number.isFinite(data.normal_map_y_sign) ? data.normal_map_y_sign : -1;
   // Keep the authored normal-map default even while a packed profile hides

@@ -6,8 +6,8 @@ component may also name the game's own base-color texture as ``diffuse``, a ``.d
 ``GameTextures`` in the Asset folder. The file lives in the Asset folder next to ``Metadata.json``'s
 object folders and keys every component by its object folder (relative to the Asset folder) plus the
 component's index range, so no name or basename ever identifies one. A masked entry may name a
-``translucent_mask`` texture whose red channel is its see-through mask, remapped by ``mask_offset`` and
-``mask_width``.
+``translucent_mask`` texture whose red channel is its see-through mask, or set ``diffuse_alpha_mask`` when
+the see-through mask is its diffuse alpha; either is remapped by ``mask_offset`` and ``mask_width``.
 """
 
 import json
@@ -42,16 +42,19 @@ class Component(NamedTuple):
     translucent_mask: Optional[str] = None
     mask_offset: Optional[float] = None
     mask_width: Optional[float] = None
+    diffuse_alpha_mask: bool = False
 
 
 def entry(index_offset, index_count, blend, opacity=None, material=None, diffuse=None,
-          translucent_mask=None, mask_offset=None, mask_width=None):
+          translucent_mask=None, mask_offset=None, mask_width=None, diffuse_alpha_mask=False):
     """One component's record; the optional fields are omitted when unknown."""
     value = dict(index_offset=index_offset, index_count=index_count, blend_mode=blend)
     if opacity is not None:
         value["opacity"] = opacity
     if translucent_mask is not None:
         value["translucent_mask"] = translucent_mask
+    if diffuse_alpha_mask:
+        value["diffuse_alpha_mask"] = True
     if mask_offset is not None:
         value["mask_offset"] = mask_offset
     if mask_width is not None:
@@ -113,8 +116,8 @@ def _real(value, low, high, field, inclusive_low):
 def validate(raw):
     """``{(object key, index_offset, index_count): Component}`` of a sidecar document; unset fields are None.
 
-    A masked entry may name a *translucent_mask* texture with its *mask_offset* in [-1, 1] and *mask_width*
-    in (0, 4]; the viewer remaps the mask's red channel by them.
+    A masked entry may name a *translucent_mask* texture, or set *diffuse_alpha_mask*, with its *mask_offset*
+    in [-1, 1] and *mask_width* in (0, 4]; the viewer remaps the mask's red channel (or the diffuse alpha) by them.
     """
     objects = raw.get("objects") if isinstance(raw, dict) else None
     if not isinstance(raw, dict) or raw.get("format") != FORMAT or raw.get("version") != 1 or not isinstance(objects, dict):
@@ -134,14 +137,18 @@ def validate(raw):
             translucent_mask = row.get("translucent_mask")
             mask_offset = _real(row.get("mask_offset"), -1.0, 1.0, "mask_offset", True)
             mask_width = _real(row.get("mask_width"), 0.0, 4.0, "mask_width", False)
-            if translucent_mask is not None and (row["blend_mode"] != "masked"
-                                                 or mask_offset is None or mask_width is None):
-                raise ValueError("Opacity.json translucent_mask needs a masked component with mask_offset and mask_width.")
+            diffuse_alpha_mask = row.get("diffuse_alpha_mask", False)
+            if type(diffuse_alpha_mask) is not bool or (diffuse_alpha_mask and translucent_mask is not None):
+                raise ValueError("Opacity.json diffuse_alpha_mask must be a boolean and excludes translucent_mask.")
+            if (translucent_mask is not None or diffuse_alpha_mask) and (row["blend_mode"] != "masked"
+                                                                         or mask_offset is None or mask_width is None):
+                raise ValueError("Opacity.json translucent_mask and diffuse_alpha_mask need a masked component "
+                                 "with mask_offset and mask_width.")
             result[identity] = Component(
                 row["blend_mode"], opacity,
                 None if diffuse is None else _texture_path(diffuse),
                 None if translucent_mask is None else _texture_path(translucent_mask, "translucent_mask"),
-                mask_offset, mask_width)
+                mask_offset, mask_width, diffuse_alpha_mask)
             if len(result) > MAX_ENTRIES:
                 raise ValueError("Opacity.json lists too many components.")
     return result

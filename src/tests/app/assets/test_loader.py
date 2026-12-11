@@ -728,7 +728,9 @@ def _opacity_row(blend, opacity=None, first=0, count=3, translucent_mask=None, m
     row = {"index_offset": first, "index_count": count, "blend_mode": blend}
     if opacity is not None:
         row["opacity"] = opacity
-    if translucent_mask is not None:
+    if translucent_mask == "diffuse_alpha":
+        row.update(diffuse_alpha_mask=True, mask_offset=mask_offset, mask_width=mask_width)
+    elif translucent_mask is not None:
         row.update(translucent_mask=translucent_mask, mask_offset=mask_offset, mask_width=mask_width)
     return row
 
@@ -774,6 +776,8 @@ def test_wwmi_component_blend_mode_and_opacity_come_from_the_sidecar(tmp_path, s
     ("GameTextures/TypeMask-4e5f6a7b.dds", {"offset": 0.0, "width": 1.0}),
     # A mask file the Asset does not hold is reported and the cutout keeps no mask.
     ("GameTextures/Missing-4e5f6a7b.dds", None),
+    # A diffuse-alpha mask has no texture to publish; the cutout samples its active diffuse alpha.
+    ("diffuse_alpha", {"source": "diffuse_alpha", "offset": 0.0, "width": 1.0}),
 ])
 def test_wwmi_component_see_through_mask_is_published_beside_the_cutout(tmp_path, mask_file, expected_mask):
     root = tmp_path / "assets"
@@ -796,6 +800,9 @@ def test_wwmi_component_see_through_mask_is_published_beside_the_cutout(tmp_path
     if expected_mask is None:
         assert part.translucent_mask is None
         assert "opacity_texture_missing" in [item["reason"] for item in result.payload["metadata"]["asset"]["warnings"]]
+        return
+    if mask_file == "diffuse_alpha":
+        assert part.translucent_mask == expected_mask
         return
     uri = part.translucent_mask.pop("uri")
     assert uri.startswith("uri:material_map:") and uri.endswith("TypeMask-4e5f6a7b.dds")

@@ -404,7 +404,10 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                     warnings.append(_warning(name, ordinal, "opacity_texture_missing",
                                              f"{name or f'Component {ordinal}'}: {game_diffuse} is not an Asset file."))
             translucent_mask = None
-            if authored_row.translucent_mask:
+            if authored_row.diffuse_alpha_mask:
+                # The see-through mask is the active diffuse's alpha; there is no texture to publish.
+                translucent_mask = dict(source="diffuse_alpha", offset=authored_row.mask_offset, width=authored_row.mask_width)
+            elif authored_row.translucent_mask:
                 # The game's see-through mask is published for the cutout only; it is not a texture role.
                 mask_file = authored_row.translucent_mask
                 path = asset_paths.safe_asset_path(root, "/".join(filter(None, (record.get("path"), mask_file))))

@@ -75,8 +75,8 @@ Rules every game backend follows. Per-game proof lives in
 
 - The Asset folder's `Opacity.json` (`app/assets/opacity.py`) holds each component's authored
   `blend_mode` and optional `opacity`, plus for a masked component a `translucent_mask` (a
-  GameTextures `.dds` whose red channel is the see-through mask), `mask_offset` ([-1, 1]) and
-  `mask_width` ((0, 4]) remapping it. Keyed by object folder (relative to the Asset folder) plus
+  GameTextures `.dds` whose red channel is the see-through mask) or `diffuse_alpha_mask: true` (the
+  diffuse alpha is the mask), with `mask_offset` ([-1, 1]) and `mask_width` ((0, 4]) remapping it. Keyed by object folder (relative to the Asset folder) plus
   `index_offset`/`index_count`, never by name. The loader reads only this file; `Metadata.json`
   component fields are ignored, and an unusable file warns (`opacity_invalid`) and draws opaque.
 - Material facts come from `game_extract/materials.py` (blend family through the parent chain,
