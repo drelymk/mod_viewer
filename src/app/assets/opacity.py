@@ -7,7 +7,9 @@ object folder (relative to the Asset folder) plus the component's index range, s
 ever identifies one. A masked entry sets ``light_map_mask`` when its see-through mask is the red channel of
 its light map (the game's TypeMask, recorded as the component's ``light_map`` role in ``Metadata.json``, so a
 mod's light map replaces it like any other role), or ``diffuse_alpha_mask`` when it is its diffuse alpha;
-either is remapped by ``mask_offset`` and ``mask_width``. Textures are ``Metadata.json`` roles, never entry fields.
+either is remapped by ``mask_offset`` and ``mask_width``. A translucent entry sets ``depth_write`` when the game
+blends the part while still writing depth (it then sorts by depth like an opaque part). Textures are
+``Metadata.json`` roles, never entry fields.
 """
 
 import json
@@ -41,10 +43,11 @@ class Component(NamedTuple):
     mask_offset: Optional[float] = None
     mask_width: Optional[float] = None
     diffuse_alpha_mask: bool = False
+    depth_write: bool = False
 
 
 def entry(index_offset, index_count, blend, opacity=None, material=None,
-          light_map_mask=False, mask_offset=None, mask_width=None, diffuse_alpha_mask=False):
+          light_map_mask=False, mask_offset=None, mask_width=None, diffuse_alpha_mask=False, depth_write=False):
     """One component's record; the optional fields are omitted when unknown."""
     value = dict(index_offset=index_offset, index_count=index_count, blend_mode=blend)
     if opacity is not None:
@@ -53,6 +56,8 @@ def entry(index_offset, index_count, blend, opacity=None, material=None,
         value["light_map_mask"] = True
     if diffuse_alpha_mask:
         value["diffuse_alpha_mask"] = True
+    if depth_write:
+        value["depth_write"] = True
     if mask_offset is not None:
         value["mask_offset"] = mask_offset
     if mask_width is not None:
@@ -133,8 +138,11 @@ def validate(raw):
                                                           or mask_offset is None or mask_width is None):
                 raise ValueError("Opacity.json light_map_mask and diffuse_alpha_mask need a masked component "
                                  "with mask_offset and mask_width.")
+            depth_write = row.get("depth_write", False)
+            if type(depth_write) is not bool or (depth_write and row["blend_mode"] != "translucent"):
+                raise ValueError("Opacity.json depth_write is a boolean of a translucent component.")
             result[identity] = Component(
-                row["blend_mode"], opacity, light_map_mask, mask_offset, mask_width, diffuse_alpha_mask)
+                row["blend_mode"], opacity, light_map_mask, mask_offset, mask_width, diffuse_alpha_mask, depth_write)
             if len(result) > MAX_ENTRIES:
                 raise ValueError("Opacity.json lists too many components.")
     return result
@@ -160,8 +168,8 @@ def for_draw(binding, cache):
 
     Only a binding proven on component and index range counts; the sidecar is keyed by that range, never
     a name. *cache* maps ``(root, asset)`` to the sidecar read once per load; an unusable sidecar is ignored.
-    The result is a plain mapping of ``blend_mode``, ``opacity`` and, for a masked part, ``translucent_mask``
-    (:func:`mask`).
+    The result is a plain mapping of ``blend_mode``, ``opacity``, ``depth_write`` when set and, for a masked
+    part, ``translucent_mask`` (:func:`mask`).
     """
     if (binding.status, binding.component_status, binding.range_status) != ("exact",) * 3:
         return None
@@ -178,6 +186,8 @@ def for_draw(binding, cache):
     if row is None:
         return None
     value = dict(blend_mode=row.blend_mode, opacity=row.opacity)
+    if row.depth_write:
+        value["depth_write"] = True
     if mask(row):
         value["translucent_mask"] = mask(row)
     return value

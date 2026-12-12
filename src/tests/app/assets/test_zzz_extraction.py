@@ -2086,3 +2086,66 @@ def test_vectorized_triangle_mapping_matches_the_reference_proof(case):
         assert reference is not None and len(reference) == len(used)
     if case in ("uv_off", "position_off", "missing_key", "duplicate_native"):
         assert reference is None
+
+
+SOLID = {"_SrcBlend": 1.0, "_DstBlend": 0.0}
+SEE_THROUGH = {"_SrcBlend": 1.0, "_DstBlend": 10.0, "_ZWrite": 1.0}
+NO_DEPTH = {**SEE_THROUGH, "_ZWrite": 0.0}
+LAYER = dict(blend_mode="translucent", depth_write=True)
+
+
+@pytest.mark.parametrize(("renderers", "entries", "unread"), [
+    ([[SEE_THROUGH]], [{**LAYER, "material": "Material01"}], None),
+    ([[NO_DEPTH]], [dict(blend_mode="translucent", material="Material01")], None),
+    ([[SOLID]], [dict(blend_mode="opaque", material="Material01")], None),
+    # A material's block copies may differ in unrelated floats; renderers (prefab variants) with
+    # different materials agree on the blend, and the name is then not recorded.
+    ([[SEE_THROUGH, {**SEE_THROUGH, "_MultiplyGI": 1.0}], [SEE_THROUGH]], [LAYER], None),
+    ([[SEE_THROUGH], [SOLID]], [], "disagree"),
+    ([[SEE_THROUGH], [NO_DEPTH]], [], "disagree"),
+    ([[SEE_THROUGH, {**SEE_THROUGH, "_DstBlend": 0.0}]], [], "could not be read"),
+    ([[SEE_THROUGH, NO_DEPTH]], [], "could not be read"),
+    ([[{"_SrcBlend": 1.0, "_DstBlend": 1.0}]], [], "not modeled"),
+    ([[{"_SrcBlend": 1.0, "_DstBlend": 10.0}]], [], "depth write is not modeled"),
+    ([[{}]], [], "not modeled"),
+])
+def test_zzz_component_blend_comes_from_the_materials_every_renderer_draws_it_with(tmp_path, renderers, entries, unread):
+    import zlib
+
+    root, _asset, record, avatar, mesh, rows, client = fixture(tmp_path)
+    joint = zlib.crc32(b"Root/Joint01")
+    avatar["bones"][1]["hash"] = joint
+    mesh["bone_hashes"] = [0, joint]
+    files = {}
+    for number, copies in enumerate(renderers):
+        cab = f"CAB-Material{number}"
+        files[cab.casefold()] = [(f"ZenlessZoneZero_Data/StreamingAssets/Blocks/{copy}.blk", 0, 0, cab)
+                                 for copy in range(len(copies))]
+        rows.append({**rows[0], "type": "SkinnedMeshRenderer", "name": "", "path_id": 30 + number,
+                     "renderer": dict(path="", bone_paths=["", "Root/Joint01"],
+                                      avatar=dict(cab="CAB-01", path_id=rows[0]["path_id"]))})
+    native = client.read
+
+    def read(row):
+        if row.get("type") == "SkinnedMeshRenderer":
+            number = row["path_id"] - 30
+            return dict(mesh=dict(cab="CAB-01", path_id=1), materials=[dict(
+                pointer=dict(cab=f"CAB-Material{number}", path_id=5))])
+        if row["cab"].startswith("CAB-Material"):
+            copy = int(row["block"].rsplit("/", 1)[-1].split(".")[0])
+            return dict(name=f"Material{int(row['cab'][-1]) + 1:02}", floats=renderers[int(row["cab"][-1])][copy],
+                        textures=[])
+        value = native(row)
+        for binding in value.get("bindings", []):
+            binding["path"] = joint if binding["path"] == 100 else binding["path"]
+        return value
+    client.read = read
+    output = tmp_path / "output"
+    report, _ = zzz_pipeline.build(client, root, record, output, "Character01", lambda *_: None, threading.Event(),
+                                   unity_index.IndexRows(rows, files))
+    written = output / "Opacity.json"
+    recorded = [{key: value for key, value in row.items() if key not in ("index_offset", "index_count")}
+                for rows_ in (json.loads(written.read_text())["objects"].values() if written.exists() else [])
+                for row in rows_]
+    assert recorded == entries and report["opacity_components"] == len(entries) and "opacity_error" not in report
+    assert [unread in item["reason"] for item in report["unread_opacity"]] == ([True] if unread else [])

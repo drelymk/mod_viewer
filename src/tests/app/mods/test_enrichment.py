@@ -118,14 +118,15 @@ def test_exactly_matched_asset_game_overrides_unknown_or_misdetected_game(tmp_pa
 
 
 def _opacity_asset(root):
-    """An Asset with one object whose three components are masked, translucent and opaque."""
+    """An Asset with one object whose components are masked, translucent (one depth-writing) and opaque."""
     from app.assets import opacity
     asset = root / "AssetA"
     (asset / "ObjectA").mkdir(parents=True)
     opacity.write(asset, {"ObjectA": [
         opacity.entry(0, 6, "translucent", 0.5),
         opacity.entry(6, 6, "masked", 0.75, light_map_mask=True, mask_offset=0.0, mask_width=1.0),
-        opacity.entry(12, 6, "masked", diffuse_alpha_mask=True, mask_offset=0.25, mask_width=2.0)]})
+        opacity.entry(12, 6, "masked", diffuse_alpha_mask=True, mask_offset=0.25, mask_width=2.0),
+        opacity.entry(18, 6, "translucent", depth_write=True)]})
     return asset
 
 
@@ -147,29 +148,31 @@ def test_mod_draws_take_the_opacity_of_the_asset_component_they_exactly_match(tm
     (tmp_path / "p.buf").write_bytes(struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0))
     (tmp_path / "t.buf").write_bytes(struct.pack("<6f", 0, 0, 1, 0, 0, 1))
     (tmp_path / "i.buf").write_bytes(struct.pack("<3I", 0, 1, 2))
-    labels = ("glass", "mask", "alpha", "unlisted", "partial", "other_asset", "unbound")
+    labels = ("glass", "mask", "alpha", "layer", "unlisted", "partial", "other_asset", "unbound")
     draws = [DrawCall(label=label, count=3, start=0, base=0, ib_file="i.buf", index_size=4,
                       position_file="p.buf", position_stride=12, texcoord_file="t.buf", texcoord_stride=8)
              for label in labels]
     group = {"name": "Component0", "display_name": "Component0", "position_file": "p.buf", "position_stride": 12,
              "texcoord_file": "t.buf", "texcoord_stride": 8, "ib_file": "i.buf", "index_size": 4, "draws": draws}
     bindings = [[
-        _binding(tmp_path, 0, 6), _binding(tmp_path, 6, 6), _binding(tmp_path, 12, 6),
+        _binding(tmp_path, 0, 6), _binding(tmp_path, 6, 6), _binding(tmp_path, 12, 6), _binding(tmp_path, 18, 6),
         # A range the sidecar does not list, one only partly proven, another Asset, and no binding at all.
-        _binding(tmp_path, 18, 6), _binding(tmp_path, 0, 6, range_status="unknown"),
+        _binding(tmp_path, 30, 6), _binding(tmp_path, 0, 6, range_status="unknown"),
         _binding(tmp_path, 0, 6, asset="AssetB", metadata="AssetB/ObjectA/Metadata.json"), None]]
 
     apply_asset_opacity([group], bindings)
-    assert [draw.asset_opacity is not None for draw in draws] == [True, True, True, False, False, False, False]
+    assert [draw.asset_opacity is not None for draw in draws] == [True] * 4 + [False] * 4
 
     meshes = build_mesh_result([group], str(tmp_path), geometry=GeometryBlob()).meshes
     assert (meshes["glass"]["blend_mode"], meshes["glass"]["opacity"]) == ("translucent", 0.5)
-    assert "translucent_mask" not in meshes["glass"]
+    assert "translucent_mask" not in meshes["glass"] and "depth_write" not in meshes["glass"]
+    # A translucent component the game also writes depth for keeps that, so layered parts sort by depth.
+    assert (meshes["layer"]["blend_mode"], meshes["layer"]["depth_write"]) == ("translucent", True)
     assert (meshes["mask"]["blend_mode"], meshes["mask"]["opacity"]) == ("masked", 0.75)
     # The mask is a channel of the draw's own light map, so a mod's replacement light map is its mask.
     assert meshes["mask"]["translucent_mask"] == {"source": "light_map", "offset": 0.0, "width": 1.0}
     assert meshes["alpha"]["translucent_mask"] == {"source": "diffuse_alpha", "offset": 0.25, "width": 2.0}
     assert "opacity" not in meshes["alpha"]
     # The draws with no exact match are identical, so they share one entry that carries no authored blend.
-    unmatched = [entry for label, entry in meshes.items() if label not in labels[:3]]
-    assert unmatched and not any(key in entry for entry in unmatched for key in ("blend_mode", "opacity", "translucent_mask"))
+    unmatched = [entry for label, entry in meshes.items() if label not in labels[:4]]
+    assert unmatched and not any(key in entry for entry in unmatched for key in ("blend_mode", "opacity", "translucent_mask", "depth_write"))

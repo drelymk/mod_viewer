@@ -405,7 +405,8 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                 uvs=uv, normals=normal, textures=textures, texture_candidates=candidates,
                 metadata_path=metadata_relative, metadata_entry=ordinal,
                 skinning=capture_skinning(root, files["vb"], layout, used_vertices),
-                blend_mode=blend_mode, opacity=opacity, translucent_mask=translucent_mask))
+                blend_mode=blend_mode, opacity=opacity, depth_write=authored_row.depth_write,
+                translucent_mask=translucent_mask))
     if not parts:
         raise AssetLoadError("Component-metadata Asset contains no renderable components.")
     return AssetAdapterResult(tuple(parts), tuple(warnings))

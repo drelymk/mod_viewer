@@ -717,6 +717,7 @@ def test_translucent_and_see_through_masked_materials_blend_over_what_is_behind_
         const opaque = await sample({},255);
         const solid = await sample({translucent:true,opacity:1},255);
         const half = await sample({translucent:true,opacity:0.5},255);
+        const deep = await sample({translucent:true,depthWrite:true,opacity:0.5},255);
         const textureAlpha = await sample({translucent:true,opacity:1},0);
         const unset = await sample({translucent:true},255);
         const maskedSolid = await masked(255);
@@ -724,7 +725,7 @@ def test_translucent_and_see_through_masked_materials_blend_over_what_is_behind_
         const maskedCut = await masked(0);
         const alphaSolid = await masked(255, 'diffuse_alpha');
         const alphaCut = await masked(0, 'diffuse_alpha');
-        return {opaque,solid,half,textureAlpha,unset,maskedSolid,maskedHalf,maskedCut,alphaSolid,alphaCut,
+        return {opaque,solid,half,deep,textureAlpha,unset,maskedSolid,maskedHalf,maskedCut,alphaSolid,alphaCut,
                 webgpu:renderer.backend.isWebGPUBackend===true};
       } finally {
         renderer.setRenderTarget(null); target.dispose();
@@ -734,6 +735,9 @@ def test_translucent_and_see_through_masked_materials_blend_over_what_is_behind_
     assert result['webgpu']
     assert (result['opaque']['transparent'], result['opaque']['depthWrite']) == (False, True)
     assert (result['half']['transparent'], result['half']['depthWrite']) == (True, False)
+    # A blended part the game also writes depth for blends the same but keeps depth writes (sorts like an opaque one).
+    assert (result['deep']['transparent'], result['deep']['depthWrite']) == (True, True)
+    assert result['deep']['red'] > 40 and result['deep']['blue'] > 40, result
     assert result['opaque']['blue'] < 10 and result['opaque']['red'] > 100, result
     assert result['solid']['blue'] < 10 and result['solid']['red'] > 100, result
     assert result['unset']['blue'] < 10, result

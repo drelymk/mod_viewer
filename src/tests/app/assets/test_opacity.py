@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -24,7 +25,8 @@ def test_sidecar_round_trips_and_is_only_written_when_it_has_components(tmp_path
     rows = [opacity.entry(0, 6, "translucent", 0.5, "MI_Glass"),
             opacity.entry(6, 3, "opaque"),
             opacity.entry(9, 3, "masked", 1, light_map_mask=True, mask_offset=0.0, mask_width=1.0),
-            opacity.entry(12, 3, "masked", 0.5, diffuse_alpha_mask=True, mask_offset=0.0, mask_width=1.0)]
+            opacity.entry(12, 3, "masked", 0.5, diffuse_alpha_mask=True, mask_offset=0.0, mask_width=1.0),
+            opacity.entry(15, 3, "translucent", depth_write=True)]
     assert opacity.write(tmp_path, {"ObjectA": rows, "ObjectB": []}) is True
     assert json.loads((tmp_path / opacity.FILENAME).read_text(encoding="utf-8"))["objects"] == {"ObjectA": [
         {"index_offset": 0, "index_count": 6, "blend_mode": "translucent", "opacity": 0.5,
@@ -33,12 +35,22 @@ def test_sidecar_round_trips_and_is_only_written_when_it_has_components(tmp_path
         {"index_offset": 9, "index_count": 3, "blend_mode": "masked", "opacity": 1,
          "light_map_mask": True, "mask_offset": 0.0, "mask_width": 1.0},
         {"index_offset": 12, "index_count": 3, "blend_mode": "masked", "opacity": 0.5,
-         "diffuse_alpha_mask": True, "mask_offset": 0.0, "mask_width": 1.0}]}
+         "diffuse_alpha_mask": True, "mask_offset": 0.0, "mask_width": 1.0},
+        {"index_offset": 15, "index_count": 3, "blend_mode": "translucent", "depth_write": True}]}
     assert opacity.read(str(tmp_path), "") == {
         ("ObjectA", 0, 6): opacity.Component("translucent", 0.5),
         ("ObjectA", 6, 3): opacity.Component("opaque"),
         ("ObjectA", 9, 3): opacity.Component("masked", 1.0, True, 0.0, 1.0),
-        ("ObjectA", 12, 3): opacity.Component("masked", 0.5, mask_offset=0.0, mask_width=1.0, diffuse_alpha_mask=True)}
+        ("ObjectA", 12, 3): opacity.Component("masked", 0.5, mask_offset=0.0, mask_width=1.0, diffuse_alpha_mask=True),
+        ("ObjectA", 15, 3): opacity.Component("translucent", depth_write=True)}
+    # A draw bound to a depth-writing component carries the flag; the others do not.
+    (tmp_path / "Asset01").mkdir()
+    opacity.write(tmp_path / "Asset01", {"ObjectA": rows})
+    binding = SimpleNamespace(status="exact", component_status="exact", range_status="exact", root=str(tmp_path),
+                              asset="Asset01", metadata="Asset01/ObjectA/Metadata.json", first_index=15, index_count=3)
+    assert opacity.for_draw(binding, {}) == dict(blend_mode="translucent", opacity=None, depth_write=True)
+    assert opacity.for_draw(SimpleNamespace(**{**vars(binding), "first_index": 0, "index_count": 6}), {}) == dict(
+        blend_mode="translucent", opacity=0.5)
 
 
 def _masked(**fields):
@@ -61,6 +73,9 @@ def _masked(**fields):
     # The mask is one channel, never both, and an older extraction's mask file is no longer read.
     (_masked(diffuse_alpha_mask=True, light_map_mask=True, mask_offset=0, mask_width=1), "exclusive"),
     (_masked(translucent_mask="GameTextures/TypeMask.dds", mask_offset=0, mask_width=1), "game extraction again"),
+    # Depth writes belong to a translucent component, as a boolean.
+    (_masked(depth_write=True), "depth_write"),
+    (_masked(blend_mode="translucent", depth_write=1), "depth_write"),
 ])
 def test_see_through_mask_is_only_valid_on_a_masked_component_with_one_source_and_a_remap(document, match):
     with pytest.raises(ValueError, match=match):

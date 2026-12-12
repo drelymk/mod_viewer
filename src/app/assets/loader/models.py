@@ -51,6 +51,8 @@ class AssetMeshPart:
     # Authored viewer blend (``opaque``/``masked``/``translucent``) and material opacity in [0, 1].
     blend_mode: str | None = None
     opacity: float | None = None
+    # A translucent part the game blends while still writing depth.
+    depth_write: bool = False
     # The game's see-through mask of a masked part: a texture ({"uri", "offset", "width"}; not a texture role)
     # or the diffuse alpha ({"source": "diffuse_alpha", "offset", "width"}).
     translucent_mask: dict | None = None
@@ -176,6 +178,7 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
             "material_profile_id": profile.id,
             "blend_mode": part.blend_mode,
             "opacity": part.opacity,
+            "depth_write": part.depth_write,
             "translucent_mask": part.translucent_mask,
             "asset_source": part.asset_source,
             "asset_fill": asset_fill,

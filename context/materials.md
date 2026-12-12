@@ -33,7 +33,9 @@
 - Asset components with authored `blend_mode: translucent` get a transparent, depth-write-off
   material whose alpha is the active diffuse alpha times the component's `opacity` (default 1;
   both authored in `Opacity.json`). The flag lives on the mesh so profile swaps keep it. Opaque
-  and masked parts without a mask ignore alpha.
+  and masked parts without a mask ignore alpha. A translucent part with `depth_write` still writes depth, so
+  stacked layers a few millimetres apart (ZZZ face skin, eye whites, irises) sort by depth; without it nothing
+  protects an earlier-drawn layer and the centre-distance sort decides (white eyes, glassy mouth).
   Transparent parts are not on the AO pre-pass layer (its packed normal target is opaque).
 - A masked component with a `translucent_mask` (`source` `light_map`: the active light map's red channel, the
   game's TypeMask; or `diffuse_alpha`; remapped by `offset`/`width`) gets the game's shader coverage
