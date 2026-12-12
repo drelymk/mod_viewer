@@ -11,7 +11,7 @@ from core.geometry.migoto_dump import (MigotoDumpError, pack_indices,
                                parse_index_dump, parse_vertex_dump)
 from core.textures import normalize_texture_role
 
-from app.assets import paths as asset_paths
+from app.assets import opacity as asset_opacity, paths as asset_paths
 from core.games.registry import asset_capability
 from app.assets.metadata import entries as _entries, texture_role
 from app.assets.skinning import capture_attachment, capture_dump_skinning
@@ -602,6 +602,11 @@ def load_hash_asset(asset_type, root, record, *, texture_source=None,
     vb_cache = {}
     ib_cache = {}
     warnings = []
+    try:
+        authored = asset_opacity.read(root, asset_path)
+    except ValueError as error:
+        authored = None
+        warnings.append(_warning(None, None, "opacity_invalid", f"{asset_opacity.FILENAME} ignored: {error}"))
     records = []
     for metadata_path in metadata_paths:
         metadata_file = asset_paths.safe_asset_path(root, metadata_path)
@@ -789,6 +794,10 @@ def load_hash_asset(asset_type, root, record, *, texture_source=None,
             # attachment proof may later bind them through native weights.
             attachment = (capture_attachment(root, item.vb_file, vertex_dump.layout, used_vertices, _ib_file)
                           if asset_capability(asset_type, "weightless_attachment") and skinning is None else None)
+            # An authored blend applies only to the exact component and index range, never by name.
+            authored_row = (authored or {}).get(
+                (asset_opacity.object_key(asset_path, item.metadata_path), first, effective_count),
+                asset_opacity.Component())
             parts.append(AssetMeshPart(
                 key=key, label=label, asset_type=asset_type,
                 asset_path=asset_path, geometry_hash=geometry_hash,
@@ -799,7 +808,9 @@ def load_hash_asset(asset_type, root, record, *, texture_source=None,
                 uvs=uvs, normals=normals, textures=textures,
                 texture_candidates=texture_candidates, metadata_path=item.metadata_path,
                 metadata_entry=item.entry_index, texture_range=ordinal,
-                skinning=skinning, attachment=attachment))
+                skinning=skinning, attachment=attachment,
+                blend_mode=authored_row.blend_mode, opacity=authored_row.opacity,
+                translucent_mask=asset_opacity.mask(authored_row)))
     if not parts:
         raise AssetLoadError("Asset contains no complete renderable parts.")
     return AssetAdapterResult(tuple(parts), tuple(warnings))

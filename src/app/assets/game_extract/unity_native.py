@@ -9,7 +9,7 @@ import struct
 
 import numpy as np
 
-from app.assets import paths
+from app.assets import opacity, paths
 from app.assets.loader.hash_asset import load_hash_asset
 from core.games.registry import extraction_profile
 from core.geometry.migoto_dump import parse_vertex_dump
@@ -39,6 +39,7 @@ def capture(root, record, *, extraction):
             dumps[vb] = parse_vertex_dump(vb, include_skinning=True)
         dump = dumps[vb]
         component = dict(geometry_hash=part.geometry_hash, component_ordinal=part.component_ordinal,
+            object=opacity.object_key(record["path"], part.metadata_path),
             first_index=part.first_index, index_count=part.index_count,
             vertex_sha256=files[vb], index_sha256=files[ib], metadata_sha256=files[metadata],
             vertex_file=Path(vb).relative_to(asset).as_posix(), index_file=Path(ib).relative_to(asset).as_posix(),
