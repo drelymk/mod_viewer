@@ -53,11 +53,20 @@ function syncOutlineVisibility() {
   attachedOutlines.forEach(syncOutline);
 }
 
+/**
+ * An inverted hull relies on its owner's own surface hiding the hull's inner back faces in depth. A blended
+ * part draws after the opaque pass, so that surface never hides them and the hull paints the see-through
+ * areas black. Its transparency comes from mesh state that survives material rebuilds, so it is stable.
+ */
+function seeThroughOwner(outline) {
+  return outline.parent?.material?.transparent === true;
+}
+
 function syncOutline(outline) {
   const selected = outline.userData.selectionSelected === true;
   outline.material = selected ? selectionOutlineMaterial : outlineMaterial;
   const allowed = !suppressedByWireframe && !suppressedByDebug;
-  outline.visible = allowed && (selected || outlinesEnabled);
+  outline.visible = allowed && (selected || (outlinesEnabled && !seeThroughOwner(outline)));
 }
 
 /** Attach one outline child while retaining the base mesh's exact geometry. */
@@ -197,6 +206,7 @@ export function getOutlineState(mesh) {
     attached: !!outline,
     visible: !!outline?.visible,
     selected: outline?.userData?.selectionSelected === true,
+    seeThrough: !!outline && seeThroughOwner(outline),
     material: outline?.material === selectionOutlineMaterial ? 'selection' : 'normal',
     globalEnabled: outlinesEnabled,
     referenceWidthPixels: REFERENCE_OUTLINE_WIDTH_PIXELS,

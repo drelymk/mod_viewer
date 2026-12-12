@@ -11,6 +11,7 @@ const VARIANT_FIELDS = Object.freeze([
   'light_map_variants',
   'material_map_variants',
   'emission_map_variants',
+  'opacity_map_variants',
 ]);
 
 /** Replace condition indices in place and drop the table; no-op without one. */

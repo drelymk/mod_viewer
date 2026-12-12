@@ -37,6 +37,7 @@ def _role_keys(diffuse="diffuse::component01.dds"):
         "light_map": None,
         "material_map": None,
         "emission_map": None,
+        "opacity_map": None,
     }
 
 

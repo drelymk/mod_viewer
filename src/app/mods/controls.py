@@ -14,6 +14,7 @@ from app.mods.enrichment import enrich_mod_analysis
 _VARIANT_FIELDS = (
     "texture_variants", "normal_map_variants", "normal_data_variants",
     "light_map_variants", "material_map_variants", "emission_map_variants",
+    "opacity_map_variants",
 )
 
 

@@ -12,7 +12,7 @@ from .dds import inspect_dds_layout
 _MAX_IMAGE_PIXELS = 100_000_000
 TEXTURE_ROLES = (
     "diffuse", "normal_map", "normal_data", "light_map", "material_map",
-    "emission_map")
+    "emission_map", "opacity_map")
 
 
 _SRGB_DXGI_TO_UNORM = {

@@ -4,7 +4,7 @@ import pytest
 
 import struct
 
-from core.geometry.mesh_builder import _apply_mod_opacity
+from core.geometry.blend import apply_mod_opacity
 from core.geometry.winding import visible_side
 from core.ini.blend_state import custom_shader_opacity
 from core.ini.draw_groups import build_draw_groups
@@ -103,7 +103,7 @@ drawindexed = 3, 12, 0
 
 def test_mod_opacity_replaces_the_assets_blend_with_a_constant_alpha():
     entry = {"blend_mode": "masked", "opacity": 0.9, "depth_write": True, "translucent_mask": {"source": "light_map"}}
-    _apply_mod_opacity(entry, 0.5, 3, "back")
+    apply_mod_opacity(entry, 0.5, 3, "back")
     assert entry == {
         "blend_mode": "translucent", "opacity": 0.5, "opacity_constant": True, "blend_rank": 3,
         "visible_side": "back"}

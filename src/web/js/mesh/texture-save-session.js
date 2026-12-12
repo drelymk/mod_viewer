@@ -64,6 +64,7 @@ function buildTextureUsageSnapshot() {
         light_map: data.lightMapKey || null,
         material_map: data.materialMapKey || null,
         emission_map: data.emissionMapKey || null,
+        opacity_map: data.opacityMapKey || null,
       };
       return {
         semantic_key: data.semanticKey || '',

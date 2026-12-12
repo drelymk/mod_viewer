@@ -20,6 +20,7 @@ from .draw_resources import (
 from .animation_resources import _read_resource_bytes, _resource_size, _shader_path
 from .dnf import DNF_FALSE, DNF_TRUE, dnf_and, dnf_or
 from .draw_scan import _buffer_resource_at_draw, _scan_sections_for_draws
+from .effects_mask import mask_bindings_at_draw
 from .sections import ResourceTable, first_source
 from .skeleton_programs import native_component_palettes, merged_skeleton_layouts
 from .concat_palette import concat_palettes
@@ -213,6 +214,21 @@ def _apply_auxiliary_map_state(draw, authored, resolve_file, compatibility=None)
             draw.set_texture_default(channel, resolved[0]["file"])
         elif resolved:
             draw.set_texture_variants(channel, resolved)
+
+
+def _apply_effects_mask(draw, authored, resolve_file):
+    """Publish the draw's effects-mask texture (``core.ini.effects_mask``) as its ``opacity_map``."""
+    variants = [
+        {"conditions": item["conditions"], "file": file}
+        for item in authored.effects_mask
+        if (file := resolve_file(item["resource"]))]
+    if not variants:
+        return
+    if (len(variants) == 1
+            and _condition_difference(draw.conditions, variants[0]["conditions"]) is None):
+        draw.set_texture_default("opacity_map", variants[0]["file"])
+    else:
+        draw.set_texture_variants("opacity_map", variants)
 
 
 def _resolve_slot_texture_files(authored, resolve_file):
@@ -504,6 +520,9 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
             vertex_resources=info.get("vertex_resources_at_end") or {},
             slot_textures=info.get("slot_textures_at_end") or [],
             texture_checks=info.get("texture_checks_at_end"),
+            effects_mask=mask_bindings_at_draw(
+                info.get("mask_history_at_end") or [],
+                shared_auto.conditions if shared_auto else []),
         )]
         auto_sources = (info.get("auto_sources") or
                         family_auto_sources.get(family, []))
@@ -817,6 +836,7 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                     skinning_resolution["resolution_source"] = "verified_component"
             _apply_diffuse_state(draw, authored, resolve_texture_file, compatibility)
             _apply_auxiliary_map_state(draw, authored, resolve_texture_file, compatibility)
+            _apply_effects_mask(draw, authored, resolve_texture_file)
             draw.texture_provenance = {
                 role: provenance
                 for role, provenance in draw.texture_provenance.items()

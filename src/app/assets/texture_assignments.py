@@ -13,7 +13,8 @@ from .texture_rows import (canonical_rows, is_extra, next_extra_label, role_labe
 from core.textures import TEXTURE_ROLES
 
 
-ROLES = TEXTURE_ROLES
+# An effects mask is a mod's own bind (a library call after `ps-t69`); an Asset has no such role to assign.
+ROLES = tuple(role for role in TEXTURE_ROLES if role != "opacity_map")
 _MAX_BYTES = 16 * 1024 * 1024
 
 

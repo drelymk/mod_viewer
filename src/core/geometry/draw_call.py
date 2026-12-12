@@ -55,6 +55,8 @@ class AuthoredDrawCall:
     index_resource: str | None = None
     diffuse_variants: list = field(default_factory=list)
     diffuse_history: list = field(default_factory=list)
+    # Mask-slot bindings effective at this draw, [{"resource", "conditions"}]; see core.ini.effects_mask.
+    effects_mask: list = field(default_factory=list)
     # Missing slot = no authored state in this execution path; None = an
     # explicit `vbN = null`; a string = the resource bound at this draw.
     vertex_resources: dict[int, str | None] = field(default_factory=dict)
@@ -152,6 +154,8 @@ class DrawCall(MutableMapping):
     material_map_variants: list = field(default_factory=list)
     emission_map_default_file: str | None = None
     emission_map_variants: list = field(default_factory=list)
+    opacity_map_default_file: str | None = None
+    opacity_map_variants: list = field(default_factory=list)
     geometry_match: GeometryMatch | None = None
     slot_textures: list = field(default_factory=list)
     texture_checks: list | None = None
@@ -182,6 +186,7 @@ class DrawCall(MutableMapping):
         "light_map": "light_map",
         "material_map": "material_map",
         "emission_map": "emission_map",
+        "opacity_map": "opacity_map",
     }
     _NON_RENDER_FIELDS: ClassVar[frozenset[str]] = frozenset({
         "label", "conditions", "animation_conditions", "sources",
@@ -204,6 +209,7 @@ class DrawCall(MutableMapping):
         "light_map_default_file", "light_map_variants",
         "material_map_default_file", "material_map_variants",
         "emission_map_default_file", "emission_map_variants",
+        "opacity_map_default_file", "opacity_map_variants",
         "asset_opacity", "mod_opacity",
         "asset_texture_defaults",
     )
@@ -324,7 +330,8 @@ class DrawCall(MutableMapping):
             raise KeyError(f"cannot delete required DrawCall field: {key}")
         if key in {"texture_variants", "texture_assignments",
                    "normal_map_variants", "light_map_variants",
-                   "material_map_variants", "emission_map_variants"}:
+                   "material_map_variants", "emission_map_variants",
+                   "opacity_map_variants"}:
             setattr(self, key, [])
         elif key == "label":
             setattr(self, key, "")

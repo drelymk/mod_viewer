@@ -165,7 +165,7 @@ def apply_draw_texture_bindings(entry, draw, *, registry):
         normal_path, normal_role, identity=asset_normal.get("key"))
     if normal_key:
         entry[f"{normal_role}_key"] = normal_key
-    for channel in ("light_map", "material_map", "emission_map"):
+    for channel in ("light_map", "material_map", "emission_map", "opacity_map"):
         asset_default = draw.asset_texture_defaults.get(channel) or {}
         key = registry.ensure(
             asset_default.get("path") or registry.resolve(
@@ -187,7 +187,7 @@ def apply_draw_texture_bindings(entry, draw, *, registry):
         if len(variants) > 1 or (variants and variants[0]["conditions"]):
             entry["texture_variants"] = variants
 
-    for channel in ("light_map", "material_map", "emission_map"):
+    for channel in ("light_map", "material_map", "emission_map", "opacity_map"):
         rules = draw.texture_rules(channel)
         variants = []
         for variant in rules:
@@ -199,6 +199,9 @@ def apply_draw_texture_bindings(entry, draw, *, registry):
                 })
         if variants:
             entry[f"{channel}_variants"] = variants
+    # The mask is the draw's own coverage, never a companion of a diffuse choice.
+    if entry.get("opacity_map_key") or entry.get("opacity_map_variants"):
+        entry["opacity_mask"] = True
 
     normal_variants = []
     for variant in draw.texture_rules("normal_map"):

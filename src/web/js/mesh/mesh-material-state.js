@@ -10,6 +10,7 @@ import { setMeshTextureState } from './mesh-factory.js';
 import { initializeMeshRenderModes } from '../scene/render-modes.js';
 import { requestRender } from '../scene/render-scheduler.js';
 import { syncLoosePartMaterial } from './loose-parts.js';
+import { syncBlendLayers } from './blend-layers.js';
 
 const MATERIAL_METADATA_FIELDS = [
   ['materialKind', 'material_kind'],
@@ -61,19 +62,16 @@ export function replaceMeshMaterial(mesh, profile, metadata = {}, { render = tru
     'lightMapKey',
     'materialMapKey',
     'emissionMapKey',
+    'opacityMapKey',
   ];
   const previousTextureState = Object.fromEntries(textureStateFields.map((field) => [field, mesh.userData[field]]));
   const nextMaterial = createGameMaterial(profile, mesh.userData.fallbackColor ?? 0xcccccc, {
     hasUv: !!mesh.geometry?.attributes?.uv,
-    translucent: mesh.userData.translucent === true,
-    depthWrite: mesh.userData.translucentDepthWrite === true,
-    opacity: mesh.userData.materialOpacity,
-    constantOpacity: mesh.userData.constantOpacity === true,
-    visibleSide: mesh.userData.visibleSide,
-    translucentMask: mesh.userData.translucentMask,
+    blend: mesh.userData.blend,
   });
   try {
     mesh.material = nextMaterial;
+    syncBlendLayers(mesh);
     syncLoosePartMaterial(mesh);
     initializeMeshRenderModes(mesh);
     restoreGameMaterialViewerState(nextMaterial, viewerState);
@@ -89,6 +87,7 @@ export function replaceMeshMaterial(mesh, profile, metadata = {}, { render = tru
         light_map: mesh.userData.lightMapKey,
         material_map: mesh.userData.materialMapKey,
         emission_map: mesh.userData.emissionMapKey,
+        opacity_map: mesh.userData.opacityMapKey,
       },
       { render: false },
     );

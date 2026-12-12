@@ -22,6 +22,7 @@ TEXTURE_ROLE_LABELS = {
     "light_map": "Light Map",
     "material_map": "Material Map",
     "emission_map": "Emission Map",
+    "opacity_map": "Opacity Map",
 }
 
 

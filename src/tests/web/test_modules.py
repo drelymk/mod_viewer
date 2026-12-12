@@ -720,6 +720,32 @@ def test_detached_outline_emits_dispose_so_renderer_cache_releases_geometry(modu
     assert result == 1
 
 
+def test_global_outline_skips_blended_parts_but_selection_still_shows(module_page):
+    # A blended part cannot hide its own inverted hull, which would paint its see-through areas black.
+    result = module_page.evaluate("""async () => {
+      const THREE = await import('three');
+      const outlines = await import('./js/scene/outline-renderer.js');
+      const make = (transparent) => new THREE.Mesh(
+        new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({transparent}));
+      const opaque = make(false), blended = make(true);
+      outlines.attachOutline(opaque);
+      outlines.attachOutline(blended);
+      const before = outlines.isOutlineEnabled();
+      outlines.setOutlinesEnabled(true);
+      const visible = () => [opaque, blended].map((mesh) => outlines.getOutlineState(mesh).visible);
+      const enabled = visible();
+      outlines.setMeshSelectionOutline(blended, true);
+      const selected = visible();
+      outlines.setMeshSelectionOutline(blended, false);
+      const deselected = visible();
+      outlines.setOutlinesEnabled(before);
+      outlines.detachOutline(opaque);
+      outlines.detachOutline(blended);
+      return {enabled, selected, deselected};
+    }""")
+    assert result == {'enabled': [True, False], 'selected': [True, True], 'deselected': [True, False]}
+
+
 def test_camera_clipping_tracks_zoom_pan_and_model_lifecycle(module_page):
     result = module_page.evaluate("""async () => {
       const THREE = await import('three');

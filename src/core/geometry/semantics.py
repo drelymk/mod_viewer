@@ -138,6 +138,7 @@ def authored_texture_keys_for_draw(draw, mod_dir, game_profile=None, source=None
         ("light_map", "light_map"),
         ("material_map", "material_map"),
         ("emission_map", "emission_map"),
+        ("opacity_map", "opacity_map"),
     )
     for authored_role, transport_role in roles:
         default = (_semantic_asset_key(draw, authored_role, transport_role)
@@ -194,6 +195,10 @@ def build_mesh_semantics(groups, mod_dir, max_draws=0, game_profile=None,
                     draw, "emission_map") or _semantic_texture_key(
                         mod_dir, draw.texture_default("emission_map"),
                         "emission_map", source=source)),
+                "opacity_map_key": (_semantic_asset_key(
+                    draw, "opacity_map") or _semantic_texture_key(
+                        mod_dir, draw.texture_default("opacity_map"),
+                        "opacity_map", source=source)),
             }
             group_source = group.get("source")
             component = group.get("display_name") or group.get("name")
@@ -216,11 +221,13 @@ def build_mesh_semantics(groups, mod_dir, max_draws=0, game_profile=None,
                 draw, mod_dir, "diffuse", source=source)
             if len(texture_variants) > 1 or (texture_variants and texture_variants[0]["conditions"]):
                 entry["texture_variants"] = texture_variants
-            for channel in ("light_map", "material_map", "emission_map"):
+            for channel in ("light_map", "material_map", "emission_map", "opacity_map"):
                 variants = _semantic_texture_variants(
                     draw, mod_dir, channel, source=source)
                 if variants:
                     entry[f"{channel}_variants"] = variants
+            if entry.get("opacity_map_key") or entry.get("opacity_map_variants"):
+                entry["opacity_mask"] = True
             normal_variants = _semantic_texture_variants(
                 draw, mod_dir, "normal_map", normal_role, source=source)
             if normal_variants:
