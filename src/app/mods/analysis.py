@@ -19,7 +19,7 @@ from core.ini.animations import (
     compute_animation_control_vars, discover_compute_animations,
     discover_sparse_present_animations,
 )
-from core.games.formats import enabled_handlers
+from core.games.formats import enabled_handlers, enabled_unformatted_blend
 from core.materials.game_profile import (
     GameDetection, collect_game_evidence, resolve_game_detection)
 from core.mod_source import DirectoryModSource
@@ -423,6 +423,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
         texture_api_evidence.extend(texture_api)
     detection = resolve_game_detection(game_evidence, runtime_evidence, texture_api_evidence)
     handlers = enabled_handlers(detection)
+    unformatted_blend = enabled_unformatted_blend(detection)
 
     for record in ini_records:
         ini_path = record["ini_path"]
@@ -437,7 +438,8 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
             extra_gating_vars=record["extra_gating_vars"],
             qualified_vars=qualified_vars,
             canonical_vars=record["canonical_vars"], resource_source=resource_source,
-            external_neutral=external_neutral, handlers=handlers)
+            external_neutral=external_neutral, handlers=handlers,
+            unformatted_blend=unformatted_blend)
         compute = discover_compute_animations(
             secs, resources, mod_dir=folder_path, ini_path=ini_path,
             source=source, var_prefix=var_prefix,

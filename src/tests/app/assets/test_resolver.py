@@ -499,6 +499,62 @@ def test_asset_original_fallback_requires_missing_mod_diffuse(tmp_path):
         "diffuse": "mod_semantic", "light_map": "mod_semantic"}
 
 
+def test_mod_texture_file_missing_from_the_mod_falls_back_to_the_asset(tmp_path):
+    root = os.path.normcase(os.path.abspath(str(tmp_path / "assets")))
+    asset_dir = tmp_path / "assets" / "Asset01"
+    asset_dir.mkdir(parents=True)
+    (asset_dir / "Asset01BodyBDiffuse.dds").write_bytes(b"diffuse")
+    (asset_dir / "Asset01BodyBNormalMap.dds").write_bytes(b"normal")
+    (asset_dir / "hash.json").write_text(json.dumps([{
+        "ib": "10101010",
+        "object_indexes": [12],
+        "object_classifications": ["B"],
+        "texture_hashes": [[
+            ["Diffuse", ".dds", "11111111"],
+            ["NormalMap", ".dds", "22222222"],
+        ]],
+    }]), encoding="utf-8")
+    mod_dir = tmp_path / "mod"
+    mod_dir.mkdir()
+    binding = AssetComponentBinding(
+        status="exact", asset_type="GIMI", asset="Asset01", root=root,
+        component_status="exact", range_status="exact",
+        geometry_hash="10101010", component_name="Body",
+        classification="B", first_index=12,
+        metadata="Asset01/hash.json",
+    )
+
+    def resolved():
+        draw = DrawCall(geometry_match=GeometryMatch("10101010", 12, None))
+        draw.texture_default_file = "mod-diffuse.dds"
+        draw.normal_map_default_file = "mod-normal.dds"
+        draw.light_map_default_file = "mod-light.dds"
+        draw.set_texture_variants("normal_map", [
+            {"conditions": [[{"var": "$state", "value": 1, "negate": False}]],
+             "file": "mod-normal-alt.dds"}])
+        apply([{"draws": [draw]}], [[binding]], mod_dir=str(mod_dir))
+        return draw
+
+    draw = resolved()
+    assert set(draw.asset_texture_defaults) == {"diffuse", "normal_map"}
+    assert draw.texture_default("diffuse") is None
+    assert draw.texture_default("normal_map") is None
+    assert draw.texture_rules("normal_map") == []
+    assert draw.texture_provenance["diffuse"] == "asset_original_fallback"
+    assert draw.texture_provenance["normal_map"] == "asset_original_fallback"
+    assert draw.texture_default("light_map") is None
+
+    # A mod file that exists keeps its binding and suppresses the fallback.
+    (mod_dir / "mod-diffuse.dds").write_bytes(b"mod")
+    (mod_dir / "mod-normal.dds").write_bytes(b"mod")
+    (mod_dir / "mod-normal-alt.dds").write_bytes(b"mod")
+    draw = resolved()
+    assert draw.asset_texture_defaults == {}
+    assert draw.texture_default("diffuse") == "mod-diffuse.dds"
+    assert draw.texture_default("normal_map") == "mod-normal.dds"
+    assert draw.texture_provenance["diffuse"] == "mod_semantic"
+
+
 def test_asset_locator_uses_component_and_classification(tmp_path):
     root = os.path.normcase(os.path.abspath(str(tmp_path / "assets")))
     asset_dir = tmp_path / "assets" / "Asset01"

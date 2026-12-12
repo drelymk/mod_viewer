@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.games.formats import enabled_handlers, format_profile, format_profiles, load_formats
+from core.games.formats import enabled_handlers, enabled_unformatted_blend, format_profile, format_profiles, load_formats
 from core.games.handlers import HANDLER_IDS
 from core.games.registry import (
     PROFILE_DIRECTORY,
@@ -374,6 +374,14 @@ _MINIMAL_FORMAT = {"schema": 1, "id": "exfmt", "label": "Example Format"}
                  id="unknown-handler-id"),
     pytest.param(lambda d: d.update(handlers=["stock_skin_pass_palette"] * 2), "duplicate",
                  id="duplicate-handler-id"),
+    pytest.param(lambda d: d.update(skinning={"unformatted_blend": {"16": "made_up"}}),
+                 "unknown skinning encoding", id="unknown-blend-encoding"),
+    pytest.param(lambda d: d.update(skinning={"unformatted_blend": {"32": "gimi_f32_u32_2"}}),
+                 "has stride 16", id="blend-encoding-stride-mismatch"),
+    pytest.param(lambda d: d.update(skinning={"unformatted_blend": {"wide": "gimi_f32_u32_2"}}),
+                 "Blend stride", id="blend-stride-not-numeric"),
+    pytest.param(lambda d: d.update(skinning={"layouts": {}}), "layouts",
+                 id="unknown-skinning-key"),
 ])
 def test_invalid_formats_are_rejected(tmp_path, mutate, fragment):
     data = dict(_MINIMAL_FORMAT)
@@ -405,6 +413,18 @@ def test_invalid_formats_are_rejected(tmp_path, mutate, fragment):
 ])
 def test_enabled_handlers_follow_detected_formats(game, runtime, expected):
     assert enabled_handlers(SimpleNamespace(game=game, runtime=runtime)) == expected
+
+
+@pytest.mark.parametrize("game, runtime, expected", [
+    pytest.param("zzz", "zzmi", {16: "gimi_f32_u32_2"}, id="zzz"),
+    pytest.param("unknown", "zzmi", {16: "gimi_f32_u32_2"}, id="runtime-only"),
+    pytest.param("genshin", "gimi", {}, id="genshin"),
+    pytest.param("wuwa", "wwmi", {}, id="wuwa"),
+    pytest.param("unknown", "unknown", {}, id="nothing-detected"),
+])
+def test_unformatted_blend_layouts_follow_detected_formats(game, runtime, expected):
+    detection = SimpleNamespace(game=game, runtime=runtime)
+    assert dict(enabled_unformatted_blend(detection)) == expected
 
 
 def test_duplicate_texture_namespace_names_both_formats(tmp_path):

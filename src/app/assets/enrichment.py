@@ -7,6 +7,7 @@ import re
 
 from core.geometry.identity import normalize_geometry_hash
 from core.geometry.draw_call import DrawCall, SlotTextureBinding
+from core.geometry.texture_bindings import TextureRegistry
 from core.ini.parser import (TextureOverrideIndex, _condition_difference,
                              _condition_group_is_consistent)
 from core.ini.dnf import DNF_TRUE, dnf_and, dnf_or
@@ -276,6 +277,33 @@ def _mod_texture_conditions(draw, role):
     for rule in draw.texture_rules(role):
         conditions = dnf_or(conditions, rule.get("conditions") or DNF_TRUE)
     return conditions
+
+
+def _drop_missing_mod_textures(draw, exists):
+    """Treat a mod texture whose file is not in the mod as unassigned.
+
+    The game falls back to the original texture when a bound file cannot load,
+    so an exact Asset's original texture applies exactly as for an authored
+    null; the caller's later ``_clear_null_texture_assignments`` removes them.
+    """
+    def missing(filename):
+        return bool(filename) and not exists(filename)
+
+    for role in draw._TEXTURE_PREFIX:
+        rules = draw.texture_rules(role)
+        missing_default = missing(draw.texture_default(role))
+        if not missing_default and not any(missing(rule.get("file")) for rule in rules):
+            continue
+        if missing_default:
+            draw.set_texture_default(role, None)
+        rules = [{**rule, "file": None} if missing(rule.get("file")) else rule
+                 for rule in rules]
+        if role == "diffuse" and draw.texture_assignments:
+            draw.texture_assignments = rules
+        else:
+            draw.set_texture_variants(role, rules)
+        if not draw.texture_default(role) and not any(rule.get("file") for rule in rules):
+            draw.texture_provenance.pop(role, None)
 
 
 def _clear_null_texture_assignments(draw):
@@ -642,6 +670,15 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
                  asset_textures.collect_texture_inventory(
                      mod_dir, bindings, source=source))
     component_metadata = is_component_metadata(asset_type_for_game(game))
+    registry = (TextureRegistry(mod_dir, None, source=source)
+                if mod_dir is not None or source is not None else None)
+
+    def mod_file_exists(filename):
+        if registry is None:
+            return True
+        path = registry.resolve(filename)
+        return bool(path) and registry.key(path) is not None
+
     names = {id(group): asset_textures.component_texture_name(
         group, component_metadata=component_metadata)
              for group in groups}
@@ -729,6 +766,8 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
                 if draw.texture_provenance.get(role) == "asset_original_fallback":
                     draw.texture_provenance.pop(role)
             draw.asset_texture_defaults.clear()
+
+            _drop_missing_mod_textures(draw, mod_file_exists)
 
             role_hint_evidence = []
             draw.asset_slot_evidence = []

@@ -39,7 +39,7 @@ class IniAnalysis:
 def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
                 seen=None, extra_gating_vars=None, qualified_vars=None,
                 canonical_vars=None, resource_source=None, external_neutral=frozenset(),
-                handlers=HANDLER_IDS):
+                handlers=HANDLER_IDS, unformatted_blend=None):
     """Analyze ``sections`` once and return all derived semantic models.
 
     Extractors accept the shared canonical spelling map so a normal load does
@@ -48,7 +48,8 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
     menu variables and state rules internally. The shared draw scan also keeps
     a resolved texture index for INIs that do not produce any geometry groups.
 
-    ``handlers`` limits the palette proofs to the enabled handler ids.
+    ``handlers`` limits the palette proofs to the enabled handler ids and
+    ``unformatted_blend`` is the detected formats' Blend stride -> encoding map.
     """
     if canonical_vars is None:
         canonical_vars = canonical_var_names(sections)
@@ -121,7 +122,7 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
         animation_vars=animation_analysis.frame_vars,
         qualified_vars=qualified_vars, section_info=section_info,
         resource_source=resource_source, external_neutral=external_neutral,
-        handlers=handlers)
+        handlers=handlers, unformatted_blend=unformatted_blend)
     return IniAnalysis(
         sections=sections,
         canonical_vars=canonical_vars,

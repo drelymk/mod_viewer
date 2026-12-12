@@ -8,8 +8,8 @@ from .helper_draws import helper_draw_arguments, note_helper_assignment
 from .animation_clocks import frame_condition
 from .blend_state import custom_shader_opacity
 from .effects_mask import (
-    EFFECTS_MASK_SLOT, call_dominates, is_external_library_call,
-    mask_bindings_at_draw)
+    EFFECTS_MASK_SLOT, call_conditions, call_dominates, calls_after_write, calls_cover,
+    is_external_library_call, mask_bindings_at_draw, path_conditions)
 from .command_phases import parse_command_line, run_target_phases
 
 from ..games.formats import (
@@ -18,7 +18,7 @@ from ..geometry.draw_call import AuthoredDrawCall, SlotTextureBinding
 from ..geometry.identity import (DrawOccurrence, GeometryMatch,
                                   normalize_geometry_hash)
 from .dnf import (DNF_TRUE, build_bool_alias_map, dnf_and, dnf_not, dnf_or,
-                  normalize_dnf, parse_condition_dnf)
+                  guard_fully_traceable, normalize_dnf, parse_condition_dnf)
 from .menu import extract_menu_var_names
 from .path_values import PathValues
 from .state import extract_state_rules
@@ -671,8 +671,10 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 mask_bindings_at_draw(
                     info["_slot_texture_history"].get(EFFECTS_MASK_SLOT, ()),
                     conditions)
-                if call_dominates(info["_mask_calls"], phase,
-                                  _branch_scope(cond_stack)) else []),
+                if (call_dominates(info["_mask_calls"], phase, _branch_scope(cond_stack))
+                    or calls_cover(info["_mask_calls"], phase, path_conditions(combined),
+                                   getattr(alias_map, "domains", None)))
+                else []),
         )
         ib_phase, ib_scope = info.get("_cur_ib_scope") or (None, None)
         scope = _branch_scope(cond_stack)
@@ -712,6 +714,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                         match_elif.group(1).strip(), alias_map)
                     frame["cur"] = dnf_and(dnf_not(frame["seen"]), branch)
                     frame["seen"] = dnf_or(frame["seen"], branch)
+                    frame["traceable"] = frame["traceable"] and guard_fully_traceable(
+                        match_elif.group(1).strip(), alias_map)
                     frame["branches"].append(line)
                     frame["guard"] = match_elif.group(1)
                     values.next_branch(frame, match_elif.group(1).strip())
@@ -720,6 +724,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 branch = parse_condition_dnf(line[3:].strip(), alias_map)
                 seq_counter[0] += 1
                 frame = {"cur": branch, "seen": branch, "seq": seq_counter[0],
+                         "traceable": guard_fully_traceable(line[3:].strip(), alias_map),
                          "branches": [line], "guard": line[3:],
                          "ib_rebound": "_cur_ib" in info}
                 values.open(frame, cond_stack, line[3:].strip())
@@ -772,8 +777,10 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     combined, tracked_vars, var_prefix, qualified_vars)
                 history = info["_slot_texture_history"].setdefault(slot, [])
                 if slot == EFFECTS_MASK_SLOT:
-                    # A new mask binding must meet its own consumer call.
-                    info["_mask_calls"].clear()
+                    # A new mask binding must meet its own consumer call; earlier calls
+                    # survive only on the paths this write does not run on.
+                    info["_mask_calls"][:] = calls_after_write(
+                        info["_mask_calls"], path_conditions(combined))
                     info["_mask_write"] = (phase, _branch_scope(cond_stack))
                 if not conditions and not cond_stack and resource.lower() != "null":
                     history.clear()
@@ -932,10 +939,17 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                             if target_name is None else None)
                 pending = info["_helper_args"]
                 if (target_name is None and is_external_library_call(external)
-                        and external not in texture_check_sections()):
+                        and external not in texture_check_sections()
+                        and info["_slot_texture_history"].get(EFFECTS_MASK_SLOT)):
                     # A library that may consume the mask slot ran here; the
                     # draw it issues below is covered by the same call.
-                    info["_mask_calls"].append((phase, _branch_scope(cond_stack)))
+                    combined = DNF_TRUE
+                    for frame in cond_stack:
+                        combined = dnf_and(combined, frame["cur"])
+                    info["_mask_calls"].append((
+                        phase, _branch_scope(cond_stack),
+                        call_conditions(combined, bool(cond_stack), all(
+                            frame.get("traceable") for frame in cond_stack))))
                 if pending and target_name is None and external not in texture_check_sections():
                     # An unparsed library call consumes the variables the mod
                     # just wrote and may draw from them; see helper_draws.

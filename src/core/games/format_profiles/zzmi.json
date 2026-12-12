@@ -7,6 +7,10 @@
   "texture_namespace": {
     "name": "ZZMI"
   },
+  "skinning": {
+    "unformatted_blend": {"16": "gimi_f32_u32_2"},
+    "notes": "ZZMI exports may trim the stock 32-byte Blend (4 float weights, 4 u32 bone IDs) to 2 influences: 2 float weights then 2 u32 IDs in 16 bytes. Observed on a ZZZ character mod whose 16-byte Blend files hold weights summing to 1 with small IDs; the 8-bit packed reading of the same bytes leaves nearly every weight at zero."
+  },
   "detection": {
     "runtime": {
       "zzz_draw_type_vb2_blend": 80,

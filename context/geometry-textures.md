@@ -77,6 +77,8 @@
   diffuse suppresses original Asset maps but keeps mod-authored maps. Authored
   nulls clear the mod assignment, letting labelled Asset defaults through the
   role-rule path, identically for semantic resources and native slots.
+  A mod texture whose file is not in the mod counts as an authored null for an exact
+  Asset binding (the game falls back to the original), so the Asset's original applies.
 
 ## Candidate pools
 
