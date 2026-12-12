@@ -637,6 +637,7 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                 slot_textures=_resolve_slot_texture_files(
                     authored, resolve_texture_file),
                 texture_checks=authored.texture_checks,
+                mod_opacity=authored.mod_opacity,
             )
             effective_ib = authored.index_resource or ib_resource
             effective_ib_info = _res_get(resources, effective_ib)

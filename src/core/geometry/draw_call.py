@@ -69,6 +69,8 @@ class AuthoredDrawCall:
     # None preserves implicit compatibility when execution is unknown; an empty
     # list means this draw precedes any supported check in an explicit scope.
     texture_checks: list | None = None
+    # Constant opacity the enclosing CustomShader's blend state applies (core.ini.blend_state).
+    mod_opacity: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,6 +161,8 @@ class DrawCall(MutableMapping):
     asset_slot_evidence: list = field(default_factory=list)
     # The matched Asset component's authored blend/opacity (and see-through mask), or None.
     asset_opacity: dict | None = None
+    # The mod's own constant opacity from its CustomShader blend state; it replaces the Asset's blend.
+    mod_opacity: float | None = None
     # Experimental, non-render metadata.  This is resolved from the active
     # vertex-resource bindings but is intentionally excluded from geometry and
     # material identity.
@@ -200,7 +204,7 @@ class DrawCall(MutableMapping):
         "light_map_default_file", "light_map_variants",
         "material_map_default_file", "material_map_variants",
         "emission_map_default_file", "emission_map_variants",
-        "asset_opacity",
+        "asset_opacity", "mod_opacity",
         "asset_texture_defaults",
     )
 

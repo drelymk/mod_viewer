@@ -509,6 +509,9 @@ export function activateMeshTextures(mesh, { render = true } = {}) {
   return refreshMeshTexture(mesh, { render });
 }
 
+// Spacing of authored blend ranks; thousands of ranks still stay under the lowest overlay render order (1).
+const BLEND_RANK_STEP = 1e-4;
+
 export function buildMesh(name, data, materialProfile = null, options = {}) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(decodeF32(data.pos), 3));
@@ -534,6 +537,8 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
     translucent,
     depthWrite: translucentDepthWrite,
     opacity: data.opacity,
+    constantOpacity: data.opacity_constant === true,
+    visibleSide: data.visible_side,
     translucentMask: maskSource,
   });
 
@@ -579,6 +584,14 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.translucent = translucent;
   mesh.userData.translucentDepthWrite = translucentDepthWrite;
   mesh.userData.materialOpacity = data.opacity;
+  // A mod's constant-alpha blend: the opacity is the whole alpha, never scaled by the diffuse alpha.
+  mesh.userData.constantOpacity = data.opacity_constant === true;
+  mesh.userData.visibleSide = data.visible_side;
+  // Blends the mod draws over each other composite in its authored order, not by view depth: a rank below
+  // every overlay's render order but above the parts that carry none.
+  if (translucent && data.opacity_constant === true && Number.isInteger(data.blend_rank)) {
+    mesh.renderOrder = (data.blend_rank + 1) * BLEND_RANK_STEP;
+  }
   mesh.userData.translucentMask = maskSource;
   mesh.userData.normalMapEnabled = data.normal_map_enabled !== false;
   mesh.userData.normalMapYSign = Number.isFinite(data.normal_map_y_sign) ? data.normal_map_y_sign : -1;
@@ -593,5 +606,8 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.textureRequestsDeferred = options.deferTextureRequests === true;
   refreshMeshTexture(mesh);
   mesh.castShadow = mesh.receiveShadow = true;
+  // A mod's near-coplanar blended layers shadow themselves with dark triangle-shaped acne, so they receive no
+  // shadow; they still cast one.
+  if (translucent && data.opacity_constant === true) mesh.receiveShadow = false;
   return mesh;
 }

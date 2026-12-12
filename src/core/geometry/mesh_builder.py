@@ -20,6 +20,7 @@ from .texture_bindings import (
     finalize_texture_candidates,
 )
 from .transport import GeometryBlob
+from .winding import visible_side
 from .identity import mesh_identity_for_draw
 from .skinning import SkinningManifestEntry
 from .draw_call import DrawCall
@@ -71,6 +72,33 @@ def _apply_asset_opacity(entry, value):
         entry["translucent_mask"] = dict(value["translucent_mask"])
 
 
+def _apply_mod_opacity(entry, opacity, rank, side=None):
+    """Publish a mod's own CustomShader blend: a constant-alpha blend that replaces the Asset's blend.
+
+    The constant is the whole alpha (the part's diffuse alpha takes no part), and the mod leaves depth
+    state alone, so the Asset's depth-write and see-through mask no longer describe the draw. *rank* is
+    the draw's place among the blended draws in authored order: overlapping blends composite in the order
+    the mod draws them, which the viewer's view-dependent depth sort of see-through parts cannot give.
+    *side* (``visible_side``) keeps only the faces the game draws, so a closed shell is one layer."""
+    entry["blend_mode"] = "translucent"
+    entry["opacity"] = opacity
+    entry["opacity_constant"] = True
+    entry["blend_rank"] = rank
+    if side:
+        entry["visible_side"] = side
+    entry.pop("depth_write", None)
+    entry.pop("translucent_mask", None)
+
+
+def _published_side(publication, geometry):
+    """``visible_side`` of a published draw, read back from the shared geometry blob."""
+    if not all(key in publication for key in ("pos", "idx", "normal")):
+        return None
+    data = geometry.data
+    return visible_side(*(bytes(data[ref["offset"]:ref["offset"] + ref["length"]])
+                          for ref in (publication["pos"], publication["idx"], publication["normal"])))
+
+
 def build_mesh_result(groups, mod_dir, max_draws=0, geometry=None,
                       texture_source=None, game_profile=None, source=None,
                       animations=None, buffer_overrides=None,
@@ -110,6 +138,7 @@ def build_mesh_result(groups, mod_dir, max_draws=0, geometry=None,
         "animation_geometry_bytes": 0,
     }
 
+    blend_rank = 0
     plans = []
     for group in groups:
         unique = ([DrawCall.from_mapping(draw, group) for draw in group["draws"]]
@@ -270,6 +299,11 @@ def build_mesh_result(groups, mod_dir, max_draws=0, geometry=None,
                 apply_draw_texture_bindings(entry, draw, registry=registry)
                 if draw.asset_opacity:
                     _apply_asset_opacity(entry, draw.asset_opacity)
+                if draw.mod_opacity is not None:
+                    _apply_mod_opacity(
+                        entry, draw.mod_opacity, blend_rank,
+                        _published_side(publication, geometry))
+                    blend_rank += 1
             if animation_payload is not None:
                 animation_id = animation_payload["track_id"]
                 entry["animation_id"] = animation_id

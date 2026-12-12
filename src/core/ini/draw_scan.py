@@ -6,6 +6,7 @@ from dataclasses import replace
 from .draw_arguments import immutable_draw_constants, resolve_drawindexed
 from .helper_draws import helper_draw_arguments, note_helper_assignment
 from .animation_clocks import frame_condition
+from .blend_state import custom_shader_opacity
 from .command_phases import parse_command_line, run_target_phases
 
 from ..games.formats import (
@@ -596,8 +597,16 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
              execution_path=()):
         values = info["_path_values"]
         scope = values.enter_scope(section_locals(section_name))
+        outer_opacity = info.get("_cur_blend_opacity")
+        if section_name.casefold().startswith("customshader"):
+            # A custom shader that sets no blend key keeps the caller's state.
+            declared, opacity = custom_shader_opacity(
+                command.text for command in commands[section_name])
+            if declared:
+                info["_cur_blend_opacity"] = opacity
         scan_commands(info, cond_stack, visiting, section_name, phase,
                       execution_path, values)
+        info["_cur_blend_opacity"] = outer_opacity
         values.leave_scope(scope)
 
     local_names = {}
@@ -654,6 +663,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 info.get("_cur_compute_resources") or {}),
             slot_textures=slot_snapshot(info),
             texture_checks=texture_check_snapshot(info),
+            mod_opacity=info.get("_cur_blend_opacity"),
         )
         ib_phase, ib_scope = info.get("_cur_ib_scope") or (None, None)
         scope = _branch_scope(cond_stack)
@@ -983,6 +993,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             scan(info, [], {name}, name, phase)
         info.pop("_helper_args", None)
         info.pop("_cur_ib", None)
+        info.pop("_cur_blend_opacity", None)
         info.pop("_cur_ib_scope", None)
         info.pop("_join_cache", None)
         info.pop("_path_values", None)
