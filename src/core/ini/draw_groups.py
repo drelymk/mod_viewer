@@ -273,12 +273,14 @@ def _auto_families(section_info):
 def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=None,
                       gating_vars=None, animation_vars=None,
                       qualified_vars=None, *, section_info=None, resource_source=None,
-                      external_neutral=frozenset(), handlers=HANDLER_IDS):
+                      external_neutral=frozenset(), handlers=HANDLER_IDS,
+                      unformatted_blend=None):
     """Build resolved component groups while preserving authored draw snapshots.
 
     ``external_neutral`` holds qualified sibling-INI pixel/draw lists that
     skeleton proofs may treat as unable to change skinning state.  ``handlers``
-    limits the palette proofs to the enabled handler ids.
+    limits the palette proofs to the enabled handler ids; ``unformatted_blend``
+    maps a Blend stride to the encoding of a Blend buffer without a format.
     """
     resources = ResourceTable.normalize(resources)
 
@@ -707,7 +709,8 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
             skinning_source, skinning_error = resolve_skinning_source(
                 direct_skinning_resources, resolve_vertex_info,
                 bone_id_offset=authored.skinning_bone_offset,
-                remap_resources=remap_resources)
+                remap_resources=remap_resources,
+                unformatted_blend=unformatted_blend)
             if skinning_source is not None:
                 skinning_resolution["resolution_source"] = "direct"
             if skinning_source is None and skinning_error is None:
@@ -731,7 +734,8 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                 skinning_source, skinning_error = resolve_skinning_source(
                     blend_fallback, resolve_vertex_info,
                     bone_id_offset=authored.skinning_bone_offset,
-                    remap_resources=remap_resources)
+                    remap_resources=remap_resources,
+                    unformatted_blend=unformatted_blend)
                 if skinning_source is not None:
                     skinning_resolution["resolution_source"] = \
                         "legacy_component"

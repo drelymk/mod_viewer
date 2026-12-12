@@ -539,3 +539,51 @@ def test_sibling_pixel_draw_lists_use_the_names_callers_resolve():
                {"namespace": None, "sections": parse_sections("global-03.ini", text="[CommandListDup]\nps = b.hlsl\n")}]
     targets = {r"mod\shine": records[0]}
     assert _sibling_pixel_draw_lists(records, targets) == {r"commandlist\mod\shine\shine", "commandlistglow"}
+
+
+_TRIMMED_BLEND_INI = """[TextureOverridePartA]
+hash = 22222222
+match_first_index = 0
+ib = ResourcePartIB
+vb0 = ResourcePartPosition
+vb1 = ResourcePartTexcoord
+vb2 = ResourcePartBlend
+{binding}drawindexed = 6, 0, 0
+
+[ResourcePartPosition]
+type = Buffer
+stride = 40
+filename = part-position.buf
+
+[ResourcePartTexcoord]
+type = Buffer
+stride = 20
+filename = part-texcoord.buf
+
+[ResourcePartBlend]
+type = Buffer
+stride = 16
+filename = part-blend.buf
+
+[ResourcePartIB]
+type = Buffer
+format = DXGI_FORMAT_R32_UINT
+filename = part.ib
+"""
+
+
+@pytest.mark.parametrize("binding, expected", [
+    pytest.param("\tResource\\ZZMI\\Diffuse = ref ResourcePartDiffuse\n"
+                 "\trun = CommandList\\ZZMI\\SetTextures\n",
+                 ("gimi_f32_u32_2", 2), id="zzmi-declares-two-influence-blend"),
+    pytest.param("", ("wwmi_u8_8", 8), id="nothing-detected-keeps-packed-default"),
+])
+def test_unformatted_blend_encoding_follows_the_detected_format(tmp_path, binding, expected):
+    ini_path = tmp_path / "part.ini"
+    ini_path.write_text(_TRIMMED_BLEND_INI.format(binding=binding), encoding="utf-8")
+
+    parsed = analyze_mod_inis([str(ini_path)], str(tmp_path))
+
+    sources = {(draw.skinning_source.encoding, draw.skinning_source.influence_count)
+               for group in parsed.groups for draw in group["draws"]}
+    assert sources == {expected}

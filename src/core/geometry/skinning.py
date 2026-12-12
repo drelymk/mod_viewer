@@ -12,6 +12,17 @@ from dataclasses import dataclass, field
 # Streams below this size stay on the scalar decoder.
 _MIN_BATCH_VERTICES = 2048
 
+# Skinning encoding -> (Blend stride, influences per vertex). Wire strings are
+# persisted, so an encoding keeps its name once shipped.
+BLEND_ENCODING_LAYOUTS = {
+    "gimi_f32_u32_4": (32, 4),
+    "gimi_f32_u32_2": (16, 2),
+    "wwmi_u8_4": (8, 4),
+    "wwmi_u8_8": (16, 8),
+    "wwmi_u16_8": (32, 8),
+    "rigid_u32_1": (4, 1),
+}
+
 
 @dataclass(frozen=True, slots=True)
 class WwmiBlendRemap:
@@ -229,13 +240,18 @@ def _resolve_vertex_vg_resource(resource_name, resolve_vertex_info,
 
 
 def resolve_skinning_source(effective_vertex_resources, resolve_vertex_info, *,
-                            bone_id_offset=0, remap_resources=None):
+                            bone_id_offset=0, remap_resources=None,
+                            unformatted_blend=None):
     """Resolve one conservative Blend candidate from active ``vbN`` state.
 
     The caller supplies the resolver already used by draw-group assembly, so
     copy/ref resource resolution and the mod-relative filename remain shared.
     Returns ``(source, error_code)``; an error code is retained on the draw as
     non-render metadata for the explicit preview operation.
+
+    ``unformatted_blend`` maps a Blend stride to the encoding the detected
+    formats declare for a buffer without a ``format``; a stride it does not
+    list keeps the stride-derived default.
     """
     try:
         bone_id_offset = max(0, int(bone_id_offset))
@@ -264,7 +280,11 @@ def resolve_skinning_source(effective_vertex_resources, resolve_vertex_info, *,
         encoding = None
         influence_count = None
         format_name = str(info.get("format") or "").upper()
-        if stride == 32 and "R16_UINT" in format_name:
+        declared = (unformatted_blend or {}).get(stride)
+        if declared and not format_name:
+            encoding = declared
+            influence_count = BLEND_ENCODING_LAYOUTS[declared][1]
+        elif stride == 32 and "R16_UINT" in format_name:
             encoding, influence_count = "wwmi_u16_8", 8
         elif stride == 32:
             encoding, influence_count = "gimi_f32_u32_4", 4
@@ -329,14 +349,7 @@ def decode_skinning(source, raw_data, used_vertices, vertex_vg_data=None, *,
     """
     if not isinstance(source, SkinningSource):
         raise TypeError("source must be a SkinningSource")
-    layouts = {
-        "gimi_f32_u32_4": (32, 4),
-        "wwmi_u8_4": (8, 4),
-        "wwmi_u8_8": (16, 8),
-        "wwmi_u16_8": (32, 8),
-        "rigid_u32_1": (4, 1),
-    }
-    layout = layouts.get(source.encoding)
+    layout = BLEND_ENCODING_LAYOUTS.get(source.encoding)
     if layout is None or (source.stride, source.influence_count) != layout:
         raise ValueError(f"Unsupported skinning encoding: {source.encoding}")
 
@@ -410,6 +423,10 @@ def decode_skinning(source, raw_data, used_vertices, vertex_vg_data=None, *,
             values = struct.unpack_from("<4f", raw_data, record_offset)
             decoded_indices = struct.unpack_from(
                 "<4I", raw_data, record_offset + 16)
+        elif source.encoding == "gimi_f32_u32_2":
+            values = struct.unpack_from("<2f", raw_data, record_offset)
+            decoded_indices = struct.unpack_from(
+                "<2I", raw_data, record_offset + 8)
         elif source.encoding == "wwmi_u8_4":
             decoded_indices = tuple(raw_data[record_offset:record_offset + 4])
             values = tuple(
@@ -559,6 +576,6 @@ __all__ = [
     "SkinningPreviewError",
     "normalize_skinning_source_file", "skinning_source_key", "wwmi_component_domain",
     "skinning_source_descriptor", "skinning_bone_ids_model_wide",
-    "resolve_skinning_source", "WwmiBlendRemap", "read_blend_remap_tables",
+    "resolve_skinning_source", "BLEND_ENCODING_LAYOUTS", "WwmiBlendRemap", "read_blend_remap_tables",
     "decode_skinning",
 ]

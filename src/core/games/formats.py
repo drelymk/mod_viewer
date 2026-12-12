@@ -30,8 +30,9 @@ _ID_RE = re.compile(r"[a-z][a-z0-9_]*")
 _NAMESPACE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 _TOP_LEVEL_KEYS = frozenset({
     "schema", "id", "label", "order", "notes", "texture_namespace",
-    "runtime_markers", "detection", "vocabulary", "handlers",
+    "runtime_markers", "detection", "vocabulary", "handlers", "skinning",
 })
+_SKINNING_KEYS = frozenset({"unformatted_blend", "notes"})
 _VOCABULARY_KEYS = frozenset({
     "texture_check_sections", "texture_helper_sections", "bone_offset_variable",
     "shapekey_id_variable", "shapekey_value_variable", "notes",
@@ -67,6 +68,8 @@ class FormatProfile:
     shapekey_id_variable: str | None
     shapekey_value_variable: str | None
     handlers: frozenset = frozenset()
+    # Blend stride -> skinning encoding for a Blend buffer without a format.
+    unformatted_blend: MappingProxyType = MappingProxyType({})
 
 
 def _fail(source, path, message):
@@ -192,6 +195,26 @@ def _parse_helpers(value, source):
     return frozenset(value)
 
 
+def _parse_unformatted_blend(value, source):
+    """Validate ``skinning.unformatted_blend``: stride text -> known encoding."""
+    from ..geometry.skinning import BLEND_ENCODING_LAYOUTS
+    path = "skinning.unformatted_blend"
+    if not isinstance(value, dict):
+        _fail(source, path, "must be an object")
+    layouts = {}
+    for stride_text, encoding in value.items():
+        if not isinstance(stride_text, str) or not stride_text.isdecimal():
+            _fail(source, f"{path}.{stride_text}", "key must be a Blend stride in bytes")
+        layout = BLEND_ENCODING_LAYOUTS.get(encoding)
+        if layout is None:
+            _fail(source, f"{path}.{stride_text}", f"unknown skinning encoding {encoding!r}")
+        if layout[0] != int(stride_text):
+            _fail(source, f"{path}.{stride_text}",
+                  f"encoding {encoding!r} has stride {layout[0]}")
+        layouts[int(stride_text)] = encoding
+    return MappingProxyType(layouts)
+
+
 def parse_format(data, source="<format>", expected_id=None):
     """Validate one decoded format object and return a ``FormatProfile``.
 
@@ -258,9 +281,14 @@ def parse_format(data, source="<format>", expected_id=None):
     if len(set(handlers)) != len(handlers):
         _fail(source, "handlers", "duplicate handler id")
 
+    skinning = _object(data.get("skinning", {}), source, "skinning", _SKINNING_KEYS)
+    _check_notes(skinning.get("notes"), source, "skinning.notes")
+
     return FormatProfile(
         id=format_id,
         handlers=frozenset(handlers),
+        unformatted_blend=_parse_unformatted_blend(
+            skinning.get("unformatted_blend", {}), source),
         label=label,
         order=order,
         texture_namespace=namespace,
@@ -376,6 +404,27 @@ def enabled_handlers(detection):
         return HANDLER_IDS
     return frozenset(handler for format_id in format_ids
                      for handler in format_profile(format_id).handlers)
+
+
+def enabled_unformatted_blend(detection):
+    """Blend stride -> encoding declared for format-less Blend buffers.
+
+    Merges the detected game's formats and the detected runtime format. Nothing
+    detected declares nothing, and a stride that two formats map differently is
+    ambiguous, so it keeps the stride-derived default.
+    """
+    from .registry import game_profile
+    format_ids = list(getattr(game_profile(detection.game), "formats", ()) or ())
+    runtime = format_profile(getattr(detection, "runtime", None))
+    if runtime is not None:
+        format_ids.append(runtime.id)
+    merged, conflicted = {}, set()
+    for format_id in dict.fromkeys(format_ids):
+        for stride, encoding in format_profile(format_id).unformatted_blend.items():
+            if merged.setdefault(stride, encoding) != encoding:
+                conflicted.add(stride)
+    return MappingProxyType({stride: encoding for stride, encoding in merged.items()
+                             if stride not in conflicted})
 
 
 def format_profile(format_id):

@@ -240,6 +240,38 @@ def test_resolver_accepts_known_blend_layouts(stride, fmt, encoding):
         bone_id_namespace=("wwmi_vertex_vg" if expected_remap else "model"))
 
 
+def test_unformatted_blend_layout_is_chosen_by_the_profile_declaration():
+    resources = {
+        "ResourceBlend": {"filename": "blend.buf", "stride": 16},
+        "ResourceTypedBlend": {"filename": "typed-blend.buf", "stride": 16,
+                          "format": "DXGI_FORMAT_R8_UINT"},
+    }
+    declared = {16: "gimi_f32_u32_2"}
+    # Two float weights then two u32 bone IDs per 16-byte record.
+    raw = struct.pack("<2f2I", .75, .25, 3, 9)
+
+    undeclared, error = resolve_skinning_source({4: "ResourceBlend"}, resources.get)
+    assert error is None
+    assert (undeclared.encoding, undeclared.influence_count) == ("wwmi_u8_8", 8)
+
+    source, error = resolve_skinning_source(
+        {4: "ResourceBlend"}, resources.get, unformatted_blend=declared)
+    assert error is None
+    assert source == SkinningSource("blend.buf", 16, 2, "gimi_f32_u32_2")
+    decoded = decode_skinning(source, raw, [0])
+    assert unpack_values(decoded.weights, "2f") == (.75, .25)
+    assert unpack_values(decoded.indices, "2I") == (3, 9)
+    assert decoded.bone_ids == (3, 9)
+
+    # A declared format on the buffer or an unlisted stride keeps the default.
+    typed, _ = resolve_skinning_source(
+        {4: "ResourceTypedBlend"}, resources.get, unformatted_blend=declared)
+    assert typed.encoding == "wwmi_u8_8"
+    other, _ = resolve_skinning_source(
+        {4: "ResourceBlend"}, resources.get, unformatted_blend={8: "wwmi_u8_4"})
+    assert other.encoding == "wwmi_u8_8"
+
+
 def test_resolver_rejects_invalid_vertex_vg_resource():
     resources = {
         "ResourceBlendBuffer": {
@@ -375,6 +407,10 @@ def _synthetic_record(rng, encoding):
         weights = [rng.choice([0., -0., .25, .5, 1e-9, math.nan, -.1, math.inf, .3])
                    for _ in range(4)]
         return struct.pack("<4f4I", *weights, *(rng.choice([0, 1, 2, 7, 200]) for _ in range(4)))
+    if encoding == "gimi_f32_u32_2":
+        weights = [rng.choice([0., -0., .25, .5, 1e-9, math.nan, -.1, math.inf, .3])
+                   for _ in range(2)]
+        return struct.pack("<2f2I", *weights, *(rng.choice([0, 1, 2, 7, 200]) for _ in range(2)))
     if encoding in ("wwmi_u8_4", "wwmi_u8_8"):
         width = 4 if encoding == "wwmi_u8_4" else 8
         return (bytes(rng.randrange(6) for _ in range(width))
@@ -386,8 +422,8 @@ def _synthetic_record(rng, encoding):
 
 
 @pytest.mark.parametrize("encoding,stride,influences", [
-    ("gimi_f32_u32_4", 32, 4), ("wwmi_u8_4", 8, 4), ("wwmi_u8_8", 16, 8),
-    ("wwmi_u16_8", 32, 8), ("rigid_u32_1", 4, 1),
+    ("gimi_f32_u32_4", 32, 4), ("gimi_f32_u32_2", 16, 2), ("wwmi_u8_4", 8, 4),
+    ("wwmi_u8_8", 16, 8), ("wwmi_u16_8", 32, 8), ("rigid_u32_1", 4, 1),
 ])
 @pytest.mark.parametrize("namespace,offset", [("model", 0), ("model", 5), ("wwmi_merged", 9)])
 def test_batch_decode_matches_scalar_decoder(monkeypatch, encoding, stride, influences, namespace, offset):

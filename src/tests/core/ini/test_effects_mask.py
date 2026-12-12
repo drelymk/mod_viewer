@@ -158,3 +158,67 @@ filename = mask.dds
     assert masks("ps-t69 = ResourceMask\nrun = CommandList\\Lib\\Transparency") == ["mask.dds"]
     assert masks("ps-t69 = ResourceMask") == [None]
     assert masks("run = CommandList\\Lib\\Transparency\nps-t69 = ResourceMask") == [None]
+
+
+_TWO_TOGGLES = """[KeySkirt]
+type = cycle
+$skirt = 0,1
+[KeySleeves]
+type = cycle
+$sleeves = 0,1
+[TextureOverrideComponent]
+hash = 0badf00d
+match_first_index = 0
+ib = ResourceComponentIB
+"""
+
+_ARMS_THEN_DRAWS = """if $skirt == 0 && $sleeves == 0
+    ps-t69 = ResourceMaskA
+    {call_a}
+else if $skirt == 0 && $sleeves == 1
+    ps-t69 = ResourceMaskB
+    {call_b}
+else if $skirt == 1 && $sleeves == 0
+    ps-t69 = ResourceMaskC
+    {call_c}
+endif
+{tail}
+if $skirt == 0
+    drawindexed = 3, 0, 0
+endif
+if $sleeves == 0
+    drawindexed = 3, 3, 0
+endif
+"""
+
+_CALL = r"run = CommandList\Lib\Transparency"
+
+
+def _scan_arms(call_a=_CALL, call_b=_CALL, call_c=_CALL, tail=""):
+    body = _ARMS_THEN_DRAWS.format(call_a=call_a, call_b=call_b, call_c=call_c, tail=tail)
+    sections = parse_sections("source-01.ini", text=_TWO_TOGGLES + body)
+    info = _scan_sections_for_draws(sections, None, {"skirt", "sleeves"})["TextureOverrideComponent"]
+    return [sorted(item["resource"] for item in draw.effects_mask) for draw in info["draws"]]
+
+
+def test_sibling_arm_calls_prove_the_mask_for_draws_in_a_later_block():
+    # Every path to either draw ran a library call in one of the arms, and each arm's own
+    # bind survives the sibling arms' later binds.
+    assert _scan_arms() == [["ResourceMaskA", "ResourceMaskB"], ["ResourceMaskA", "ResourceMaskC"]]
+
+
+@pytest.mark.parametrize("calls, expected", [
+    # The arm that binds B never calls the library: the skirt draw can run through it.
+    ({"call_b": ""}, [[], ["ResourceMaskA", "ResourceMaskC"]]),
+    # A call under a guard the parser cannot trace proves nothing for that arm.
+    ({"call_a": "if DRAW_TYPE == 1\n        " + _CALL + "\n    endif"},
+     [[], []]),
+    # A call under a tracked guard its arm never satisfies still leaves the sleeves draw's path
+    # through that arm uncovered, while the skirt draw (arms A and B only) stays proven.
+    ({"call_c": "if $sleeves == 1\n        " + _CALL + "\n    endif"},
+     [["ResourceMaskA", "ResourceMaskB"], []]),
+    # An unconditional rebinding after the chain starts the proof over.
+    ({"tail": "ps-t69 = ResourceMaskD"}, [[], []]),
+])
+def test_arm_calls_do_not_prove_paths_they_did_not_cover(calls, expected):
+    assert _scan_arms(**calls) == expected

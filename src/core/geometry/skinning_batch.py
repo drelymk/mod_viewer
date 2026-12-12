@@ -12,6 +12,7 @@ from .array_views import python_float_sum
 _LAYOUTS = {
     # encoding: (index dtype, index offset, value dtype, value offset, scale)
     "gimi_f32_u32_4": ("<u4", 16, "<f4", 0, None),
+    "gimi_f32_u32_2": ("<u4", 8, "<f4", 0, None),
     "wwmi_u8_4": ("u1", 0, "u1", 4, 255.0),
     "wwmi_u8_8": ("u1", 0, "u1", 8, 255.0),
     "wwmi_u16_8": ("<u2", 0, "<u2", 16, 65535.0),

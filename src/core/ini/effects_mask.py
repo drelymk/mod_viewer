@@ -7,8 +7,10 @@ slot number only discovers the mask; it is trusted for one draw only when the mo
 consumer:
 
 - a file-backed resource is bound to the slot, and
-- a command list defined in no parsed INI was called after that bind, from the draw's own branch or an
-  enclosing one (so every path to the draw ran it). A later write to the slot starts the proof over.
+- a command list defined in no parsed INI was called after that bind on every path to the draw: either
+  from the draw's own branch or an enclosing one, or from branches whose conditions together cover the
+  draw's (sibling ``if``/``else if`` arms each calling it). A later write to the slot starts the proof
+  over for the paths it can run on.
 
 The draw issued by such a call proves it by construction. Any other shape leaves the mask unresolved and
 the part draws solid. Only the red channel is modelled; the green, blue and alpha effects are not.
@@ -28,9 +30,77 @@ def is_external_library_call(target):
 
 
 def call_dominates(calls, phase, scope):
-    """Whether an external call recorded as ``(phase, branch scope)`` ran on every path to a draw."""
-    return any(call_phase == phase and scope[:len(call_scope)] == call_scope
-               for call_phase, call_scope in calls)
+    """Whether an external call recorded as ``(phase, branch scope, ...)`` encloses a draw's branch."""
+    return any(call_phase == phase and call_scope is not None
+               and scope[:len(call_scope)] == call_scope
+               for call_phase, call_scope, _conditions in calls)
+
+
+def call_conditions(combined, guarded, traceable):
+    """The conditions an external call ran under, in the parser's DNF form.
+
+    ``[]`` is unconditional. ``None`` means no proof: a guard the parser cannot fully trace, impossible
+    conditions, or guards that collapsed to "always true" (a growth cap) instead of staying unconditional.
+    """
+    if not traceable or not combined:
+        return None
+    if any(not group for group in combined):
+        return None if guarded else []
+    return combined
+
+
+def calls_after_write(calls, write_conditions):
+    """Calls still proven after a slot write that runs under ``write_conditions``.
+
+    The write replaces the mask on its own paths, so a call survives only where it ran and the write did
+    not. Branch-scope proof never survives a write.
+    """
+    kept = []
+    for phase, _scope, conditions in calls:
+        if conditions is not None:
+            conditions = _condition_difference(conditions, write_conditions)
+        if conditions is not None:
+            kept.append((phase, None, conditions))
+    return kept
+
+
+def _possible_in_domains(group, domains):
+    """Whether a conjunction survives the variables' known finite cycle domains."""
+    equal = set()
+    excluded = {}
+    for clause in group:
+        key = clause["var"].casefold()
+        if clause["negate"]:
+            excluded.setdefault(key, set()).add(str(clause["value"]))
+        else:
+            equal.add(key)
+    for key, values in excluded.items():
+        domain = domains.get(key.rsplit("\\", 1)[-1])
+        if domain and key not in equal and {str(value) for value in domain} <= values:
+            return False
+    return True
+
+
+def calls_cover(calls, phase, conditions, domains=None):
+    """Whether calls' conditions together cover every path (``conditions``) on which a draw runs.
+
+    ``domains`` maps lower-case variable names to their complete cycle values: a path that needs a value
+    outside that domain cannot run, so it needs no call.
+    """
+    if conditions is None:
+        return False
+    domains = domains or {}
+    remaining = conditions
+    for call_phase, _scope, call in calls:
+        if call_phase != phase or call is None:
+            continue
+        remaining = _condition_difference(remaining, call)
+        if remaining is not None:
+            remaining = [group for group in remaining or [[]] if _possible_in_domains(group, domains)]
+            remaining = remaining or None
+        if remaining is None:
+            return True
+    return False
 
 
 def mask_bindings_at_draw(history, conditions):

@@ -180,6 +180,28 @@ def ordered_conditions_supported(content, alias_map):
     return True
 
 
+def guard_fully_traceable(content, alias_map):
+    """Whether every atom of an ``if`` guard becomes real DNF clauses.
+
+    ``parse_condition_dnf`` turns anything it cannot trace (``DRAW_TYPE``, runtime
+    expressions) into "always true", which suits draw discovery but would let a
+    guarded library call look unconditional. Proofs that a call ran use this to
+    refuse such guards.
+    """
+    if not ordered_conditions_supported(content, alias_map):
+        return False
+    for token in _STRUCT_RE.split(content):
+        atom = token.strip()
+        if not atom or atom in ("(", ")", "&&", "||", "!"):
+            continue
+        bare = atom.lstrip("!").strip()
+        if (_CLAUSE_RE.fullmatch(bare) or _ORDER_RE.fullmatch(bare)
+                or re.fullmatch(rf"\$({_VAR_TOKEN})", bare)):
+            continue
+        return False
+    return True
+
+
 def dnf_or(a, b):
     out = list(a)
     for g in b:
