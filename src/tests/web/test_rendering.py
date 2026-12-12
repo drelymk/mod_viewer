@@ -758,7 +758,7 @@ def test_translucent_and_see_through_masked_materials_blend_over_what_is_behind_
     assert abs(ratio - 0.6) < 0.08, result
 
 
-def test_mod_blends_composite_in_authored_order_not_by_view_depth(module_page):
+def test_mod_blends_composite_in_authored_order_and_hide_later_layers_behind_them(module_page):
     result = module_page.evaluate("""async () => {
       const T = await import('three/webgpu');
       const M = await import('./js/mesh/material-profile.js');
@@ -790,7 +790,7 @@ def test_mod_blends_composite_in_authored_order_not_by_view_depth(module_page):
         const backMesh = new T.Mesh(new T.PlaneGeometry(2,2), M.createGameMaterial(null,0x0000ff,{hasUv:false}));
         backMesh.position.z = -0.5; scene.add(backMesh);
         const maps = [];
-        // The red layer is nearer the camera than the green one; its authored rank decides which is drawn last.
+        // The green layer is nearer the camera than the red one; their authored ranks decide which is drawn first.
         for (const [name, z, rgb, rank] of [['red', refs[0], [255,0,0], order[0]], ['green', refs[3], [0,255,0], order[1]]]) {
           const mesh = F.buildMesh(name, {pos:z, uv:refs[1], idx:refs[2], blend_mode:'translucent', opacity:0.5,
                                          opacity_constant:true, blend_rank:rank});
@@ -803,12 +803,9 @@ def test_mod_blends_composite_in_authored_order_not_by_view_depth(module_page):
         renderer.render(scene,camera);
         const pixels = await renderer.readRenderTargetPixelsAsync(target,0,0,8,8);
         const orders = scene.children.filter((child) => child.isMesh).map((child) => child.renderOrder);
-        const receives = scene.children.filter((child) => child.isMesh && child.renderOrder > 0).map((child) => child.receiveShadow);
-        const plain = F.buildMesh('plain', {pos:refs[0], uv:refs[1], idx:refs[2]});
-        const plainReceives = plain.receiveShadow; plain.geometry.dispose(); plain.material.dispose();
         scene.traverse((child) => { if (child.isMesh) { child.geometry.dispose(); child.material.dispose(); } });
         maps.forEach((map) => map.dispose());
-        return {red:pixels[0], green:pixels[1], orders, receives, plainReceives};
+        return {red:pixels[0], green:pixels[1], orders};
       };
       try {
         const redFirst = await render([0, 1]);
@@ -820,11 +817,80 @@ def test_mod_blends_composite_in_authored_order_not_by_view_depth(module_page):
     }""")
     assert result['webgpu']
     assert result['redFirst']['orders'][1:] == [1e-4, 2e-4] and result['greenFirst']['orders'][1:] == [2e-4, 1e-4], result
-    # Blended layers shadow themselves, so they take no shadow; an ordinary part still does.
-    assert result['redFirst']['receives'] == [False, False] and result['redFirst']['plainReceives'] is True, result
-    # The layer drawn last is the one that dominates the colour, whichever of the two is nearer the camera.
-    assert result['redFirst']['green'] > result['redFirst']['red'], result
-    assert result['greenFirst']['red'] > result['greenFirst']['green'], result
+    # Drawn far to near, both layers blend over what is behind them and the last one dominates.
+    assert result['redFirst']['green'] > result['redFirst']['red'] > 0, result
+    # Drawn near to far, the first layer's depth pre-pass hides the later layer behind it (a garment's
+    # lining seen through its outer surface) instead of stacking a second layer.
+    assert result['greenFirst']['red'] == 0 and result['greenFirst']['green'] > 0, result
+
+
+def test_a_blended_mod_draw_shows_one_layer_whatever_its_triangle_order(module_page):
+    result = module_page.evaluate("""async () => {
+      const T = await import('three/webgpu');
+      const M = await import('./js/mesh/material-profile.js');
+      const F = await import('./js/mesh/mesh-factory.js');
+      const P = await import('./js/mesh/blend-depth-prepass.js');
+      const D = await import('./js/textures/decode.js');
+      const renderer = new T.WebGPURenderer();
+      await renderer.init();
+      // One draw holding two stacked quads (a coat flap over another), indexed far-first or near-first.
+      const quad = (z) => [-1,-1,z, 1,-1,z, 1,1,z, -1,1,z];
+      const parts = [
+        new Float32Array([...quad(0.2), ...quad(0.6)]),
+        new Float32Array([0,0, 1,0, 1,1, 0,1, 0,0, 1,0, 1,1, 0,1]),
+        new Uint32Array([0,1,2, 0,2,3, 4,5,6, 4,6,7]),
+        new Uint32Array([4,5,6, 4,6,7, 0,1,2, 0,2,3]),
+        new Uint32Array([4,5,6, 4,6,7]),
+      ];
+      const blob = new Uint8Array(parts.reduce((total, part) => total + part.byteLength, 0));
+      const refs = []; let offset = 0;
+      for (const part of parts) {
+        blob.set(new Uint8Array(part.buffer), offset);
+        refs.push({offset, length: part.byteLength}); offset += part.byteLength;
+      }
+      D.setGeometryBlob(blob.buffer);
+      const camera = new T.OrthographicCamera(-1,1,1,-1,0.1,10);
+      camera.position.z = 2;
+      const target = new T.RenderTarget(8,8,{depthBuffer:true});
+      const render = async (idx) => {
+        const scene = new T.Scene();
+        scene.add(new T.AmbientLight(0xffffff,2));
+        const backMaterial = M.createGameMaterial(null,0x0000ff,{hasUv:false});
+        const backMesh = new T.Mesh(new T.PlaneGeometry(2,2), backMaterial);
+        backMesh.position.z = -0.5; scene.add(backMesh);
+        const mesh = F.buildMesh('layered', {pos:refs[0], uv:refs[1], idx, blend_mode:'translucent', opacity:0.5,
+                                             opacity_constant:true, blend_rank:0});
+        M.setGameMaterialRimEnabled(mesh.material,false);
+        const map = new T.DataTexture(new Uint8Array([255,0,0,255]),1,1);
+        map.colorSpace = T.SRGBColorSpace; map.needsUpdate = true;
+        M.updateGameMaterialTextures(mesh,{diffuse:map});
+        scene.add(mesh);
+        renderer.setRenderTarget(target);
+        renderer.render(scene,camera);
+        const pixels = await renderer.readRenderTargetPixelsAsync(target,0,0,8,8);
+        const prepass = mesh.userData.blendDepthPrepass;
+        const orders = [prepass.renderOrder, mesh.renderOrder];
+        const shared = prepass.geometry === mesh.geometry && prepass.castShadow === false;
+        P.detachBlendDepthPrepass(mesh);
+        const detached = !mesh.children.includes(prepass) && !mesh.userData.blendDepthPrepass;
+        mesh.geometry.dispose(); M.disposeGameMaterial(mesh.material); mesh.material.dispose(); map.dispose();
+        backMesh.geometry.dispose(); backMaterial.dispose();
+        return {pixel:[pixels[0], pixels[1], pixels[2]], orders, shared, detached};
+      };
+      try {
+        return {farFirst:await render(refs[2]), nearFirst:await render(refs[3]), single:await render(refs[4]),
+                webgpu:renderer.backend.isWebGPUBackend===true};
+      } finally {
+        renderer.setRenderTarget(null); target.dispose(); renderer.dispose();
+      }
+    }""")
+    assert result['webgpu']
+    far, near, single = result['farFirst'], result['nearFirst'], result['single']
+    # The depth-only pass shares the draw's geometry, casts no shadow and runs just before its colour pass.
+    assert far['shared'] and far['orders'][0] < far['orders'][1] and far['detached'], result
+    # Its farther surface never shows: both triangle orders render exactly one layer over what is behind.
+    assert far['pixel'] == near['pixel'] == single['pixel'], result
+    assert single['pixel'][0] > 0 and single['pixel'][2] > 0, result
 
 
 def test_blended_mod_parts_keep_only_the_side_proved_to_show_the_surface(module_page):

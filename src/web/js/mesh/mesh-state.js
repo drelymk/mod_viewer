@@ -18,6 +18,7 @@ import {
   refreshAutomaticTextureBoundaries,
 } from './mesh-texture-runs.js';
 import { attachOutline, detachOutline } from '../scene/outline-renderer.js';
+import { detachBlendDepthPrepass } from './blend-depth-prepass.js';
 import { initializeMeshRenderModes } from '../scene/render-modes.js';
 import { requestRender } from '../scene/render-scheduler.js';
 import { notifyMeshStateChanged } from './mesh-state-events.js';
@@ -191,6 +192,7 @@ export function resetMeshes({ preserveModelOrientation = false } = {}) {
     clearLooseParts(mesh);
     disposeSkinningExperiment(mesh);
     detachOutline(mesh);
+    detachBlendDepthPrepass(mesh);
     scene.remove(mesh);
     mesh.geometry.dispose();
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -239,6 +241,7 @@ export function removeMesh(mesh) {
   clearLooseParts(mesh);
   disposeSkinningExperiment(mesh);
   detachOutline(mesh);
+  detachBlendDepthPrepass(mesh);
   scene.remove(mesh);
   mesh.geometry?.dispose?.();
   const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];

@@ -17,6 +17,7 @@ import { requestRender } from '../scene/render-scheduler.js';
 import { oversizedTexture } from '../textures/gpu-limits.js';
 import { splitTextureKey } from '../textures/texture-key.js';
 import { CHARACTER_AO_LAYER } from '../scene/viewer-layers.js';
+import { attachBlendDepthPrepass } from './blend-depth-prepass.js';
 
 // Textures arrive as data URIs or same-origin localhost URLs keyed by name;
 // loaders are cached so several meshes sharing a texture share one GPU upload.
@@ -606,8 +607,10 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.textureRequestsDeferred = options.deferTextureRequests === true;
   refreshMeshTexture(mesh);
   mesh.castShadow = mesh.receiveShadow = true;
-  // A mod's near-coplanar blended layers shadow themselves with dark triangle-shaped acne, so they receive no
-  // shadow; they still cast one.
-  if (translucent && data.opacity_constant === true) mesh.receiveShadow = false;
+  // Each blended draw shows only its nearest surface, as one layer, whatever its triangle order: a depth-only
+  // pass of the same geometry runs just before it.
+  if (translucent && data.opacity_constant === true && Number.isInteger(data.blend_rank)) {
+    attachBlendDepthPrepass(mesh, (data.blend_rank + 0.5) * BLEND_RANK_STEP);
+  }
   return mesh;
 }
