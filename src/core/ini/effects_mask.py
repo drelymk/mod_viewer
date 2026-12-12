@@ -36,17 +36,23 @@ def call_dominates(calls, phase, scope):
                for call_phase, call_scope, _conditions in calls)
 
 
+def path_conditions(combined):
+    """A branch stack's combined DNF, untracked variables kept; ``[]`` is unconditional, ``None`` impossible."""
+    if not combined:
+        return None
+    return [] if any(not group for group in combined) else combined
+
+
 def call_conditions(combined, guarded, traceable):
     """The conditions an external call ran under, in the parser's DNF form.
 
     ``[]`` is unconditional. ``None`` means no proof: a guard the parser cannot fully trace, impossible
     conditions, or guards that collapsed to "always true" (a growth cap) instead of staying unconditional.
     """
-    if not traceable or not combined:
+    conditions = path_conditions(combined)
+    if not traceable or (guarded and conditions == []):
         return None
-    if any(not group for group in combined):
-        return None if guarded else []
-    return combined
+    return conditions
 
 
 def calls_after_write(calls, write_conditions):
@@ -57,10 +63,13 @@ def calls_after_write(calls, write_conditions):
     """
     kept = []
     for phase, _scope, conditions in calls:
-        if conditions is not None:
-            conditions = _condition_difference(conditions, write_conditions)
-        if conditions is not None:
-            kept.append((phase, None, conditions))
+        if conditions is None:
+            continue
+        remaining = _condition_difference(conditions, write_conditions)
+        # A real write is never "always false", so an unconditional result is the DNF growth cap
+        # failing open, not a proof that the call ran on every path.
+        if remaining:
+            kept.append((phase, None, remaining))
     return kept
 
 
@@ -75,7 +84,8 @@ def _possible_in_domains(group, domains):
         else:
             equal.add(key)
     for key, values in excluded.items():
-        domain = domains.get(key.rsplit("\\", 1)[-1])
+        # Domains are this INI's own variables; a namespaced name may be another INI's same-named one.
+        domain = domains.get(key)
         if domain and key not in equal and {str(value) for value in domain} <= values:
             return False
     return True
@@ -95,9 +105,8 @@ def calls_cover(calls, phase, conditions, domains=None):
         if call_phase != phase or call is None:
             continue
         remaining = _condition_difference(remaining, call)
-        if remaining is not None:
-            remaining = [group for group in remaining or [[]] if _possible_in_domains(group, domains)]
-            remaining = remaining or None
+        if remaining:
+            remaining = [group for group in remaining if _possible_in_domains(group, domains)] or None
         if remaining is None:
             return True
     return False

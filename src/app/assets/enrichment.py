@@ -284,32 +284,26 @@ def _drop_missing_mod_textures(draw, exists):
 
     The game falls back to the original texture when a bound file cannot load,
     so an exact Asset's original texture applies exactly as for an authored
-    null. Returns the roles that lost an assignment.
+    null; the caller's later ``_clear_null_texture_assignments`` removes them.
     """
-    dropped = []
+    def missing(filename):
+        return bool(filename) and not exists(filename)
+
     for role in draw._TEXTURE_PREFIX:
-        default = draw.texture_default(role)
         rules = draw.texture_rules(role)
-        missing_default = bool(default) and not exists(default)
-        if not (missing_default or any(
-                rule.get("file") and not exists(rule["file"]) for rule in rules)):
+        missing_default = missing(draw.texture_default(role))
+        if not missing_default and not any(missing(rule.get("file")) for rule in rules):
             continue
         if missing_default:
             draw.set_texture_default(role, None)
-        updated = [{**rule, "file": None}
-                   if rule.get("file") and not exists(rule["file"]) else rule
-                   for rule in rules]
+        rules = [{**rule, "file": None} if missing(rule.get("file")) else rule
+                 for rule in rules]
         if role == "diffuse" and draw.texture_assignments:
-            draw.texture_assignments = updated
+            draw.texture_assignments = rules
         else:
-            draw.set_texture_variants(role, updated)
-        dropped.append(role)
-    if dropped:
-        _clear_null_texture_assignments(draw)
-        for role in dropped:
-            if not _has_mod_texture(draw, role):
-                draw.texture_provenance.pop(role, None)
-    return dropped
+            draw.set_texture_variants(role, rules)
+        if not draw.texture_default(role) and not any(rule.get("file") for rule in rules):
+            draw.texture_provenance.pop(role, None)
 
 
 def _clear_null_texture_assignments(draw):

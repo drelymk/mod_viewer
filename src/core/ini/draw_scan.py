@@ -9,7 +9,7 @@ from .animation_clocks import frame_condition
 from .blend_state import custom_shader_opacity
 from .effects_mask import (
     EFFECTS_MASK_SLOT, call_conditions, call_dominates, calls_after_write, calls_cover,
-    is_external_library_call, mask_bindings_at_draw)
+    is_external_library_call, mask_bindings_at_draw, path_conditions)
 from .command_phases import parse_command_line, run_target_phases
 
 from ..games.formats import (
@@ -196,13 +196,6 @@ def _buffer_resource_at_draw(history, conditions, fallback):
 def _branch_scope(cond_stack):
     """Identify the open branch of every enclosing conditional frame."""
     return tuple((frame["seq"], len(frame["branches"])) for frame in cond_stack)
-
-
-def _raw_conditions(combined):
-    """A branch condition without dropping untracked variables; ``[]`` is unconditional."""
-    if not combined:
-        return None
-    return [] if any(not group for group in combined) else combined
 
 
 _NATIVE_GUARD_RE = re.compile(r"(ib|first_index|index_count)\s*==\s*(\d+)", re.I)
@@ -679,7 +672,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     info["_slot_texture_history"].get(EFFECTS_MASK_SLOT, ()),
                     conditions)
                 if (call_dominates(info["_mask_calls"], phase, _branch_scope(cond_stack))
-                    or calls_cover(info["_mask_calls"], phase, _raw_conditions(combined),
+                    or calls_cover(info["_mask_calls"], phase, path_conditions(combined),
                                    getattr(alias_map, "domains", None)))
                 else []),
         )
@@ -787,7 +780,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     # A new mask binding must meet its own consumer call; earlier calls
                     # survive only on the paths this write does not run on.
                     info["_mask_calls"][:] = calls_after_write(
-                        info["_mask_calls"], _raw_conditions(combined))
+                        info["_mask_calls"], path_conditions(combined))
                     info["_mask_write"] = (phase, _branch_scope(cond_stack))
                 if not conditions and not cond_stack and resource.lower() != "null":
                     history.clear()

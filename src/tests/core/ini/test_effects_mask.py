@@ -5,7 +5,7 @@ import pytest
 from core.geometry.texture_bindings import apply_draw_texture_bindings
 from core.ini.draw_groups import build_draw_groups
 from core.ini.draw_scan import _scan_sections_for_draws
-from core.ini.effects_mask import mask_bindings_at_draw
+from core.ini.effects_mask import calls_after_write, mask_bindings_at_draw
 from core.ini.sections import extract_resources, parse_sections
 from tests.support.model_data import standard_component_resources
 
@@ -222,3 +222,14 @@ def test_sibling_arm_calls_prove_the_mask_for_draws_in_a_later_block():
 ])
 def test_arm_calls_do_not_prove_paths_they_did_not_cover(calls, expected):
     assert _scan_arms(**calls) == expected
+
+
+def test_a_write_too_wide_to_negate_voids_every_earlier_call():
+    # NOT of eight two-clause alternatives exceeds the DNF growth cap and fails open to "always";
+    # that must not let an unconditional call survive the write as if it still ran everywhere.
+    wide_write = [[{"var": f"a{i}", "value": "1", "negate": False},
+                   {"var": f"b{i}", "value": "1", "negate": False}] for i in range(8)]
+    assert calls_after_write([("main", (), [])], wide_write) == []
+    narrow_write = [[{"var": "a", "value": "1", "negate": False}]]
+    assert calls_after_write([("main", (), [])], narrow_write) == [
+        ("main", None, [[{"var": "a", "value": "1", "negate": True}]])]

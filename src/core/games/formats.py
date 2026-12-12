@@ -205,7 +205,7 @@ def _parse_unformatted_blend(value, source):
     for stride_text, encoding in value.items():
         if not isinstance(stride_text, str) or not stride_text.isdecimal():
             _fail(source, f"{path}.{stride_text}", "key must be a Blend stride in bytes")
-        layout = BLEND_ENCODING_LAYOUTS.get(encoding)
+        layout = BLEND_ENCODING_LAYOUTS.get(encoding) if isinstance(encoding, str) else None
         if layout is None:
             _fail(source, f"{path}.{stride_text}", f"unknown skinning encoding {encoding!r}")
         if layout[0] != int(stride_text):
@@ -390,16 +390,22 @@ def has_emission_role(namespace):
                for ns in texture_namespaces())
 
 
-def enabled_handlers(detection):
-    """Handlers of the detected game's formats plus the detected runtime format.
-
-    Nothing detected enables every handler, since no format can be excluded.
-    """
+def _detected_format_ids(detection):
+    """The detected game's format ids plus the detected runtime format, in order."""
     from .registry import game_profile
     format_ids = list(getattr(game_profile(detection.game), "formats", ()) or ())
     runtime = format_profile(getattr(detection, "runtime", None))
     if runtime is not None:
         format_ids.append(runtime.id)
+    return list(dict.fromkeys(format_ids))
+
+
+def enabled_handlers(detection):
+    """Handlers of the detected game's formats plus the detected runtime format.
+
+    Nothing detected enables every handler, since no format can be excluded.
+    """
+    format_ids = _detected_format_ids(detection)
     if not format_ids:
         return HANDLER_IDS
     return frozenset(handler for format_id in format_ids
@@ -413,13 +419,8 @@ def enabled_unformatted_blend(detection):
     detected declares nothing, and a stride that two formats map differently is
     ambiguous, so it keeps the stride-derived default.
     """
-    from .registry import game_profile
-    format_ids = list(getattr(game_profile(detection.game), "formats", ()) or ())
-    runtime = format_profile(getattr(detection, "runtime", None))
-    if runtime is not None:
-        format_ids.append(runtime.id)
     merged, conflicted = {}, set()
-    for format_id in dict.fromkeys(format_ids):
+    for format_id in _detected_format_ids(detection):
         for stride, encoding in format_profile(format_id).unformatted_blend.items():
             if merged.setdefault(stride, encoding) != encoding:
                 conflicted.add(stride)
