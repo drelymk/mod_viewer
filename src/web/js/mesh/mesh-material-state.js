@@ -93,6 +93,7 @@ export function replaceMeshMaterial(mesh, profile, metadata = {}, { render = tru
     );
   } catch (error) {
     mesh.material = oldMaterial;
+    syncBlendLayers(mesh);
     syncLoosePartMaterial(mesh);
     for (const [target, value] of Object.entries(previousMetadata)) {
       mesh.userData[target] = value;

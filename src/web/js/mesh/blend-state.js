@@ -35,15 +35,14 @@ export function seeThroughRemap(value) {
  * without UVs has nothing to sample.
  */
 export function blendFromPayload(data, hasUv = !!data.uv) {
-  const translucent = data.blend_mode === 'translucent';
   return normalizeBlend(
     {
-      translucent,
+      translucent: data.blend_mode === 'translucent',
       opacity: data.opacity,
-      constant: data.opacity_constant === true,
-      depthWrite: translucent && data.depth_write === true,
+      constant: data.opacity_constant,
+      depthWrite: data.depth_write,
       seeThrough: data.blend_mode === 'masked' ? data.translucent_mask : null,
-      effectsMask: data.opacity_mask === true,
+      effectsMask: data.opacity_mask,
       rank: data.blend_rank,
       side: data.visible_side,
     },

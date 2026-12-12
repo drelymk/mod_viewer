@@ -18,7 +18,6 @@ from .dnf import DNF_TRUE, dnf_and
 from .texture_roles import _condition_difference, _condition_group_is_consistent
 
 EFFECTS_MASK_SLOT = 69
-EFFECTS_MASK_ROLE = "opacity_map"
 
 _EXTERNAL_PREFIXES = ("commandlist", "customshader")
 

@@ -62,11 +62,8 @@ export function attachBlendLayers(mesh) {
   const plan = blendPlan(blend);
   mesh.userData.blendLayer = 0;
   if (!plan.blended) return;
-  if (!plan.nearest) {
-    mesh.renderOrder = plan.order;
-    return;
-  }
   mesh.renderOrder = plan.order;
+  if (!plan.nearest) return;
 
   const material = depthMaterial(mesh.material.side);
   const depth = new THREE.Mesh(undefined, material);

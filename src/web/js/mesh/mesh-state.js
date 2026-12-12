@@ -18,7 +18,7 @@ import {
   refreshAutomaticTextureBoundaries,
 } from './mesh-texture-runs.js';
 import { attachOutline, detachOutline } from '../scene/outline-renderer.js';
-import { detachBlendLayers } from './blend-layers.js';
+import { detachBlendLayers, syncBlendLayers } from './blend-layers.js';
 import { initializeMeshRenderModes } from '../scene/render-modes.js';
 import { requestRender } from '../scene/render-scheduler.js';
 import { notifyMeshStateChanged } from './mesh-state-events.js';
@@ -416,6 +416,7 @@ export function updateMeshSemantics(semantics, { materialProfiles = {} } = {}) {
       }
       withSkinningBaseMaterial(mesh, () => {
         mesh.material = oldMaterial;
+        syncBlendLayers(mesh);
       });
       syncLoosePartMaterial(mesh);
     }

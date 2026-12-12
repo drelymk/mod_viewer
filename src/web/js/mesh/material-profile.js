@@ -1043,7 +1043,7 @@ export function usesLightMapMask(material) {
   return Boolean(mask) && mask.source !== 'diffuse_alpha';
 }
 
-/** Whether the part takes per-pixel opacity from an effects mask bound under the current controls. */
+/** Whether the part takes per-pixel opacity from an effects mask (``opacity_map``) the mod binds. */
 export function usesOpacityMask(material) {
   return material?.userData?.gameMaterial?.blend?.effectsMask === true;
 }

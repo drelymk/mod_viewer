@@ -206,7 +206,6 @@ export function getOutlineState(mesh) {
     attached: !!outline,
     visible: !!outline?.visible,
     selected: outline?.userData?.selectionSelected === true,
-    seeThrough: !!outline && seeThroughOwner(outline),
     material: outline?.material === selectionOutlineMaterial ? 'selection' : 'normal',
     globalEnabled: outlinesEnabled,
     referenceWidthPixels: REFERENCE_OUTLINE_WIDTH_PIXELS,
