@@ -14,7 +14,7 @@ from app.assets.animation_conversion import (ReferencePoseMismatch, convert_clip
 from app.assets import animation_keys, opacity as opacity_sidecar
 from app.assets.animations import read_clip
 from app.assets.rig import validate_rig
-from . import montage_sequences, nte_physics, nte_runtime, runtime, shared_layers, skin_reuse
+from . import component_textures, montage_sequences, nte_physics, nte_runtime, runtime, shared_layers, skin_reuse
 from .materials import MaterialReader, blend_mode, mesh_sections, section_material
 from .native import capture, float_noise_bound, make_rig, match_components, read_mesh, read_limited
 from .runtime import ExtractionCancelled, check_cancelled, list_packages
@@ -896,17 +896,20 @@ MAX_GAME_TEXTURE_BYTES = 64 * 1024 * 1024
 
 
 def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, diffuse=None, read_texture=None, switch=None,
-                      mask_parameter=None, mask_range=(0.0, 1.0)):
+                      mask_parameter=None, mask_range=(0.0, 1.0), has_diffuse=frozenset()):
     """The blend mode and opacity of each proven captured component, read from its game section's material.
 
     *sources* maps a captured component index to ``(mesh package, native first index)`` and *mesh_rows* holds
     the already exported rows of the primary mesh. A translucent section whose material has the *diffuse*
-    texture parameter gets that texture as its Diffuse: ``read_texture(package)`` returns its DDS bytes.
-    A masked section whose material turns the static *switch* on keeps its blend family and records the
-    *mask_parameter* texture (its red channel is the see-through mask), or the diffuse alpha when the material
-    sets no such texture, remapped by *mask_range* (offset, width).
-    Returns ``(objects, unread, textures)``: ``{object key: [entries]}``, the components or textures that
-    could not be read with their reasons, and ``{file name: DDS bytes}`` of the textures the entries name."""
+    texture parameter offers that texture as its Diffuse (read only for a captured index not in *has_diffuse*,
+    whose Asset component names none yet): ``read_texture(package)`` returns its DDS bytes.
+    A masked section whose material turns the static *switch* on keeps its blend family and records its
+    see-through mask, remapped by *mask_range* (offset, width): the red channel of the *mask_parameter*
+    texture, offered as its light map (WWMI's light-map slot is that texture), or the diffuse alpha when the
+    material sets no such texture.
+    Returns ``(objects, unread, roles)``: ``{object key: [entries]}``, the components or textures that could
+    not be read with their reasons, and ``{captured index: {role: (file name, DDS bytes)}}`` of the game
+    textures offered as the components' ``diffuse`` and ``light_map`` roles."""
     work = client.work / "materials"
 
     def rows(package, folder):
@@ -917,19 +920,18 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
         return value
 
     reader = MaterialReader(rows, work, scalar, switch)
-    meshes, objects, unread, textures, stored, total = {}, {}, [], {}, {}, 0
+    meshes, objects, unread, roles, stored, total = {}, {}, [], {}, {}, 0
 
     def stored_name(texture):
-        """The sidecar file name of a game texture, stored once; raises ValueError past the extraction limits."""
+        """``(file name, DDS bytes)`` of a game texture, read once; raises ValueError past the extraction limits."""
         nonlocal total
         if texture not in stored:
             if len(stored) >= MAX_GAME_TEXTURES or total >= MAX_GAME_TEXTURE_BYTES:
                 raise ValueError("The game material textures exceed the extraction limit.")
             data = read_texture(texture)
-            stored[texture] = f"{texture.rsplit('/', 1)[-1][:64]}-{hashlib.sha256(data).hexdigest()[:8]}.dds"
-            textures[stored[texture]] = data
+            stored[texture] = f"{texture.rsplit('/', 1)[-1][:64]}-{hashlib.sha256(data).hexdigest()[:8]}.dds", data
             total += len(data)
-        return f"{opacity_sidecar.TEXTURE_FOLDER}/{stored[texture]}"
+        return stored[texture]
 
     def stored_texture(component, texture, failure):
         """:func:`stored_name` of *texture*, or None when there is none to read or it cannot be read (recorded)."""
@@ -962,20 +964,27 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
                                reason=str(error) if isinstance(error, ValueError) else "The material could not be read."))
             continue
         mode = blend_mode(facts["blend"])
-        texture = facts["params"].get(diffuse) if diffuse and mode == "translucent" else None
+        texture = (facts["params"].get(diffuse)
+                   if diffuse and mode == "translucent" and index not in has_diffuse else None)
         switched = mode == "masked" and bool(facts["switch"])
         mask_texture = facts["params"].get(mask_parameter) if switched and mask_parameter else None
-        name = stored_texture(component, texture, "The material texture could not be read.")
+        base = stored_texture(component, texture, "The material texture could not be read.")
+        if base:
+            roles.setdefault(index, {})["diffuse"] = base
         mask = stored_texture(component, mask_texture, "The translucent mask texture could not be read.")
+        if mask:
+            roles.setdefault(index, {})["light_map"] = mask
         # A switched section whose material sets no TypeMask of its own (the base default is black) takes its
         # see-through from the base color alpha instead.
         alpha_mask = switched and bool(mask_parameter) and not mask_texture
         remapped = bool(mask or alpha_mask)
+        # The mask alone controls a see-through garment's intensity, so its opacity scalar is not recorded.
+        opacity = None if remapped else facts["opacity"]
         objects.setdefault(component["object"], []).append(opacity_sidecar.entry(
-            component["first_index"], component["index_count"], mode, facts["opacity"],
-            material.rsplit("/", 1)[-1], name, translucent_mask=mask, diffuse_alpha_mask=alpha_mask,
+            component["first_index"], component["index_count"], mode, opacity,
+            material.rsplit("/", 1)[-1], light_map_mask=bool(mask), diffuse_alpha_mask=alpha_mask,
             mask_offset=mask_range[0] if remapped else None, mask_width=mask_range[1] if remapped else None))
-    return objects, unread, textures
+    return objects, unread, roles
 
 
 def _game_texture_reader(client, cancel):
@@ -1101,17 +1110,18 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
             physics = bones, settings
             head["physics_settings"] = settings is not None
         head["physics_bones"] = len(physics[0]) if physics else 0
-    opacity_objects, opacity_unread, opacity_textures, opacity_error = {}, [], {}, None
+    opacity_objects, opacity_unread, opacity_roles, opacity_error = {}, [], {}, None
     if layout.opacity_scalar:
         # A failed material read never blocks clips: the viewer then draws every component as opaque.
         try:
             sources = {index: (companions[index][0] if index in companions else mesh_package,
                                palette_by_component[index]["native_first_index"]) for index in proven}
-            opacity_objects, opacity_unread, opacity_textures = component_opacity(
+            opacity_objects, opacity_unread, opacity_roles = component_opacity(
                 client, captured, sources, {mesh_package: mesh_document}, layout.opacity_scalar, cancel,
                 diffuse=layout.diffuse_parameter, read_texture=_game_texture_reader(client, cancel),
                 switch=layout.translucent_switch, mask_parameter=layout.translucent_mask_parameter,
-                mask_range=layout.translucent_mask_range)
+                mask_range=layout.translucent_mask_range,
+                has_diffuse=component_textures.with_role(asset, captured, "diffuse"))
         except ExtractionCancelled:
             raise
         except (ValueError, KeyError, TypeError, OSError) as error:
@@ -1484,10 +1494,10 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     manifest.update(_physics_fields(physics))
     write_document(library / "manifest.json", manifest, 1024 * 1024)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
-    if opacity_sidecar.write(output, opacity_objects) and opacity_textures:
-        (output / opacity_sidecar.TEXTURE_FOLDER).mkdir()
-        for file, data in opacity_textures.items():
-            (output / opacity_sidecar.TEXTURE_FOLDER / file).write_bytes(data)
+    game_textures = []
+    if opacity_sidecar.write(output, opacity_objects):
+        # See-through masks and missing base colors become texture roles, installed with the sidecars.
+        game_textures = component_textures.stage(asset, captured, fingerprints, opacity_roles, output)
     report = dict(head, animations=provenance,
                   bones=len(rig["bones"]), clips=len(entries), imported=imported, secondary=secondary,
                   skipped=len(skipped_items), skipped_layers=sum(item["kind"] == "layer" for item in skipped_items.values()),
@@ -1498,7 +1508,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                   props=report_props(props), skipped_props=skipped_props, **({"prop_error": prop_error} if prop_error else {}))
     if layout.opacity_scalar:
         report.update(opacity_components=sum(len(rows) for rows in opacity_objects.values()), unread_opacity=opacity_unread,
-                      game_textures=sorted(opacity_textures),
+                      game_textures=sorted(game_textures),
                       **({"opacity_error": opacity_error} if opacity_error else {}))
     (output / "RigExtraction.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report, fingerprints

@@ -381,7 +381,7 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
             authored_row = (authored or {}).get(
                 (asset_opacity.object_key(record.get("path"), metadata_relative), first_index, index_count),
                 asset_opacity.Component())
-            blend_mode, opacity, game_diffuse = authored_row.blend_mode, authored_row.opacity, authored_row.diffuse
+            blend_mode, opacity = authored_row.blend_mode, authored_row.opacity
             label = name or f"Part {ordinal + 1}"
             source_path = record.get("path")
             key = f"{source_path}::{label}::{geometry_hash or 'unknown'}::{ordinal}"
@@ -393,30 +393,8 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                     root, metadata_relative, component, ordinal, component_files, texture_source,
                     asset_paths.safe_asset_dir(root, record.get("path", "")), authored_only=raw.get("format") != FORMAT,
                     texture=texture)
-            if game_diffuse and not any(role.casefold() == "diffuse" for role in textures):
-                # The material's own base color, extracted from the game, stands in for a capture that bound none.
-                path = asset_paths.safe_asset_path(root, "/".join(filter(None, (record.get("path"), game_diffuse))))
-                role = texture.transport_role("diffuse")
-                game_texture = make_texture(root, path, role, texture_source=texture_source) if path and role else None
-                if game_texture:
-                    textures[role] = game_texture
-                else:
-                    warnings.append(_warning(name, ordinal, "opacity_texture_missing",
-                                             f"{name or f'Component {ordinal}'}: {game_diffuse} is not an Asset file."))
-            translucent_mask = None
-            if authored_row.diffuse_alpha_mask:
-                # The see-through mask is the active diffuse's alpha; there is no texture to publish.
-                translucent_mask = dict(source="diffuse_alpha", offset=authored_row.mask_offset, width=authored_row.mask_width)
-            elif authored_row.translucent_mask:
-                # The game's see-through mask is published for the cutout only; it is not a texture role.
-                mask_file = authored_row.translucent_mask
-                path = asset_paths.safe_asset_path(root, "/".join(filter(None, (record.get("path"), mask_file))))
-                uri = texture_source(path, "material_map") if path and texture_source else None
-                if uri:
-                    translucent_mask = dict(uri=uri, offset=authored_row.mask_offset, width=authored_row.mask_width)
-                else:
-                    warnings.append(_warning(name, ordinal, "opacity_texture_missing",
-                                             f"{name or f'Component {ordinal}'}: {mask_file} is not an Asset file."))
+            # The see-through mask is a channel of the component's own light map or diffuse; nothing else is published.
+            translucent_mask = asset_opacity.mask(authored_row)
             parts.append(AssetMeshPart(
                 key=key, label=label, asset_type=asset_type, asset_path=source_path,
                 geometry_hash=geometry_hash, component_name=name,

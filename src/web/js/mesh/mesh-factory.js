@@ -5,8 +5,8 @@ import { decodeF32, decodeU32 } from '../textures/decode.js';
 import {
   createGameMaterial,
   getGameMaterialSources,
-  setGameMaterialTranslucentMask,
   updateGameMaterialTextures,
+  usesLightMapMask,
   usesPackedNormal,
 } from './material-profile.js';
 import { syncMeshColorAdjustment } from './mesh-color-session.js';
@@ -360,31 +360,6 @@ export function isDDSUri(uri) {
   return typeof uri === 'string' && /\.dds(?:[?#]|$)/i.test(uri);
 }
 
-/**
- * Load a cutout part's see-through mask (its red channel, linear). Until it loads the material keeps the
- * white placeholder; a failed load leaves that placeholder in place.
- */
-function loadTranslucentMask(mesh, source) {
-  const state = { uri: source.uri, offset: source.offset, width: source.width, texture: null, ready: false };
-  const apply = () => {
-    if (!state.texture || !state.ready) return;
-    setGameMaterialTranslucentMask(mesh.material, state.texture);
-    requestRender();
-  };
-  const onReady = () => {
-    state.ready = true;
-    apply();
-  };
-  const onError = () => {};
-  state.texture = isDDSUri(source.uri)
-    ? loadDDSTexture(source.uri, onReady, onError)
-    : new THREE.TextureLoader().load(source.uri, onReady, undefined, onError);
-  state.texture.colorSpace = THREE.NoColorSpace;
-  // A texture that finished before it was assigned is applied now.
-  apply();
-  return state;
-}
-
 function getTexture(mesh, key) {
   const parsed = splitTextureKey(key);
   if (!parsed || !registry[key]) return null;
@@ -472,7 +447,11 @@ export function refreshMeshTexture(mesh, { render = true } = {}) {
     (showNormal && normalSource === 'normal_data' && gameMaterialSources.has('normal_data'))
       ? texture(mesh.userData.normalDataKey)
       : null;
-  const lightMap = usePackedSource('light_map') ? texture(mesh.userData.lightMapKey) : null;
+  // A light-map see-through mask needs the light map whenever textures show, not only with material maps.
+  const lightMap =
+    usePackedSource('light_map') || (showDiffuse && usesLightMapMask(mesh.material))
+      ? texture(mesh.userData.lightMapKey)
+      : null;
   const materialMap = usePackedSource('material_map') ? texture(mesh.userData.materialMapKey) : null;
   const emissionMap = usePackedSource('emission_map') ? texture(mesh.userData.emissionMapKey) : null;
   const changed = updateGameMaterialTextures(mesh, {
@@ -547,11 +526,8 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
 
   const fallback = 0xcccccc;
   const translucent = data.blend_mode === 'translucent';
-  // A masked part's see-through mask texture loads once per mesh; a diffuse-alpha mask has none to load.
-  const maskSource =
-    data.blend_mode === 'masked' && (data.translucent_mask?.uri || data.translucent_mask?.source === 'diffuse_alpha')
-      ? data.translucent_mask
-      : null;
+  // A masked part's see-through mask is a channel of its own light map or diffuse, so it has nothing to load.
+  const maskSource = data.blend_mode === 'masked' ? data.translucent_mask || null : null;
   const mat = createGameMaterial(materialProfile, fallback, {
     hasUv: !!data.uv,
     translucent,
@@ -600,7 +576,7 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   // Authored alpha blending survives material replacement (profile swaps rebuild the material).
   mesh.userData.translucent = translucent;
   mesh.userData.materialOpacity = data.opacity;
-  mesh.userData.translucentMask = maskSource?.uri ? loadTranslucentMask(mesh, maskSource) : maskSource;
+  mesh.userData.translucentMask = maskSource;
   mesh.userData.normalMapEnabled = data.normal_map_enabled !== false;
   mesh.userData.normalMapYSign = Number.isFinite(data.normal_map_y_sign) ? data.normal_map_y_sign : -1;
   // Keep the authored normal-map default even while a packed profile hides

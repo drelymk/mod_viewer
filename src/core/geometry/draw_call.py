@@ -157,6 +157,8 @@ class DrawCall(MutableMapping):
     texture_provenance: dict = field(default_factory=dict)
     asset_texture_defaults: dict = field(default_factory=dict)
     asset_slot_evidence: list = field(default_factory=list)
+    # The matched Asset component's authored blend/opacity (and see-through mask), or None.
+    asset_opacity: dict | None = None
     # Experimental, non-render metadata.  This is resolved from the active
     # vertex-resource bindings but is intentionally excluded from geometry and
     # material identity.
@@ -198,6 +200,7 @@ class DrawCall(MutableMapping):
         "light_map_default_file", "light_map_variants",
         "material_map_default_file", "material_map_variants",
         "emission_map_default_file", "emission_map_variants",
+        "asset_opacity",
         "asset_texture_defaults",
     )
 

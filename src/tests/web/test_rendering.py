@@ -686,9 +686,11 @@ def test_translucent_and_see_through_masked_materials_blend_over_what_is_behind_
       // A see-through mask's red channel is the coverage the game's shader gives it. The target is 64x64 because
       // 16-pixel rows read back misaligned; the mean red over the target is the coverage times the front's red.
       const size = 64;
-      // With a diffuse-alpha mask the same coverage comes from the diffuse alpha and no mask texture is bound.
-      const masked = async (red, diffuseAlpha = false) => {
-        const remap = diffuseAlpha ? {offset:0,width:1,source:'diffuse_alpha'} : {offset:0,width:1};
+      // The mask is the part's own light map red channel; with a diffuse-alpha source the same coverage comes from
+      // the diffuse alpha instead.
+      const masked = async (red, source = 'light_map') => {
+        const diffuseAlpha = source === 'diffuse_alpha';
+        const remap = {offset:0,width:1,source};
         const front = M.createGameMaterial(null,0xff0000,{hasUv:true,translucentMask:remap});
         M.setGameMaterialRimEnabled(front,false);
         const mesh = new T.Mesh(new T.PlaneGeometry(2,2),front);
@@ -696,8 +698,7 @@ def test_translucent_and_see_through_masked_materials_blend_over_what_is_behind_
         const map = texture(diffuseAlpha ? red : 255);
         const mask = new T.DataTexture(new Uint8Array([red,0,0,255]),1,1);
         mask.colorSpace = T.NoColorSpace; mask.needsUpdate = true;
-        M.updateGameMaterialTextures(mesh,{diffuse:map});
-        if (!diffuseAlpha) M.setGameMaterialTranslucentMask(front,mask);
+        M.updateGameMaterialTextures(mesh,diffuseAlpha ? {diffuse:map} : {diffuse:map,light_map:mask});
         const big = new T.RenderTarget(size,size,{depthBuffer:true});
         renderer.setRenderTarget(big);
         renderer.render(scene,camera);
@@ -721,9 +722,10 @@ def test_translucent_and_see_through_masked_materials_blend_over_what_is_behind_
         const maskedSolid = await masked(255);
         const maskedHalf = await masked(128);
         const maskedCut = await masked(0);
-        const alphaSolid = await masked(255, true);
-        const alphaCut = await masked(0, true);
-        return {opaque,solid,half,textureAlpha,unset,maskedSolid,maskedHalf,maskedCut,alphaSolid,alphaCut,webgpu:renderer.backend.isWebGPUBackend===true};
+        const alphaSolid = await masked(255, 'diffuse_alpha');
+        const alphaCut = await masked(0, 'diffuse_alpha');
+        return {opaque,solid,half,textureAlpha,unset,maskedSolid,maskedHalf,maskedCut,alphaSolid,alphaCut,
+                webgpu:renderer.backend.isWebGPUBackend===true};
       } finally {
         renderer.setRenderTarget(null); target.dispose();
         backMesh.geometry.dispose(); M.disposeGameMaterial(back); back.dispose(); renderer.dispose();
