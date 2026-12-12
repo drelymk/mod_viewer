@@ -526,12 +526,13 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
 
   const fallback = 0xcccccc;
   const translucent = data.blend_mode === 'translucent';
+  const translucentDepthWrite = translucent && data.depth_write === true;
   // A masked part's see-through mask is a channel of its own light map or diffuse, so it has nothing to load.
   const maskSource = data.blend_mode === 'masked' ? data.translucent_mask || null : null;
   const mat = createGameMaterial(materialProfile, fallback, {
     hasUv: !!data.uv,
     translucent,
-    depthWrite: translucent && data.depth_write === true,
+    depthWrite: translucentDepthWrite,
     opacity: data.opacity,
     translucentMask: maskSource,
   });
@@ -576,7 +577,7 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.materialProfile = materialProfile;
   // Authored alpha blending survives material replacement (profile swaps rebuild the material).
   mesh.userData.translucent = translucent;
-  mesh.userData.translucentDepthWrite = translucent && data.depth_write === true;
+  mesh.userData.translucentDepthWrite = translucentDepthWrite;
   mesh.userData.materialOpacity = data.opacity;
   mesh.userData.translucentMask = maskSource;
   mesh.userData.normalMapEnabled = data.normal_map_enabled !== false;

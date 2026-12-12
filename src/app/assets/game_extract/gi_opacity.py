@@ -29,9 +29,9 @@ def material_facts(floats):
     raise ValueError("The material's blend factors are not modeled.")
 
 
-def component_opacity(reader, chosen, captured, routed, cancel):
-    """``(objects, unread)`` of :func:`unity_opacity.component_opacity`; *routed* maps a native mesh identity to the
-    renderer rows that draw it."""
+def component_opacity(client, index, chosen, captured, routed, cancel):
+    """``(objects, unread, error)`` of :func:`unity_opacity.component_opacity`; *routed* maps a native mesh
+    identity to the renderer rows that draw it."""
     return unity_opacity.component_opacity(
-        reader, chosen, captured, lambda native: routed.get(unity_index.identity(native["row"]), ()),
+        client, index, chosen, captured, lambda _reader, native: routed.get(unity_index.identity(native["row"]), ()),
         material_facts, COMPARE, cancel)

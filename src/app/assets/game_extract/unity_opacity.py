@@ -6,11 +6,12 @@ copies must agree on. A component is recorded only when every renderer's materia
 anything else is reported as unread, never guessed.
 
 A renderer with more materials than its mesh has sections draws the last section again with each extra
-material. A pass whose facts are ``("shadow", None)`` (a multiplying shadow pass) is skipped; the component
+material. A pass whose blend mode is ``"shadow"`` (a multiplying shadow pass) is skipped; the component
 takes the one remaining pass's facts, and several remaining passes are not modeled.
 """
 
 from app.assets import opacity as opacity_sidecar
+from . import unity_prop_textures
 from .runtime import ExtractionCancelled, check_cancelled
 
 
@@ -58,11 +59,23 @@ def _component_facts(reader, chosen, rows_for, number, count, facts, compare):
     return (*next(iter(found)), next(iter(names)) if len(names) == 1 else None)
 
 
-def component_opacity(reader, chosen, captured, rows_for, facts, compare, cancel):
-    """``(objects, unread)``: the ``Opacity.json`` entries by object folder and the components not recorded.
+def component_opacity(client, index, chosen, captured, rows_for, facts, compare, cancel):
+    """``(objects, unread, error)``: the ``Opacity.json`` entries by object folder, the components not recorded,
+    and why none could be read (else None).
 
-    ``rows_for(native)`` yields the renderer rows that draw one native mesh candidate. A failed read never
-    blocks extraction."""
+    ``rows_for(reader, native)`` yields the renderer rows that draw one native mesh candidate. A failed read
+    never blocks extraction."""
+    reader = unity_prop_textures.Reader(client, index, cancel)
+    try:
+        return (*_components(reader, chosen, captured, lambda native: rows_for(reader, native),
+                             facts, compare, cancel), None)
+    except ExtractionCancelled:
+        raise
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        return {}, [], str(error) if isinstance(error, ValueError) else "The component materials could not be read."
+
+
+def _components(reader, chosen, captured, rows_for, facts, compare, cancel):
     objects, unread = {}, []
     for number in sorted(chosen["matched"]):
         check_cancelled(cancel)

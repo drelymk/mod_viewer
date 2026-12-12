@@ -14,7 +14,7 @@ may differ between copies. The renderer and extra-pass rules are shared (:mod:`u
 
 import json
 
-from . import unity_opacity, unity_prop_textures
+from . import unity_opacity
 from .unity_index import identity
 
 # UnityEngine.Rendering.BlendMode values.
@@ -43,9 +43,9 @@ def blend_signature(material):
     return json.dumps([floats.get(SRC), floats.get(DST), floats.get(DEPTH_WRITE) if blended else None])
 
 
-def component_opacity(client, chosen, captured, index, cancel):
-    """``(objects, unread)`` of :func:`unity_opacity.component_opacity` for the verified ZZZ components."""
-    reader = unity_prop_textures.Reader(client, index, cancel)
+def component_opacity(client, index, chosen, captured, cancel):
+    """``(objects, unread, error)`` of :func:`unity_opacity.component_opacity` for the verified ZZZ components."""
     return unity_opacity.component_opacity(
-        reader, chosen, captured, lambda native: reader.routed(chosen, native["mesh"], identity(native["row"])),
+        client, index, chosen, captured,
+        lambda reader, native: reader.routed(chosen, native["mesh"], identity(native["row"])),
         material_facts, blend_signature, cancel)

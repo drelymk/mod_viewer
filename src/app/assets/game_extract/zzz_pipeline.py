@@ -215,16 +215,6 @@ def _paired_jobs(controllers, index):
     return jobs, pair_states, skipped
 
 
-def _opacity(client, chosen, captured, index, cancel):
-    """``(Opacity.json objects, unread components, error)``; a failed material read never blocks clips."""
-    try:
-        return (*zzz_opacity.component_opacity(client, chosen, captured, index, cancel), None)
-    except ExtractionCancelled:
-        raise
-    except (ValueError, KeyError, TypeError, OSError) as error:
-        return {}, [], str(error) if isinstance(error, ValueError) else "The component materials could not be read."
-
-
 def build(client, root, record, output, query, progress, cancel, index=None):
     captured, fingerprints = capture(root, record, extraction=zzz_runtime.EXTRACTION)
     if index is None:
@@ -359,7 +349,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         raise
     except (ValueError, KeyError, TypeError, OSError) as error:
         prop_error = str(error) if isinstance(error, ValueError) else "The props could not be extracted."
-    opacity_objects, opacity_unread, opacity_error = _opacity(client, chosen, captured, index, cancel)
+    opacity_objects, opacity_unread, opacity_error = zzz_opacity.component_opacity(client, index, chosen, captured, cancel)
     manifest = dict(format="mod-viewer-animations", version=1, skeleton_id=rig["id"],
                     clips=list(entries.values()), sequences=sequences,
                     runtime_bones=animation_keys.runtime_bones(rig, existing.values()))
