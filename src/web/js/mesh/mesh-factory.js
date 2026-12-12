@@ -531,6 +531,7 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   const mat = createGameMaterial(materialProfile, fallback, {
     hasUv: !!data.uv,
     translucent,
+    depthWrite: translucent && data.depth_write === true,
     opacity: data.opacity,
     translucentMask: maskSource,
   });
@@ -575,6 +576,7 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.materialProfile = materialProfile;
   // Authored alpha blending survives material replacement (profile swaps rebuild the material).
   mesh.userData.translucent = translucent;
+  mesh.userData.translucentDepthWrite = translucent && data.depth_write === true;
   mesh.userData.materialOpacity = data.opacity;
   mesh.userData.translucentMask = maskSource;
   mesh.userData.normalMapEnabled = data.normal_map_enabled !== false;

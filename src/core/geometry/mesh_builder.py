@@ -65,6 +65,8 @@ def _apply_asset_opacity(entry, value):
     entry["blend_mode"] = value["blend_mode"]
     if value.get("opacity") is not None:
         entry["opacity"] = value["opacity"]
+    if value.get("depth_write"):
+        entry["depth_write"] = True
     if value.get("translucent_mask"):
         entry["translucent_mask"] = dict(value["translucent_mask"])
 

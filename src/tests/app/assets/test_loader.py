@@ -801,6 +801,23 @@ def test_wwmi_component_blend_mode_and_opacity_come_from_the_sidecar(tmp_path, s
     assert ("opacity_invalid" in reasons) is invalid
 
 
+def test_component_depth_write_reaches_the_part_and_its_payload_entry(tmp_path):
+    root = tmp_path / "assets"
+    asset = root / "Asset01"
+    object_dir = asset / "ObjectA"
+    object_dir.mkdir(parents=True)
+    _wwmi_triangle(object_dir)
+    row = {**_opacity_row("translucent"), "depth_write": True}
+    _write_json(asset / "Opacity.json", _opacity_document(row))
+    record = {"path": "Asset01", "geometry": [{"hash": "11111111", "metadata": "Asset01/ObjectA/Metadata.json"}]}
+
+    (part,) = load_asset("WWMI", str(root), record, geometry=GeometryBlob()).parts
+
+    assert (part.blend_mode, part.depth_write) == ("translucent", True)
+    payload = load_asset("WWMI", str(root), record, geometry=GeometryBlob()).payload
+    assert payload["meshes"][part.key]["depth_write"] is True
+
+
 @pytest.mark.parametrize("source", ["light_map", "diffuse_alpha"])
 def test_wwmi_component_see_through_mask_names_a_channel_of_its_own_textures(tmp_path, source):
     root = tmp_path / "assets"

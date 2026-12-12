@@ -75,7 +75,7 @@ Rules every game backend follows. Per-game proof lives in
 
 - The Asset folder's `Opacity.json` (`app/assets/opacity.py`) holds each component's authored
   `blend_mode` and optional `opacity`, plus for a masked component `light_map_mask: true` (its light
-  map's red channel is the see-through mask) or `diffuse_alpha_mask: true` (the diffuse alpha is), with `mask_offset` ([-1, 1]) and `mask_width` ((0, 4]) remapping it. Keyed by object folder (relative to the Asset folder) plus
+  map's red channel is the see-through mask) or `diffuse_alpha_mask: true` (the diffuse alpha is), or for a translucent one `depth_write: true` (the game writes depth while blending), with `mask_offset` ([-1, 1]) and `mask_width` ((0, 4]) remapping it. Keyed by object folder (relative to the Asset folder) plus
   `index_offset`/`index_count`, never by name. The loader reads only this file; `Metadata.json`
   component fields are ignored, and an unusable file (a legacy mask file path too) warns (`opacity_invalid`) and draws opaque.
 - A mod draw whose binding is exact on component and index range takes that Asset component's
@@ -92,6 +92,11 @@ Rules every game backend follows. Per-game proof lives in
   or absent floats are reported unread, as is disagreement; `_MainTexAlphaUse` is not read. A renderer's materials
   beyond its mesh's sections redraw the last section: a Zero/SrcColor pass is skipped and the one remaining pass
   decides (several are unread), so the viewer omits that shadow pass. The captured Diffuse stays the base color.
+  The renderer/extra-pass rules are shared (`unity_opacity.py`) with ZZZ (`zzz_opacity.py`), whose materials
+  record `opaque` for `_SrcBlend`/`_DstBlend` One/Zero and `translucent` for One/OneMinusSrcAlpha (no scalar; the
+  viewer's diffuse alpha is the coverage) with `depth_write` from `_ZWrite` (1 or 0; anything else unread). Every
+  prefab variant's renderer must agree and a material's block copies only on those factors and `_ZWrite`;
+  disagreeing variants stay unread (opaque).
 - Game textures become authored `Metadata.json` roles (`game_extract/component_textures.py`): the mask
   is the `light_map` (replacing a light map with other pixels), a translucent base color fills only a
   missing Diffuse (not read when one exists). Game textures are compared in memory. A captured texture with identical pixels takes the role (keeping its hash for mods),

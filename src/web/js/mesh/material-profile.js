@@ -834,8 +834,9 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
     roughness: 1.0,
     metalness: 0.0,
     color: fallbackColor,
-    // A translucent part blends over what is behind it and never hides it by depth.
-    ...(options.translucent === true ? { transparent: true, depthWrite: false } : {}),
+    // A translucent part blends over what is behind it and never hides it by depth, unless the game's material
+    // writes depth too (its layers then sort by depth like opaque parts).
+    ...(options.translucent === true ? { transparent: true, depthWrite: options.depthWrite === true } : {}),
     // A masked part with a see-through mask blends by the game's coverage while still writing depth, so its
     // solid areas sort like an opaque part. A masked part without one ignores alpha.
     ...(seeThroughMask ? { transparent: true, depthWrite: true, alphaTest: 0.001 } : {}),

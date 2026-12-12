@@ -66,6 +66,7 @@ export function replaceMeshMaterial(mesh, profile, metadata = {}, { render = tru
   const nextMaterial = createGameMaterial(profile, mesh.userData.fallbackColor ?? 0xcccccc, {
     hasUv: !!mesh.geometry?.attributes?.uv,
     translucent: mesh.userData.translucent === true,
+    depthWrite: mesh.userData.translucentDepthWrite === true,
     opacity: mesh.userData.materialOpacity,
     translucentMask: mesh.userData.translucentMask,
   });

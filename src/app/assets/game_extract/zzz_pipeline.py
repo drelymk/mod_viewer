@@ -4,10 +4,10 @@ import hashlib
 from pathlib import Path
 
 
-from app.assets import animation_keys
+from app.assets import animation_keys, opacity as opacity_sidecar
 from app.assets.animations import compact_clip, read_clip
 from core.games.registry import extraction_profile
-from . import animator_sequences, unity_animation, unity_index, zzz_index, zzz_layers, unity_morphs, unity_props, zzz_runtime, zzz_siblings
+from . import animator_sequences, unity_animation, unity_index, zzz_index, zzz_layers, unity_morphs, unity_props, zzz_opacity, zzz_runtime, zzz_siblings
 from .pipeline import MAX_LIBRARY_BYTES, manifest_props, report_props, clip_id, document, preserve_library, reusable_clip_key, write_document
 from .runtime import ExtractionCancelled, check_cancelled, clear_samples
 from .unity_native import capture
@@ -215,6 +215,16 @@ def _paired_jobs(controllers, index):
     return jobs, pair_states, skipped
 
 
+def _opacity(client, chosen, captured, index, cancel):
+    """``(Opacity.json objects, unread components, error)``; a failed material read never blocks clips."""
+    try:
+        return (*zzz_opacity.component_opacity(client, chosen, captured, index, cancel), None)
+    except ExtractionCancelled:
+        raise
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        return {}, [], str(error) if isinstance(error, ValueError) else "The component materials could not be read."
+
+
 def build(client, root, record, output, query, progress, cancel, index=None):
     captured, fingerprints = capture(root, record, extraction=zzz_runtime.EXTRACTION)
     if index is None:
@@ -349,6 +359,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         raise
     except (ValueError, KeyError, TypeError, OSError) as error:
         prop_error = str(error) if isinstance(error, ValueError) else "The props could not be extracted."
+    opacity_objects, opacity_unread, opacity_error = _opacity(client, chosen, captured, index, cancel)
     manifest = dict(format="mod-viewer-animations", version=1, skeleton_id=rig["id"],
                     clips=list(entries.values()), sequences=sequences,
                     runtime_bones=animation_keys.runtime_bones(rig, existing.values()))
@@ -356,12 +367,15 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         manifest["props"] = manifest_props(props)
     write_document(library / "manifest.json", manifest, 1024 * 1024)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
+    opacity_sidecar.write(output, opacity_objects)
     report = dict(format="mod-viewer-rig-extraction", version=1, game=zzz_runtime.EXTRACTION, skeleton_id=rig["id"], skeleton=chosen["source"],
                   meshes=chosen["meshes"], proven_components=len(chosen["matched"]), unmatched_components=len(captured) - len(chosen["matched"]),
                   bones=len(rig["bones"]), clips=len(entries), imported=imported, secondary=0, sequences=len(sequences), skipped=len(skipped),
                   skipped_details=skipped, animations=provenance,
                   props=report_props(props),
-                  skipped_props=skipped_props, **({"prop_error": prop_error} if prop_error else {}),
+                  skipped_props=skipped_props, opacity_components=sum(len(rows) for rows in opacity_objects.values()),
+                  unread_opacity=opacity_unread, **({"opacity_error": opacity_error} if opacity_error else {}),
+                  **({"prop_error": prop_error} if prop_error else {}),
                   **({"posed_bones": chosen["posed"]} if chosen["posed"] else {}))
     write_document(output / "RigExtraction.json", report, 4 * 1024 * 1024)
     return report, fingerprints
