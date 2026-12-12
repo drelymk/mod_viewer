@@ -41,7 +41,9 @@ others).
 Visibility follows the game's show windows: a component is hidden by default and shown by the
 clip's (and its montages') ``TsAnimNotifyStateSubMeshControl`` notifies. A prop with windows for
 a clip shows only inside them (its track cut to the window's frames, a later window of the same
-clip a further prop); a prop with none for that clip shows for its whole track.
+clip a further prop). A clip whose notifies show other components but never this one hides it; a
+clip with no windows at all leaves the whole track playing, unless the clip keeps the socket on its
+rest transform relative to the root bone throughout (a parked socket places nothing).
 """
 
 import numpy as np
@@ -469,6 +471,38 @@ def _spans(windows, frames, duration):
     return spans
 
 
+def _component_windows(windows, clip_id, component):
+    """The clip seconds the game shows ``component`` in clip ``clip_id``: None when the clip has
+    no window data at all (the whole track plays), else its windows, empty when the clip's
+    notifies show other components but never this one (a component is hidden by default)."""
+    found = (windows or {}).get(clip_id)
+    return None if not found else found.get(component, [])
+
+
+# A socket that stays this close (cm, degrees) to its rest transform in the character's space (relative
+# to the skeleton's root bone, so root motion does not count) on every frame is not placed by the clip:
+# the character skeletons park their spare prop sockets at fixed rest spots.
+_PARKED_DISTANCE = 0.05
+_PARKED_ANGLE = 0.5
+
+
+def _parked(poses_of, clip_id, socket):
+    """Whether the clip leaves the socket on its rest transform relative to the root bone for its
+    whole length; an unreadable clip pose says no."""
+    bones = poses_of.bones
+    root = socket
+    while bones[root]["parent"] >= 0:
+        root = bones[root]["parent"]
+    try:
+        data, indices = poses_of.frames(clip_id, 0.0, 3600.0)
+        worlds = poses(data[indices], bones)
+    except (ValueError, KeyError, TypeError, IndexError):
+        return False
+    rest = np.asarray(rest_worlds(bones, affine=True))
+    distance, angle = _separation(np.linalg.inv(worlds[:, root]) @ worlds[:, socket], np.linalg.inv(rest[root]) @ rest[socket])
+    return bool((distance <= _PARKED_DISTANCE).all() and (angle <= _PARKED_ANGLE).all())
+
+
 def _tracks(client, mesh, skeleton, packages, clips, anchor, writer, cancel, claimed=frozenset(), owner=None,
             component=None, shown=None, poses_of=None, socket=None, windows=None):
     """(clip id -> written track entry, manifest fields, the same for clips played without
@@ -482,8 +516,10 @@ def _tracks(client, mesh, skeleton, packages, clips, anchor, writer, cancel, cla
     With the Asset's clip poses ``poses_of`` and the ``socket`` bone index, a pair whose
     sequence is authored in character space on the socket moves to the socketless result.
     ``windows`` (clip id -> {component: [(start, end)]}) are the clip seconds the game shows
-    ``component`` in: its track shows only there (its frames in that window), a clip without
-    windows for it keeps the whole track. A clip's later windows cannot share the track of its
+    ``component`` in: its track shows only there (its frames in that window); a clip with
+    windows for other components but none for it hides it, and a clip with no windows at all
+    keeps the whole track unless the clip never moves the socket off its rest transform relative
+    to the root bone (a parked socket places nothing), which hides it too. A clip's later windows cannot share the track of its
     first, so they are returned as further sets ``(character space, manifest fields,
     {clip id: track})``.
     """
@@ -533,7 +569,14 @@ def _tracks(client, mesh, skeleton, packages, clips, anchor, writer, cancel, cla
 
     def written(pairs_, in_space):
         wanted = {package: prepared[package] for package in set(pairs_.values()) if package in prepared}
-        plan = {clip_id: _spans((windows or {}).get(clip_id, {}).get(component), wanted[package][0], wanted[package][2])
+        def clip_windows(clip_id):
+            found = _component_windows(windows, clip_id, component)
+            # No window data and a socket the clip never moves off its rest in character space: nothing places the prop.
+            if found is None and poses_of is not None and socket is not None and _parked(poses_of, clip_id, socket):
+                return []
+            return found
+
+        plan = {clip_id: _spans(clip_windows(clip_id), wanted[package][0], wanted[package][2])
                 for clip_id, package in pairs_.items() if package in wanted}
         spans = {}
         for clip_id, found in plan.items():

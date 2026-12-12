@@ -54,6 +54,11 @@
   are `(count, start, base)` and must be a triangle-list range. The call consumes them
   and its line (never a `drawindexed`) is the draw's source. Three writes that fail the
   proof keep the section unresolved; other shapes draw nothing. Never match by name.
+- A draw issued through a `[CustomShader...]` carries that section's blend state
+  (`core.ini.blend_state`, XXMI semantics): only `ADD BLEND_FACTOR INV_BLEND_FACTOR` (or
+  its mirror) with equal RGB factors, unset factors 0, no merge/per-target/partial mask
+  keys is a constant opacity (`DrawCall.mod_opacity`); a section without blend keys
+  inherits its caller's; anything else stays opaque, never guessed.
 - A direct root INI anchors bounded depth/count discovery; never merge unrelated
   library/category folders. Resolve resources relative to the declaring INI but
   publish identities relative to the selected mod root.

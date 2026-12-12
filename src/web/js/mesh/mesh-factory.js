@@ -17,6 +17,7 @@ import { requestRender } from '../scene/render-scheduler.js';
 import { oversizedTexture } from '../textures/gpu-limits.js';
 import { splitTextureKey } from '../textures/texture-key.js';
 import { CHARACTER_AO_LAYER } from '../scene/viewer-layers.js';
+import { attachBlendDepthPrepass } from './blend-depth-prepass.js';
 
 // Textures arrive as data URIs or same-origin localhost URLs keyed by name;
 // loaders are cached so several meshes sharing a texture share one GPU upload.
@@ -509,6 +510,9 @@ export function activateMeshTextures(mesh, { render = true } = {}) {
   return refreshMeshTexture(mesh, { render });
 }
 
+// Spacing of authored blend ranks; thousands of ranks still stay under the lowest overlay render order (1).
+const BLEND_RANK_STEP = 1e-4;
+
 export function buildMesh(name, data, materialProfile = null, options = {}) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(decodeF32(data.pos), 3));
@@ -534,6 +538,8 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
     translucent,
     depthWrite: translucentDepthWrite,
     opacity: data.opacity,
+    constantOpacity: data.opacity_constant === true,
+    visibleSide: data.visible_side,
     translucentMask: maskSource,
   });
 
@@ -579,6 +585,14 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.translucent = translucent;
   mesh.userData.translucentDepthWrite = translucentDepthWrite;
   mesh.userData.materialOpacity = data.opacity;
+  // A mod's constant-alpha blend: the opacity is the whole alpha, never scaled by the diffuse alpha.
+  mesh.userData.constantOpacity = data.opacity_constant === true;
+  mesh.userData.visibleSide = data.visible_side;
+  // Blends the mod draws over each other composite in its authored order, not by view depth: a rank below
+  // every overlay's render order but above the parts that carry none.
+  if (translucent && data.opacity_constant === true && Number.isInteger(data.blend_rank)) {
+    mesh.renderOrder = (data.blend_rank + 1) * BLEND_RANK_STEP;
+  }
   mesh.userData.translucentMask = maskSource;
   mesh.userData.normalMapEnabled = data.normal_map_enabled !== false;
   mesh.userData.normalMapYSign = Number.isFinite(data.normal_map_y_sign) ? data.normal_map_y_sign : -1;
@@ -593,5 +607,10 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.textureRequestsDeferred = options.deferTextureRequests === true;
   refreshMeshTexture(mesh);
   mesh.castShadow = mesh.receiveShadow = true;
+  // Each blended draw shows only its nearest surface, as one layer, whatever its triangle order: a depth-only
+  // pass of the same geometry runs just before it.
+  if (translucent && data.opacity_constant === true && Number.isInteger(data.blend_rank)) {
+    attachBlendDepthPrepass(mesh, (data.blend_rank + 0.5) * BLEND_RANK_STEP);
+  }
   return mesh;
 }

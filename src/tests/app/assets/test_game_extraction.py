@@ -2747,11 +2747,11 @@ def test_prop_tracks_show_only_inside_the_games_windows(monkeypatch):
     monkeypatch.setattr(props, "prepare", lambda *_: (5, sequence, 2.0))
     clips = {"Clip01": [("Clip01", 5, 2.0), ("Clip01_b", 5, 2.0)]}
 
-    def run(windows):
+    def run(windows, **extra):
         writer = Writer()
         tracks, _extra, _loose, spill = props._tracks(
             SimpleNamespace(), dict(bones=prop_bones), "Client/Content/Aki/Character/Prop/Skeleton01", [package], clips, np.eye(4),
-            writer, threading.Event(), component="Prop", windows=windows)
+            writer, threading.Event(), component="Prop", windows=windows, **extra)
         return writer, tracks, spill
 
     def shape(writer, track):
@@ -2763,13 +2763,36 @@ def test_prop_tracks_show_only_inside_the_games_windows(monkeypatch):
     assert shape(writer, tracks["Clip01"]) == ([1.0, 2.0], 2, 0.5, 1.0, 0.5)
     assert [(in_space, set(later)) for in_space, _extra, later in spill] == [(False, {"Clip01"})]
     assert shape(writer, spill[0][2]["Clip01"]) == ([3.0, 4.0], 2, 1.5, 2.0, 0.5)
-    # Without windows the whole track plays: another component's windows change nothing.
+    # A clip whose notifies show another component but never this one hides it (it is hidden by default).
     writer, tracks, spill = run({"Clip01": {"Other": [(0.0, 0.5)]}})
+    assert "Clip01" not in tracks and not spill
+    # Only a clip with no window data at all keeps the whole track.
+    writer, tracks, spill = run({"Clip01_b": {"Other": [(0.0, 0.5)]}})
     assert shape(writer, tracks["Clip01"]) == ([0.0, 1.0, 2.0, 3.0, 4.0], 5, 0.0, 2.0, 2.0) and not spill
+    assert "Clip01_b" not in tracks
     # A window shorter than a frame shows nothing, and a track that ends inside its window holds its
     # last frame until the window ends.
     writer, tracks, spill = run({"Clip01": {"Prop": [(0.6, 0.7)]}, "Clip01_b": {"Prop": [(0.0, 3.0)]}})
     assert "Clip01" not in tracks and shape(writer, tracks["Clip01_b"]) == ([0.0, 1.0, 2.0, 3.0, 4.0], 5, 0.0, 3.0, 2.0)
+
+    # With no window data a socket the clip never moves off its rest transform relative to the root (root
+    # motion aside) places nothing, so the prop hides; a socket that moves, another clip's windows and a window of its own all keep it.
+    class ClipPoses:
+        """A root bone that travels along x (root motion) and a socket child resting 3 cm along x from it:
+        in Clip01 the socket stays there, in Clip01_b it moves off it from frame 2."""
+        bones = [dict(parent=-1, translation=[0, 0, 0], rotation=identity, scale=[1, 1, 1]),
+                 dict(parent=0, translation=[3, 0, 0], rotation=identity, scale=[1, 1, 1])]
+        sockets = dict(Clip01=[3, 3, 3, 3, 3], Clip01_b=[3, 3, 8, 8, 8])
+
+        def frames(self, clip, _start, _end):
+            return np.asarray([[[10 * frame, 0, 0, 0, 0, 0, 1], [x, 0, 0, 0, 0, 0, 1]]
+                               for frame, x in enumerate(self.sockets[clip])], dtype=float), list(range(5))
+
+    poses_of = ClipPoses()
+    writer, tracks, spill = run(None, poses_of=poses_of, socket=1)
+    assert "Clip01" not in tracks and set(tracks) == {"Clip01_b"}
+    writer, tracks, spill = run({"Clip01": {"Prop": [(0.0, 1.0)]}}, poses_of=poses_of, socket=1)
+    assert set(tracks) == {"Clip01", "Clip01_b"}
 
 
 def test_show_windows_come_from_clip_and_montage_notifies():

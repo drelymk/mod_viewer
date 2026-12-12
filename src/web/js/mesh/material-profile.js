@@ -5,7 +5,9 @@
 import {
   Color,
   DataTexture,
+  BackSide,
   DoubleSide,
+  FrontSide,
   MeshPhysicalNodeMaterial,
   MeshStandardNodeMaterial,
   NormalRGPacking,
@@ -444,10 +446,12 @@ function setStableMaterialNodes(material, state, fallbackColor) {
   material.emissiveNode = state.emissionNode;
   if (state.translucent) {
     // Authored alpha is the diffuse alpha scaled by the material's own opacity; a part with no
-    // active diffuse sample keeps only the material opacity.
-    const diffuseAlpha = hasUv
-      ? bindings.diffuse.enabledNode.select(bindings.diffuse.textureNode.a, float(1))
-      : float(1);
+    // active diffuse sample keeps only the material opacity. A mod's constant blend factor is the
+    // whole alpha: the diffuse alpha never reaches that blend.
+    const diffuseAlpha =
+      hasUv && !state.constantOpacity
+        ? bindings.diffuse.enabledNode.select(bindings.diffuse.textureNode.a, float(1))
+        : float(1);
     material.opacityNode = diffuseAlpha.mul(float(state.opacity));
   } else if (state.translucentMask) {
     // The game dithers these see-through garments in its depth-writing pass; the coverage is its dither's
@@ -824,13 +828,20 @@ class GameStandardNodeMaterial extends MeshStandardNodeMaterial {
   }
 }
 
+/** The faces a material draws: the one side proved to show the game's surface, else both. */
+function visibleSide(value) {
+  if (value === 'front') return FrontSide;
+  if (value === 'back') return BackSide;
+  return DoubleSide;
+}
+
 /** Create the stock or physical material appropriate for one profile. */
 export function createGameMaterial(profile, fallbackColor, options = {}) {
   const hasUv = options.hasUv !== false;
   const packedResponse = hasPackedResponse(profile) && hasUv;
   const seeThroughMask = hasUv && options.translucent !== true ? translucentMaskRemap(options.translucentMask) : null;
   const materialOptions = {
-    side: DoubleSide,
+    side: visibleSide(options.visibleSide),
     roughness: 1.0,
     metalness: 0.0,
     color: fallbackColor,
@@ -853,6 +864,7 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
     fallbackColor,
     translucent: options.translucent,
     opacity: options.opacity,
+    constantOpacity: options.constantOpacity,
     translucentMask: options.translucentMask,
   });
   return material;
@@ -886,6 +898,7 @@ export function configureGameMaterial(material, profile, options = {}) {
     hasUv,
     translucent: options.translucent === true,
     opacity: unitOpacity(options.opacity),
+    constantOpacity: options.constantOpacity === true,
     translucentMask: hasUv && options.translucent !== true ? translucentMaskRemap(options.translucentMask) : null,
     bindings: createBindings(hasUv),
     normalScaleNode: uniform(new Vector2(1, -1)),

@@ -155,9 +155,10 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   a montage without windows for a component says nothing; clip and montage windows add up.
   A blueprint prop with windows for a clip shows only inside them: its track is cut to
   the window's frames (snapped, a track ending inside its window holds its last frame)
-  and a clip's later windows are further props with the same geometry; a clip with no
-  window for the component keeps the whole track (no data, no change). Any component,
-  whatever its bone count, with windows in a clip but no prop sequence named for the clip
+  and a clip's later windows are further props with the same geometry; a clip with only
+  other components' windows hides it; with none it plays whole unless its socket
+  stays at rest. Any component,
+  whatever its bones, with windows in a clip but no prop sequence named for the clip
   (exactly or `<clip>_<suffix>`, timing ignored) and no ABP key for the clip name is held
   at rest inside each window (still two-frame identity tracks): Hiyuki's scabbard
   (`DaoQiao`, only a `Burst01` sequence, ABP plays none). The end dissolve effects of the

@@ -37,6 +37,17 @@
   stacked layers a few millimetres apart (ZZZ face skin, eye whites, irises) sort by depth; without it nothing
   protects an earlier-drawn layer and the centre-distance sort decides (white eyes, glassy mouth).
   Transparent parts are not on the AO pre-pass layer (its packed normal target is opaque).
+- A mod's own `mod_opacity` (CustomShader blend factor) replaces the Asset's blend: the
+  mesh is translucent with `opacity_constant`, so opacity is the whole alpha and the diffuse
+  alpha never scales it; the Asset's depth-write and mask are dropped. Each blended draw is one layer: a
+  depth-only child (`blend-depth-prepass.js`, same geometry, just before it) keeps only its nearest surface
+  whatever its triangle order (else overlapping flaps show a triangle mosaic), and its depth hides a later
+  blended layer behind it (a lining under its shell) instead of stacking it.
+  Blended draws carry `blend_rank` (authored order) and take that as `renderOrder`, so overlapping
+  layers composite as the mod draws them, never by the view-dependent bounding-sphere depth sort.
+  They also keep one side (`visible_side`, `core.geometry.winding`): the one whose winding agrees with the draw's
+  own normals (>= 90% of sampled triangles; otherwise double-sided), as the game culls back faces; double-sided,
+  a thin part's back faces fight its front ones in the pre-pass (blotches). Never assume a game's winding.
 - A masked component with a `translucent_mask` (`source` `light_map`: the active light map's red channel, the
   game's TypeMask; or `diffuse_alpha`; remapped by `offset`/`width`) gets the game's shader coverage
   `min(1, 1.2 * smoothstep(0, 1, clamp((R - mask_offset) / mask_width)))` times `opacity`. It

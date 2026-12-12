@@ -68,6 +68,8 @@ export function replaceMeshMaterial(mesh, profile, metadata = {}, { render = tru
     translucent: mesh.userData.translucent === true,
     depthWrite: mesh.userData.translucentDepthWrite === true,
     opacity: mesh.userData.materialOpacity,
+    constantOpacity: mesh.userData.constantOpacity === true,
+    visibleSide: mesh.userData.visibleSide,
     translucentMask: mesh.userData.translucentMask,
   });
   try {
