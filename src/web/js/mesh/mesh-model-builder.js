@@ -40,6 +40,7 @@ export function buildPayloadMeshes(entries = {}, modPath = null, meshNames = {},
       light_map: entry.light_map_variants,
       material_map: entry.material_map_variants,
       emission_map: entry.emission_map_variants,
+      opacity_map: entry.opacity_map_variants,
     });
     registerAnimatedMesh(mesh, entry.animation_id, entry.animation_geometry, animationClocks);
     syncMeshColorAdjustment(mesh, { render: false });

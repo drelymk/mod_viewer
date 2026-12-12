@@ -109,6 +109,12 @@
 - XXMI `run = SnapshotInitialTextures`/`RestoreInitialTextures` are built-ins that
   only save/restore `ps-t` bindings: pixel-only for skeleton/palette proofs, and
   they never forget tracked variables. Other unknown calls keep their old meaning.
+- `ps-t69` is the documented effects-mask slot of an external post-pass library (`core.ini.effects_mask`).
+  A file-backed bind there becomes the draw's `opacity_map` only when an unparsed `CommandList`/`CustomShader`
+  call ran after the latest write to the slot, from the draw's own or an enclosing branch (a draw issued by
+  that call qualifies); any other shape stays unresolved and solid. Alternatives are exclusive and a later
+  `null` removes its share. A component drawn by a shared `drawindexed = auto` uses its end state: a call
+  from the latest bind's own or an enclosing branch after it. The slot number alone proves nothing.
 - Ordered, conditional slot writes are kept separately from material roles. Only
   semantic or unambiguous component hash evidence promotes them to role rules; an
   ambiguous numeric slot stays a manual choice. The one exception is the

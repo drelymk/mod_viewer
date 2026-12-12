@@ -7,6 +7,7 @@ import {
   getGameMaterialSources,
   updateGameMaterialTextures,
   usesLightMapMask,
+  usesOpacityMask,
   usesPackedNormal,
 } from './material-profile.js';
 import { syncMeshColorAdjustment } from './mesh-color-session.js';
@@ -17,7 +18,8 @@ import { requestRender } from '../scene/render-scheduler.js';
 import { oversizedTexture } from '../textures/gpu-limits.js';
 import { splitTextureKey } from '../textures/texture-key.js';
 import { CHARACTER_AO_LAYER } from '../scene/viewer-layers.js';
-import { attachBlendDepthPrepass } from './blend-depth-prepass.js';
+import { blendFromPayload } from './blend-state.js';
+import { attachBlendLayers, isBlended } from './blend-layers.js';
 
 // Textures arrive as data URIs or same-origin localhost URLs keyed by name;
 // loaders are cached so several meshes sharing a texture share one GPU upload.
@@ -455,6 +457,8 @@ export function refreshMeshTexture(mesh, { render = true } = {}) {
       : null;
   const materialMap = usePackedSource('material_map') ? texture(mesh.userData.materialMapKey) : null;
   const emissionMap = usePackedSource('emission_map') ? texture(mesh.userData.emissionMapKey) : null;
+  // An effects mask is the part's own coverage, needed whenever textures show, not only with material maps.
+  const opacityMap = showDiffuse && usesOpacityMask(mesh.material) ? texture(mesh.userData.opacityMapKey) : null;
   const changed = updateGameMaterialTextures(mesh, {
     diffuse: map,
     normal_map: normalMap,
@@ -462,6 +466,7 @@ export function refreshMeshTexture(mesh, { render = true } = {}) {
     light_map: lightMap,
     material_map: materialMap,
     emission_map: emissionMap,
+    opacity_map: opacityMap,
     normal_map_y_sign: mesh.userData.normalMapYSign ?? -1,
   });
   if (!changed) return false;
@@ -497,6 +502,7 @@ export function setMeshTextureState(mesh, state, { render = true } = {}) {
   mesh.userData.lightMapKey = state.light_map || null;
   mesh.userData.materialMapKey = state.material_map || null;
   mesh.userData.emissionMapKey = state.emission_map || null;
+  mesh.userData.opacityMapKey = state.opacity_map || null;
   const textureChanged = refreshMeshTexture(mesh, { render: false });
   const colorChanged = syncMeshColorAdjustment(mesh, { render: false });
   if (render && (textureChanged || colorChanged) && mesh.visible) {
@@ -509,9 +515,6 @@ export function activateMeshTextures(mesh, { render = true } = {}) {
   mesh.userData.textureRequestsDeferred = false;
   return refreshMeshTexture(mesh, { render });
 }
-
-// Spacing of authored blend ranks; thousands of ranks still stay under the lowest overlay render order (1).
-const BLEND_RANK_STEP = 1e-4;
 
 export function buildMesh(name, data, materialProfile = null, options = {}) {
   const geo = new THREE.BufferGeometry();
@@ -529,23 +532,14 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   }
 
   const fallback = 0xcccccc;
-  const translucent = data.blend_mode === 'translucent';
-  const translucentDepthWrite = translucent && data.depth_write === true;
-  // A masked part's see-through mask is a channel of its own light map or diffuse, so it has nothing to load.
-  const maskSource = data.blend_mode === 'masked' ? data.translucent_mask || null : null;
-  const mat = createGameMaterial(materialProfile, fallback, {
-    hasUv: !!data.uv,
-    translucent,
-    depthWrite: translucentDepthWrite,
-    opacity: data.opacity,
-    constantOpacity: data.opacity_constant === true,
-    visibleSide: data.visible_side,
-    translucentMask: maskSource,
-  });
+  // How the part is see-through (blend-state.js). A masked part's see-through mask is a channel of its own light
+  // map or diffuse, so it has nothing of its own to load.
+  const blend = blendFromPayload(data);
+  const mat = createGameMaterial(materialProfile, fallback, { hasUv: !!data.uv, blend });
 
   const mesh = new THREE.Mesh(geo, mat);
   // The AO pre-pass packs normals into an opaque target, so blended parts stay out of it.
-  if (!translucent) mesh.layers.enable(CHARACTER_AO_LAYER);
+  if (!isBlended(mesh)) mesh.layers.enable(CHARACTER_AO_LAYER);
   mesh.userData.basePositions = new Float32Array(geo.attributes.position.array);
   // Keep immutable rest positions for the primary geometry-fitted humanoid
   // control rig and its binding diagnostics.
@@ -574,6 +568,7 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.lightMapKey = data.light_map_key || null;
   mesh.userData.materialMapKey = data.material_map_key || null;
   mesh.userData.emissionMapKey = data.emission_map_key || null;
+  mesh.userData.opacityMapKey = data.opacity_map_key || null;
   mesh.userData.materialKind = data.material_kind || 'unknown';
   mesh.userData.materialKindReliable = data.material_kind_reliable === true;
   mesh.userData.materialKindReason = data.material_kind_reason || '';
@@ -581,19 +576,8 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.component = data.component || null;
   mesh.userData.materialProfileId = data.material_profile_id || 'none';
   mesh.userData.materialProfile = materialProfile;
-  // Authored alpha blending survives material replacement (profile swaps rebuild the material).
-  mesh.userData.translucent = translucent;
-  mesh.userData.translucentDepthWrite = translucentDepthWrite;
-  mesh.userData.materialOpacity = data.opacity;
-  // A mod's constant-alpha blend: the opacity is the whole alpha, never scaled by the diffuse alpha.
-  mesh.userData.constantOpacity = data.opacity_constant === true;
-  mesh.userData.visibleSide = data.visible_side;
-  // Blends the mod draws over each other composite in its authored order, not by view depth: a rank below
-  // every overlay's render order but above the parts that carry none.
-  if (translucent && data.opacity_constant === true && Number.isInteger(data.blend_rank)) {
-    mesh.renderOrder = (data.blend_rank + 1) * BLEND_RANK_STEP;
-  }
-  mesh.userData.translucentMask = maskSource;
+  // The authored blend survives material replacement (profile swaps rebuild the material from it).
+  mesh.userData.blend = blend;
   mesh.userData.normalMapEnabled = data.normal_map_enabled !== false;
   mesh.userData.normalMapYSign = Number.isFinite(data.normal_map_y_sign) ? data.normal_map_y_sign : -1;
   // Keep the authored normal-map default even while a packed profile hides
@@ -603,14 +587,11 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.defaultLightMapKey = mesh.userData.lightMapKey;
   mesh.userData.defaultMaterialMapKey = mesh.userData.materialMapKey;
   mesh.userData.defaultEmissionMapKey = mesh.userData.emissionMapKey;
+  mesh.userData.defaultOpacityMapKey = mesh.userData.opacityMapKey;
   mesh.userData.fallbackColor = fallback;
   mesh.userData.textureRequestsDeferred = options.deferTextureRequests === true;
-  refreshMeshTexture(mesh);
   mesh.castShadow = mesh.receiveShadow = true;
-  // Each blended draw shows only its nearest surface, as one layer, whatever its triangle order: a depth-only
-  // pass of the same geometry runs just before it.
-  if (translucent && data.opacity_constant === true && Number.isInteger(data.blend_rank)) {
-    attachBlendDepthPrepass(mesh, (data.blend_rank + 0.5) * BLEND_RANK_STEP);
-  }
+  attachBlendLayers(mesh);
+  refreshMeshTexture(mesh);
   return mesh;
 }

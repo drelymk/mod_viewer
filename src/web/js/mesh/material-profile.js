@@ -26,6 +26,7 @@ import {
   tintHexFromRgb,
   tintRgbFromHex,
 } from './color-adjustment.js';
+import { SOLID_ALPHA, blendPlan, normalizeBlend } from './blend-state.js';
 import {
   abs,
   clamp,
@@ -54,6 +55,7 @@ import {
   texture,
   uniform,
   uv,
+  userData,
   vec3,
   vec4,
 } from 'three/tsl';
@@ -100,6 +102,7 @@ const PLACEHOLDERS = Object.freeze({
   light_map: PACKED_PLACEHOLDER,
   material_map: PACKED_PLACEHOLDER,
   emission_map: PACKED_PLACEHOLDER,
+  opacity_map: PACKED_PLACEHOLDER,
 });
 
 function validRef(ref) {
@@ -196,6 +199,7 @@ function createBindings(hasUv) {
     light_map: createBinding('light_map', primaryUv),
     material_map: createBinding('material_map', primaryUv),
     emission_map: createBinding('emission_map', primaryUv),
+    opacity_map: createBinding('opacity_map', primaryUv),
   };
 }
 
@@ -401,11 +405,6 @@ function materialIdDebugColor(materialIdNode) {
   return materialIdNode.lessThan(2).select(color(0x2e86de), id2);
 }
 
-/** A material opacity scalar, defaulting to fully opaque when absent or out of range. */
-function unitOpacity(value) {
-  return Number.isFinite(value) && value >= 0 && value <= 1 ? value : 1;
-}
-
 /**
  * The game keeps a see-through pixel when its smoothstep value plus a dither in [0, 5/6) reaches 5/6,
  * so the kept share is 6/5 of that value. The coverage is min(1, 1.2 * smoothstep(0, 1, value)), where the
@@ -414,18 +413,49 @@ function unitOpacity(value) {
 const MASK_COVERAGE_GAIN = 1.2;
 
 /**
- * A see-through mask remap ``{offset, width, diffuseAlpha}`` of a masked part, or null when absent or invalid.
- * The mask is the red channel of the part's own light map (the game's TypeMask, so a mod's light map is its
- * mask) or, for a ``diffuse_alpha`` source, the diffuse alpha.
+ * The one alpha per pixel of a blended part, from whichever sources its blend state carries: the diffuse alpha
+ * (unless the mod's constant factor is the whole alpha), the Asset's see-through coverage, each scaled by the
+ * material opacity, and the share an effects mask keeps (`1 - red`: 0 is solid, 1 is discarded). Until a
+ * texture loads, or when no mask is active under the current controls, that source leaves the part showing.
  */
-function translucentMaskRemap(value) {
-  return value &&
-    ['light_map', 'diffuse_alpha'].includes(value.source) &&
-    Number.isFinite(value.offset) &&
-    Number.isFinite(value.width) &&
-    value.width > 0
-    ? { offset: value.offset, width: value.width, diffuseAlpha: value.source === 'diffuse_alpha' }
-    : null;
+function blendAlphaNode(blend, bindings, hasUv) {
+  let alpha = float(1);
+  if (blend.translucent) {
+    const diffuseAlpha =
+      blend.constant || !hasUv
+        ? float(1)
+        : bindings.diffuse.enabledNode.select(bindings.diffuse.textureNode.a, float(1));
+    alpha = diffuseAlpha.mul(float(blend.opacity));
+  } else if (blend.seeThrough) {
+    // The game dithers these see-through garments in its depth-writing pass; the coverage is its dither's
+    // expected value.
+    const diffuseAlpha = blend.seeThrough.source === 'diffuse_alpha';
+    const mask = diffuseAlpha ? bindings.diffuse : bindings.light_map;
+    const remapped = (diffuseAlpha ? mask.textureNode.a : mask.textureNode.r)
+      .sub(float(blend.seeThrough.offset))
+      .div(float(blend.seeThrough.width))
+      .clamp(0, 1);
+    const maskValue = mask.enabledNode.select(remapped, float(1));
+    const coverage = min(float(MASK_COVERAGE_GAIN).mul(smoothstep(float(0), float(1), maskValue)), float(1));
+    alpha = coverage.mul(float(blend.opacity));
+  }
+  if (blend.effectsMask) {
+    const mask = bindings.opacity_map;
+    alpha = alpha.mul(mask.enabledNode.select(float(1).sub(mask.textureNode.r.clamp(0, 1)), float(1)));
+  }
+  return alpha;
+}
+
+/**
+ * What a part's alpha means to each of its objects. A split part (see blendPlan) draws as one object per layer,
+ * told apart by `userData.blendLayer`: 0 draws only the solid pixels, 1 only the translucent ones. Anything else
+ * draws its alpha as it is.
+ */
+function blendOpacityNode(blend, bindings, hasUv) {
+  const alpha = blendAlphaNode(blend, bindings, hasUv);
+  if (!blendPlan(blend).split) return alpha;
+  const layer = userData('blendLayer', 'float');
+  return layer.greaterThan(0.5).select(alpha.mul(step(alpha, float(SOLID_ALPHA))), step(float(SOLID_ALPHA), alpha));
 }
 
 function setStableMaterialNodes(material, state, fallbackColor) {
@@ -444,27 +474,7 @@ function setStableMaterialNodes(material, state, fallbackColor) {
   }
   material.colorNode = createDebugOutputNode(state, baseColor);
   material.emissiveNode = state.emissionNode;
-  if (state.translucent) {
-    // Authored alpha is the diffuse alpha scaled by the material's own opacity; a part with no
-    // active diffuse sample keeps only the material opacity. A mod's constant blend factor is the
-    // whole alpha: the diffuse alpha never reaches that blend.
-    const diffuseAlpha =
-      hasUv && !state.constantOpacity
-        ? bindings.diffuse.enabledNode.select(bindings.diffuse.textureNode.a, float(1))
-        : float(1);
-    material.opacityNode = diffuseAlpha.mul(float(state.opacity));
-  } else if (state.translucentMask) {
-    // The game dithers these see-through garments in its depth-writing pass; the coverage is its dither's
-    // expected value. Until the light map (or diffuse) loads the part shows fully.
-    const mask = state.translucentMask.diffuseAlpha ? bindings.diffuse : bindings.light_map;
-    const remapped = (state.translucentMask.diffuseAlpha ? mask.textureNode.a : mask.textureNode.r)
-      .sub(float(state.translucentMask.offset))
-      .div(float(state.translucentMask.width))
-      .clamp(0, 1);
-    const maskValue = mask.enabledNode.select(remapped, float(1));
-    const coverage = min(float(MASK_COVERAGE_GAIN).mul(smoothstep(float(0), float(1), maskValue)), float(1));
-    material.opacityNode = coverage.mul(float(state.opacity));
-  }
+  if (blendPlan(state.blend).blended) material.opacityNode = blendOpacityNode(state.blend, bindings, hasUv);
 
   if (!state.packedResponse) return;
 
@@ -839,18 +849,16 @@ function visibleSide(value) {
 export function createGameMaterial(profile, fallbackColor, options = {}) {
   const hasUv = options.hasUv !== false;
   const packedResponse = hasPackedResponse(profile) && hasUv;
-  const seeThroughMask = hasUv && options.translucent !== true ? translucentMaskRemap(options.translucentMask) : null;
+  const blend = normalizeBlend(options.blend, hasUv);
+  const plan = blendPlan(blend);
   const materialOptions = {
-    side: visibleSide(options.visibleSide),
+    side: visibleSide(blend.side),
     roughness: 1.0,
     metalness: 0.0,
     color: fallbackColor,
-    // A translucent part blends over what is behind it and never hides it by depth, unless the game's material
-    // writes depth too (its layers then sort by depth like opaque parts).
-    ...(options.translucent === true ? { transparent: true, depthWrite: options.depthWrite === true } : {}),
-    // A masked part with a see-through mask blends by the game's coverage while still writing depth, so its
-    // solid areas sort like an opaque part. A masked part without one ignores alpha.
-    ...(seeThroughMask ? { transparent: true, depthWrite: true, alphaTest: 0.001 } : {}),
+    // See blendPlan: a blended part sorts with the transparent pass, and a split one discards what its layers draw.
+    ...(plan.blended ? { transparent: true, depthWrite: plan.depthWrite } : {}),
+    ...(plan.alphaTest > 0 ? { alphaTest: plan.alphaTest } : {}),
   };
   const material = packedResponse
     ? new GamePhysicalNodeMaterial({
@@ -862,10 +870,7 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
     packedResponse,
     hasUv,
     fallbackColor,
-    translucent: options.translucent,
-    opacity: options.opacity,
-    constantOpacity: options.constantOpacity,
-    translucentMask: options.translucentMask,
+    blend,
   });
   return material;
 }
@@ -896,10 +901,7 @@ export function configureGameMaterial(material, profile, options = {}) {
     normalPacking: profileNormalXY(resolvedProfile) ? 'rg' : 'rgb',
     packedResponse,
     hasUv,
-    translucent: options.translucent === true,
-    opacity: unitOpacity(options.opacity),
-    constantOpacity: options.constantOpacity === true,
-    translucentMask: hasUv && options.translucent !== true ? translucentMaskRemap(options.translucentMask) : null,
+    blend: normalizeBlend(options.blend, hasUv),
     bindings: createBindings(hasUv),
     normalScaleNode: uniform(new Vector2(1, -1)),
     shadowThresholdNode: uniform(numericOr(profile?.shadow_threshold, 0.5)),
@@ -981,6 +983,7 @@ export function configureGameMaterial(material, profile, options = {}) {
     lightMap: state.bindings.light_map,
     materialMap: state.bindings.material_map,
     emissionMap: state.bindings.emission_map,
+    opacityMap: state.bindings.opacity_map,
   };
   material.userData.gameMaterial = state;
   setStableMaterialNodes(material, state, options.fallbackColor ?? material.color);
@@ -1008,6 +1011,7 @@ export function updateGameMaterialTextures(mesh, maps = {}, options = {}) {
     light_map: maps.light_map,
     material_map: maps.material_map,
     emission_map: maps.emission_map,
+    opacity_map: maps.opacity_map,
   };
   for (const [role, value] of Object.entries(values)) {
     if (!Object.hasOwn(maps, role)) continue;
@@ -1035,8 +1039,13 @@ export function getGameMaterialTexture(material, role) {
 
 /** Whether a masked part samples its see-through mask from its own light map. */
 export function usesLightMapMask(material) {
-  const mask = material?.userData?.gameMaterial?.translucentMask;
-  return Boolean(mask) && mask.diffuseAlpha !== true;
+  const mask = material?.userData?.gameMaterial?.blend?.seeThrough;
+  return Boolean(mask) && mask.source !== 'diffuse_alpha';
+}
+
+/** Whether the part takes per-pixel opacity from an effects mask (``opacity_map``) the mod binds. */
+export function usesOpacityMask(material) {
+  return material?.userData?.gameMaterial?.blend?.effectsMask === true;
 }
 
 /** Return the packed roles sampled by this material's current node graph. */

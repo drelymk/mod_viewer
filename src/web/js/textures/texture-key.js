@@ -7,6 +7,7 @@ export const TEXTURE_ROLES = new Set([
   'light_map',
   'material_map',
   'emission_map',
+  'opacity_map',
 ]);
 
 export function splitTextureKey(key) {

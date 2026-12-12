@@ -100,14 +100,18 @@ export function recomputeTextureRuns(groupMeshes, { render = true } = {}) {
       }
       activeMaps = null;
     }
-    const maps = activeMaps || {
-      ...normalMapsFor(mesh, {
-        normal_map: mesh.userData.resolvedNormalMapKey,
-        normal_data: mesh.userData.resolvedNormalDataKey,
+    // The opacity map belongs to the draw itself, never to a diffuse option.
+    const maps = {
+      ...(activeMaps || {
+        ...normalMapsFor(mesh, {
+          normal_map: mesh.userData.resolvedNormalMapKey,
+          normal_data: mesh.userData.resolvedNormalDataKey,
+        }),
+        light_map: mesh.userData.resolvedLightMapKey,
+        material_map: mesh.userData.resolvedMaterialMapKey,
+        emission_map: mesh.userData.resolvedEmissionMapKey,
       }),
-      light_map: mesh.userData.resolvedLightMapKey,
-      material_map: mesh.userData.resolvedMaterialMapKey,
-      emission_map: mesh.userData.resolvedEmissionMapKey,
+      opacity_map: mesh.userData.resolvedOpacityMapKey,
     };
     if (setMeshTextureState(mesh, { diffuse: activeKey, ...maps }, { render })) {
       changedMeshes.add(mesh);

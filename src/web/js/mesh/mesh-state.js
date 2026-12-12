@@ -18,7 +18,7 @@ import {
   refreshAutomaticTextureBoundaries,
 } from './mesh-texture-runs.js';
 import { attachOutline, detachOutline } from '../scene/outline-renderer.js';
-import { detachBlendDepthPrepass } from './blend-depth-prepass.js';
+import { detachBlendLayers, syncBlendLayers } from './blend-layers.js';
 import { initializeMeshRenderModes } from '../scene/render-modes.js';
 import { requestRender } from '../scene/render-scheduler.js';
 import { notifyMeshStateChanged } from './mesh-state-events.js';
@@ -143,6 +143,15 @@ export const TEXTURE_ROLE_FIELDS = Object.freeze([
     resolved: 'resolvedEmissionMapKey',
     current: 'emissionMapKey',
   },
+  {
+    role: 'opacity_map',
+    variants: 'opacityMapVariants',
+    payloadVariants: 'opacity_map_variants',
+    default: 'defaultOpacityMapKey',
+    payloadDefault: 'opacity_map_key',
+    resolved: 'resolvedOpacityMapKey',
+    current: 'opacityMapKey',
+  },
 ]);
 
 /** Add every variable referenced by an existing DNF condition structure. */
@@ -192,7 +201,7 @@ export function resetMeshes({ preserveModelOrientation = false } = {}) {
     clearLooseParts(mesh);
     disposeSkinningExperiment(mesh);
     detachOutline(mesh);
-    detachBlendDepthPrepass(mesh);
+    detachBlendLayers(mesh);
     scene.remove(mesh);
     mesh.geometry.dispose();
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -220,6 +229,7 @@ export function addMesh(mesh, conditions, sources, textureVariants, materialVari
   mesh.userData.lightMapVariants = materialVariants.light_map || [];
   mesh.userData.materialMapVariants = materialVariants.material_map || [];
   mesh.userData.emissionMapVariants = materialVariants.emission_map || [];
+  mesh.userData.opacityMapVariants = materialVariants.opacity_map || [];
   // The texture selected by the INI under the current control state. Ordered
   // component texture runs may still make a following mesh inherit it.
   mesh.userData.resolvedTexKey = mesh.userData.defaultTexKey;
@@ -241,7 +251,7 @@ export function removeMesh(mesh) {
   clearLooseParts(mesh);
   disposeSkinningExperiment(mesh);
   detachOutline(mesh);
-  detachBlendDepthPrepass(mesh);
+  detachBlendLayers(mesh);
   scene.remove(mesh);
   mesh.geometry?.dispose?.();
   const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -406,6 +416,7 @@ export function updateMeshSemantics(semantics, { materialProfiles = {} } = {}) {
       }
       withSkinningBaseMaterial(mesh, () => {
         mesh.material = oldMaterial;
+        syncBlendLayers(mesh);
       });
       syncLoosePartMaterial(mesh);
     }

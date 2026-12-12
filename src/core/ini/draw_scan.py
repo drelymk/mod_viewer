@@ -7,6 +7,9 @@ from .draw_arguments import immutable_draw_constants, resolve_drawindexed
 from .helper_draws import helper_draw_arguments, note_helper_assignment
 from .animation_clocks import frame_condition
 from .blend_state import custom_shader_opacity
+from .effects_mask import (
+    EFFECTS_MASK_SLOT, call_dominates, is_external_library_call,
+    mask_bindings_at_draw)
 from .command_phases import parse_command_line, run_target_phases
 
 from ..games.formats import (
@@ -664,6 +667,12 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             slot_textures=slot_snapshot(info),
             texture_checks=texture_check_snapshot(info),
             mod_opacity=info.get("_cur_blend_opacity"),
+            effects_mask=(
+                mask_bindings_at_draw(
+                    info["_slot_texture_history"].get(EFFECTS_MASK_SLOT, ()),
+                    conditions)
+                if call_dominates(info["_mask_calls"], phase,
+                                  _branch_scope(cond_stack)) else []),
         )
         ib_phase, ib_scope = info.get("_cur_ib_scope") or (None, None)
         scope = _branch_scope(cond_stack)
@@ -762,6 +771,10 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 conditions = normalize_dnf(
                     combined, tracked_vars, var_prefix, qualified_vars)
                 history = info["_slot_texture_history"].setdefault(slot, [])
+                if slot == EFFECTS_MASK_SLOT:
+                    # A new mask binding must meet its own consumer call.
+                    info["_mask_calls"].clear()
+                    info["_mask_write"] = (phase, _branch_scope(cond_stack))
                 if not conditions and not cond_stack and resource.lower() != "null":
                     history.clear()
                 history.append({"resource": None if resource.lower() == "null" else resource,
@@ -918,6 +931,11 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 external = (line.split("=", 1)[1].strip().replace("/", "\\").casefold()
                             if target_name is None else None)
                 pending = info["_helper_args"]
+                if (target_name is None and is_external_library_call(external)
+                        and external not in texture_check_sections()):
+                    # A library that may consume the mask slot ran here; the
+                    # draw it issues below is covered by the same call.
+                    info["_mask_calls"].append((phase, _branch_scope(cond_stack)))
                 if pending and target_name is None and external not in texture_check_sections():
                     # An unparsed library call consumes the variables the mod
                     # just wrote and may draw from them; see helper_draws.
@@ -968,7 +986,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             "draws": [], "diffuse": None, "diffuse_pool": [], "src": None,
             "drawindexed_auto": False, "_cur_diffuse_variants": [],
             "auto_sources": [], "_helper_args": [],
-            "auto_draws": [], "auto_guards": [],
+            "auto_draws": [], "auto_guards": [], "_mask_calls": [],
+            "_mask_write": None,
             "_diffuse_chain_key": None, "_diffuse_history": [],
             "_aux_maps": {}, "_texture_provenance": {},
             "_cur_vertex_resources": {},
@@ -988,10 +1007,23 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             "_path_values": PathValues(
                 {*tracked_vars, *(qualified_vars or {})}),
         }
+        mask_consumed = False
         for phase in ("pre", "post"):
             info["_helper_args"].clear()
+            info["_mask_calls"].clear()
+            info["_mask_write"] = None
             scan(info, [], {name}, name, phase)
+            # The section's end state (a component whose draw an owner issues)
+            # keeps the mask only if a library call follows the latest bind.
+            mask_consumed = mask_consumed or (
+                info["_mask_write"] is not None
+                and call_dominates(info["_mask_calls"], *info["_mask_write"]))
+        info["mask_history_at_end"] = (
+            list(info["_slot_texture_history"].get(EFFECTS_MASK_SLOT, ()))
+            if mask_consumed else [])
         info.pop("_helper_args", None)
+        info.pop("_mask_calls", None)
+        info.pop("_mask_write", None)
         info.pop("_cur_ib", None)
         info.pop("_cur_blend_opacity", None)
         info.pop("_cur_ib_scope", None)

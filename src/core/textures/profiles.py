@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 TEXTURE_ROLES = (
     "diffuse", "normal_map", "normal_data", "light_map", "material_map",
-    "emission_map")
+    "emission_map", "opacity_map")
 
 
 @dataclass(frozen=True)
