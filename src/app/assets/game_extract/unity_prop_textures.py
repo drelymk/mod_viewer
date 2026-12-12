@@ -103,12 +103,15 @@ class Reader:
             return None, None
         return copies[0], values[0]
 
-    def material(self, owner, entry):
-        """A routed renderer's material description and its locator (for its texture pointers)."""
+    def material(self, owner, entry, compare=("textures",)):
+        """A routed renderer's material description and its locator (for its texture pointers).
+
+        Copies of an off-bundle material must agree on every field named in *compare*."""
         if "textures" in entry:
             # The native read already described this in-bundle material.
             return self.locate(owner, entry["pointer"])[0], entry
-        locator, value = self._agreed(owner, entry.get("pointer"), lambda value: json.dumps(value.get("textures")))
+        locator, value = self._agreed(owner, entry.get("pointer"),
+                                      lambda value: json.dumps([value.get(field) for field in compare], sort_keys=True))
         return (locator, value) if isinstance(value, dict) and isinstance(value.get("textures"), list) else (None, None)
 
     def texture(self, owner, pointer):

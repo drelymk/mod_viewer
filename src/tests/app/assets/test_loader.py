@@ -720,6 +720,38 @@ def test_hash_asset_loads_both_metadata_sources_for_shared_geometry_hash(tmp_pat
         "Asset01/hash.json", "Asset01/Face/hash.json"}
 
 
+@pytest.mark.parametrize("rows, expected, invalid", [
+    ({".": [{"index_offset": 0, "index_count": 3, "blend_mode": "translucent", "opacity": 0.6}]},
+     {"Body": ("translucent", 0.6), "Face": (None, None)}, False),
+    # Each object folder keys its own components; another folder's key or range names another component.
+    ({"Face": [{"index_offset": 0, "index_count": 3, "blend_mode": "opaque"}],
+      ".": [{"index_offset": 0, "index_count": 6, "blend_mode": "translucent", "opacity": 0.6}]},
+     {"Body": (None, None), "Face": ("opaque", None)}, False),
+    ({".": [{"index_offset": 0, "index_count": 3, "blend_mode": "additive"}]},
+     {"Body": (None, None), "Face": (None, None)}, True),
+])
+def test_hash_asset_blend_comes_from_the_sidecar_by_object_folder_and_range(tmp_path, rows, expected, invalid):
+    root = tmp_path / "assets"
+    asset = root / "Asset01"
+    nested = asset / "Face"
+    nested.mkdir(parents=True)
+    for folder, name, vb in ((asset, "Body", "12345678"), (nested, "Face", "fedcba98")):
+        _write_json(folder / "hash.json", [{
+            "ib": "87654321", "vb0": vb, "component_name": name,
+            "object_indexes": [0], "object_classifications": ["Head"]}])
+        _text_vb(folder / f"{name}-vb0={vb}.txt", 92, [
+            ((0, 0, 0), (0, 0, 1), (0, 0)), ((1, 0, 0), (0, 0, 1), (1, 0)), ((0, 1, 0), (0, 0, 1), (0, 1))])
+        (folder / f"{name}-ib=87654321.txt").write_text(
+            "first index: 0\nindex count: 3\ntopology: trianglelist\n0 1 2\n", encoding="utf-8")
+    _write_json(asset / "Opacity.json", {"format": "mod-viewer-opacity", "version": 1, "objects": rows})
+
+    result = load_asset("GIMI", str(root), build_index("GIMI", str(root))["assets"][0], geometry=GeometryBlob())
+
+    assert {part.component_name: (part.blend_mode, part.opacity) for part in result.parts} == expected
+    reasons = [item["reason"] for item in result.payload["metadata"]["asset"]["warnings"]]
+    assert ("opacity_invalid" in reasons) is invalid
+
+
 def _opacity_document(*rows, key="ObjectA"):
     return {"format": "mod-viewer-opacity", "version": 1, "objects": {key: list(rows)}}
 

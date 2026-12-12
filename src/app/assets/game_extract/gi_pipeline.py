@@ -6,12 +6,12 @@ from pathlib import Path
 
 import numpy as np
 
-from app.assets import animation_keys
+from app.assets import animation_keys, opacity as opacity_sidecar
 from app.assets.animation_morphs import idle_blink
 from app.assets.animations import read_clip
 from core.games.registry import extraction_profile
-from . import (animator_sequences, gi_animation, gi_index, gi_props, gi_runtime, gi_skill_objects, twin_parts, unity_index,
-               unity_morphs, unity_native, unity_props, unity_rig)
+from . import (animator_sequences, gi_animation, gi_index, gi_opacity, gi_props, gi_runtime, gi_skill_objects, twin_parts, unity_index,
+               unity_morphs, unity_native, unity_prop_textures, unity_props, unity_rig)
 from .mecanim import HumanSolver
 from .pipeline import (MAX_LIBRARY_BYTES, clip_id, document, manifest_props, preserve_library, report_props, rest_worlds, reusable_clip_key,
                        write_document)
@@ -123,6 +123,18 @@ def _props(client, chosen, rig, index, library, cancel, captured, root, record, 
     except (ValueError, KeyError, TypeError, OSError) as error:
         object_error = str(error) if isinstance(error, ValueError) else "The skill objects could not be extracted."
     return props, skipped, prop_error, object_error
+
+
+def _opacity(client, chosen, captured, index, cancel):
+    """``(Opacity.json objects, unread components, error)``; a failed material read never blocks clips."""
+    try:
+        reader = unity_prop_textures.Reader(client, index, cancel)
+        routed = gi_props.routes(index, chosen["avatar_sources"], chosen["avatar"])
+        return (*gi_opacity.component_opacity(reader, chosen, captured, routed, cancel), None)
+    except ExtractionCancelled:
+        raise
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        return {}, [], str(error) if isinstance(error, ValueError) else "The component materials could not be read."
 
 
 TWIN_KNOWN = "The mod already contains this model, "
@@ -347,6 +359,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                                                             root, record, body_clips, sequences, entries)
     driven_parts, twin_skipped = drive_twins(chosen, captured, rig, index, props, library, entries, existing, validated_morphs)
     skipped_props += twin_skipped
+    opacity_objects, opacity_unread, opacity_error = _opacity(client, chosen, captured, index, cancel)
     manifest = dict(format="mod-viewer-animations", version=1, skeleton_id=rig["id"], clips=list(entries.values()),
                     sequences=sequences, runtime_bones=animation_keys.runtime_bones(rig, existing.values()))
     if props:
@@ -357,6 +370,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         manifest["idle_face"] = idle_face
     write_document(library / "manifest.json", manifest, 1024 * 1024)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
+    opacity_sidecar.write(output, opacity_objects)
     report = dict(format="mod-viewer-rig-extraction", version=1, game=gi_runtime.EXTRACTION, skeleton_id=rig["id"], skeleton=chosen["source"],
                   meshes=chosen["meshes"], proven_components=len(chosen["matched"]),
                   attachments=sum(1 for palette in chosen["matched"].values() if "attachment" in palette),
@@ -371,7 +385,9 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                   idle_face=bool(idle_face),
                   animations=provenance,
                   props=report_props(props), driven_parts=driven_parts,
-                  skipped_props=skipped_props, **({"prop_error": prop_error} if prop_error else {}),
+                  skipped_props=skipped_props, opacity_components=sum(len(rows) for rows in opacity_objects.values()),
+                  unread_opacity=opacity_unread, **({"opacity_error": opacity_error} if opacity_error else {}),
+                  **({"prop_error": prop_error} if prop_error else {}),
                   **({"skill_object_error": object_error} if object_error else {}),
                   **({"posed_bones": chosen["posed"]} if chosen["posed"] else {}))
     write_document(output / "RigExtraction.json", report, 4 * 1024 * 1024)

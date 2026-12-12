@@ -83,9 +83,15 @@ Rules every game backend follows. Per-game proof lives in
   `mods.enrichment.apply_asset_opacity`); partial or unbound draws stay opaque. The mask is a channel of
   the draw's own resolved texture, so a mod's light map (hash, `ps-tN` or RabbitFX) is its mask.
 - Material facts come from `game_extract/materials.py` (blend family through the parent chain,
-  scalar from the instance). NTE writes the file with its Asset; WuWa rig extraction writes
-  it as an optional sidecar installed with the others and kept when a run writes none. A failed
+  scalar from the instance). NTE writes the file with its Asset; WuWa and Genshin rig extraction
+  write it as an optional sidecar installed with the others and kept when a run writes none. A failed
   read is reported (`opacity_error`, `unread_opacity`) and never blocks clips.
+- Genshin (`gi_opacity.py`) reads each proven component's section material through every renderer drawing
+  its native mesh; copies and renderers must agree. Shader blend factors `_SrcBlendMode`/`_DstBlendMode` One/Zero
+  record `opaque`; SrcAlpha/OneMinusSrcAlpha record `translucent` with `_MainAlpha` as opacity. Other factors
+  or absent floats are reported unread, as is disagreement; `_MainTexAlphaUse` is not read. A renderer's materials
+  beyond its mesh's sections redraw the last section: a Zero/SrcColor pass is skipped and the one remaining pass
+  decides (several are unread), so the viewer omits that shadow pass. The captured Diffuse stays the base color.
 - Game textures become authored `Metadata.json` roles (`game_extract/component_textures.py`): the mask
   is the `light_map` (replacing a light map with other pixels), a translucent base color fills only a
   missing Diffuse (not read when one exists). Game textures are compared in memory. A captured texture with identical pixels takes the role (keeping its hash for mods),

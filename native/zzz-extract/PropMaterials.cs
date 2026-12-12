@@ -6,6 +6,7 @@ namespace ModViewer.ZzzExtract;
 // bundle; external ones stay descriptors for the metadata index to locate.
 internal static class PropMaterials
 {
+
     private static string Cab<T>(SerializedFile owner, PPtr<T> pointer) where T : AnimeStudio.Object
     {
         if (pointer.m_FileID < 0 || pointer.m_FileID > owner.m_Externals.Count) throw new InvalidDataException();
@@ -143,9 +144,15 @@ internal static class PropMaterials
     {
         var textures = material.m_SavedProperties.m_TexEnvs;
         if (textures.Count > 256) throw new InvalidDataException();
+        var floats = material.m_SavedProperties.m_Floats;
+        if (floats.Count > 1024) throw new InvalidDataException();
         return new
         {
             pointer,
+            name = material.m_Name,
+            // Float properties by name (the first value wins); a non-finite value is left out.
+            floats = floats.Where(entry => float.IsFinite(entry.Value))
+                .GroupBy(entry => entry.Key).ToDictionary(group => group.Key, group => group.First().Value),
             textures = textures.Where(entry => entry.Value.m_Texture.m_PathID != 0).Select(entry => new
             {
                 name = entry.Key,

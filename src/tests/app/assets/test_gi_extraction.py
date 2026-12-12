@@ -1053,6 +1053,55 @@ def test_gi_build_exports_only_attached_props_every_verified_prefab_draws(tmp_pa
         assert (output / "Animation" / part["textures"]["diffuse"]["file"]).read_bytes()[-8:] == block
 
 
+OPAQUE = {"_SrcBlendMode": 1.0, "_DstBlendMode": 0.0}
+BLENDED = {"_SrcBlendMode": 5.0, "_DstBlendMode": 10.0, "_MainAlpha": 0.6}
+SHADOW = {"_SrcBlendMode": 0.0, "_DstBlendMode": 3.0}
+
+
+@pytest.mark.parametrize(("renderers", "entries", "unread"), [
+    ([BLENDED], [dict(blend_mode="translucent", opacity=0.6, material="Material01")], None),
+    ([BLENDED, BLENDED], [dict(blend_mode="translucent", opacity=0.6, material="Material01")], None),
+    ([OPAQUE, OPAQUE], [dict(blend_mode="opaque", material="Material01")], None),
+    # A blended material without a usable scalar stays fully opaque in alpha.
+    ([{**BLENDED, "_MainAlpha": 3.0}], [dict(blend_mode="translucent", material="Material01")], None),
+    ([OPAQUE, BLENDED], [], "disagree"),
+    # Extra materials redraw the last section: a multiplying shadow pass is skipped, any other second pass is not modeled.
+    ([(SHADOW, BLENDED)], [dict(blend_mode="translucent", opacity=0.6, material="Material01")], None),
+    ([(BLENDED, SHADOW)], [dict(blend_mode="translucent", opacity=0.6, material="Material01")], None),
+    ([(SHADOW, BLENDED), BLENDED], [dict(blend_mode="translucent", opacity=0.6, material="Material01")], None),
+    ([(SHADOW, BLENDED), (SHADOW, OPAQUE)], [], "disagree"),
+    ([(BLENDED, BLENDED)], [], "passes are not modeled"),
+    ([(OPAQUE, BLENDED)], [], "passes are not modeled"),
+    ([SHADOW], [], "passes are not modeled"),
+    ([(SHADOW, {"_SrcBlendMode": 2.0, "_DstBlendMode": 3.0})], [], "not modeled"),
+    ([{"_SrcBlendMode": 0.0, "_DstBlendMode": 2.0}], [], "not modeled"),
+    ([{}], [], "not modeled"),
+    ([None], [], "could not be read"),
+])
+def test_gi_component_blend_comes_from_the_materials_every_renderer_draws_it_with(tmp_path, renderers, entries, unread):
+    root, asset, record, rows, client = animated_fixture(tmp_path)
+    for number, floats in enumerate(renderers):
+        materials = []
+        for slot, item in enumerate(floats if isinstance(floats, tuple) else (floats,)):
+            materials.append(dict(pointer=dict(cab="CAB-01", path_id=90 + 10 * number + slot, file_ordinal=0, offset=0),
+                                  name="Material01", textures=[]))
+            if item is not None:
+                materials[-1]["floats"] = item
+        client.documents[70 + number] = dict(materials=materials, visible=True)
+        rows.append({**gi_row("", "SkinnedMeshRenderer", 70 + number, block=GI_OTHER_BLOCK), "renderer": dict(
+            path="", mesh=dict(cab="cab-01", path_id=2), avatar=dict(cab="cab-01", path_id=1), blend_shape_count=0)})
+    output = tmp_path / "output"
+    report, _ = gi_pipeline.build(client, root, record, output, None, lambda *_: None, threading.Event(),
+                                  unity_index.IndexRows(rows, {}))
+    written = output / "Opacity.json"
+    recorded = [{key: value for key, value in row.items() if key not in ("index_offset", "index_count")}
+                for rows_ in (json.loads(written.read_text())["objects"].values() if written.exists() else [])
+                for row in rows_]
+    assert recorded == entries and report["opacity_components"] == len(entries) and "opacity_error" not in report
+    assert [item["reason"] for item in report["unread_opacity"]] == ([next(
+        item["reason"] for item in report["unread_opacity"] if unread in item["reason"])] if unread else [])
+
+
 def test_gi_props_a_prefab_hides_are_admitted_for_clip_windows():
     meshes = {name: gi_row(name, "Mesh", number) for number, name in enumerate(("shown", "hidden", "unproven", "mixed"), 1)}
     renderers = {number: gi_row("", "SkinnedMeshRenderer", number) for number in (1, 2, 3)}
