@@ -6,7 +6,6 @@ namespace ModViewer.ZzzExtract;
 // bundle; external ones stay descriptors for the metadata index to locate.
 internal static class PropMaterials
 {
-
     private static string Cab<T>(SerializedFile owner, PPtr<T> pointer) where T : AnimeStudio.Object
     {
         if (pointer.m_FileID < 0 || pointer.m_FileID > owner.m_Externals.Count) throw new InvalidDataException();

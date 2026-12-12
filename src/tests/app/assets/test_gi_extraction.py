@@ -1098,8 +1098,7 @@ def test_gi_component_blend_comes_from_the_materials_every_renderer_draws_it_wit
                 for rows_ in (json.loads(written.read_text())["objects"].values() if written.exists() else [])
                 for row in rows_]
     assert recorded == entries and report["opacity_components"] == len(entries) and "opacity_error" not in report
-    assert [item["reason"] for item in report["unread_opacity"]] == ([next(
-        item["reason"] for item in report["unread_opacity"] if unread in item["reason"])] if unread else [])
+    assert [unread in item["reason"] for item in report["unread_opacity"]] == ([True] if unread else [])
 
 
 def test_gi_props_a_prefab_hides_are_admitted_for_clip_windows():

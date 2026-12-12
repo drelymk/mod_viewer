@@ -93,14 +93,13 @@ def _idle_face(facial, library):
     return {**morphs, "rest_weights": _rest_weights(facial, names)}
 
 
-def _props(client, chosen, rig, index, library, cancel, captured, root, record, body_clips, sequences, entries):
+def _props(client, chosen, rig, index, library, cancel, captured, root, record, body_clips, sequences, entries, routed):
     """Props the capture never drew: default-visible attached props, then name-paired skill
     objects; returns (props, skipped, prop_error, object_error). Failures leave the clips,
     and object failures the props, unaffected."""
     avatar_row = next((row for row in index if unity_index.identity(row) == chosen["source"]), None)
     if avatar_row is None:
         return [], [], "The verified Avatar is missing from the index.", None
-    routed = gi_props.routes(index, chosen["avatar_sources"], chosen["avatar"])
     payloads = gi_props.captured_payloads(root, record)
     props, skipped, prop_error, object_error = [], [], None, None
     try:
@@ -125,11 +124,10 @@ def _props(client, chosen, rig, index, library, cancel, captured, root, record, 
     return props, skipped, prop_error, object_error
 
 
-def _opacity(client, chosen, captured, index, cancel):
+def _opacity(client, chosen, captured, index, cancel, routed):
     """``(Opacity.json objects, unread components, error)``; a failed material read never blocks clips."""
     try:
         reader = unity_prop_textures.Reader(client, index, cancel)
-        routed = gi_props.routes(index, chosen["avatar_sources"], chosen["avatar"])
         return (*gi_opacity.component_opacity(reader, chosen, captured, routed, cancel), None)
     except ExtractionCancelled:
         raise
@@ -355,11 +353,12 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     if not imported:
         raise ValueError(f"No compatible {gi_runtime.label()} animation clips could be converted. Existing Asset files were preserved.")
     sequences = animator_sequences.derive(controller, state_clips, animator_sequences.NORMALIZED_TIME, release=True)
+    routed = gi_props.routes(index, chosen["avatar_sources"], chosen["avatar"])
     props, skipped_props, prop_error, object_error = _props(client, chosen, rig, index, library, cancel, captured,
-                                                            root, record, body_clips, sequences, entries)
+                                                            root, record, body_clips, sequences, entries, routed)
     driven_parts, twin_skipped = drive_twins(chosen, captured, rig, index, props, library, entries, existing, validated_morphs)
     skipped_props += twin_skipped
-    opacity_objects, opacity_unread, opacity_error = _opacity(client, chosen, captured, index, cancel)
+    opacity_objects, opacity_unread, opacity_error = _opacity(client, chosen, captured, index, cancel, routed)
     manifest = dict(format="mod-viewer-animations", version=1, skeleton_id=rig["id"], clips=list(entries.values()),
                     sequences=sequences, runtime_bones=animation_keys.runtime_bones(rig, existing.values()))
     if props:
