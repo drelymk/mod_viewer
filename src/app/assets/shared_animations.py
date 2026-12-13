@@ -308,8 +308,8 @@ def from_original(root, pointer, rig):
 
 def body_targets(library, clip):
     """The rig bones the clip's own motion drives: the mapped ones, less those a layer of the original filled."""
-    excluded = clip.get("excluded")
-    return {other for bone, other in library["mapping"].items() if bone not in excluded} if excluded else set(library["mapping"].values())
+    excluded = set(clip.get("excluded", ()))
+    return {other for bone, other in library["mapping"].items() if bone not in excluded}
 
 
 def _renamed_sequences(sequences, library, known):

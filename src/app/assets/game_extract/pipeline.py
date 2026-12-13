@@ -1177,8 +1177,9 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
             reject("metadata", package, "The exported package does not contain one animation sequence.")
             continue
         properties = item.get("Properties", {})
-        if package_name(properties.get("Skeleton", {}).get("ObjectPath")) != skeleton:
-            other_skeletons[package] = package_name(properties.get("Skeleton", {}).get("ObjectPath"))
+        owner = package_name(properties.get("Skeleton", {}).get("ObjectPath"))
+        if owner != skeleton:
+            other_skeletons[package] = owner
             continue
         if source_bones and virtual and isinstance(properties.get("TrackToSkeletonMapTable"), list):
             # Tracks on the Skeleton's virtual bones are not rig bones; any other index stays and is validated later.
@@ -1203,9 +1204,9 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     # another outfit's Skeleton: none of them is on this one, and they all sit on a single other Skeleton. Those
     # clips stay with the extracted original, whose rig must map onto this one; only the outfit's own clips and
     # its own ribbon layers (baked against the original's clips below) are extracted here.
+    common = character_root + "/CommonAnim/"
     original = None
     if originals is not None and layout.shared_layers:
-        common = character_root + "/CommonAnim/"
         owners = {other for package, other in other_skeletons.items() if package.startswith(common)}
         if len(owners) == 1 and not any(package.startswith(common) for package in sequences):
             original = skin_reuse.find_original(root, originals(), owners.pop(), rig, character_root.rsplit("/", 1)[-1])
@@ -1218,7 +1219,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
         # case-insensitively like Unreal package names (Rib_X_loop pairs with X_Loop).
         # Skeleton, sample spacing, additive metadata and omitted base tracks also
         # have to agree; a similar filename alone never authorizes a layer.
-        if not package.startswith(character_root + "/CommonAnim/"):
+        if not package.startswith(common):
             continue
         layer_path = skin_root + "/RibbonAnim/Rib_" + item["Name"]
         named = named_packages.get(layer_path.casefold(), [])
@@ -1296,7 +1297,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                             file_bones=len(source_bones))
 
     provenance = []
-    ordered = sorted(bases, key=lambda package: (not package.startswith(character_root + "/CommonAnim/"), package))
+    ordered = sorted(bases, key=lambda package: (not package.startswith(common), package))
     for number, package in enumerate(ordered):
         check_cancelled(cancel)
         progress("convert", number, len(ordered))

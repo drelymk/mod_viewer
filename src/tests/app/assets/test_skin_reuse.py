@@ -1,6 +1,5 @@
-import copy
 import dataclasses
-from copy import deepcopy
+from copy import copy, deepcopy
 import hashlib
 import json
 import shutil
@@ -35,7 +34,7 @@ def _extract(tmp_path, client, root, record, name, originals=None, layout=pipeli
     outfit's (override with *mesh*)."""
     output = tmp_path / name
     mesh = mesh or (MESH if originals is None else SKIN_MESH)
-    client, search = copy.copy(client), client.search
+    client, search = copy(client), client.search
     client.search = lambda query, kind, under: [mesh] if kind == "SkeletalMesh" else search(query, kind, under)
     result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(),
                                layout=layout, originals=None if originals is None else lambda: list(originals))
@@ -314,7 +313,7 @@ def test_a_skin_plays_the_originals_face_weights_on_targets_of_its_own_mesh(tmp_
 
 def _own_skeleton(client):
     """A client whose outfit has its own Skeleton: the character clip sits on the original's, its ribbon layer on its own."""
-    client, export, batch, search = copy.copy(client), client.export, client.batch, client.search
+    client, export, batch, search = copy(client), client.export, client.batch, client.search
 
     def find(query, kind, under):
         return [SKIN_MESH] if kind == "SkeletalMesh" else [BASE, SKIN_LAYER] if kind == "AnimSequence" else search(query, kind, under)
@@ -409,7 +408,7 @@ def test_a_skin_shows_the_originals_props_on_the_shared_clips(tmp_path, publishe
     # Only a clip the skin plays and a socket whose rest pose it shares can place an original's prop.
     _edit(original / "Animation/manifest.json", lambda manifest: manifest.update(props=[
         prop("Held", 0, "Clip01"), prop("Hand", 1, "Clip01"), prop("Absent", 0, "Missing01")]))
-    raw = deepcopy(_json(original / "Rig.json"))
+    raw = _json(original / "Rig.json")
     if moved:
         raw["bones"][1]["translation"] = [5, 6, 7]
     rig = validate_rig(raw)

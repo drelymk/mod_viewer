@@ -11,7 +11,7 @@ capture = native.capture
 
 
 def build(client, root, record, output, query, progress, cancel, index=None):
-    """Extract a mesh; one on the original's own Skeleton reads that extracted original's clips in place."""
+    """Extract a mesh; an outfit reads the extracted original's clips in place (see ``skin_reuse``)."""
     return pipeline.build(client, root, record, output, query, progress, cancel, index,
                           originals=lambda: skin_reuse.indexed_assets(root, EXTRACTION))
 
