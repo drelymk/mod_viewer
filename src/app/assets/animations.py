@@ -262,9 +262,16 @@ def _read_shared_clip(library, entry, rig, animation_dir=None):
         tail = data[raw["frame_count"] * raw["bone_count"] * 28:]
     keyed = animation_keys.bone_list(raw.get("keyed_bones"), raw["bone_count"])
     mapping = library["mapping"]
+    # Bones an original's clip drives with a ribbon layer of its own belong to its skeleton's chains, never to this rig.
+    excluded = entry.get("excluded")
+    if keyed is not None and excluded:
+        keyed = [bone for bone in keyed if bone not in excluded]
     if keyed is None or not shared_animations.structural_bones(library["source"]["bones"], keyed) <= set(mapping):
         raise ValueError("Shared animation does not match the loaded rig.")
     frames = shared_animations.retarget(data, raw["frame_count"], library, rig)
+    held = sorted(mapping[bone] for bone in excluded or () if bone in mapping)
+    if held:
+        frames[:, held] = [[*rig["bones"][bone]["translation"], *rig["bones"][bone]["rotation"]] for bone in held]
     # A bone whose rest pose differs between the two meshes holds this rig's rest in clips that do not key it.
     unkeyed = sorted(set(library.get("moved", ())) - set(keyed))
     if unkeyed:
@@ -385,6 +392,28 @@ def _props(raw):
         return result
     except (AttributeError, TypeError):
         return {}
+
+
+def _original_props(library):
+    """The original's animated props on *library*'s clips, read from the original's folder in place.
+
+    A prop's tracks are keyed by the original's clip ids and its socket is a bone of the original's rig:
+    a track moves to the catalog id of the shared clip it was baked for and the socket to the bone it
+    maps to. A prop whose socket does not map, or whose rest pose differs on this rig (``moved``), is left
+    out; so is a rigid prop, whose joints index the original's rig bones.
+    """
+    shown = {clip["id"] for clip in library["clips"]}
+    result = {}
+    for prop in _props(dict(props=library.get("props"))).values():
+        tracks = {shared_animations.catalog_id(library["name"], clip): track
+                  for clip, track in prop.get("tracks", {}).items() if clip in shown}
+        socket = prop.get("socket")
+        if not tracks or (socket is not None and (socket not in library["mapping"] or socket in library.get("moved", ()))):
+            continue
+        key = f"{library['name']}-{prop['id']}"
+        result[key] = dict(prop, id=key, tracks=tracks, directory=library["directory"],
+                           **({} if socket is None else {"socket": library["mapping"][socket]}))
+    return result
 
 
 def _prop_windows(prop):
@@ -631,6 +660,10 @@ class AnimationSessions:
                 # The skin's own mesh carries the face targets (see ``_read_shared_clip``).
                 origin["skin_morphs"] = raw.get("morph_targets")
                 libraries.insert(0, origin)
+                # The original's props play on its shared clips; all or none, so the cap never drops half.
+                shared_props = _original_props(origin)
+                if len(props) + len(shared_props) <= MAX_PROPS:
+                    props.update(shared_props)
             for library in libraries:
                 targets = set(library["mapping"].values())
                 # Shared clips drive the Asset's runtime and layer-authored chains with physics where no
@@ -644,11 +677,12 @@ class AnimationSessions:
                     if key in entries or len(entries) >= 4096:
                         continue
                     entry = dict(id=key, name=f"{library['label']} / {clip['name']}"[:128], file=clip["file"],
-                                 duration=clip["duration"], shared=library, clip_name=clip["name"])
+                                 duration=clip["duration"], shared=library, clip_name=clip["name"],
+                                 excluded=clip.get("excluded", ()))
                     layer = layers.get((library["name"], clip["id"]))
                     # A layer baked against an older library build, or one overlapping the body, never applies.
                     if (layer is not None and layer["fingerprint"] == library["fingerprint"]
-                            and not targets.intersection(layer["bone_ids"])):
+                            and not shared_animations.body_targets(library, clip).intersection(layer["bone_ids"])):
                         entry["layer"] = layer
                     entries[key] = entry
             # A skin's own manifest has no sequences; it lists the original's under the shared clip ids.
@@ -700,7 +734,9 @@ class AnimationSessions:
                         if prop_id in session["props"]}
                 items = []
                 for prop in props:
-                    tracks = _read_prop_tracks(session["directory"], prop, requested) if "tracks" in prop else None
+                    # A prop shared from an original is read from the original's folder.
+                    directory = prop.get("directory", session["directory"])
+                    tracks = _read_prop_tracks(directory, prop, requested) if "tracks" in prop else None
                     if tracks is not None and not tracks[1]:
                         continue
                     windows = None
@@ -713,8 +749,8 @@ class AnimationSessions:
                             continue
                         geometry, textures = None, {}
                     else:
-                        geometry = _read_prop(session["directory"], prop, len(session["rig"]["bones"]))
-                        textures = _prop_textures(session["directory"], prop)
+                        geometry = _read_prop(directory, prop, len(session["rig"]["bones"]))
+                        textures = _prop_textures(directory, prop)
                     items.append((prop, geometry, textures, tracks, windows))
                 with self._lock:
                     if self._sessions.get(token) is not session or not session["is_current"]():

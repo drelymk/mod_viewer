@@ -1011,12 +1011,12 @@ def _physics_fields(physics):
     return dict(physics_bones=bones, **({"physics_settings": settings} if settings else {}))
 
 
-def _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics, export_targets):
+def _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics, export_targets, name):
     """Install a skin's rig and a pointer to the extracted original on its Skeleton; the clips stay there.
 
     The face morph weights come with the original's clips, but a skin is its own mesh with its own capture, so
     its morph targets are extracted from that mesh (``export_targets(directory)``) and bind to its own vertices."""
-    link, offered = skin_reuse.find_original(root, originals(), skeleton, rig)
+    link, offered = skin_reuse.find_original(root, originals(), skeleton, rig, name)
     output.mkdir(parents=True, exist_ok=True)
     library = output / "Animation"
     library.mkdir()
@@ -1134,9 +1134,10 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                              normals=layout.morph_normals)
 
     # A game that offers extracted originals reuses them for a mesh on another character folder's Skeleton.
-    if originals is not None and skin_reuse.borrows(skeleton, character_root):
+    if originals is not None and skin_reuse.borrows(skeleton, mesh_package):
+        # Named for the character whose Skeleton it is: the Skeleton's own folder may be a generic "Model".
         return _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics,
-                               export_targets), fingerprints
+                               export_targets, layout.character_root(skeleton).rsplit("/", 1)[-1]), fingerprints
     anim_root = character_root if layout.animation_root is None else layout.animation_root(skeleton)
     packages = list_packages(client, "AnimSequence", anim_root, cancel)
     if not packages:
@@ -1144,7 +1145,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     metadata_dir = client.work / "animation-metadata"
     metadata_files = client.batch("json", packages, metadata_dir)
     sequences, skipped_items, reasons = {}, {}, collections.Counter()
-    other_skeletons = set()
+    other_skeletons = {}
 
     # The declared Skeleton is read once: its order decides how authored track maps are read, and
     # an unusable one is reported only when a clip needs it.
@@ -1177,7 +1178,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
             continue
         properties = item.get("Properties", {})
         if package_name(properties.get("Skeleton", {}).get("ObjectPath")) != skeleton:
-            other_skeletons.add(package)
+            other_skeletons[package] = package_name(properties.get("Skeleton", {}).get("ObjectPath"))
             continue
         if source_bones and virtual and isinstance(properties.get("TrackToSkeletonMapTable"), list):
             # Tracks on the Skeleton's virtual bones are not rig bones; any other index stays and is validated later.
@@ -1198,7 +1199,17 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
             properties["TrackToSkeletonMapTable"] = rig_tracks
         sequences[package] = item
     bases = {path: item for path, item in sequences.items() if is_base_clip(item)}
-    if not bases:
+    # An outfit with a Skeleton of its own plays the character-level clips (shared by every outfit) that sit on
+    # another outfit's Skeleton: none of them is on this one, and they all sit on a single other Skeleton. Those
+    # clips stay with the extracted original, whose rig must map onto this one; only the outfit's own clips and
+    # its own ribbon layers (baked against the original's clips below) are extracted here.
+    original = None
+    if originals is not None and layout.shared_layers:
+        common = character_root + "/CommonAnim/"
+        owners = {other for package, other in other_skeletons.items() if package.startswith(common)}
+        if len(owners) == 1 and not any(package.startswith(common) for package in sequences):
+            original = skin_reuse.find_original(root, originals(), owners.pop(), rig, character_root.rsplit("/", 1)[-1])
+    if not bases and original is None:
         raise ValueError("No compatible skeletal animation clips were found for the verified rig.")
     pairs = {}
     named_packages = folded_paths(packages)
@@ -1367,14 +1378,15 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
         existing[key] = metadata
         provenance.append(dict(id=key, source=package, secondary=layer_info))
         imported += 1
-    if not imported or len(entries) > 1024:
+    if (not imported and original is None) or len(entries) > 1024:
         detail = f" Most common skip reason ({reasons.most_common(1)[0][1]} of {len(ordered)} clips): {reasons.most_common(1)[0][0]}" if reasons else ""
         raise ValueError("No usable animation library could be produced within the viewer limits." + detail)
     for entry in entries.values():
         read_clip(str(library), entry, rig, validated_morphs=validated_morphs)
     # The character's own ribbon layers for the shared body-type clips it can play.
     layers, layer_masks, shared_layer_bones = ([], [], set()) if not layout.shared_layers else shared_layers.extract(
-        client, Path(root), rig, sequences, skin_root, convert, library, reject, cancel)
+        client, Path(root), rig, sequences, skin_root, convert, library, reject, cancel,
+        original=original[1] if original else None)
     layer_bones = set(shared_layer_bones)
     for item in provenance:
         if item["secondary"]:
@@ -1491,6 +1503,11 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                     shared_layers=layers, shared_layer_masks=layer_masks, layer_bones=sorted(layer_bones))
     if props:
         manifest["props"] = manifest_props(props)
+    if original:
+        manifest["original"] = original[0]
+        # Face morph targets come from this skin's own mesh, as for a skin on the original's Skeleton.
+        if morph_targets:
+            manifest["morph_targets"] = morph_targets
     manifest.update(_physics_fields(physics))
     write_document(library / "manifest.json", manifest, 1024 * 1024)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
@@ -1505,6 +1522,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                   sequences=len(sequences), name_sequences=name_sequences, skipped_sequences=len(skipped_sequences),
                   skipped_sequence_details=skipped_sequences, sequence_error=sequence_error,
                   shared_layers=len(layers),
+                  **({"shared_from": original[0]["asset"], "shared_clips": len(original[1]["clips"])} if original else {}),
                   props=report_props(props), skipped_props=skipped_props, **({"prop_error": prop_error} if prop_error else {}))
     if layout.opacity_scalar:
         report.update(opacity_components=sum(len(rows) for rows in opacity_objects.values()), unread_opacity=opacity_unread,
