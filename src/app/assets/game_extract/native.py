@@ -355,7 +355,9 @@ def humanoid_controls(raw):
 
 
 def make_rig(mesh, palettes, previous=None):
-    palettes = [{key: value for key, value in palette.items() if key != "native_first_index"}
+    # Extraction-only fields (the object folder key, the native section offset) never enter the rig: they would change
+    # its id and make every Asset extracted before them look like a different rig, dropping its animation library.
+    palettes = [{key: value for key, value in palette.items() if key not in ("native_first_index", "object")}
                 for palette in palettes]
     raw = dict(format="mod-viewer-rig", version=1, coordinate_space="asset",
                bones=mesh["bones"], components=palettes, skin_bindings=[])

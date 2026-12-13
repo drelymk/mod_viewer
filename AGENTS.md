@@ -20,6 +20,18 @@ Run deterministic formatting, lint, and other mechanical checks locally before c
   passes are clean; if a blocker remains, report it instead of claiming
   completion.
 
+## Tool use and context cost
+
+Every tool call re-reads the whole conversation, so keep the number of calls low and the output of each call small.
+
+- Read files with `Read` and a narrow `offset`/`limit` range; search with `Grep` (use `head_limit`) rather than `grep`, `sed` or `cat` through the shell.
+- Batch independent tool calls in one message, and read several ranges of one file in one call where possible.
+- Scope `git diff` to paths, and run `git diff --stat` first. Do not `cat` a whole large file when a range is enough.
+- Keep shell output small: use `tail`, `--tb=short` or `-q` for test runs, and `head` for long listings.
+- Use absolute or repository-relative paths in shell commands. Do not prefix every command with `cd`, and do not re-set scratch variables each call, because the shell working directory resets between calls.
+- From `context/`, read only the sections the change needs, not the whole area file.
+- Send broad multi-file searches to the Explore agent so that raw search results stay out of the main context.
+
 ## Test environment
 
 - Run the repository test suite with `.venv-test\Scripts\python.exe -m pytest -q`. This project venv includes `mcp.server.fastmcp`; the system Python may not.

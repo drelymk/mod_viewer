@@ -850,6 +850,7 @@ def test_native_proof_and_secondary_pipeline_lifecycle(tmp_path):
     captured, _ = capture(str(root), record)
     mesh = read_mesh(tmp_path / "work/meshes/Model01.uemodel")
     assert make_rig(mesh, match_components(captured, mesh), rig)["id"] == rig["id"]
+    assert all("object" not in component for component in rig["components"])
     shutil.copytree(tmp_path / "output", asset, dirs_exist_ok=True)
     manifest_file = asset / "Animation/manifest.json"
     manifest = json.loads(manifest_file.read_text())
@@ -2770,6 +2771,9 @@ def test_prop_tracks_show_only_inside_the_games_windows(monkeypatch):
     writer, tracks, spill = run({"Clip01_b": {"Other": [(0.0, 0.5)]}})
     assert shape(writer, tracks["Clip01"]) == ([0.0, 1.0, 2.0, 3.0, 4.0], 5, 0.0, 2.0, 2.0) and not spill
     assert "Clip01_b" not in tracks
+    # A component hidden in game (bHiddenInGame) shows only inside windows, so no window data hides it too.
+    writer, tracks, spill = run({"Clip01_b": {"Prop": [(0.0, 1.0)]}}, hidden_in_game=True)
+    assert set(tracks) == {"Clip01_b"} and not spill
     # A window shorter than a frame shows nothing, and a track that ends inside its window holds its
     # last frame until the window ends.
     writer, tracks, spill = run({"Clip01": {"Prop": [(0.6, 0.7)]}, "Clip01_b": {"Prop": [(0.0, 3.0)]}})
@@ -2946,9 +2950,11 @@ def test_prop_components_choose_their_own_side_through_animation_blueprint_and_n
 
     client = SimpleNamespace(export=export, work=tmp_path)
     cancel = threading.Event()
-    anims = {}
-    assert props.components(client, {base}, cancel, anims) == {"Left": {(mesh, "Socket01")}, "Right": {(mesh, "Socket01")}}
+    anims, hidden = {}, {}
+    documents[base][3]["Properties"]["bHiddenInGame"] = True
+    assert props.components(client, {base}, cancel, anims, hidden) == {"Left": {(mesh, "Socket01")}, "Right": {(mesh, "Socket01")}}
     assert anims == {"Left": {left}, "Right": {right}}
+    assert hidden == {"Left": {False}, "Right": {True}}
     cache = {}
     maps = {"Left": props.animation_map(client, left, cache, cancel), "Right": props.animation_map(client, right, cache, cancel)}
     assert maps["Left"] == {"Clip01": {sequence("L")}}

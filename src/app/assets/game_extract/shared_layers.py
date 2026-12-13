@@ -53,14 +53,16 @@ def _is_layer(item, frames, duration):
             and isinstance(properties.get("TrackToSkeletonMapTable"), list))
 
 
-def extract(client, root, rig, sequences, skin_root, convert, library_dir, reject, cancel):
-    """Write paired layers; returns (manifest entries, their distinct bone masks, every baked layer bone)."""
+def extract(client, root, rig, sequences, skin_root, convert, library_dir, reject, cancel, original=None):
+    """Write paired layers; returns (manifest entries, their distinct bone masks, every baked layer bone).
+
+    *original* is an extracted original's library mapped onto *rig* (``shared_animations.from_original``): an outfit on
+    a Skeleton of its own pairs its layers with those clips as with a shared library's."""
     shutil.rmtree(library_dir / DIRECTORY, ignore_errors=True)
     pairs = []
     # Unreal package names are case-insensitive; names differing only in case stay ambiguous.
     named = pipeline.folded_paths(sequences)
-    for library in shared_animations.discover(str(root), rig):
-        targets = set(library["mapping"].values())
+    for library in [*([original] if original else []), *shared_animations.discover(str(root), rig)]:
         for clip, name, frames, duration in _clip_sources(library):
             check_cancelled(cancel)
             candidates = [path for folder in LAYER_FOLDERS for path in named.get(f"{skin_root}/{folder}/Rib_{name}".casefold(), [])
@@ -69,7 +71,7 @@ def extract(client, root, rig, sequences, skin_root, convert, library_dir, rejec
                 reject("shared-layer", candidates[0], "Several ribbon layers match this shared clip's timing.",
                        f"{library['name']}/{clip['id']}")
             if len(candidates) == 1:
-                pairs.append((library, clip, candidates[0], frames, duration, targets))
+                pairs.append((library, clip, candidates[0], frames, duration, shared_animations.body_targets(library, clip)))
     if not pairs:
         return [], [], set()
     layer_paths = sorted({pair[2] for pair in pairs})

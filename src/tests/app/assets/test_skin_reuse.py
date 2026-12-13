@@ -1,5 +1,5 @@
 import dataclasses
-from copy import deepcopy
+from copy import copy, deepcopy
 import hashlib
 import json
 import shutil
@@ -10,17 +10,32 @@ import numpy as np
 import pytest
 
 from app.assets import animations, shared_animations
-from app.assets.game_extract import native, nte, pipeline
+from app.assets.game_extract import native, nte, pipeline, skin_reuse, wwmi
 from app.assets.rig import validate_rig
-from .test_game_extraction import CHARACTER, SKELETON, attributes, fixture, string
+from .test_game_extraction import BASE, CHARACTER, LAYER, MESH, SKELETON, attributes, fixture, psa, string
+
+# A sibling outfit's mesh: its folder differs from the Skeleton's, so it borrows the original's rig.
+SKIN_MESH = CHARACTER + "/Skin02/Model/Model02"
+# An outfit with a Skeleton of its own: the character-level clips stay on the original's, its ribbon layers are its own.
+SKIN_SKELETON = CHARACTER + "/Skin02/Model/Skeleton02"
+SKIN_LAYER = CHARACTER + "/Skin02/RibbonAnim/Rib_Clip01"
+BONES = [dict(name="Root", parent=-1, translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1]),
+         dict(name="Secondary01", parent=0, translation=[1, 2, 3], rotation=[0, 0, 0, 1], scale=[1, 1, 1])]
+SKIN_ROWS = [(0, 0, 0, 0, 0, 0, 1), (1, 2, 3, 0, 0, 0, 1), (0, 0, 0, 0, 0, 0, 1), (7, 8, 9, 0, 0, 1, 0)]
 
 SEQUENCE = dict(id="Sequence01", name="Sequence01", cyclic=False, restart=0, steps=[
     dict(clip="Clip01", start=0, leave=.5, fade=0), dict(clip="Clip01", start=0, leave=1, fade=0)])
 
 
-def _extract(tmp_path, client, root, record, name, originals=None, layout=pipeline.WUWA_LAYOUT):
-    """Extract *name*; any *originals* (even none) enable skin reuse, as NTE does."""
+def _extract(tmp_path, client, root, record, name, originals=None, layout=pipeline.WUWA_LAYOUT, mesh=None):
+    """Extract *name*; any *originals* (even none) enable skin reuse, as both Unreal games do.
+
+    The mesh is the outfit sitting beside the Skeleton unless *originals* are offered: then it is a sibling
+    outfit's (override with *mesh*)."""
     output = tmp_path / name
+    mesh = mesh or (MESH if originals is None else SKIN_MESH)
+    client, search = copy(client), client.search
+    client.search = lambda query, kind, under: [mesh] if kind == "SkeletalMesh" else search(query, kind, under)
     result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(),
                                layout=layout, originals=None if originals is None else lambda: list(originals))
     return result, output
@@ -72,7 +87,7 @@ def _play(root, name, rig, published):
 
 def test_skin_on_another_characters_skeleton_reads_the_original_in_place(tmp_path, published):
     root, _asset, record, client, _rows = fixture(tmp_path)
-    with pytest.raises(ValueError, match="Extract the rig and animations of 'Model' first"):
+    with pytest.raises(ValueError, match="Extract the rig and animations of 'Character01' first"):
         _extract(tmp_path, client, root, record, "missing", [])
     assert not (tmp_path / "missing").exists()
 
@@ -80,7 +95,7 @@ def test_skin_on_another_characters_skeleton_reads_the_original_in_place(tmp_pat
     assert base["secondary"] == 1 and "reused_from" not in base
     shutil.copytree(built, root / "Original")
     shutil.copytree(built, tmp_path / "elsewhere")
-    with pytest.raises(ValueError, match="Extract the rig and animations of 'Model' first"):  # not in this Asset Folder
+    with pytest.raises(ValueError, match="Extract the rig and animations of 'Character01' first"):  # not in this Asset Folder
         _extract(tmp_path, client, root, record, "outside", [tmp_path / "elsewhere"])
 
     result, skin = _extract(tmp_path, client, root, record, "skin", [root / "Original"])
@@ -98,16 +113,15 @@ def test_skin_on_another_characters_skeleton_reads_the_original_in_place(tmp_pat
     stored = np.frombuffer((built / "Animation/Clip01.bin").read_bytes(), "<f4").reshape(frames.shape)
     assert np.array_equal(frames, stored)
 
-    # A mesh on its own character folder extracts normally even when originals are offered.
-    own = dataclasses.replace(pipeline.WUWA_LAYOUT, character_root=lambda mesh: SKELETON.rsplit("/", 1)[0],
-                              animation_root=lambda skeleton: CHARACTER + "/CommonAnim")
-    assert "reused_from" not in _extract(tmp_path, client, root, record, "own", [root / "Original"], own)[0]
+    # An outfit beside a Skeleton of its own converts its own clips even when originals are offered.
+    own, built_own = _extract(tmp_path, client, root, record, "own", [root / "Original"], mesh=MESH)
+    assert "reused_from" not in own and own["clips"] == 1 and (built_own / "Animation/Clip01.bin").is_file()
 
 
 @pytest.mark.parametrize("change, message", [
     (_rename_bone, "cannot be used for this skin"),
     (_drop_library, "cannot be used for this skin"),
-    (_other_skeleton, "Extract the rig and animations of 'Model' first"),
+    (_other_skeleton, "Extract the rig and animations of 'Character01' first"),
     (_without_key_evidence, "cannot be used for this skin"),
 ])
 def test_an_unusable_original_is_reported_before_any_output(tmp_path, change, message):
@@ -200,12 +214,33 @@ def test_the_physics_layer_bones_reach_original_and_skin_manifests(tmp_path, mon
     assert "physics_layer" not in report and "physics_bones" not in _json(failed / "Animation/manifest.json")
 
 
-def test_originals_are_the_indexed_assets_below_the_asset_folder(tmp_path, monkeypatch):
+@pytest.mark.parametrize("skeleton, mesh, expected", [
+    # A mesh beside its own Skeleton (including an outfit whose Skeleton is its own) is no skin.
+    ("Client/Content/Aki/Character/Role/Body01/Name01/Outfit01/Model/Outfit01_Skeleton",
+     "Client/Content/Aki/Character/Role/Body01/Name01/Outfit01/Model/Outfit01", False),
+    ("Client/Content/Aki/Character/Role/Body01/Name01/Outfit02/Model/Outfit02_Skeleton",
+     "Client/Content/Aki/Character/Role/Body01/Name01/Outfit02/Model/Outfit02", False),
+    # A sibling outfit pointing at the original's Skeleton is one.
+    ("Client/Content/Aki/Character/Role/Body01/Name01/Outfit01/Model/Outfit01_Skeleton",
+     "Client/Content/Aki/Character/Role/Body01/Name01/Outfit02/Model/Outfit02", True),
+    ("Client/Content/Characters/Player/id01/animation/Rig01", "Client/Content/Characters/Player/id01/Mesh01", True),
+    ("Client/Content/Characters/Player/id01/Rig01", "Client/Content/Characters/Player/id01/Mesh01", False),
+])
+def test_a_mesh_borrows_a_skeleton_that_sits_in_another_folder(skeleton, mesh, expected):
+    assert skin_reuse.borrows(skeleton, mesh) is expected
+
+
+def test_both_unreal_adapters_offer_the_indexed_assets_below_the_asset_folder_as_originals(tmp_path, monkeypatch):
     (tmp_path / "Original").mkdir()
     indexes = {str(tmp_path): {"assets": [{"path": "Original"}, {"path": "../escape"}, {"path": "Missing"}, "invalid"]}}
-    monkeypatch.setattr(nte.asset_index, "load_index", lambda asset_type, folder: indexes.get(folder))
-    assert nte._originals(str(tmp_path)) == [tmp_path / "Original"]
-    assert nte._originals(str(tmp_path / "other")) == []
+    monkeypatch.setattr(skin_reuse.asset_index, "load_index", lambda asset_type, folder: indexes.get(folder))
+    for extraction in (nte.EXTRACTION, wwmi.EXTRACTION):
+        assert skin_reuse.indexed_assets(str(tmp_path), extraction) == [tmp_path / "Original"]
+        assert skin_reuse.indexed_assets(str(tmp_path / "other"), extraction) == []
+    offered = []
+    monkeypatch.setattr(pipeline, "build", lambda *args, originals, **kwargs: offered.append(originals()))
+    wwmi.build(None, str(tmp_path), None, None, "", None, None)
+    assert offered == [[tmp_path / "Original"]]
 
 
 def test_a_skin_plays_the_originals_face_weights_on_targets_of_its_own_mesh(tmp_path, published):
@@ -274,3 +309,123 @@ def test_a_skin_plays_the_originals_face_weights_on_targets_of_its_own_mesh(tmp_
     sessions = animations.AnimationSessions()
     catalog = sessions.catalog(str(root), "Skin", rig, lambda: True)
     assert "morphs" not in sessions.load(catalog["animation_session"], catalog["animations"][0]["id"])["clip"]
+
+
+def _own_skeleton(client):
+    """A client whose outfit has its own Skeleton: the character clip sits on the original's, its ribbon layer on its own."""
+    client, export, batch, search = copy(client), client.export, client.batch, client.search
+
+    def find(query, kind, under):
+        return [SKIN_MESH] if kind == "SkeletalMesh" else [BASE, SKIN_LAYER] if kind == "AnimSequence" else search(query, kind, under)
+
+    def read(kind, package, destination, format=None):
+        files = export(kind, package, destination, format)
+        if kind == "json" and package == SKIN_MESH:
+            files[0].write_bytes(json.dumps([dict(Type="SkeletalMesh", Properties=dict(Skeleton=dict(ObjectPath=SKIN_SKELETON + ".0")))]).encode())
+        return files
+
+    def fetch(kind, packages, destination, format=None):
+        result = batch(kind, [LAYER if package == SKIN_LAYER else package for package in packages], destination, format)
+        if LAYER in result:
+            file = destination / ("Rib_Clip01" + (".json" if kind == "json" else ".psa"))
+            if kind == "json":
+                rows = json.loads(file.read_text())
+                rows[0]["Properties"]["Skeleton"]["ObjectPath"] = SKIN_SKELETON + ".0"
+                file.write_text(json.dumps(rows))
+            else:
+                file.write_bytes(psa(BONES, SKIN_ROWS))
+            result[SKIN_LAYER] = result.pop(LAYER)
+        return result
+    client.search, client.export, client.batch = find, read, fetch
+    return client
+
+
+def _rename_original_chain(original):
+    """Make the original's second bone another joint than the skin's, keeping its library consistent."""
+    raw = _json(original / "Rig.json")
+    raw["bones"][1]["name"] = "OriginalChain01"
+    (original / "Rig.json").write_text(json.dumps(raw))
+    identity = validate_rig(raw)["id"]
+    for file in (original / "Animation").glob("*.json"):
+        _edit(file, lambda value: value.update(skeleton_id=identity))
+
+
+def test_a_skin_with_its_own_skeleton_shares_the_originals_body_and_bakes_its_own_ribbon_layer(tmp_path, published):
+    root, _asset, record, client, _rows = fixture(tmp_path)
+    _, built = _extract(tmp_path, client, root, record, "built")
+    original = root / "Original"
+    shutil.copytree(built, original)
+    _rename_original_chain(original)
+    # The original has not been extracted in this Asset Folder: the skin refuses instead of keeping only its own clips.
+    with pytest.raises(ValueError, match="Extract the rig and animations of 'Character01' first"):
+        _extract(tmp_path, _own_skeleton(client), root, record, "missing", [])
+
+    result, skin = _extract(tmp_path, _own_skeleton(client), root, record, "skin", [original])
+    assert (result["shared_from"], result["shared_clips"], result["shared_layers"], result["clips"]) == ("Original", 1, 1, 0)
+    assert "reused_from" not in result
+    manifest = _json(skin / "Animation/manifest.json")
+    assert manifest["original"] == dict(asset="Original", label="Original") and manifest["layer_bones"] == [1]
+    assert [layer["library"].startswith("original-") for layer in manifest["shared_layers"]] == [True]
+
+    rig = validate_rig(_json(skin / "Rig.json"))
+    shutil.copytree(skin, root / "Skin")
+    catalog, frames = _play(root, "Skin", rig, published)
+    assert [clip["name"] for clip in catalog["animations"]] == ["Original / Clip01"]
+    stored = np.frombuffer((built / "Animation/Clip01.bin").read_bytes(), "<f4").reshape(frames.shape)
+    # The body is the original's; the joint only the skin has plays the skin's own layer, never the original's chain motion.
+    assert np.array_equal(frames[:, 0], stored[:, 0])
+    assert frames[-1, 1].tolist() == [7, 8, 9, 0, 0, 1, 0] and stored[-1, 1].tolist() == [1, 2, 3, 0, 0, 1, 0]
+    assert catalog["animations"][0]["shared"] is True
+
+    # Another character's original (its body is not on this rig) cannot serve the skin.
+    shutil.rmtree(skin)
+    _edit(original / "Rig.json", lambda value: value["bones"][0].update(name="Pelvis01"))
+    _rename_original_chain(original)
+    with pytest.raises(ValueError, match="cannot be used for this skin"):
+        _extract(tmp_path, _own_skeleton(client), root, record, "other", [original])
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_skin_shows_the_originals_props_on_the_shared_clips(tmp_path, published, moved):
+    root, _asset, record, client, _rows = fixture(tmp_path)
+    _, built = _extract(tmp_path, client, root, record, "built")
+    original = root / "Original"
+    shutil.copytree(built, original)
+    geometry = animations.pack_prop(np.zeros((3, 3)), np.tile([0, 0, 1], (3, 1)), np.zeros((3, 2)), np.zeros((3, 4)),
+                                    np.tile([1, 0, 0, 0], (3, 1)), [0, 1, 2])
+    track = np.array([[0, 0, 0, 0, 0, 0, 1]] * 2, "<f4").tobytes()
+    (original / "Animation/Props").mkdir()
+    files = {}
+    for data in (geometry, track):
+        files[data] = hashlib.sha256(data).hexdigest()
+        (original / f"Animation/Props/{files[data][:32]}.bin").write_bytes(data)
+
+    def prop(name, socket, clip):
+        return dict(id=name, name=name, file=f"Props/{files[geometry][:32]}.bin", layout=animations.PROP_LAYOUT,
+                    sha256=files[geometry], vertex_count=3, index_count=3, socket=socket, bone_count=1,
+                    tracks={clip: dict(file=f"Props/{files[track][:32]}.bin", sha256=files[track], frame_count=2,
+                                       duration=1.0, start=0.0, end=1.0)})
+    # Only a clip the skin plays and a socket whose rest pose it shares can place an original's prop.
+    _edit(original / "Animation/manifest.json", lambda manifest: manifest.update(props=[
+        prop("Held", 0, "Clip01"), prop("Hand", 1, "Clip01"), prop("Absent", 0, "Missing01")]))
+    raw = _json(original / "Rig.json")
+    if moved:
+        raw["bones"][1]["translation"] = [5, 6, 7]
+    rig = validate_rig(raw)
+    (root / "Skin/Animation").mkdir(parents=True)
+    (root / "Skin/Animation/manifest.json").write_text(json.dumps(dict(
+        format="mod-viewer-animations", version=1, skeleton_id=rig["id"], clips=[], original=dict(asset="Original", label="Original"))))
+
+    sessions = animations.AnimationSessions()
+    catalog = sessions.catalog(str(root), "Skin", rig, lambda: True)
+    clip_id = catalog["animations"][0]["id"]
+    names = [item["name"] for item in catalog["animation_props"]]
+    assert names == (["Held"] if moved else ["Held", "Hand"])
+    assert all(item["id"].startswith("original-") for item in catalog["animation_props"])
+    published.clear()
+    served = sessions.load_props(catalog["animation_session"])["props"]
+    # Geometry and tracks come from the original's folder, keyed by the shared clip's catalog id.
+    assert [item["name"] for item in served] == names and all(item["data"]["length"] == len(geometry) for item in served)
+    assert [item["socket"] for item in served] == ([0] if moved else [0, 1])
+    assert all(list(item["tracks"]["clips"]) == [clip_id] for item in served)
+    assert sessions.load_props(catalog["animation_session"], [])["props"] == []

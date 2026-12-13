@@ -44,6 +44,29 @@ Rules every game backend follows. Per-game proof lives in
 - Adapters own validation, native clients, indexing and package building; the
   shared bridge owns authorization, jobs and atomic installation.
 - Genshin and ZZZ share the Unity pipeline (`unity_*` modules); `zzz_*`/`gi_*` hold only game-specific layout, index rules and proofs.
+- Unreal games (WuWa, NTE) reuse an original's clips for a skin whose mesh declares the original's Skeleton: its folder
+  differs from the mesh's (`skin_reuse.borrows`). Such a skin installs its rig, morph targets and a pointer to the
+  extracted original of the same Asset Folder (`skin_reuse.indexed_assets`), as in [game-extract-nte.md](game-extract-nte.md);
+  the original must be extracted first and its own clips, ribbon layers and props are not converted: the catalog plays them in place,
+  its animated props included (tracks re-keyed to the shared clip ids, sockets through the bone mapping; a prop whose socket does not
+  map or moved, and every rigid prop, is left out), read from the original's folder (`animations._original_props`).
+- A WuWa outfit with a Skeleton of its own keeps its own clips, and when none of the character-level `CommonAnim` clips is
+  on its Skeleton (all sit on one other Skeleton) it also shares the extracted original's (`original` pointer, report
+  `shared_from`; the original must exist, else the build refuses). Bones map by proof (`bone_mapping`: name, parent, rest),
+  never the bones a clip's `reference_layer` names (the original's chain motion): they hold the rig's rest, and the skin's
+  own `Rib_<clip>` layers are baked against the original's clips (`shared_layers.extract(original=...)`) and keyed by the
+  library `fingerprint`. A skin that lacks the original's whole body is refused.
+
+## Reading game files for analysis
+
+- Probing a game's files (finding packages or objects, reading a clip, controller or export) uses the
+  built helpers through the local, gitignored `mod-analysis/` folder when it exists: read its `README.md`
+  first, then run `gf.py` (bounded `ls`/`find`/`props` for WuWa and NTE, `idx`/`scan`/`read` for Genshin and ZZZ).
+  Do not write a scratch helper or dump a whole export into context; start from outlines and greps.
+- When a probe needs something `gf.py` lacks, extend it and its README there instead of working around it.
+  Keys, folders and mappings come from the local app config at run time and never go into the folder's files.
+- The folder is a local aid: a fresh checkout lacks it. Findings that outlast a probe belong in these
+  area files or memory, not in `mod-analysis/`.
 
 ## Proof principles
 

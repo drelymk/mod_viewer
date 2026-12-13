@@ -9,12 +9,28 @@ bones at load (see ``shared_animations.from_original``).
 import json
 from pathlib import Path
 
-from app.assets import paths, shared_animations
+from app.assets import index as asset_index, paths, shared_animations
+from core.games.registry import extraction_profile
 
 
-def borrows(skeleton, character_root):
-    """Whether a mesh in *character_root* declares a Skeleton owned by another character folder."""
-    return skeleton.rsplit("/", 1)[0] != character_root
+def borrows(skeleton, mesh_package):
+    """Whether a mesh declares a Skeleton that sits in another folder than the mesh itself.
+
+    A character's own mesh and its Skeleton share one folder in both Unreal games; an outfit on
+    another outfit's rig keeps its mesh in its own folder and points at the original's. An outfit
+    with a Skeleton of its own (WuWa outfits often ship one) is not a skin: it keeps its own clips.
+    """
+    return skeleton.rsplit("/", 1)[0] != mesh_package.rsplit("/", 1)[0]
+
+
+def indexed_assets(root, extraction):
+    """Every indexed Asset folder of the game using *extraction* below the Asset Folder *root*."""
+    try:
+        records = (asset_index.load_index(extraction_profile(extraction).asset_type, root) or {}).get("assets", ())
+    except (OSError, ValueError):
+        return []
+    folders = [paths.safe_asset_dir(root, str(record.get("path", ""))) if isinstance(record, dict) else None for record in records]
+    return [Path(folder) for folder in folders if folder]
 
 
 def _report(asset):
@@ -25,15 +41,14 @@ def _report(asset):
     return report if isinstance(report, dict) else {}
 
 
-def find_original(root, candidates, skeleton, rig):
+def find_original(root, candidates, skeleton, rig, name):
     """``(pointer, library)`` of an extracted original on *skeleton* that can play on *rig*.
 
     An original is an Asset below *root* whose own extraction matched a mesh in the Skeleton's folder;
-    skins that borrowed the Skeleton are never originals. Raises when the original has not been
-    extracted, or its rig or animation library cannot serve this skin.
+    skins that borrowed the Skeleton are never originals. Raises when the original (called *name* in
+    messages) has not been extracted, or its rig or animation library cannot serve this skin.
     """
     folder = skeleton.rsplit("/", 1)[0]
-    name = folder.rsplit("/", 1)[-1]
     matched = False
     for asset in candidates:
         try:

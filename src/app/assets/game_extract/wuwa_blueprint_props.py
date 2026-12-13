@@ -43,7 +43,8 @@ clip's (and its montages') ``TsAnimNotifyStateSubMeshControl`` notifies. A prop 
 a clip shows only inside them (its track cut to the window's frames, a later window of the same
 clip a further prop). A clip whose notifies show other components but never this one hides it; a
 clip with no windows at all leaves the whole track playing, unless the clip keeps the socket on its
-rest transform relative to the root bone throughout (a parked socket places nothing).
+rest transform relative to the root bone throughout (a parked socket places nothing) or the component's
+template is hidden in game (``bHiddenInGame``): such a component shows only inside windows.
 """
 
 import numpy as np
@@ -105,13 +106,15 @@ def _identity(template):
     return True
 
 
-def components(client, blueprints, cancel, anims=None):
+def components(client, blueprints, cancel, anims=None, hidden=None):
     """Socket-attached prop components of the blueprints: variable -> {(mesh, socket)}.
 
     Components with a relative offset are returned with mesh None so they are reported.
     When ``anims`` is a dict it receives variable -> {animation blueprint package} (the
     template's most derived ``AnimClass``, absent when none), kept apart from the choices
-    so a differing animation blueprint never makes a component ambiguous.
+    so a differing animation blueprint never makes a component ambiguous. When ``hidden`` is
+    a dict it receives variable -> {whether a declaring blueprint's template is hidden in
+    game (``bHiddenInGame``)}, one value per blueprint.
     """
     found, cache = {}, {}
     for blueprint in sorted(blueprints):
@@ -137,6 +140,8 @@ def components(client, blueprints, cancel, anims=None):
             mesh = package_name(mesh.get("ObjectPath")) if isinstance(mesh, dict) else ""
             if mesh.startswith(CHARACTER_ROOT):
                 found.setdefault(variable, set()).add((mesh if _identity(template) else None, socket))
+                if hidden is not None:
+                    hidden.setdefault(variable, set()).add(template.get("bHiddenInGame") is True)
                 anim = template.get("AnimClass")
                 anim = package_name(anim.get("ObjectPath")) if isinstance(anim, dict) else ""
                 if anims is not None and anim.startswith(CHARACTER_ROOT):
@@ -504,7 +509,7 @@ def _parked(poses_of, clip_id, socket):
 
 
 def _tracks(client, mesh, skeleton, packages, clips, anchor, writer, cancel, claimed=frozenset(), owner=None,
-            component=None, shown=None, poses_of=None, socket=None, windows=None):
+            component=None, shown=None, poses_of=None, socket=None, windows=None, hidden_in_game=False):
     """(clip id -> written track entry, manifest fields, the same for clips played without
     the socket, further track sets) for every paired prop sequence among the prop folder's
     AnimSequence ``packages``. Sequences are prepared once each, then written together with
@@ -519,7 +524,9 @@ def _tracks(client, mesh, skeleton, packages, clips, anchor, writer, cancel, cla
     ``component`` in: its track shows only there (its frames in that window); a clip with
     windows for other components but none for it hides it, and a clip with no windows at all
     keeps the whole track unless the clip never moves the socket off its rest transform relative
-    to the root bone (a parked socket places nothing), which hides it too. A clip's later windows cannot share the track of its
+    to the root bone (a parked socket places nothing), which hides it too. A component ``hidden_in_game``
+    (its template's ``bHiddenInGame``) shows only inside windows: a clip with no window data hides it.
+    A clip's later windows cannot share the track of its
     first, so they are returned as further sets ``(character space, manifest fields,
     {clip id: track})``.
     """
@@ -571,6 +578,9 @@ def _tracks(client, mesh, skeleton, packages, clips, anchor, writer, cancel, cla
         wanted = {package: prepared[package] for package in set(pairs_.values()) if package in prepared}
         def clip_windows(clip_id):
             found = _component_windows(windows, clip_id, component)
+            # Hidden in game, the component shows only where a clip's notifies show it.
+            if found is None and hidden_in_game:
+                return []
             # No window data and a socket the clip never moves off its rest in character space: nothing places the prop.
             if found is None and poses_of is not None and socket is not None and _parked(poses_of, clip_id, socket):
                 return []
@@ -688,8 +698,8 @@ def extract(client, own, names, worlds, clips, writer, cancel, claimed=frozenset
     component in; a one-bone component with no paired animation in such a clip shows at its
     rest pose in those windows (see :func:`_placed_tracks`).
     """
-    anims, abp_cache = {}, {}
-    found = components(client, {row["blueprint"] for row in own.values() if row["blueprint"]}, cancel, anims)
+    anims, hidden, abp_cache = {}, {}, {}
+    found = components(client, {row["blueprint"] for row in own.values() if row["blueprint"]}, cancel, anims, hidden)
     # What each component's animation blueprint plays (only a component with exactly one
     # can say), and its prop folder, so siblings on one mesh can tell their sides apart.
     folders, maps = {}, {}
@@ -718,7 +728,7 @@ def extract(client, own, names, worlds, clips, writer, cancel, claimed=frozenset
             owner = ownership(variable, folders, maps)
             tracks, extra, (loose, loose_extra), spill = _tracks(
                 client, mesh, skeleton_of(exports), packages, clips, anchor, writer, cancel, claimed,
-                owner, variable, shown, poses_of, names.index(socket), windows)
+                owner, variable, shown, poses_of, names.index(socket), windows, hidden.get(variable) == {True})
             # A one-bone mesh has no pose but its placement: where a clip's notifies place and
             # show it with no animation paired, it is held at its rest pose.
             held_sets = _placed_tracks(writer, placed or {}, variable, socket, {*tracks, *loose}) \
@@ -729,7 +739,8 @@ def extract(client, own, names, worlds, clips, writer, cancel, claimed=frozenset
                 writer, len(mesh["bones"]), clips, variable, windows or {},
                 {path.rsplit("/", 1)[-1] for path in packages}, {*tracks, *loose, *windowed}, (owner or {}).get("plays", ()))
             if not tracks and not loose and not held_sets and not rest:
-                raise ValueError("No clip has a paired animation for the prop.")
+                raise ValueError("No clip shows the prop, which is hidden in game." if hidden.get(variable) == {True}
+                                 else "No clip has a paired animation for the prop.")
         except ExtractionCancelled:
             raise
         except (ValueError, KeyError, TypeError, IndexError, OSError) as error:

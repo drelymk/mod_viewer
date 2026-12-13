@@ -1,6 +1,6 @@
 """Wuthering Waves adapter for the shared extraction registry."""
 
-from . import game_index, native, pipeline, runtime
+from . import game_index, native, pipeline, runtime, skin_reuse
 
 
 EXTRACTION = runtime.EXTRACTION
@@ -8,7 +8,12 @@ validate_folder = runtime.find_paks
 index_status = game_index.status
 remove_index = game_index.remove
 capture = native.capture
-build = pipeline.build
+
+
+def build(client, root, record, output, query, progress, cancel, index=None):
+    """Extract a mesh; an outfit reads the extracted original's clips in place (see ``skin_reuse``)."""
+    return pipeline.build(client, root, record, output, query, progress, cancel, index,
+                          originals=lambda: skin_reuse.indexed_assets(root, EXTRACTION))
 
 
 def build_index(client, folder, progress, cancel):

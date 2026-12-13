@@ -157,12 +157,11 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   the window's frames (snapped, a track ending inside its window holds its last frame)
   and a clip's later windows are further props with the same geometry; a clip with only
   other components' windows hides it; with none it plays whole unless its socket
-  stays at rest. Any component,
+  stays at rest or its template is `bHiddenInGame` (then only in windows). Any component,
   whatever its bones, with windows in a clip but no prop sequence named for the clip
   (exactly or `<clip>_<suffix>`, timing ignored) and no ABP key for the clip name is held
-  at rest inside each window (still two-frame identity tracks): Hiyuki's scabbard
-  (`DaoQiao`, only a `Burst01` sequence, ABP plays none). The end dissolve effects of the
-  notify are not reproduced (prop hides at the window end). Needs re-extract.
+  at rest inside each window (still two-frame identity tracks; Hiyuki's scabbard). The notify's end dissolve is
+  not reproduced (prop hides at the window end).
   Prop sequences keep their PSA scale keys (the game hides props by
   scaling a bone to 0 and resizes them); a key is relative to the bone's rest scale (a
   key of 1 draws the built size, as frame dumps show for a rest scale other than 1).

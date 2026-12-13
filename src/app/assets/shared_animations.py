@@ -225,12 +225,17 @@ def same_rest(a, b):
 def from_original(root, pointer, rig):
     """Another Asset's own clips as a library mapped onto *rig*, read in place; None when unusable.
 
-    A skin on the original character's Skeleton stores only a pointer (``asset`` is the original's
-    folder below *root*, ``label`` its listed name). The two rigs must have the same bones, so every
-    bone maps by index; a bone whose rest pose differs between the meshes holds this rig's rest rows
-    in clips that do not key it (see ``animations._read_shared_clip``). ``runtime`` holds the bones the
-    original's clips leave to physics that deform *this* rig: the original's own manifest list is not used,
-    since an outfit skins chains (cloth) its original's mesh does not.
+    A skin stores only a pointer (``asset`` is the original's folder below *root*, ``label`` its listed
+    name). On the original's own Skeleton the rigs have the same bones, so every bone maps by index; a bone
+    whose rest pose differs between the meshes holds this rig's rest rows in clips that do not key it (see
+    ``animations._read_shared_clip``). A skin with a Skeleton of its own maps by proof instead, like a shared
+    library (``bone_mapping``). Each of the original's clips has baked its own ribbon layer into the bones it
+    names (``reference_layer``); those rows belong to the original's chains, so they are never taken (a clip's
+    ``excluded``, see ``body_targets``): the skin's chains are authored by the skin's own layers, which
+    extraction bakes against this library (``fingerprint``). ``runtime`` holds the bones the original's clips
+    leave to physics that deform *this* rig: the original's own manifest list is not used, since an outfit
+    skins chains (cloth) its original's mesh does not. ``props`` is the original's raw manifest prop list,
+    validated and placed by the catalog (``animations._original_props``).
     """
     try:
         relative, label = (pointer.get("asset"), pointer.get("label")) if isinstance(pointer, dict) else (None, None)
@@ -244,9 +249,10 @@ def from_original(root, pointer, rig):
         manifest = _json(paths.safe_asset_path(animation, "manifest.json"), MAX_MANIFEST_BYTES)
         if (not isinstance(manifest, dict) or manifest.get("format") != "mod-viewer-animations" or manifest.get("version") != 1
                 or manifest.get("skeleton_id") != source["id"] or not isinstance(manifest.get("clips"), list)
-                or len(manifest["clips"]) > MAX_CLIPS or not same_hierarchy(source["bones"], rig["bones"])):
+                or len(manifest["clips"]) > MAX_CLIPS):
             return None
-        count, clips, seen = len(rig["bones"]), [], set()
+        identical = same_hierarchy(source["bones"], rig["bones"])
+        count, candidates, seen = len(source["bones"]), [], set()
         for entry in manifest["clips"]:
             key, name, file, duration = (entry.get(field) for field in ("id", "name", "file", "duration"))
             if (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key) or key in seen
@@ -260,19 +266,50 @@ def from_original(root, pointer, rig):
             # A clip without key evidence cannot tell which bones hold a rest pose, so it is not offered.
             if (isinstance(keyed, list) and len(set(keyed)) == len(keyed)
                     and all(type(bone) is int and 0 <= bone < count for bone in keyed)):
-                clips.append(dict(id=key, name=name, file=file, duration=duration, keyed_bones=sorted(keyed)))
+                layer = metadata.get("reference_layer")
+                layer = layer.get("bone_ids") if isinstance(layer, dict) else None
+                layer = layer if isinstance(layer, list) and all(type(bone) is int and 0 <= bone < count for bone in layer) else []
+                candidates.append((dict(id=key, name=name, file=file, duration=duration, keyed_bones=sorted(keyed)),
+                                   metadata.get("sha256"), set(layer)))
+        if identical:
+            mapping, clips = {bone: bone for bone in range(count)}, [clip for clip, _, _ in candidates]
+            moved = [bone for bone, (a, b) in enumerate(zip(source["bones"], rig["bones"])) if not same_rest(a, b)]
+            body = [clip["keyed_bones"] for clip in clips]
+        else:
+            mapping = bone_mapping(source["bones"], rig["bones"])
+            bodies = [[bone for bone in clip["keyed_bones"] if bone not in layer] for clip, _, layer in candidates]
+            clips, body = [], []
+            for (clip, _, layer), keyed in zip(candidates, bodies):
+                if structural_bones(source["bones"], keyed) <= set(mapping):
+                    clips.append(dict(clip, excluded=sorted(layer)))
+                    body.append(keyed)
+            # A skin that does not carry the original's whole body is another character, not its outfit.
+            if not core_bones(dict(bones=source["bones"], clips=[dict(keyed_bones=keyed) for keyed in bodies])) <= set(mapping):
+                return None
+            moved = []
         if not clips:
             return None
-        identity = np.arange(count, dtype=np.intp)
+        ordered = sorted(mapping)
         name = "original-" + hashlib.sha256(relative.encode()).hexdigest()[:12]
-        return dict(name=name, directory=animation, label=label, clips=clips,
-                    source=dict(id=source["id"], bones=source["bones"]),
-                    mapping={bone: bone for bone in range(count)}, source_bones=identity, target_bones=identity,
-                    moved=[bone for bone, (a, b) in enumerate(zip(source["bones"], rig["bones"])) if not same_rest(a, b)],
-                    runtime=animation_keys.runtime_bones(rig, clips),
-                    sequences=_renamed_sequences(manifest.get("sequences"), name, {clip["id"] for clip in clips}))
+        shown = {clip["id"] for clip in clips}
+        # Layers baked against one build of the original's clips never apply to another.
+        fingerprint = hashlib.sha256(json.dumps(
+            [source["id"], [[clip["id"], sha] for clip, sha, _ in candidates if clip["id"] in shown]]).encode()).hexdigest()
+        return dict(name=name, directory=animation, label=label, clips=clips, fingerprint=fingerprint,
+                    source=dict(id=source["id"], bones=source["bones"]), mapping=mapping,
+                    source_bones=np.array(ordered, dtype=np.intp), target_bones=np.array([mapping[bone] for bone in ordered], dtype=np.intp),
+                    moved=moved, props=manifest.get("props"),
+                    runtime=animation_keys.runtime_bones(rig, [dict(keyed_bones=sorted({mapping[bone] for bone in keyed if bone in mapping}))
+                                                                for keyed in body]),
+                    sequences=_renamed_sequences(manifest.get("sequences"), name, shown))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return None
+
+
+def body_targets(library, clip):
+    """The rig bones the clip's own motion drives: the mapped ones, less those a layer of the original filled."""
+    excluded = set(clip.get("excluded", ()))
+    return {other for bone, other in library["mapping"].items() if bone not in excluded}
 
 
 def _renamed_sequences(sequences, library, known):
