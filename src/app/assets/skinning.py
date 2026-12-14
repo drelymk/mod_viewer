@@ -4,8 +4,8 @@ from dataclasses import dataclass
 import struct
 
 from core.geometry.skinning import SkinningSource, decode_skinning
-from core.geometry.migoto_dump import parse_vertex_dump
 from . import paths
+from .dump_cache import read_vertex_dump
 from .rig import ATTACHMENT_NAMESPACE
 
 
@@ -89,7 +89,7 @@ def decode_captured_skinning(root, manifest, dumps=None):
     if isinstance(manifest, CapturedDumpSkinning):
         dump = dumps.get(manifest.file) if dumps is not None else None
         if dump is None:
-            dump = parse_vertex_dump(file, skinning_only=True)
+            dump = read_vertex_dump(file, skinning_only=True)
             if dumps is not None:
                 dumps[manifest.file] = dump
         if dump.blend_data is None:

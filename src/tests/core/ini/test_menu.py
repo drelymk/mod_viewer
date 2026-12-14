@@ -406,6 +406,30 @@ def test_conflicting_artwork_does_not_guess_and_reused_page_slots_remain_distinc
     assert [entry.get("image_file") for entry in changed.values()] == [None, "b.dds"] * 2
 
 
+def test_flag_split_dispatch_resolves_actions_and_keeps_artwork_local():
+    def cycle(var):
+        return (f"if $Apply\nif ${var} < 2\n${var} = ${var} + 1\nelse\n${var} = 0\n"
+                "endif\nendif\n")
+
+    content = _dispatch("Slot", [
+        (1, cycle("Alpha") + "if $Face\nps-t100 = ResourceFace1\nendif\n"
+            "if $Caption\nps-t100 = ResourceCaption1\nendif"),
+        (2, cycle("Beta") + "if $Face\nps-t100 = ResourceFace2\nendif"),
+        (3, "if $Apply\nendif\nif $Face\nps-t100 = ResourceFace3\nendif"),
+    ])
+    plates = _dispatch("Slot", [(slot, f"ps-t100 = ResourcePlate{slot}")
+                                for slot in (1, 2, 3)])
+    text = f"[CommandListContent]\n{content}[CommandListPlates]\n{plates}"
+    for name in ("Face1", "Face2", "Face3", "Caption1", "Plate1", "Plate2", "Plate3"):
+        text += f"[Resource{name}]\nfilename = {name.lower()}.dds\n"
+    menu = _menu(text)
+    assert {entry["var"]: (entry["values"], entry.get("image_file"))
+            for entry in menu.values()} == {
+        "Alpha": (["0", "1", "2"], None),       # icon and caption: ambiguous
+        "Beta": (["0", "1", "2"], "face2.dds"),  # unique own artwork
+    }
+
+
 @pytest.mark.parametrize("action,expected", [
     ("$Palette = $PALETTE + 1\nif $palette > 4\n$PALETTE = 1.0\nendif", ["1", "2", "3", "4"]),
     ("$Palette = $PALETTE - 1\nif $palette <= 0\n$PALETTE = 4.0\nendif", ["1", "2", "3", "4"]),

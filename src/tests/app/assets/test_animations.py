@@ -650,8 +650,8 @@ def test_text_dump_weights_parse_once_for_parts_sharing_a_file(tmp_path, monkeyp
     assert (only.positions, only.normals, only.uvs) == (None, None, None)
 
     calls = []
-    real = skinning.parse_vertex_dump
-    monkeypatch.setattr(skinning, "parse_vertex_dump", lambda *a, **k: calls.append(a) or real(*a, **k))
+    real = skinning.read_vertex_dump
+    monkeypatch.setattr(skinning, "read_vertex_dump", lambda *a, **k: calls.append(a) or real(*a, **k))
     parts = [CapturedDumpSkinning(dump.name, (0, 1)), CapturedDumpSkinning(dump.name, (2,))]
     shared = {}
     decoded = [decode_captured_skinning(str(tmp_path), part, shared) for part in parts]

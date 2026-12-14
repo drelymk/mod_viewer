@@ -31,6 +31,8 @@ _BUTTON_RE = re.compile(r'CommandListButton(\d+)(Left|Right)', re.I)
 _IMAGE_BINDING_RE = re.compile(r'ps-t100\s*=\s*(\S+)', re.I)
 _RUN_RE = re.compile(r'run\s*=\s*(CommandList.+?)\s*$', re.I)
 _RECT_BINDING_RE = re.compile(r'([xyzw]87)\s*=\s*(.*)', re.I)
+# A shader-stage slot bind (`ps-t100 = ResourceIcon`): it writes no variable.
+_SLOT_BIND_RE = re.compile(r'(?:[vhdgpc]s)-[tu]\d+\s*=\s*\S.*', re.I)
 
 _NEGATED_OP = {"==": "!=", "!=": "==", "<": ">=", ">=": "<", ">": "<=", "<=": ">"}
 
@@ -190,6 +192,21 @@ def _branch_image(nodes, resources):
                 for line in nodes if isinstance(line, str)]
     names = [match.group(1) for match in bindings if match]
     return _resource_file(resources, names[0]) if len(names) == 1 else None
+
+
+def _nested_image_bindings(nodes):
+    """Image names bound inside conditional blocks of one dispatch branch."""
+    names = []
+    for node in nodes:
+        if isinstance(node, str):
+            continue
+        for branch in node["branches"]:
+            for child in branch["body"]:
+                binding = (_IMAGE_BINDING_RE.fullmatch(child)
+                           if isinstance(child, str) else None)
+                names.extend([binding.group(1)] if binding
+                             else _nested_image_bindings([child]))
+    return names
 
 
 def _variable_images(blocks, resources, variables, region_vars=None, *, regions=None):
@@ -564,6 +581,23 @@ def _without_shader_refreshes(nodes):
     return result
 
 
+def _without_binding_blocks(nodes):
+    """Drop conditional blocks that only bind shader slots (render artwork).
+
+    Such a block cannot change any control variable, so a slot's click action
+    is the remaining blocks; a flag-split slot (`if $SetIcon` beside
+    `if $SetCondition`) then resolves like an unsplit one.
+    """
+    def binds_only(node):
+        if isinstance(node, str):
+            return not node or bool(_SLOT_BIND_RE.fullmatch(node))
+        return all(binds_only(child) for branch in node["branches"]
+                   for child in branch["body"])
+
+    return [node for node in nodes
+            if isinstance(node, str) or not binds_only(node)]
+
+
 def _resolved_steps(nodes, flow, section):
     """Normalize proven caller-supplied steps with matching finite wrap ranges."""
     result = []
@@ -599,7 +633,7 @@ def _resolve_actions(nodes, blocks, defaults, *, allow_effects=False,
         return None
     if flow is not None and section is not None:
         nodes = _resolved_steps(nodes, flow, section)
-    nodes = _without_shader_refreshes(nodes)
+    nodes = _without_binding_blocks(_without_shader_refreshes(nodes))
     lines = [line for line in _body_lines(nodes) if line]
     assignments = [_ASSIGN_RE.fullmatch(line) for line in lines]
     writers = {match.group(1).casefold() for match in assignments if match}
@@ -1044,6 +1078,7 @@ def extract_menu_toggles(sections, var_prefix=None, source=None,
     image_chains = []
     slot_groups = []
     missing_images = []
+    own_artwork = set()
     selectors = {}
     chains = {name: _slot_chains(parsed, image_chains)
               for name, parsed in blocks.items() if name.casefold() != 'present'}
@@ -1122,14 +1157,26 @@ def extract_menu_toggles(sections, var_prefix=None, source=None,
                 actions = _resolve_actions(nodes, lookup, defaults, allow_effects=True,
                                            require_finite=False, flow=flow, section=name)
                 if actions:
-                    parsed.append((slot_var, slot_value, actions))
+                    parsed.append((slot_var, slot_value, actions, nodes))
             if len(parsed) < _MIN_SLOTS:
                 continue
 
-            slot_groups.append({int(slot) for _selector, slot, _info in parsed})
+            slot_groups.append({int(slot) for _selector, slot, _info, _nodes in parsed})
             src = first_source(sections[name]) or {}
-            for selector, slot_value, actions in parsed:
-                add_actions(name, slot_value, actions, src=src, selector=selector)
+            for selector, slot_value, actions, nodes in parsed:
+                entry = add_actions(name, slot_value, actions, src=src, selector=selector)
+                # Flag-selected artwork nested in the slot's own branch (icon
+                # beside caption) belongs to that slot alone: use it when it is
+                # unique, otherwise leave the slot imageless rather than let a
+                # sibling chain's artwork stand in for it.
+                bindings = {binding.casefold(): binding
+                            for binding in _nested_image_bindings(nodes)}
+                if bindings:
+                    own_artwork.add(id(entry))
+                    image = (_resource_file(resources, next(iter(bindings.values())))
+                             if len(bindings) == 1 else None)
+                    if image:
+                        entry["image_file"] = image
 
     mouse_items = _mouse_button_items(sections, blocks, defaults, pressed)
     mouse_arrows = {}
@@ -1168,10 +1215,11 @@ def extract_menu_toggles(sections, var_prefix=None, source=None,
     images = _slot_images(image_chains, {info["slot"] for info in menu.values()},
                           slot_groups, resources)
     for info in menu.values():
-        if info.get("kind") != "mouse_region" and info["slot"] in images:
+        if (id(info) not in own_artwork and info.get("kind") != "mouse_region"
+                and info["slot"] in images):
             info["image_file"] = images[info["slot"]]
     missing_images = [(variable, info) for variable, info in missing_images
-                      if "image_file" not in info]
+                      if "image_file" not in info and id(info) not in own_artwork]
     variable_images = _variable_images(
         blocks.values(), resources, {variable for variable, _info in missing_images},
         regions=regions)
@@ -1180,7 +1228,7 @@ def extract_menu_toggles(sections, var_prefix=None, source=None,
             info["image_file"] = variable_images[variable]
     for key, selector in selectors.items():
         info = menu[key]
-        if 'image_file' in info:
+        if 'image_file' in info or id(info) in own_artwork:
             continue
         candidates = {_resource_file(resources, resource) for resource in
                       flow.artwork.get((selector, info['slot']), ())}

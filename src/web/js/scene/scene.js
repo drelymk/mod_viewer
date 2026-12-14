@@ -7,7 +7,7 @@ import { createCharacterShadowController } from './character-shadow-controller.j
 import { createEnvironmentController } from './environment.js';
 import { createKeyLightController } from './key-light-controller.js';
 import { resetOutlineProjectionReference, updateOutlineProjectionScale } from './outline-renderer.js';
-import { requestRender, setRenderCallback } from './render-scheduler.js';
+import { holdRendering, requestRender, setRenderCallback } from './render-scheduler.js';
 import { setCharacterShadowGeometryInvalidator, setCharacterShadowMapInvalidator } from './shadow-invalidation.js';
 import { createViewportRenderPipeline } from './viewport-render-pipeline.js';
 import { createViewGizmoController } from './view-gizmo-controller.js';
@@ -536,27 +536,49 @@ export function rotateModelHorizontalQuarterTurn(meshes = []) {
 
 // Build one object's shaders and pipelines without drawing it. `layersMask` is the
 // mask it will render with; a held object is projected under it only for the
-// synchronous start of compileAsync, which then builds nodes in yielding steps.
+// synchronous start of compileAsync, which then builds nodes in yielding steps. The
+// mirror floor's reflection pass has its own shaders, so it is warmed too while shown.
 export async function precompileObject(object, layersMask = object.layers.mask) {
   if (!isRendererAvailable()) return;
   const previous = object.layers.mask;
   object.layers.mask = layersMask;
-  let pending;
+  const pending = [];
   try {
-    pending = renderer.compileAsync(object, camera, scene);
+    pending.push(renderer.compileAsync(object, camera, scene));
+    pending.push(environmentController.compileReflection(object, camera));
   } finally {
     object.layers.mask = previous;
   }
-  await pending;
+  await Promise.all(pending);
 }
 
 // Wait for requested textures, then precompile each [object, layers mask] entry so
 // it first appears textured and without a shader-build stall.
 export async function prepareToDraw(entries, isCurrent) {
   await waitForModelTextures(isCurrent);
+  // One at a time: these warm while the viewport keeps drawing, and concurrent
+  // compiles would pack several shader builds between two frames.
   for (const [object, mask] of entries) {
     if (!isCurrent()) return;
     if (object.isMesh && mask) await precompileObject(object, mask);
+  }
+}
+
+// A newly displayed model's first frame would build every visible part's shaders
+// synchronously in each pass (one long stall). Hold viewport frames while they build
+// in yielding steps; the bound keeps a lost device from freezing the viewport.
+const MODEL_WARMUP_LIMIT_MS = 4000;
+export async function warmModelShaders(meshes) {
+  if (!isRendererAvailable()) return;
+  const release = holdRendering();
+  try {
+    const warm = Promise.all(meshes.filter((mesh) => mesh.visible).map((mesh) => precompileObject(mesh))).catch(
+      // The first frame builds whatever could not be precompiled.
+      (error) => console.warn('Could not prepare model shaders:', error),
+    );
+    await Promise.race([warm, new Promise((resolve) => setTimeout(resolve, MODEL_WARMUP_LIMIT_MS))]);
+  } finally {
+    release();
   }
 }
 

@@ -7,11 +7,11 @@ import re
 from dataclasses import dataclass
 
 from core.geometry.identity import normalize_geometry_hash
-from core.geometry.migoto_dump import (MigotoDumpError, pack_indices,
-                               parse_index_dump, parse_vertex_dump)
+from core.geometry.migoto_dump import MigotoDumpError, pack_indices
 from core.textures import normalize_texture_role
 
 from app.assets import opacity as asset_opacity, paths as asset_paths
+from app.assets.dump_cache import read_index_dump, read_vertex_dump
 from core.games.registry import asset_capability
 from app.assets.metadata import entries as _entries, texture_role
 from app.assets.skinning import capture_attachment, capture_dump_skinning
@@ -387,7 +387,7 @@ def _cached_index_dump(path, vertex_count, cache):
     if path not in cache:
         try:
             cache[path] = (
-                parse_index_dump(path, vertex_count=vertex_count), None)
+                read_index_dump(path, vertex_count=vertex_count), None)
         except MigotoDumpError as error:
             cache[path] = (None, error)
     return cache[path]
@@ -498,7 +498,7 @@ def _alignment_vertex(record, vertex_cache):
         return None
     if record.vb_file not in vertex_cache:
         try:
-            vertex_cache[record.vb_file] = parse_vertex_dump(record.vb_file)
+            vertex_cache[record.vb_file] = read_vertex_dump(record.vb_file)
         except MigotoDumpError:
             vertex_cache[record.vb_file] = None
     return vertex_cache[record.vb_file]
@@ -720,7 +720,7 @@ def load_hash_asset(asset_type, root, record, *, texture_source=None,
             continue
         try:
             if vb_file not in vb_cache or vb_cache[vb_file] is None:
-                vb_cache[vb_file] = parse_vertex_dump(vb_file)
+                vb_cache[vb_file] = read_vertex_dump(vb_file)
             vertex_dump = vb_cache[vb_file]
         except MigotoDumpError as error:
             warnings.append(_warning(

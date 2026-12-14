@@ -100,6 +100,12 @@
   (Night has no procedural floor; it also reflects its direction-only sky about the
   ground plane, with the same fade, in the backdrop shader rather than a pass; the
   model's reflection occludes that sky reflection, so stars and moon never show through it).
+  Precompiles warm the mirror pass too, at the nesting depth it last rendered at (three
+  keys render contexts by depth), and the mirror never draws while three precompiles.
+- A displayed model's visible parts precompile concurrently while viewport frames are held
+  (`holdRendering`, bounded) and the loading overlay stays up; the load itself continues.
+  Warm-ups that run while frames draw (Asset Fill, props) stay serial, so builds never pack
+  between two frames.
 - The movable key light's default (set at each model fit from the home camera) sits in front of the model,
   above the top of the frame and left of the view axis by the same amount, at a 45 degree elevation
   (a standing model's shadow is as long as it is tall, thrown 45 degrees back to the right), so its handle starts hidden; it

@@ -76,6 +76,9 @@
   aligned tuple cycle (single loop required). Unconditional constant assignments to
   variables no TextureOverride/ShaderOverride-reachable section reads (UI highlight
   state such as a last-clicked slot or time) are ignored; conditional writes never are.
+- A slot branch may split click action and artwork across flag blocks; blocks that
+  only bind shader slots never change controls and are skipped. Artwork nested in
+  the branch is that slot's own: use it only if unique, else leave it unresolved.
 - Slot and mouse menus share action resolution and artwork matching. Local helper
   calls are bounded and need proven finite cycles; latched buttons need matching
   press/release hit regions; keep paired button actions. Hit testing and drawing

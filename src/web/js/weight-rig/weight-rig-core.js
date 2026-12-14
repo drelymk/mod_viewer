@@ -912,23 +912,43 @@ export function unregisterWeightRigMesh(mesh) {
   notifyModelWeightChanged();
 }
 
-export function refreshWeightRigAfterShapeChange(mesh) {
-  const state = states.get(mesh);
-  const position = mesh?.geometry?.attributes?.position;
+/**
+ * Rebaseline every reshaped mesh after one control change. The model-wide rig,
+ * pose, detection and activation state is torn down once for the batch; each
+ * loaded mesh keeps its shaped geometry as its new skinning baseline.
+ */
+export function refreshWeightRigAfterShapeChanges(meshes) {
   invalidateHumanoidDetection();
   weightPickingSession?.clearPickedPoint();
-  if (!state?.loaded || !position) return false;
+  const shaped = [];
+  for (const mesh of meshes || []) {
+    const state = states.get(mesh);
+    const position = mesh?.geometry?.attributes?.position;
+    if (!state?.loaded || !position) continue;
+    const normal = mesh.geometry.attributes.normal;
+    shaped.push({
+      mesh,
+      state,
+      position,
+      normal,
+      positions: new Float32Array(position.array),
+      normals: normal ? new Float32Array(normal.array) : null,
+    });
+  }
+  if (!shaped.length) return false;
   const preservedRootSignatures = new Set(modelRigState.explicitRootSignatures);
   weightRigActivationSession?.invalidate();
-  const sourceKey = state.skinningSourceKey;
-  const shapedPositions = new Float32Array(position.array);
-  const normal = mesh.geometry.attributes.normal;
-  const shapedNormals = normal ? new Float32Array(normal.array) : null;
+  // Stopping animation and resetting the pose may write the previous rest pose back.
   rigAnimation.stop();
-  position.array.set(shapedPositions);
-  if (normal && shapedNormals) normal.array.set(shapedNormals);
-  const wasPhysicsEnabled = physicsRuntime.invalidateSource(sourceKey) || state.physicsEnabled;
-  if (sourceKey) sourceSkinningRigs.delete(sourceKey);
+  const physicsSourceKeys = new Set();
+  for (const entry of shaped) {
+    entry.position.array.set(entry.positions);
+    if (entry.normal && entry.normals) entry.normal.array.set(entry.normals);
+    const sourceKey = entry.state.skinningSourceKey;
+    const physicsWasEnabled = physicsRuntime.invalidateSource(sourceKey) || entry.state.physicsEnabled;
+    if (physicsWasEnabled && sourceKey) physicsSourceKeys.add(sourceKey);
+    if (sourceKey) sourceSkinningRigs.delete(sourceKey);
+  }
   if (modelSkinningRig) rigPoseRuntime?.resetPose({ request: false });
   rigModelSession?.invalidate();
   modelSkinningRig = null;
@@ -940,16 +960,20 @@ export function refreshWeightRigAfterShapeChange(mesh) {
   modelRigState.explicitRootSignatures = preservedRootSignatures;
   rigPresetSession?.clearLastApplyResult?.();
   notifyModelRigChanged();
-  const rebased = skinningRuntime.rebaseAfterShapeChange(mesh, {
-    positions: shapedPositions,
-    normals: shapedNormals,
-  });
-  if (wasPhysicsEnabled && physicsRuntime.getState().enabled && sourceKey) {
-    physicsRuntime.syncParticipants(new Set([sourceKey]));
+  let rebased = false;
+  const heatmapSourceKeys = new Set();
+  for (const entry of shaped) {
+    rebased =
+      skinningRuntime.rebaseAfterShapeChange(entry.mesh, { positions: entry.positions, normals: entry.normals }) ||
+      rebased;
+    if (entry.state.heatmapMode) heatmapSourceKeys.add(entry.state.skinningSourceKey);
+  }
+  if (physicsSourceKeys.size && physicsRuntime.getState().enabled) {
+    physicsRuntime.syncParticipants(physicsSourceKeys);
     physicsRuntime.wake();
   }
-  if (state.heatmapMode) {
-    skinningRuntime.updateModelWeightHeatmap(new Set([sourceKey]), modelWeightState.heatmapEnabled);
+  if (heatmapSourceKeys.size) {
+    skinningRuntime.updateModelWeightHeatmap(heatmapSourceKeys, modelWeightState.heatmapEnabled);
   }
   return rebased;
 }
