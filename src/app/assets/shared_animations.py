@@ -198,11 +198,27 @@ def catalog_id(library, clip):
     return "shared-" + hashlib.sha256(f"{library}/{clip}".encode()).hexdigest()[:16]
 
 
-def retarget(data, frames, library, rig):
-    """Frame-major (frames, rig bones, 7) rows: source motion on mapped joints, rig rest elsewhere."""
+def rest_row(bone, width=7):
+    """A rig bone's rest row: translation and rotation, plus scale for the 10-wide layout."""
+    return [*bone["translation"], *bone["rotation"], *bone["scale"]][:width]
+
+
+def needed_bones(library, keyed):
+    """The structural bones a clip's mapping must prove.
+
+    A library read from a partial rig (see ``from_original``) needs only the bones the rig carries: a
+    source bone the rig lacks has no descendant in it, so nothing there is left to animate.
+    """
+    chain = structural_bones(library["source"]["bones"], keyed)
+    present = library.get("present")
+    return chain if present is None else chain & present
+
+
+def retarget(data, frames, library, rig, width=7):
+    """Frame-major (frames, rig bones, width) rows: source motion on mapped joints, rig rest elsewhere."""
     source = len(library["source"]["bones"])
-    rows = np.frombuffer(data, "<f4", count=frames * source * 7).reshape(frames, source, 7)
-    rest = np.array([[*bone["translation"], *bone["rotation"]] for bone in rig["bones"]], dtype="<f4")
+    rows = np.frombuffer(data, "<f4", count=frames * source * width).reshape(frames, source, width)
+    rest = np.array([rest_row(bone, width) for bone in rig["bones"]], dtype="<f4")
     output = np.repeat(rest[np.newaxis], frames, axis=0)
     output[:, library["target_bones"]] = rows[:, library["source_bones"]]
     return output
@@ -236,10 +252,18 @@ def from_original(root, pointer, rig):
     leave to physics that deform *this* rig: the original's own manifest list is not used, since an outfit
     skins chains (cloth) its original's mesh does not. ``props`` is the original's raw manifest prop list,
     validated and placed by the catalog (``animations._original_props``).
+
+    A ``partial`` pointer (Unity outfits) names an original whose rig carries bones this one lacks: a rig is
+    extracted from the meshes the capture proved, so an outfit drops the original's unskinned helpers and adds
+    its own chains. The body is then proven by the bones both rigs have: each one in the original's core
+    (``core_bones``) must map, and a clip needs only its structural bones the rig carries (``needed_bones``).
+    The original's props stay with the original, whose clips carry no prop windows for this outfit.
     """
     try:
         relative, label = (pointer.get("asset"), pointer.get("label")) if isinstance(pointer, dict) else (None, None)
-        if not isinstance(relative, str) or not isinstance(label, str) or not 1 <= len(label) <= 64:
+        partial = pointer.get("partial", False) if isinstance(pointer, dict) else False
+        if (not isinstance(relative, str) or not isinstance(label, str) or not 1 <= len(label) <= 64
+                or type(partial) is not bool):
             return None
         asset = paths.safe_asset_dir(root, relative)
         animation = paths.safe_asset_dir(asset, "Animation") if asset else None
@@ -269,22 +293,30 @@ def from_original(root, pointer, rig):
                 layer = metadata.get("reference_layer")
                 layer = layer.get("bone_ids") if isinstance(layer, dict) else None
                 layer = layer if isinstance(layer, list) and all(type(bone) is int and 0 <= bone < count for bone in layer) else []
+                # A root-motion track rides on one bone, which has to exist in this rig for the clip to play.
+                motion = metadata.get("root_motion")
+                motion = None if motion is None else motion.get("bone") if isinstance(motion, dict) else -1
                 candidates.append((dict(id=key, name=name, file=file, duration=duration, keyed_bones=sorted(keyed)),
-                                   metadata.get("sha256"), set(layer)))
+                                   metadata.get("sha256"), set(layer), motion))
+        names = {bone["name"] for bone in rig["bones"]}
+        present = {number for number, bone in enumerate(source["bones"]) if bone["name"] in names} if partial else None
         if identical:
-            mapping, clips = {bone: bone for bone in range(count)}, [clip for clip, _, _ in candidates]
+            mapping = {bone: bone for bone in range(count)}
+            clips = [clip for clip, _, _, motion in candidates if motion is None or motion in mapping]
             moved = [bone for bone, (a, b) in enumerate(zip(source["bones"], rig["bones"])) if not same_rest(a, b)]
             body = [clip["keyed_bones"] for clip in clips]
         else:
             mapping = bone_mapping(source["bones"], rig["bones"])
-            bodies = [[bone for bone in clip["keyed_bones"] if bone not in layer] for clip, _, layer in candidates]
+            bodies = [[bone for bone in clip["keyed_bones"] if bone not in layer] for clip, _, layer, _ in candidates]
             clips, body = [], []
-            for (clip, _, layer), keyed in zip(candidates, bodies):
-                if structural_bones(source["bones"], keyed) <= set(mapping):
+            for (clip, _, layer, motion), keyed in zip(candidates, bodies):
+                chain = structural_bones(source["bones"], keyed)
+                if (chain if present is None else chain & present) <= set(mapping) and (motion is None or motion in mapping):
                     clips.append(dict(clip, excluded=sorted(layer)))
                     body.append(keyed)
             # A skin that does not carry the original's whole body is another character, not its outfit.
-            if not core_bones(dict(bones=source["bones"], clips=[dict(keyed_bones=keyed) for keyed in bodies])) <= set(mapping):
+            core = core_bones(dict(bones=source["bones"], clips=[dict(keyed_bones=keyed) for keyed in bodies]))
+            if partial and 0 not in mapping or not (core if present is None else core & present) <= set(mapping):
                 return None
             moved = []
         if not clips:
@@ -294,13 +326,13 @@ def from_original(root, pointer, rig):
         shown = {clip["id"] for clip in clips}
         # Layers baked against one build of the original's clips never apply to another.
         fingerprint = hashlib.sha256(json.dumps(
-            [source["id"], [[clip["id"], sha] for clip, sha, _ in candidates if clip["id"] in shown]]).encode()).hexdigest()
+            [source["id"], [[clip["id"], sha] for clip, sha, _, _ in candidates if clip["id"] in shown]]).encode()).hexdigest()
         return dict(name=name, directory=animation, label=label, clips=clips, fingerprint=fingerprint,
                     source=dict(id=source["id"], bones=source["bones"]), mapping=mapping,
                     source_bones=np.array(ordered, dtype=np.intp), target_bones=np.array([mapping[bone] for bone in ordered], dtype=np.intp),
-                    moved=moved, props=manifest.get("props"),
-                    runtime=animation_keys.runtime_bones(rig, [dict(keyed_bones=sorted({mapping[bone] for bone in keyed if bone in mapping}))
-                                                                for keyed in body]),
+                    moved=moved, props=None if partial else manifest.get("props"), present=present,
+                    runtime=None if partial else animation_keys.runtime_bones(
+                        rig, [dict(keyed_bones=sorted({mapping[bone] for bone in keyed if bone in mapping})) for keyed in body]),
                     sequences=_renamed_sequences(manifest.get("sequences"), name, shown))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return None

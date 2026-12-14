@@ -35,6 +35,10 @@ class AuthoredComponentOverride:
     section: str
     asset_identity_evidence: bool = True
     handling_skip: bool = False
+    # Resource the section's texture-only hook binds as diffuse for every draw
+    # of this hash/range. Only an unconditional binding is recorded: a
+    # conditional or null one is unresolved, so the original texture stays.
+    diffuse_resource: str | None = None
 
     @property
     def key(self):
@@ -116,6 +120,13 @@ def collect_component_overrides(sections, ini_path):
         texture_only = texture_only and not info.get("index_binding_history")
         component_identity = explicit_asset_identity or (
             not auxiliary_geometry and (handling_skip or not texture_only))
+        diffuse_resource = None
+        history = info.get("diffuse_history_at_end") or []
+        if (texture_only and not component_identity and history
+                and not any(item.get("cond") for item in history)):
+            resource = str(history[-1].get("res") or "")
+            if resource and resource.casefold() != "null":
+                diffuse_resource = resource
         draw_matches = [
             item.geometry_match
             for item in info.get("draws", ())
@@ -173,6 +184,7 @@ def collect_component_overrides(sections, ini_path):
                 section=str(section),
                 asset_identity_evidence=item_identity,
                 handling_skip=handling_skip,
+                diffuse_resource=None if item_identity else diffuse_resource,
             ))
     return tuple(result)
 

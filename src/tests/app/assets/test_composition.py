@@ -1,5 +1,8 @@
 """Coverage planning regressions for explicit original Asset filling."""
 
+from dataclasses import replace
+from types import SimpleNamespace
+
 import pytest
 
 from app.assets import composition as asset_composition
@@ -143,6 +146,59 @@ def test_texture_only_geometry_replacement_and_skip_coverage_lifecycle(
     helper.pop()
     restored = asset_composition.plan_missing_asset_parts(context)
     assert restored.to_dict() == plan.to_dict()
+
+
+def test_texture_only_hook_diffuse_binds_restored_part_unless_ambiguous(
+        tmp_path, monkeypatch):
+    index = _index(_geometry("aaaaaaaa", (0, 12), (300, 24)),
+                   _geometry("bbbbbbbb", (0, 6)))
+    monkeypatch.setattr(asset_index, "load_index",
+                        lambda _type, _root: index)
+    (tmp_path / "Face.dds").write_bytes(b"dds")
+    (tmp_path / "Other.dds").write_bytes(b"dds")
+    context = _context(tmp_path, {
+        "mod.ini": _zzmi("bbbbbbbb") + (
+            "[TextureOverrideFace]\n"
+            "hash = aaaaaaaa\n"
+            "Resource\\ZZMI\\Diffuse = ref ResourceFace\n"
+            "run = CommandList\\ZZMI\\SetTextures\n"
+            "[ResourceFace]\n"
+            "filename = Face.dds\n"),
+    })
+    plan = asset_composition.plan_missing_asset_parts(context)
+    assert [(hook.geometry_hash, hook.first_index, hook.filename)
+            for hook in plan.texture_hooks] == [("aaaaaaaa", None, "Face.dds")]
+
+    def restored():
+        return [SimpleNamespace(geometry_hash=part.geometry_hash,
+                                first_index=part.first_index, textures={})
+                for part in plan.missing_parts]
+
+    registered = []
+
+    def register(path, role):
+        registered.append(role)
+        return "/texture/face"
+
+    parts = restored()
+    applied = asset_composition.apply_texture_hooks(
+        parts, plan, context.source, register)
+    assert applied == len(parts) == 2
+    texture = parts[0].textures["diffuse"]
+    assert (texture.key, texture.uri) == ("diffuse::Face.dds", "/texture/face")
+    assert registered == ["diffuse", "diffuse"]
+
+    ambiguous = replace(plan, texture_hooks=(
+        *plan.texture_hooks,
+        asset_composition.AssetTextureHook("aaaaaaaa", 300, "Other.dds")))
+    parts = restored()
+    assert asset_composition.apply_texture_hooks(
+        parts, ambiguous, context.source, register) == 1
+    assert [bool(part.textures) for part in parts] == [True, False]
+    missing_file = replace(plan, texture_hooks=(
+        asset_composition.AssetTextureHook("aaaaaaaa", None, "Gone.dds"),))
+    assert asset_composition.apply_texture_hooks(
+        restored(), missing_file, context.source, register) == 0
 
 
 @pytest.mark.parametrize("lines, expected", [

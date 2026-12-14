@@ -64,6 +64,7 @@ def test_asset_fill_uses_non_replacing_publication(monkeypatch):
         root = "asset-root"
         asset = {"path": "asset-01"}
         missing_parts = ("hair",)
+        texture_hooks = ()
 
         def to_dict(self):
             return {"status": self.status, "coverage": {}}

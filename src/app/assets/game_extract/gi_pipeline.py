@@ -11,7 +11,7 @@ from app.assets.animation_morphs import idle_blink
 from app.assets.animations import read_clip
 from core.games.registry import extraction_profile
 from . import (animator_sequences, gi_animation, gi_index, gi_opacity, gi_props, gi_runtime, gi_skill_objects, twin_parts, unity_index,
-               unity_morphs, unity_native, unity_props, unity_rig)
+               unity_morphs, unity_native, unity_original, unity_props, unity_rig)
 from .mecanim import HumanSolver
 from .pipeline import (MAX_LIBRARY_BYTES, clip_id, document, manifest_props, preserve_library, report_props, rest_worlds, reusable_clip_key,
                        write_document)
@@ -350,6 +350,10 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     opacity_objects, opacity_unread, opacity_error = gi_opacity.component_opacity(client, index, chosen, captured, routed, cancel)
     manifest = dict(format="mod-viewer-animations", version=1, skeleton_id=rig["id"], clips=list(entries.values()),
                     sequences=sequences, runtime_bones=animation_keys.runtime_bones(rig, existing.values()))
+    # A costume also plays the clips of its extracted base character, read in place.
+    original = unity_original.find(root, gi_runtime.EXTRACTION, chosen["family"], rig)
+    if original:
+        manifest["original"] = original[0]
     if props:
         manifest["props"] = manifest_props(props)
     # Clips without facial curves borrow one shared blink face; none is needed when any clip carries one.
@@ -360,7 +364,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
     opacity_sidecar.write(output, opacity_objects)
     report = dict(format="mod-viewer-rig-extraction", version=1, game=gi_runtime.EXTRACTION, skeleton_id=rig["id"], skeleton=chosen["source"],
-                  meshes=chosen["meshes"], proven_components=len(chosen["matched"]),
+                  family=chosen["family"], meshes=chosen["meshes"], proven_components=len(chosen["matched"]),
                   attachments=sum(1 for palette in chosen["matched"].values() if "attachment" in palette),
                   unmatched_components=len(captured) - len(chosen["matched"]), bones=len(rig["bones"]),
                   controller=gi_index.identity(controller_row), states=len(controller.get("states") or []),
@@ -377,6 +381,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                   unread_opacity=opacity_unread, **({"opacity_error": opacity_error} if opacity_error else {}),
                   **({"prop_error": prop_error} if prop_error else {}),
                   **({"skill_object_error": object_error} if object_error else {}),
+                  **({"shared_from": original[0]["asset"], "shared_clips": len(original[1]["clips"])} if original else {}),
                   **({"posed_bones": chosen["posed"]} if chosen["posed"] else {}))
     write_document(output / "RigExtraction.json", report, 4 * 1024 * 1024)
     return report, fingerprints

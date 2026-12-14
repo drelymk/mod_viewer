@@ -250,36 +250,44 @@ def _read_shared_clip(library, entry, rig, animation_dir=None):
     # other shared clip (another character's library, or a skin extracted without targets) plays skeletal only.
     own = library.get("skin_morphs")
     raw, data, _ = _read_clip(library["directory"], entry, library["source"], full_validation=False, skeletal_only=True)
-    if raw["version"] != 1 or raw.get("root_motion") is not None:
-        raise ValueError("Shared animations carry only skeletal tracks.")
+    width = 7 if raw["version"] == 1 else 10
     morphs = raw.pop("morphs", None)
     names = morph_names(morphs) if own is not None else []
-    morph_data, tail = None, b""
+    # After the bone table come the weight columns, then a root-motion track when the clip has one.
+    bone_bytes = raw["frame_count"] * raw["bone_count"] * width * 4
+    tail = data[bone_bytes + raw["frame_count"] * len(morph_names(morphs)) * 4:]
+    morph_data = None
     if names:
         raw["morphs"] = {**own, "names": names}
         morph_data = read_morphs(animation_dir, raw["morphs"], full_validation=False)
-        # The weight columns follow the bone table (root motion is refused above).
-        tail = data[raw["frame_count"] * raw["bone_count"] * 28:]
+        tail = data[bone_bytes:]
     keyed = animation_keys.bone_list(raw.get("keyed_bones"), raw["bone_count"])
     mapping = library["mapping"]
     # Bones an original's clip drives with a ribbon layer of its own belong to its skeleton's chains, never to this rig.
     excluded = entry.get("excluded")
     if keyed is not None and excluded:
         keyed = [bone for bone in keyed if bone not in excluded]
-    if keyed is None or not shared_animations.structural_bones(library["source"]["bones"], keyed) <= set(mapping):
+    if keyed is None or not shared_animations.needed_bones(library, keyed) <= set(mapping):
         raise ValueError("Shared animation does not match the loaded rig.")
-    frames = shared_animations.retarget(data, raw["frame_count"], library, rig)
+    motion = raw.get("root_motion")
+    if motion is not None:
+        # The track keeps its bone-local rows; only the bone it rides on changes rig.
+        bone = mapping.get(_root_motion_bone(motion, len(library["source"]["bones"])))
+        if bone is None:
+            raise ValueError("Shared animation root motion does not match the loaded rig.")
+        raw["root_motion"] = {"bone": bone}
+    frames = shared_animations.retarget(data, raw["frame_count"], library, rig, width)
     held = sorted(mapping[bone] for bone in excluded or () if bone in mapping)
     if held:
-        frames[:, held] = [[*rig["bones"][bone]["translation"], *rig["bones"][bone]["rotation"]] for bone in held]
+        frames[:, held] = [shared_animations.rest_row(rig["bones"][bone], width) for bone in held]
     # A bone whose rest pose differs between the two meshes holds this rig's rest in clips that do not key it.
     unkeyed = sorted(set(library.get("moved", ())) - set(keyed))
     if unkeyed:
-        frames[:, unkeyed] = [[*rig["bones"][bone]["translation"], *rig["bones"][bone]["rotation"]] for bone in unkeyed]
+        frames[:, unkeyed] = [shared_animations.rest_row(rig["bones"][bone], width) for bone in unkeyed]
     keyed = {mapping[bone] for bone in keyed if bone in mapping}
     layer = entry.get("layer")
     if layer is not None:
-        if layer["frame_count"] != raw["frame_count"] or not animation_dir:
+        if layer["frame_count"] != raw["frame_count"] or not animation_dir or width != 7:
             raise ValueError("The ribbon layer does not match its shared animation.")
         bones = layer["bone_ids"]
         size = raw["frame_count"] * len(bones) * 28
@@ -684,8 +692,14 @@ class AnimationSessions:
                             and not shared_animations.body_targets(library, clip).intersection(layer["bone_ids"])):
                         entry["layer"] = layer
                     entries[key] = entry
-            # A skin's own manifest has no sequences; it lists the original's under the shared clip ids.
-            sequences = _sequences(origin["sequences"] if origin else raw.get("sequences") if raw else None, entries)
+            # The original's sequences list under the shared clip ids, after the Asset's own (a skin on the original's
+            # Skeleton has none; an outfit with a rig of its own may); one repeating an own id is left out.
+            sequences = raw.get("sequences") if raw else None
+            if origin and origin["sequences"]:
+                own_ids = {item.get("id") for item in sequences if isinstance(item, dict)} if isinstance(sequences, list) else set()
+                sequences = ((sequences if isinstance(sequences, list) else [])
+                             + [item for item in origin["sequences"] if item.get("id") not in own_ids])[:256]
+            sequences = _sequences(sequences, entries)
             if not entries or not is_current():
                 return empty
             token = uuid.uuid4().hex

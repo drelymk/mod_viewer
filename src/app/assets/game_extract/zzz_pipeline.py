@@ -7,7 +7,7 @@ from pathlib import Path
 from app.assets import animation_keys, opacity as opacity_sidecar
 from app.assets.animations import compact_clip, read_clip
 from core.games.registry import extraction_profile
-from . import animator_sequences, unity_animation, unity_index, zzz_index, zzz_layers, unity_morphs, unity_props, zzz_opacity, zzz_runtime, zzz_siblings
+from . import animator_sequences, unity_animation, unity_index, unity_original, zzz_index, zzz_layers, unity_morphs, unity_props, zzz_opacity, zzz_runtime, zzz_siblings
 from .pipeline import MAX_LIBRARY_BYTES, manifest_props, report_props, clip_id, document, preserve_library, reusable_clip_key, write_document
 from .runtime import ExtractionCancelled, check_cancelled, clear_samples
 from .unity_native import capture
@@ -350,15 +350,23 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     except (ValueError, KeyError, TypeError, OSError) as error:
         prop_error = str(error) if isinstance(error, ValueError) else "The props could not be extracted."
     opacity_objects, opacity_unread, opacity_error = zzz_opacity.component_opacity(client, index, chosen, captured, cancel)
+    # The bones an outfit's skin layer owns (its cloth chains) run on the game's physics in the body clips it overlays.
+    hash_to_bone = unity_animation.hash_bones(avatar)
+    owned = {hash_to_bone[path] for job in jobs for path in job["mask"] if path in hash_to_bone}
     manifest = dict(format="mod-viewer-animations", version=1, skeleton_id=rig["id"],
                     clips=list(entries.values()), sequences=sequences,
-                    runtime_bones=animation_keys.runtime_bones(rig, existing.values()))
+                    runtime_bones=animation_keys.runtime_bones(rig, existing.values(), owned))
+    # An outfit also plays the clips of its extracted original character, read in place.
+    original = unity_original.find(root, zzz_runtime.EXTRACTION, chosen["family"], rig)
+    if original:
+        manifest["original"] = original[0]
     if props:
         manifest["props"] = manifest_props(props)
     write_document(library / "manifest.json", manifest, 1024 * 1024)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
     opacity_sidecar.write(output, opacity_objects)
     report = dict(format="mod-viewer-rig-extraction", version=1, game=zzz_runtime.EXTRACTION, skeleton_id=rig["id"], skeleton=chosen["source"],
+                  family=chosen["family"],
                   meshes=chosen["meshes"], proven_components=len(chosen["matched"]), unmatched_components=len(captured) - len(chosen["matched"]),
                   bones=len(rig["bones"]), clips=len(entries), imported=imported, secondary=0, sequences=len(sequences), skipped=len(skipped),
                   skipped_details=skipped, animations=provenance,
@@ -366,6 +374,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                   skipped_props=skipped_props, opacity_components=sum(len(rows) for rows in opacity_objects.values()),
                   unread_opacity=opacity_unread, **({"opacity_error": opacity_error} if opacity_error else {}),
                   **({"prop_error": prop_error} if prop_error else {}),
+                  **({"shared_from": original[0]["asset"], "shared_clips": len(original[1]["clips"])} if original else {}),
                   **({"posed_bones": chosen["posed"]} if chosen["posed"] else {}))
     write_document(output / "RigExtraction.json", report, 4 * 1024 * 1024)
     return report, fingerprints

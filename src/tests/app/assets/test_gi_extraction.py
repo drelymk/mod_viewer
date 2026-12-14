@@ -675,6 +675,22 @@ def test_gi_build_layers_controller_states_and_keeps_clip_identity(tmp_path):
     assert json.loads((tmp_path / "again/Animation/manifest.json").read_text())["sequences"] == [sequence]
 
 
+def test_gi_build_links_a_costume_to_the_original_character_it_proves(tmp_path, monkeypatch):
+    root, asset, record, rows, client = animated_fixture(tmp_path)
+    asked = []
+    link = dict(asset="Original", label="Original", partial=True)
+    monkeypatch.setattr(gi_pipeline.unity_original, "find",
+                        lambda *args: asked.append(args) or (link, dict(clips=[{}, {}, {}])))
+    report, _ = gi_pipeline.build(client, root, record, tmp_path / "linked", None, lambda *_: None, threading.Event(), rows)
+    [(folder, game, family, rig)] = asked
+    assert (folder, game, family) == (root, "gi", report["family"]) and family and rig["bones"]
+    assert (report["shared_from"], report["shared_clips"]) == ("Original", 3)
+    assert json.loads((tmp_path / "linked/Animation/manifest.json").read_text())["original"] == link
+    monkeypatch.setattr(gi_pipeline.unity_original, "find", lambda *args: None)
+    report, _ = gi_pipeline.build(client, root, record, tmp_path / "alone", None, lambda *_: None, threading.Event(), rows)
+    assert "shared_from" not in report and "original" not in json.loads((tmp_path / "alone/Animation/manifest.json").read_text())
+
+
 def sequence_edge(dest, *conditions, exit_time=1.0, has_exit=False, fade=0.0, fixed=False, offset=0.0):
     return dict(dest=dest, duration=fade, offset=offset, exit_time=exit_time, has_exit_time=has_exit,
                 fixed_duration=fixed, conditions=[dict(param=param, mode=mode, threshold=value)

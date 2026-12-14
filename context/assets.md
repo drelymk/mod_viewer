@@ -84,6 +84,9 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
   hashes never establish component identity. Once one Asset is uniquely selected,
   explicit skips also cover its matching ranges alongside auxiliary VB bindings,
   but those hashes cannot select a different Asset.
+- A restored part takes the diffuse its texture-only mod hook binds (unconditional,
+  non-null, existing mod file, published as the mod's own `diffuse::` key). Conditional,
+  null, missing or conflicting files stay unresolved and keep the Asset texture.
 - Filling needs one unique Asset, keeps component/range provenance and is
   session-only (removed on reload/switch). Asset fill in mods is preview-only;
   direct Asset previews never fill.

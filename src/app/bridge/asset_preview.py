@@ -19,7 +19,7 @@ from app.assets.animations import AnimationSessions
 from app.assets.skinning import attachment_skinning, decode_captured_skinning
 from app.assets.rig import game_attachment, resolve_game_rig
 from app.assets.resolver import AssetComponentBinding
-from app.assets.composition import plan_missing_asset_parts
+from app.assets.composition import apply_texture_hooks, plan_missing_asset_parts
 from app.assets.loader.models import build_asset_fill_payload
 from app.runtime import server
 from app.session import edit as edit_session
@@ -397,12 +397,19 @@ class AssetPreview:
                 return summary
 
             geometry = GeometryBlob()
-            publication = server.begin_texture_publication(folder_path)
+            mod_source = getattr(context, "source", None)
+            if getattr(mod_source, "virtual", False):
+                publication = server.begin_texture_publication(
+                    folder_path, source=mod_source)
+            else:
+                publication = server.begin_texture_publication(folder_path)
             try:
                 loaded = asset_loader.load_asset_parts(
                     plan.asset_type, plan.root, plan.asset,
                     texture_source=publication.register,
                     part_filter=set(plan.missing_parts))
+                apply_texture_hooks(
+                    loaded.parts, plan, mod_source, publication.register)
                 payload = build_asset_fill_payload(
                     plan.asset_type, plan.root, plan.asset, loaded.parts,
                     geometry=geometry, warnings=loaded.warnings)

@@ -56,6 +56,11 @@ Rules every game backend follows. Per-game proof lives in
   never the bones a clip's `reference_layer` names (the original's chain motion): they hold the rig's rest, and the skin's
   own `Rib_<clip>` layers are baked against the original's clips (`shared_layers.extract(original=...)`) and keyed by the
   library `fingerprint`. A skin that lacks the original's whole body is refused.
+- Genshin and ZZZ outfits (own Avatar, own rig) always convert their own clips and also share the extracted
+  original character's (`unity_original.find`, manifest `original` with `partial`, report `family`,
+  `shared_from`). Names only pick candidates: the outfit's Avatar family continues the original's at `_` or
+  `Costume`, the longest first, from the original's recorded family (ZZZ falls back to its clip names). The
+  bones prove it (`shared_animations.from_original`); no proven original leaves the outfit as it was, never an error.
 
 ## Reading game files for analysis
 

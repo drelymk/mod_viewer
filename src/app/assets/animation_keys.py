@@ -64,15 +64,17 @@ def skinned_bones(rig):
     return skinned
 
 
-def runtime_bones(rig, clips):
+def runtime_bones(rig, clips, owned=()):
     """Bones the clips leave to the game runtime (physics chains).
 
     ``clips`` are clip metadata dicts; those without a valid ``keyed_bones``
     list record no evidence. A bone is runtime-driven when its nearest
     non-runtime ancestor (the anchor) is keyed by at least one clip and the bone
     itself is keyed by at most RUNTIME_KEY_SHARE of the clips that key the
-    anchor. Only chains that deform skin are kept: a runtime bone survives if
-    it, or a runtime descendant, appears in a rig component or skin binding.
+    anchor. ``owned`` bones are runtime-driven whatever the key counts: chains an
+    outfit's own skin layer animates, which the body clips it overlays leave to
+    the runtime. Only chains that deform skin are kept: a runtime bone survives
+    if it, or a runtime descendant, appears in a rig component or skin binding.
     """
     bones = rig["bones"]
     count = len(bones)
@@ -82,12 +84,13 @@ def runtime_bones(rig, clips):
             counts[bone] += 1
     runtime = [False] * count
     anchor = [-1] * count
+    owned = set(owned)
     for index, bone in enumerate(bones):
         parent = bone["parent"]
         if parent < 0:
             continue
         anchor[index] = anchor[parent] if runtime[parent] else parent
-        runtime[index] = counts[anchor[index]] > 0 and counts[index] <= RUNTIME_KEY_SHARE * counts[anchor[index]]
+        runtime[index] = index in owned or (counts[anchor[index]] > 0 and counts[index] <= RUNTIME_KEY_SHARE * counts[anchor[index]])
     skinned = skinned_bones(rig)
     keep = [False] * count
     for index in reversed(range(count)):

@@ -230,6 +230,22 @@ filename = blend.buf
     preview.clear_loaded_model()
 
 
+def test_zzz_build_links_an_outfit_to_the_original_character_it_proves(tmp_path, monkeypatch):
+    root, asset, record, avatar, mesh, rows, client = fixture(tmp_path)
+    asked = []
+    link = dict(asset="Original", label="Original", partial=True)
+    monkeypatch.setattr(zzz_pipeline.unity_original, "find",
+                        lambda *args: asked.append(args) or (link, dict(clips=[{}, {}])))
+    report, _ = zzz_pipeline.build(client, root, record, tmp_path / "linked", "Character01", lambda *_: None, threading.Event(), rows)
+    [(folder, game, family, rig)] = asked
+    assert (folder, game, family, len(rig["bones"])) == (root, "zzz", report["family"], 3) and family
+    assert (report["shared_from"], report["shared_clips"]) == ("Original", 2)
+    assert json.loads((tmp_path / "linked/Animation/manifest.json").read_text())["original"] == link
+    monkeypatch.setattr(zzz_pipeline.unity_original, "find", lambda *args: None)
+    report, _ = zzz_pipeline.build(client, root, record, tmp_path / "alone", "Character01", lambda *_: None, threading.Event(), rows)
+    assert "shared_from" not in report and "original" not in json.loads((tmp_path / "alone/Animation/manifest.json").read_text())
+
+
 @pytest.mark.parametrize("short_names", [False, True])
 def test_zzz_package_reimport_and_exact_capture_admission_lifecycle(tmp_path, short_names):
     root, asset, record, avatar, mesh, rows, client = fixture(tmp_path)

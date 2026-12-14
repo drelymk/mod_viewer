@@ -525,6 +525,15 @@ def test_runtime_bones_follow_keyed_evidence_and_skinning(keyed_sets, skinned, e
     assert animation_keys.runtime_bones(_runtime_rig(skinned), clips) == expected
 
 
+def test_owned_chains_run_where_a_skin_layer_keys_them_in_most_clips():
+    # A skin layer keys the chain in most clips (so the key share hides it); the unlayered body clips leave it free.
+    clips = [dict(keyed_bones=sorted(_RUNTIME_CORE | {4, 5}))] * 8 + [dict(keyed_bones=sorted(_RUNTIME_CORE))] * 2
+    rig = _runtime_rig(_RUNTIME_SKINNED)
+    assert animation_keys.runtime_bones(rig, clips) == []
+    assert animation_keys.runtime_bones(rig, clips, owned={4, 5}) == [4, 5]
+    assert animation_keys.runtime_bones(_runtime_rig({0, 1, 2, 3}), clips, owned={4, 5}) == []
+
+
 @pytest.mark.parametrize("value, expected", [
     ([1, 0], [0, 1]),
     ([], []),

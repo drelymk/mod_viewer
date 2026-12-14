@@ -171,9 +171,10 @@ and props as the viewer plays them. How each game produces them is in the
   stay unmapped. Structural bones are the root plus keyed bones with a keyed child.
   A library applies only when the structural chain keyed by more than half its
   clips maps; a clip only when its own chain maps. Unmapped bones hold rest.
-- Shared clips carry no morphs or root motion (source morph weights are skipped, a root-motion
-  clip is refused; a skin's original clips instead apply the skin's own extracted morph targets),
-  may use the library blink and report only mapped keyed bones. Invalid libraries are skipped independently; discovery
+- Shared clips carry no morphs (source weights are skipped; a skin's original clips apply the
+  skin's own extracted targets); a WWMI library refuses a root-motion clip, an original's v2 clips
+  keep their track on the remapped bone (no bone, no clip). They may use the library blink
+  and report only mapped keyed bones. Invalid libraries are skipped independently; discovery
   validates manifests without per-clip checks; loads keep bounded contained reads.
 - Every compatible set is listed (which one a character uses is unreadable gameplay
   configuration); overlapping clip names stay distinct per set. Entries carry
@@ -185,10 +186,14 @@ and props as the viewer plays them. How each game produces them is in the
   with none). Store only tracks outside the clip's mapped joints under
   `Animation/SharedLayers/` (content-addressed TQ rows), listed as `shared_layers`
   with deduplicated `shared_layer_masks` and the library fingerprint; a layer
-  applies only to that exact library build. The shared-clip secondary pool is
-  `layer_bones` plus `runtime_bones` minus mapped joints; a clip's
-  `secondary_bones` are that pool minus its mapped keys and baked layer. Asset clips
-  keep `runtime_bones` minus keys.
+  applies only to that exact library build. The shared-clip pool is `layer_bones` plus
+  `runtime_bones` minus mapped joints; a clip's
+  `secondary_bones` are that pool minus its mapped keys and baked layer. Asset clips keep
+  `runtime_bones` minus keys.
+- A `partial` original pointer (Unity outfits) proves the body by the bones both rigs have:
+  the root and each core bone the rig carries map; a clip needs only its structural bones the rig
+  carries (`needed_bones`); its pool is the Asset's own. Props stay with the original;
+  its sequences follow the Asset's own.
 
 ## Props (all games)
 

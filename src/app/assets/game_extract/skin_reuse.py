@@ -33,7 +33,8 @@ def indexed_assets(root, extraction):
     return [Path(folder) for folder in folders if folder]
 
 
-def _report(asset):
+def read_report(asset):
+    """An extracted Asset's ``RigExtraction.json`` (bounded), or ``{}`` when it has none."""
     file = paths.safe_asset_path(str(asset), "RigExtraction.json")
     if not file or Path(file).stat().st_size > 4 * 1024 * 1024:
         return {}
@@ -52,7 +53,7 @@ def find_original(root, candidates, skeleton, rig, name):
     matched = False
     for asset in candidates:
         try:
-            report = _report(asset)
+            report = read_report(asset)
             relative = Path(asset).resolve().relative_to(Path(root).resolve()).as_posix()
         except (OSError, ValueError):
             continue
