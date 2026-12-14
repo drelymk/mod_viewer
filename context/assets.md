@@ -37,6 +37,9 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
   roles.
 - Report recoverable part failures as warnings; fail only when no renderable part
   survives.
+- Asset text dumps (fill, rig morph proof, captured weights) parse through
+  `app.assets.dump_cache`: a bounded process-wide LRU keyed by absolute path, size,
+  mtime and parse options. Parsed dumps are frozen and shared; errors are never cached.
 
 ## Saving texture choices
 

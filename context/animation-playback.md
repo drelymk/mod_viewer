@@ -60,7 +60,7 @@ and props as the viewer plays them. How each game produces them is in the
   Switching clips freezes the displayed pose until the replacement is ready, then
   starts at zero, keeping only active and incoming clips; failures still release
   ownership and restore the baseline.
-- Clip GPU skinning compiles its compute pipeline (and warms the main-pass render
+- Clip GPU skinning compiles its compute pipeline (and warms the main- and mirror-pass render
   shaders on an undrawn stand-in) asynchronously; meshes keep their own buffers
   until every pending pipeline is ready, then all bind and dispatch together. A
   selected clip's clock starts only after that first pose (`animationComputeSettled`).
@@ -200,7 +200,8 @@ and props as the viewer plays them. How each game produces them is in the
   not yet held, otherwise just the clip's track/windows) after checksum/range checks.
   Loads are serialized, so releasing the previous call's URLs never cuts a fetch;
   textures go through one publication per animation session. Prop failures never
-  block clips.
+  block clips. Texture checksum results are memoized per file identity
+  (`app.assets.verified_files`), so later sessions of the Asset skip rereading them.
 - Playback skins props with each clip's bone deltas outside the editable rig and
   shows them only while a clip is applied (never at rest, in manual posing or after
   Stop), following the body mesh's model transform. Textured props use the body's

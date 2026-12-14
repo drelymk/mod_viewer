@@ -706,6 +706,34 @@ def test_outline_zoom_keeps_distant_edges_visible_and_restores_reference(module_
     assert result['restored'] == pytest.approx(fitted)
 
 
+def test_render_holds_keep_requests_until_every_hold_is_released(module_page):
+    result = module_page.evaluate("""async () => {
+      const {holdRendering, requestRender, setRenderCallback} = await import('./js/scene/render-scheduler.js?holds');
+      const frames = (count) => new Promise((resolve) => {
+        const step = (left) => (left ? requestAnimationFrame(() => step(left - 1)) : resolve());
+        step(count);
+      });
+      let renders = 0;
+      setRenderCallback(() => { renders += 1; });
+      await frames(2);
+      const settled = renders;
+      // A frame already scheduled when the hold begins waits too.
+      requestRender();
+      const outer = holdRendering(), inner = holdRendering();
+      requestRender();
+      await frames(3);
+      const held = renders - settled;
+      outer();
+      outer();
+      await frames(3);
+      const stillHeld = renders - settled;
+      inner();
+      await frames(3);
+      return {held, stillHeld, released: renders - settled};
+    }""")
+    assert result == {'held': 0, 'stillHeld': 0, 'released': 1}
+
+
 def test_detached_outline_emits_dispose_so_renderer_cache_releases_geometry(module_page):
     result = module_page.evaluate("""async () => {
       const THREE = await import('three');
@@ -3612,6 +3640,43 @@ export const alertDialog = async message => window.menuErrors.push(message);
     module_page.wait_for_function("!document.querySelector('#menu-delete-btn').disabled")
     assert not button.is_visible()
     assert module_page.evaluate('window.menuCalls') == ['fixture-mod', 'fixture-mod']
+
+
+def test_shape_slider_applies_once_after_it_settles_or_on_release(module_page):
+    module_page.route('**/js/mesh/visibility.js', lambda route: route.fulfill(
+        content_type='text/javascript', body="""
+export {getControlValue as getToggleValue, setControlValue as setToggleValue}
+  from '../editing/control-state.js';
+export {syncViews as refreshAll} from '../scene/view-sync.js';
+"""))
+    result = module_page.evaluate("""async () => {
+      document.body.innerHTML = '<div id="menu-panel"><div id="menu-list"></div></div>';
+      const {buildMenuPanel} = await import('./js/panels/menu-panel.js');
+      const {getToggleValue, setToggleValue} = await import('./js/mesh/visibility.js');
+      const shape = {kind:'shape_slider',name:'Amount',var:'Amount',min:0,max:1,step:0.1,default:0};
+      setToggleValue('Amount', '0');
+      buildMenuPanel({shape}, {modPath:'fixture-mod'});
+      const slider = document.querySelector('.menu-slider');
+      const label = document.querySelector('.menu-slider-item .menu-value');
+      const drag = value => { slider.value = value; slider.dispatchEvent(new Event('input', {bubbles:true})); };
+      const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const out = {};
+      drag('0.2'); drag('0.4'); drag('0.6');
+      out.labelDuringDrag = label.textContent;
+      out.appliedDuringDrag = getToggleValue('Amount');
+      await wait(400);
+      out.appliedAfterSettle = getToggleValue('Amount');
+      drag('0.8');
+      slider.dispatchEvent(new Event('change', {bubbles:true}));
+      out.appliedOnRelease = getToggleValue('Amount');
+      return out;
+    }""")
+    assert result == {
+        'labelDuringDrag': '0.60',
+        'appliedDuringDrag': '0',
+        'appliedAfterSettle': '0.6',
+        'appliedOnRelease': '0.8',
+    }
 
 
 def test_default_animation_lookup_follows_name_list_priority_then_own_sequence_shared(module_page):

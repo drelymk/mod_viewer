@@ -559,13 +559,13 @@ def test_hash_asset_preserves_duplicate_position_vertices_and_authored_normals(
 
     index = build_index("ZZMI", str(root))
     parsed_vbs = []
-    original_parse_vertex_dump = hash_asset.parse_vertex_dump
+    original_read_vertex_dump = hash_asset.read_vertex_dump
 
     def count_vertex_dump(path):
         parsed_vbs.append(path)
-        return original_parse_vertex_dump(path)
+        return original_read_vertex_dump(path)
 
-    monkeypatch.setattr(hash_asset, "parse_vertex_dump", count_vertex_dump)
+    monkeypatch.setattr(hash_asset, "read_vertex_dump", count_vertex_dump)
     result = load_asset("ZZMI", str(root), index["assets"][0],
                         geometry=GeometryBlob(),
                         texture_source=lambda path, role: f"uri:{role}:{path}")
@@ -605,13 +605,13 @@ def test_hash_asset_part_filter_skips_unrequested_ranges(tmp_path, monkeypatch):
 
     index = build_index("ZZMI", str(root))
     parsed_vbs = []
-    original_parse = hash_asset.parse_vertex_dump
+    original_read = hash_asset.read_vertex_dump
 
     def count_vertex_dump(path):
         parsed_vbs.append(path)
-        return original_parse(path)
+        return original_read(path)
 
-    monkeypatch.setattr(hash_asset, "parse_vertex_dump", count_vertex_dump)
+    monkeypatch.setattr(hash_asset, "read_vertex_dump", count_vertex_dump)
     result = load_asset(
         "ZZMI", str(root), index["assets"][0], geometry=GeometryBlob(),
         part_filter={ComponentCoverageKey("87654321", 3, 3)})

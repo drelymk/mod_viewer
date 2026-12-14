@@ -447,8 +447,14 @@ function createMirrorFloor(floor) {
   // WebGPU usage conflict). Reflect over the plain clear colour instead.
   const base = reflection.reflector;
   const renderReflection = base.updateBefore.bind(base);
+  // three keys render contexts (and so every shader) by render nesting depth; the
+  // pass renders one level inside whichever render drew the backdrop.
+  let reflectionDepth = null;
   base.updateBefore = (frame) => {
-    if (strength.value === 0) return false;
+    // A precompile that includes the backdrop must not draw a whole reflection: it
+    // would synchronously build every mesh's shaders for a context no frame uses.
+    if (strength.value === 0 || frame.renderer._isPreCompiling) return false;
+    reflectionDepth = frame.renderer._callDepth + 1;
     const backgroundNode = frame.scene.backgroundNode;
     frame.scene.backgroundNode = null;
     try {
@@ -485,9 +491,46 @@ function createMirrorFloor(floor) {
     target.updateMatrixWorld(true);
   }
 
+  /**
+   * Build `object`'s reflection-pass shaders without drawing it. The pass renders in
+   * its own context (target, camera and clipping), so main-pass precompiles never
+   * cover it; the state set here mirrors `updateBefore` (including its nesting
+   * depth, which compileAsync cannot take) for compileAsync's synchronous start.
+   * Null until the pass has rendered once. It compiles even while nothing is
+   * grounded (a loading model is often precompiled before its ground is locked),
+   * and never culls: the virtual camera still holds the last reflected frame.
+   */
+  function compileReflection(renderer, scene, camera, object) {
+    if (reflectionDepth === null) return null;
+    const virtualCamera = base.getVirtualCamera(camera);
+    const renderTarget = base.getRenderTarget(virtualCamera);
+    const previousTarget = renderer.getRenderTarget();
+    const previousMRT = renderer.getMRT();
+    const backgroundNode = scene.backgroundNode;
+    const frustumCulled = object.frustumCulled;
+    const contexts = renderer._renderContexts;
+    const getContext = contexts.get;
+    const depth = reflectionDepth;
+    contexts.get = (target, mrt) => getContext.call(contexts, target, mrt, depth);
+    renderer.setMRT(null);
+    renderer.setRenderTarget(renderTarget);
+    scene.backgroundNode = null;
+    object.frustumCulled = false;
+    try {
+      return renderer.compileAsync(object, virtualCamera, scene);
+    } finally {
+      object.frustumCulled = frustumCulled;
+      contexts.get = getContext;
+      scene.backgroundNode = backgroundNode;
+      renderer.setMRT(previousMRT);
+      renderer.setRenderTarget(previousTarget);
+    }
+  }
+
   return {
     compose,
     setGround,
+    compileReflection,
     getDebugState: () => ({
       active: strength.value > 0,
       hasOutput: base.hasOutput,
@@ -1274,10 +1317,19 @@ export function createEnvironmentController({
     return prepareResource(currentPresetId);
   }
 
+  function presetBackdropShown() {
+    return currentPresetId !== 'default' && scene.backgroundNode === iblResources.get(currentPresetId)?.backgroundNode;
+  }
+
+  /** Precompile `object` for the mirror pass while the shown backdrop draws it; else null. */
+  function compileReflection(object, camera) {
+    const shown = scene.backgroundNode === defaultBackdrop || (presetBackdropShown() && !!getPreset().mirror);
+    return shown ? mirror.compileReflection(renderer, scene, camera, object) : null;
+  }
+
   function getDebugState() {
     const resources = [...iblResources.values()];
-    const presetBackdropShown =
-      currentPresetId !== 'default' && scene.backgroundNode === iblResources.get(currentPresetId)?.backgroundNode;
+    const presetShown = presetBackdropShown();
     return {
       preset: currentPresetId,
       environmentActive: resources.some((resource) => resource.texture && scene.environment === resource.texture),
@@ -1291,11 +1343,11 @@ export function createEnvironmentController({
       ),
       totalPmremGenerationCount: resources.reduce((total, resource) => total + resource.generationCount, 0),
       atmosphere: getPreset().atmosphere || null,
-      floorActive: presetBackdropShown && !getPreset().mirror,
+      floorActive: presetShown && !getPreset().mirror,
       mirror: {
         ...mirror.getDebugState(),
         shown: scene.backgroundNode === defaultBackdrop,
-        presetShown: presetBackdropShown && !!getPreset().mirror,
+        presetShown: presetShown && !!getPreset().mirror,
       },
       ground: {
         height: floorUniforms.height.value,
@@ -1354,6 +1406,7 @@ export function createEnvironmentController({
     getPreset,
     getDominantLightDirection,
     getDebugState,
+    compileReflection,
     setGround,
     dispose,
   };

@@ -8,6 +8,9 @@ import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
 import { compareValues } from '../editing/conditions.js';
 import { renderDDSPreview } from '../textures/dds-preview.js';
 
+/** Pause after the last slider movement before a shape change is applied. */
+const SHAPE_SLIDER_SETTLE_MS = 150;
+
 /** Variable names carry a "source::" prefix in multi-ini folders. */
 function displayName(variable) {
   return variable.split('::').pop();
@@ -138,14 +141,30 @@ function buildShapeSlider(info) {
   const valSpan = document.createElement('span');
   valSpan.className = 'menu-value';
   valSpan.textContent = Number(input.value).toFixed(2);
-  input.addEventListener('input', () => {
+  // A shape change rebuilds the deformed mesh, so applying every step of a drag
+  // stalls the UI. Show the value at once, apply it once the slider settles,
+  // and apply immediately when the drag is released.
+  let settleTimer = null;
+  const applyValue = () => {
+    if (settleTimer === null) return;
+    clearTimeout(settleTimer);
+    settleTimer = null;
+    if (!item.isConnected) return;
     setToggleValue(info.var, input.value);
     refreshAll();
+  };
+  input.addEventListener('input', () => {
+    valSpan.textContent = Number(input.value).toFixed(2);
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(applyValue, SHAPE_SLIDER_SETTLE_MS);
   });
+  input.addEventListener('change', applyValue);
   item.append(nameSpan, input, valSpan);
   return {
     item,
     sync: () => {
+      // Keep the user's in-flight value instead of resetting it to the applied one.
+      if (settleTimer !== null) return;
       const value = getToggleValue(info.var);
       if (value === undefined) return;
       input.value = value;

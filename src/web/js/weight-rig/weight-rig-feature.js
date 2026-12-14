@@ -52,8 +52,8 @@ export function unregisterSkinningMesh(mesh) {
   return coreModule?.unregisterWeightRigMesh(mesh);
 }
 
-export function refreshSkinningAfterShapeChange(mesh) {
-  return coreModule?.refreshWeightRigAfterShapeChange(mesh) || false;
+export function refreshSkinningAfterShapeChanges(meshes) {
+  return coreModule?.refreshWeightRigAfterShapeChanges(meshes) || false;
 }
 
 export function disposeSkinningExperiment(mesh, options = {}) {

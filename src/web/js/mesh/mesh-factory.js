@@ -489,7 +489,59 @@ export function updateGeometryNormals(mesh, deformed) {
     normal.needsUpdate = true;
     return;
   }
-  mesh.geometry.computeVertexNormals();
+  if (!computeIndexedVertexNormals(mesh.geometry)) mesh.geometry.computeVertexNormals();
+}
+
+/** Typed-array equivalent of three's indexed computeVertexNormals: the same
+ * face order, float32 accumulation and normalization, without per-vertex
+ * Vector3 traffic. Returns false when the geometry needs three's general path. */
+function computeIndexedVertexNormals(geometry) {
+  const position = geometry.attributes.position;
+  const normal = geometry.attributes.normal;
+  const index = geometry.index;
+  const plain = (attribute) => attribute && !attribute.isInterleavedBufferAttribute && attribute.itemSize === 3;
+  if (!index || !plain(position) || !plain(normal) || normal.array.length !== position.array.length) return false;
+  const p = position.array;
+  const n = normal.array;
+  const faces = index.array;
+  n.fill(0);
+  for (let face = 0; face + 2 < faces.length; face += 3) {
+    const a = faces[face] * 3;
+    const b = faces[face + 1] * 3;
+    const c = faces[face + 2] * 3;
+    const bx = p[b];
+    const by = p[b + 1];
+    const bz = p[b + 2];
+    const cbx = p[c] - bx;
+    const cby = p[c + 1] - by;
+    const cbz = p[c + 2] - bz;
+    const abx = p[a] - bx;
+    const aby = p[a + 1] - by;
+    const abz = p[a + 2] - bz;
+    const nx = cby * abz - cbz * aby;
+    const ny = cbz * abx - cbx * abz;
+    const nz = cbx * aby - cby * abx;
+    n[a] += nx;
+    n[a + 1] += ny;
+    n[a + 2] += nz;
+    n[b] += nx;
+    n[b + 1] += ny;
+    n[b + 2] += nz;
+    n[c] += nx;
+    n[c + 1] += ny;
+    n[c + 2] += nz;
+  }
+  for (let offset = 0; offset < n.length; offset += 3) {
+    const x = n[offset];
+    const y = n[offset + 1];
+    const z = n[offset + 2];
+    const inverse = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+    n[offset] = x * inverse;
+    n[offset + 1] = y * inverse;
+    n[offset + 2] = z * inverse;
+  }
+  normal.needsUpdate = true;
+  return true;
 }
 
 /** Update the complete resolved texture state with one material refresh. */

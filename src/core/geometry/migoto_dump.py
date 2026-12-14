@@ -41,7 +41,7 @@ class DumpVertexLayout:
     semantics: tuple[DumpSemantic, ...]
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class ParsedVertexDump:
     layout: DumpVertexLayout
     positions: bytes | None

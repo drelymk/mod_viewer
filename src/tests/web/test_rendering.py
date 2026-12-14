@@ -1158,12 +1158,16 @@ def test_shape_changes_update_stable_attributes_and_restore_authored_normals(vie
       const baseline = [...mesh.userData.basePositions];
       setControlValue('shape01', '1'); refreshMeshes({force: {shapes: true}});
       const shaped = [...position.array];
+      const reference = mesh.geometry.clone(); reference.computeVertexNormals();
+      const shapedNormals = {fast: [...normal.array], three: [...reference.attributes.normal.array]};
       setControlValue('shape01', '0'); refreshMeshes({force: {shapes: true}});
-      return {shaped, restored: [...position.array], baseline,
+      return {shaped, shapedNormals, restored: [...position.array], baseline,
         stable: position === mesh.geometry.attributes.position && normal === mesh.geometry.attributes.normal,
         normals: [...normal.array]};
     }""")
     assert result['shaped'] == [0,0,0,2,0,0,0,2,0]
+    # Derived shape normals match three's computeVertexNormals exactly.
+    assert result['shapedNormals']['fast'] == result['shapedNormals']['three']
     assert result['restored'] == result['baseline'] == [0,0,0,1,0,0,0,1,0]
     assert result['normals'] == [0,0,1] * 3
     assert result['stable']
@@ -2369,3 +2373,72 @@ def test_a_masked_part_shows_its_solid_and_translucent_pixels_whatever_their_ord
     # The half-masked green layer lets the red layer behind it show through (not the background), in both orders.
     assert far['mean'][0] > 25 and far['mean'][1] > 25 and far['mean'][2] < 10, result
     assert all(abs(a - b) <= 3 for a, b in zip(far['mean'], near['mean'])), result
+
+
+def test_new_models_and_parts_build_main_and_mirror_shaders_before_their_first_frame(viewer):
+    page = viewer({'fixture-01': model_payload(), 'fixture-02': model_payload()})
+    open_model(page, 'fixture-01')
+    wait_loaded(page)
+    mirror = page.evaluate("""async () => {
+      const s = await import('./js/scene/scene.js');
+      const { requestRender } = await import('./js/scene/render-scheduler.js');
+      const mirrorDrawn = () => { const mirror = s.getEnvironmentDebugState().mirror;
+        return mirror.shown && mirror.active && mirror.hasOutput; };
+      for (let i = 0; i < 60 && !mirrorDrawn(); i++) { requestRender(); await new Promise(requestAnimationFrame); }
+      // Record every shader built for the main view or the mirror (the shadow camera is orthographic).
+      const nodes = s.renderer._nodes, build = nodes.getForRender.bind(nodes);
+      window.__builds = [];
+      nodes.getForRender = (renderObject, useAsync = false) => {
+        if (nodes.get(renderObject).nodeBuilderState === undefined && renderObject.camera.isPerspectiveCamera) {
+          window.__builds.push({object: renderObject.object, async: useAsync, main: renderObject.camera === s.camera,
+            precompiling: s.renderer._isPreCompiling});
+        }
+        return build(renderObject, useAsync);
+      };
+      return mirrorDrawn();
+    }""")
+    assert mirror
+    # A second model is warmed while frames are held, then first drawn without building.
+    open_model(page, 'fixture-02')
+    wait_loaded(page)
+    model = page.evaluate("""async () => {
+      const { requestRender } = await import('./js/scene/render-scheduler.js');
+      for (let i = 0; i < 4; i++) { requestRender(); await new Promise(requestAnimationFrame); }
+      const meshes = new Set(window.modViewer.activeMeshes);
+      const builds = window.__builds.splice(0).filter(item => meshes.has(item.object));
+      return {
+        warmedMain: builds.some(item => item.async && item.main),
+        warmedMirror: builds.some(item => item.async && !item.main),
+        syncWhenDrawn: builds.filter(item => !item.async).map(item => (item.main ? 'main' : 'mirror')),
+      };
+    }""")
+    assert model == {'warmedMain': True, 'warmedMirror': True, 'syncWhenDrawn': []}, model
+    result = page.evaluate("""async () => {
+      const s = await import('./js/scene/scene.js');
+      const { requestRender } = await import('./js/scene/render-scheduler.js');
+      const builds = window.__builds;
+      builds.length = 0;
+      // A new part arrives held (no layers), as Asset Fill and props do.
+      const source = window.modViewer.activeMeshes[0];
+      const part = new source.constructor(source.geometry, source.material.clone());
+      part.position.copy(source.position);
+      s.scene.add(part);
+      part.layers.mask = 0;
+      await s.precompileObject(part, source.layers.mask);
+      const precompiled = builds.splice(0);
+      part.layers.mask = source.layers.mask;
+      for (let i = 0; i < 4; i++) { requestRender(); await new Promise(requestAnimationFrame); }
+      const drawn = builds.splice(0).filter(item => item.object === part);
+      s.scene.remove(part);
+      part.material.dispose();
+      return {
+        precompiledMain: precompiled.filter(item => item.object === part && item.async && item.main).length,
+        precompiledMirror: precompiled.filter(item => item.object === part && item.async && !item.main).length,
+        // The precompile must not draw a whole reflection, which builds every mesh synchronously.
+        syncDuringPrecompile: precompiled.filter(item => !item.async && item.precompiling).length,
+        syncWhenDrawn: drawn.map(item => (item.main ? 'main' : 'mirror')),
+      };
+    }""")
+    assert result == {
+        'precompiledMain': 1, 'precompiledMirror': 1, 'syncDuringPrecompile': 0, 'syncWhenDrawn': [],
+    }, result

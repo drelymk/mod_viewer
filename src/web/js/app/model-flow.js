@@ -16,7 +16,7 @@ import {
   updateAssetFillButton,
 } from './asset-fill.js';
 import { getAutoLoadSections, shouldAutoRestoreMissingAssetParts } from '../ui/settings.js';
-import { fitTo, isRendererAvailable, setBloomSuppressedByDebug } from '../scene/scene.js';
+import { fitTo, isRendererAvailable, setBloomSuppressedByDebug, warmModelShaders } from '../scene/scene.js';
 import { requestRender } from '../scene/render-scheduler.js';
 import { setRightDockEnabled } from '../panels/right-dock.js';
 import { clearSelection } from '../scene/selection.js';
@@ -373,11 +373,18 @@ export async function displayMeshPayload(
       initialRotationY: ((gameProfile(gameId)?.view?.initialRotationYDeg || 0) * Math.PI) / 180,
     }),
   );
+  // Frames are held, with the loading overlay up, while the first frame's shaders build;
+  // the load itself goes on, so the bridge work that follows overlaps the build.
+  const warmingSource = viewerState.currentSource;
+  const warmed = measureAsyncLoadStage('warm_shaders', () => warmModelShaders([...liveMeshes.values()]));
 
   updateAssetFillButton();
   initializeAssetTextureExport(payload.metadata?.asset?.texture_session, payload.metadata?.asset?.sections);
   syncModelExportAvailability();
-  showLoading(false);
+  void warmed.then(() => {
+    // A newer load owns the overlay.
+    if (viewerState.currentSource === warmingSource) showLoading(false);
+  });
 }
 
 async function loadModAt(path, disabledIni, handlers = {}, importing = false) {

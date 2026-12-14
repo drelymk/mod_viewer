@@ -11,7 +11,7 @@ import numpy as np
 
 from core.games.registry import asset_spec
 from app.runtime import server
-from . import animation_keys, paths, shared_animations
+from . import animation_keys, paths, shared_animations, verified_files
 from .animation_morphs import bounded, idle_blink, morph_names, read_morphs, static_face_blink
 
 
@@ -523,9 +523,8 @@ def _prop_textures(directory, prop):
         path = paths.safe_asset_path(directory, texture["file"])
         if not path:
             continue
-        with open(path, "rb") as stream:
-            data = stream.read(_MAX_PROP_TEXTURE_BYTES + 1)
-        if len(data) <= _MAX_PROP_TEXTURE_BYTES and hashlib.sha256(data).hexdigest() == texture["sha256"]:
+        # Prop textures are large and every model load of the Asset checks them again.
+        if verified_files.sha256_matches(path, texture["sha256"], _MAX_PROP_TEXTURE_BYTES):
             result[role] = path
     return result
 

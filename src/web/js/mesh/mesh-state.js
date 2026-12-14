@@ -36,7 +36,7 @@ import {
   getSkinningBaseMaterial,
   destroyModelPhysicsSession,
   registerSkinningMesh,
-  refreshSkinningAfterShapeChange,
+  refreshSkinningAfterShapeChanges,
   withSkinningBaseMaterial,
 } from '../weight-rig/weight-rig-feature.js';
 
@@ -515,7 +515,9 @@ export function setManualMeshVisibility(mesh, visible, options) {
   return applyMeshVisibility(mesh, options);
 }
 
-function applyShapeTargets(mesh, { render = true } = {}) {
+/** Rebuild one mesh's shaped geometry. Callers refresh the Weight rig and
+ * character shadows once for the whole batch of changed meshes. */
+function applyShapeTargets(mesh) {
   const targets = mesh.userData.shapeTargets || [];
   if (!targets.length) return false;
   const controlValues = targets.map((target) => getControlValue(target.var) ?? 0);
@@ -560,8 +562,6 @@ function applyShapeTargets(mesh, { render = true } = {}) {
   if (normal) {
     mesh.userData.humanoidRestNormals = new Float32Array(normal.array);
   }
-  refreshSkinningAfterShapeChange(mesh);
-  invalidateCharacterShadowGeometry({ request: render });
   return true;
 }
 
@@ -596,6 +596,7 @@ export function refreshMeshes(options) {
   let visibilityChanged = false;
   let texturesChanged = false;
   let shapesChanged = false;
+  const shapedMeshes = [];
 
   try {
     for (const mesh of activeMeshes) {
@@ -623,11 +624,18 @@ export function refreshMeshes(options) {
       }
 
       if (shapesForced || intersects(dependencies.shapes, changed)) {
-        if (applyShapeTargets(mesh, { render: false })) {
+        if (applyShapeTargets(mesh)) {
           shapesChanged = true;
           changedMeshes.add(mesh);
+          shapedMeshes.push(mesh);
         }
       }
+    }
+    if (shapedMeshes.length) {
+      // One slider usually reshapes every draw of a body, so the model-wide rig
+      // teardown and shadow invalidation run once rather than per mesh.
+      refreshSkinningAfterShapeChanges(shapedMeshes);
+      invalidateCharacterShadowGeometry({ request: false });
     }
 
     if (textureDirty) {

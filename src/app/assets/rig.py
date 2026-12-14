@@ -10,10 +10,11 @@ import struct
 import numpy as np
 
 from core.geometry.migoto_format import MigotoBinaryLayout, MigotoElement, parse_fmt
-from core.geometry.migoto_dump import parse_vertex_dump, parse_index_dump, pack_indices
+from core.geometry.migoto_dump import pack_indices
 from core.geometry.skinning import wwmi_component_domain
 
 from . import paths
+from .dump_cache import read_index_dump, read_vertex_dump
 from core.games.registry import asset_capability, is_component_metadata, is_hash_components
 from .morph_vertex_match import CELL_SCALE, match_positions
 from .metadata import entries as metadata_entries
@@ -585,13 +586,13 @@ def _zzz_morph_reference(directory, palette, cache):
             return None
         dump_key = "zzz-morph-dump", vb
         if dump_key not in cache:
-            cache[dump_key] = parse_vertex_dump(vb)
+            cache[dump_key] = read_vertex_dump(vb)
         dump = cache[dump_key]
         if dump.layout.vertex_count > 100000 or dump.uvs is None:
             return None
         index_key = "zzz-morph-indices", ib
         if index_key not in cache:
-            cache[index_key] = parse_index_dump(ib, vertex_count=dump.layout.vertex_count)
+            cache[index_key] = read_index_dump(ib, vertex_count=dump.layout.vertex_count)
         index = cache[index_key]
         first = palette["first_index"] - index.first_index
         count = palette["index_count"]
