@@ -440,7 +440,10 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
         (fields.has('mappings') && !mappings) ||
         (fields.has('aes_key') && !key)
       ) {
-        setTextError(modalError, t('folder.gameSourceRequired'));
+        setTextError(
+          modalError,
+          t(fields.has('mappings') ? 'folder.gameSourceRequired' : 'folder.gameSourceKeyRequired'),
+        );
         return;
       }
       game = { folder: folder?.token ?? null, mappings: mappings?.token ?? null, key };

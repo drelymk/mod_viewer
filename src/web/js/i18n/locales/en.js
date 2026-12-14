@@ -215,6 +215,7 @@ export default {
   'folder.readingGame': 'Reading game…',
   'folder.characters': '{count} characters',
   'folder.gameSourceRequired': 'Choose the game folder and mappings file, and enter the AES key.',
+  'folder.gameSourceKeyRequired': 'Choose the game folder and enter the AES key.',
   'mesh.loadMissingParts': 'Load missing parts',
   'mesh.removeMissingParts': 'Remove missing parts',
   'mesh.removeIni': 'Remove',

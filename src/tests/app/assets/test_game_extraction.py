@@ -1,3 +1,4 @@
+import dataclasses
 import hashlib
 from copy import deepcopy
 import json
@@ -667,6 +668,22 @@ def test_companion_prop_discovery_and_unique_sub_skeleton_adoption(tmp_path, mon
     packages[:] = [accessory]
     monkeypatch.setattr(pipeline, "read_mesh", lambda package: prop)
     assert discover() == {}  # geometry alone cannot authorize a different hierarchy
+
+    # A layout names the companion folder and may compare rest poses only on the bones a companion skins.
+    # A rests elsewhere; B (skinned) keeps its world rest because its local offset compensates.
+    moved = dict(bones=[bone("Root", -1), bone("A", 0, 7), bone("B", 1, -4)], weights=[[(0, 255)], [(2, 255)]])
+    monkeypatch.setattr(pipeline, "read_mesh", lambda package: moved)
+    folder = CHARACTER + "/Model"
+    Client.search = lambda self, query, kind, under: [own_accessory] if (query, under) == ("", folder) else []
+    layout = dataclasses.replace(pipeline.WUWA_LAYOUT, companions=lambda root: ("", root + "/Model"))
+
+    def adopt(**changes):
+        return pipeline.adopt_companions(Client(), captured, primary, primary_package, {0}, CHARACTER, threading.Event(),
+                                         dataclasses.replace(layout, **changes))
+
+    assert adopt(companion_rest="all") == {}  # the unskinned bone A rests elsewhere
+    assert list(adopt(companion_rest="skinned")) == [1]
+    assert adopt(companions=None, companion_rest="skinned") == {}
 
 
 @pytest.mark.parametrize("indexed", [False, True])

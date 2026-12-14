@@ -227,6 +227,7 @@ export default {
   'folder.readingGame': 'ゲームを読み込み中…',
   'folder.characters': '{count} キャラクター',
   'folder.gameSourceRequired': 'ゲームフォルダーとマッピングファイルを選び、AES キーを入力してください。',
+  'folder.gameSourceKeyRequired': 'ゲームフォルダーを選び、AES キーを入力してください。',
   'mesh.loadMissingParts': '不足部分を読み込む',
   'mesh.removeMissingParts': '不足部分を削除',
   'mesh.removeIni': '削除',

@@ -40,7 +40,9 @@ from app.assets.animation_conversion import keys_hold_pose
 from app.assets.animations import MAX_PROP_BONES
 from . import wuwa_effect_settings as transforms
 from .native import read_limited, read_mesh
-from .nte_assets import _State
+from .archive_assets import _State
+from .nte_assets import BASE_COLOR, OPACITY_SCALAR
+from .nte_runtime import EXTRACTION
 from .pipeline import MAX_ANIMATION_BYTES, document, exported_file, package_name, rest_worlds
 from .runtime import ExtractionCancelled, check_cancelled, list_packages
 from .wuwa_blueprint_props import _identity, _still_sets, in_component_space, prepare, sequence_items, skeleton_of, write_tracks
@@ -609,12 +611,12 @@ def static_parts(client, package, world):
 
 def _attach_textures(client, library, props, cancel):
     """Give each written (entry, material) its ``BaseColor`` as the diffuse role, or a ``texture_error``."""
-    state = _State(client, "props", cancel)
+    state = _State(client, "props", cancel, EXTRACTION, BASE_COLOR, OPACITY_SCALAR)
     for entry, material in props:
         try:
             if not material:
                 raise ValueError("The prop material is unavailable.")
-            base = state.material(material)["params"].get("BaseColor")
+            base = state.material(material)["params"].get(BASE_COLOR)
             if not base:
                 raise ValueError("The prop material has no BaseColor texture.")
             info = state.texture(base)

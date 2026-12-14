@@ -12,6 +12,7 @@ import webview
 from app.assets import opacity as asset_opacity
 from app.assets import paths as asset_paths
 from app.assets.game_extract import backends, nte_runtime
+from core.games.registry import asset_spec
 from app.assets.game_extract.component_textures import ASSET_FILES
 from app.assets.game_extract.runtime import ExtractionCancelled, check_cancelled
 from app.assets.permissions import inherit_directory_permissions
@@ -172,24 +173,36 @@ class RigExtraction:
             mappings = None
         return {"folder": folder, "mappings": mappings, "key": saved["key"]}
 
+    @staticmethod
+    def _needs_mappings(kind):
+        """Whether the game's profile asks for a mappings file (its Asset Folder form lists the field)."""
+        spec = asset_spec(kind)
+        return spec is not None and "mappings" in spec.folder_fields
+
     def saved_source_values(self, kind):
-        """The validated saved ``{"path", "mappings", "key"}`` of a game source, or a ValueError."""
+        """The validated saved ``{"path", "mappings", "key"}`` of a game source, or a ValueError.
+
+        ``mappings`` is None for a game whose profile does not ask for one."""
         backends.require_backend(kind)
         saved = game_folders.load_game_source(kind)
-        if not saved["path"] or not saved["mappings"] or not saved["key"]:
-            raise ValueError("Choose the game folder, mappings file and AES key for this Asset Folder first.")
+        needs_mappings = self._needs_mappings(kind)
+        if not saved["path"] or not saved["key"] or (needs_mappings and not saved["mappings"]):
+            raise ValueError("Choose the game folder, mappings file and AES key for this Asset Folder first."
+                             if needs_mappings else "Choose the game folder and AES key for this Asset Folder first.")
         backends.validate_folder(kind, saved["path"])
-        return {"path": saved["path"], "mappings": nte_runtime.validate_mappings(saved["mappings"]),
+        return {"path": saved["path"], "mappings": nte_runtime.validate_mappings(saved["mappings"]) if needs_mappings else None,
                 "key": nte_runtime.validate_key(saved["key"])}
 
     def resolve_source(self, kind, folder_token, mappings_token, key):
-        """Validated ``{"path", "mappings", "key"}`` for a game-source form; tokens must match *kind*."""
+        """Validated ``{"path", "mappings", "key"}`` for a game-source form; tokens must match *kind*.
+
+        A game whose profile does not ask for a mappings file takes none (``mappings`` is None)."""
         backends.require_backend(kind)
         with self._lock:
             folder = self._games.get(folder_token) if isinstance(folder_token, str) else None
         if not folder or folder["kind"] != kind:
             raise ValueError("Choose the game folder through the native picker first.")
-        mappings = self.mappings_path(kind, mappings_token)
+        mappings = self.mappings_path(kind, mappings_token) if self._needs_mappings(kind) else None
         backends.validate_folder(kind, folder["path"])
         return {"path": folder["path"], "mappings": mappings, "key": nte_runtime.validate_key(key)}
 

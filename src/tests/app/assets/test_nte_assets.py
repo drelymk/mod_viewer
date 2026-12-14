@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from app.assets.game_extract import nte_assets
+from app.assets.game_extract import archive_assets, nte_assets
 
 PLAYER = nte_assets.PLAYER_ROOT
 CHARACTER = f"{PLAYER}/synthetic_char"
@@ -168,7 +168,7 @@ def _build(tmp_path, monkeypatch):
     rows, materials, shared = _rows()
     mesh = _mesh()
     files = {_name(MESH) + ".ueformat": mesh}
-    monkeypatch.setattr(nte_assets, "read_mesh", lambda file, normals=False: files[file.name])
+    monkeypatch.setattr(archive_assets, "read_mesh", lambda file, normals=False: files[file.name])
     texture = bytes(range(8))
     client = FakeClient(tmp_path / "work", rows,
                         {shared: (texture, dict(format="PF_DXT1", width=4, height=4, srgb=False))},
@@ -208,7 +208,10 @@ def test_build_asset_writes_proven_components_with_shared_texture(tmp_path, monk
     assert sorted(path.name for path in folder.glob("*.dds")) == [texture_name]
 
     fmt = (folder / "Component 0.fmt").read_text(encoding="utf-8")
-    assert fmt.startswith("stride: 68\n") and fmt.count("element[") == 11
+    # The stride keeps four texture coordinate slots, but only the mesh's one channel is declared:
+    # rig extraction proves every declared channel against the game mesh.
+    assert fmt.startswith("stride: 68\n") and fmt.count("element[") == 8
+    assert "SemanticName: TEXCOORD\n  SemanticIndex: 0" in fmt and "SemanticIndex: 1\n  Format: R32G32_FLOAT" not in fmt
     first_vb = (folder / "Component 0.vb").read_bytes()
     assert len(first_vb) == 4 * 68
     assert struct.unpack("<6I", (folder / "Component 0.ib").read_bytes()[:24]) == (0, 1, 2, 1, 3, 2)
@@ -228,7 +231,7 @@ def test_build_asset_skips_sections_with_empty_material_slots(tmp_path, monkeypa
     rows, _materials, shared = _rows()
     rows[MESH][0]["SkeletalMaterials"][1] = {"Material": None}
     mesh = _mesh()
-    monkeypatch.setattr(nte_assets, "read_mesh", lambda file, normals=False: mesh)
+    monkeypatch.setattr(archive_assets, "read_mesh", lambda file, normals=False: mesh)
     client = FakeClient(tmp_path / "work", rows,
                         {shared: (bytes(range(8)), dict(format="PF_DXT1", width=4, height=4, srgb=False))},
                         {f"{PLAYER}/synthetic_char": [MESH]})
@@ -247,7 +250,7 @@ def test_build_asset_writes_one_texture_per_object_and_names_by_components(tmp_p
     rows, materials, shared = _rows()
     rows[materials[2]] = _material(OPAQUE, shared)
     mesh = _mesh()
-    monkeypatch.setattr(nte_assets, "read_mesh", lambda file, normals=False: mesh)
+    monkeypatch.setattr(archive_assets, "read_mesh", lambda file, normals=False: mesh)
     client = FakeClient(tmp_path / "work", rows, {shared: (bytes(8), dict(format="PF_DXT1", width=4, height=4, srgb=False))},
                         {f"{PLAYER}/synthetic_char": [MESH]})
 
@@ -264,7 +267,7 @@ def test_build_asset_records_no_opacity_outside_the_unit_range(tmp_path, monkeyp
     rows, materials, shared = _rows()
     rows[materials[2]] = _material(TRANSLUCENT, shared, opacity=opacity)
     mesh = _mesh()
-    monkeypatch.setattr(nte_assets, "read_mesh", lambda file, normals=False: mesh)
+    monkeypatch.setattr(archive_assets, "read_mesh", lambda file, normals=False: mesh)
     client = FakeClient(tmp_path / "work", rows, {shared: (bytes(8), dict(format="PF_DXT1", width=4, height=4, srgb=False))},
                         {f"{PLAYER}/synthetic_char": [MESH]})
 

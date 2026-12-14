@@ -226,6 +226,7 @@ export default {
   'folder.readingGame': '게임을 읽는 중…',
   'folder.characters': '캐릭터 {count}명',
   'folder.gameSourceRequired': '게임 폴더와 매핑 파일을 선택하고 AES 키를 입력하세요.',
+  'folder.gameSourceKeyRequired': '게임 폴더를 선택하고 AES 키를 입력하세요.',
   'mesh.loadMissingParts': '누락된 파트 로드',
   'mesh.removeMissingParts': '누락된 파트 제거',
   'mesh.removeIni': '제거',

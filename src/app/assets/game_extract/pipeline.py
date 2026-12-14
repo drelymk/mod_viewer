@@ -668,11 +668,16 @@ class Layout:
     translucent_mask_parameter: Optional[str] = None
     # The character shader's remap (offset, width) of that red channel: multiplier 1, range 0..1, proven from its pixel shader.
     translucent_mask_range: tuple = (0.0, 1.0)
+    # character root -> (search query, package folder) of meshes that may prove leftover components; None: none.
+    companions: Optional[Callable[[str], tuple]] = None
+    # Whether a companion's rest pose must equal the rig's on all its bones ("all") or on its skinned bones ("skinned").
+    companion_rest: str = "all"
 
 
 WUWA_LAYOUT = Layout(game=runtime.EXTRACTION, search_root=ROLE_ROOT, character_root=_wuwa_character_root,
                      animation_root=None, props=True, shared_layers=True, structural_fallback=True,
                      opacity_scalar="OpacityIntensity", diffuse_parameter="MainTex",
+                     companions=lambda root: (root.rsplit("/", 1)[-1], "Client/Content/Aki/Character"),
                      translucent_switch="UseTranslucent", translucent_mask_parameter="TypeMask")
 NTE_LAYOUT = Layout(game=nte_runtime.EXTRACTION, search_root="Client/Content/Characters/Player",
                     extra_search_roots=("Client/Content/Maps_4N/Characters/Player",),
@@ -850,19 +855,28 @@ def sub_skeleton_map(primary, mesh, *, affine=False, worlds_for=None):
     return result
 
 
-def adopt_companions(client, captured, primary, primary_package, proven, character_root, cancel):
+def skinned_bones(mesh):
+    """The ordinals of the bones that carry a positive weight in *mesh*."""
+    return {bone for vertex in mesh["weights"] for bone, weight in vertex if weight}
+
+
+def adopt_companions(client, captured, primary, primary_package, proven, character_root, cancel, layout=None):
     """Prove leftover components (props) against compatible sub-skeletons of the primary rig.
 
-    A component is adopted only when exactly one companion mesh proves it; its palette is remapped to primary bones.
+    Companion meshes come from ``layout.companions`` (WuWa's when no layout is given); with
+    ``layout.companion_rest`` ``skinned``, a companion's rest pose must equal the rig's only on the bones it
+    skins. A component is adopted only when exactly one companion mesh proves it; its palette is remapped
+    to primary bones.
     """
+    layout = layout or WUWA_LAYOUT
     remaining = [index for index in range(len(captured)) if index not in proven]
-    if not remaining:
+    if not remaining or layout.companions is None:
         return {}
-    character = character_root.rsplit("/", 1)[-1]
+    query, folder = layout.companions(character_root)
     try:
         # The shape index covers only some character folders. It must never hide
         # accessories elsewhere or a second matching mesh that makes proof ambiguous.
-        names = list(dict.fromkeys(client.search(character, "SkeletalMesh", "Client/Content/Aki/Character")))
+        names = list(dict.fromkeys(client.search(query, "SkeletalMesh", folder)))
     except ExtractionCancelled:
         raise
     except ValueError:
@@ -878,7 +892,7 @@ def adopt_companions(client, captured, primary, primary_package, proven, charact
             mesh = read_mesh(client.export("mesh", package, client.work / "companions", "ueformat")[0])
         except (ValueError, KeyError, IndexError):
             continue
-        mapping = sub_skeleton_map(primary, mesh)
+        mapping = sub_skeleton_map(primary, mesh, worlds_for=skinned_bones(mesh) if layout.companion_rest == "skinned" else None)
         if mapping is None:
             continue
         for index in remaining:
@@ -1084,7 +1098,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     character_root = layout.character_root(mesh_package)
     skin_root = mesh_package.rsplit("/", 2)[0]
     palette_by_component = dict(zip(proven, palettes))
-    companions = adopt_companions(client, captured, mesh, mesh_package, set(proven), character_root, cancel)
+    companions = adopt_companions(client, captured, mesh, mesh_package, set(proven), character_root, cancel, layout)
     for index, (_package, palette) in companions.items():
         palette_by_component[index] = palette
     proven = sorted(palette_by_component)

@@ -228,6 +228,7 @@ export default {
   'folder.readingGame': 'Leyendo el juego…',
   'folder.characters': '{count} personajes',
   'folder.gameSourceRequired': 'Elige la carpeta del juego y el archivo de mapeos, e introduce la clave AES.',
+  'folder.gameSourceKeyRequired': 'Elige la carpeta del juego e introduce la clave AES.',
   'mesh.loadMissingParts': 'Cargar partes que faltan',
   'mesh.removeMissingParts': 'Quitar partes que faltan',
   'mesh.removeIni': 'Quitar',

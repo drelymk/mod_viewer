@@ -151,7 +151,7 @@ class AssetFolderRegistry:
     def _listed_source(self, backend, asset_type, game):
         """Validate a submitted game form and read its character list (outside any config transaction)."""
         if not isinstance(game, dict):
-            raise ValueError("Choose the game folder, mappings file and AES key first.")
+            raise ValueError("Choose the game folder and complete its game source fields first.")
         source = self._rig_extraction.resolve_source(
             asset_type, game.get("folder"), game.get("mappings"), game.get("key"))
         return source, self._list_characters(backend, source)

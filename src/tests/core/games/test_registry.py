@@ -79,8 +79,8 @@ filename = Meshes/ShapeKeyVertexOffset.buf
 
 def test_bundled_profiles_define_the_supported_games():
     assert [profile.id for profile in game_profiles()] == [
-        "genshin", "zzz", "wuwa", "hsr", "nte"]
-    assert asset_types() == ("GIMI", "ZZMI", "WWMI", "NTE")
+        "genshin", "zzz", "wuwa", "hsr", "nte", "silver_palace"]
+    assert asset_types() == ("GIMI", "ZZMI", "WWMI", "NTE", "SILVER_PALACE")
     assert game_for_asset_type("WWMI") == "wuwa"
     assert asset_type_for_game("GENSHIN") == "GIMI"
     assert asset_type_for_game("hsr") is None
@@ -103,6 +103,12 @@ def test_bundled_profiles_define_the_supported_games():
     assert asset_spec("ZZMI").capture == "zzz"
     assert asset_spec("WWMI").capture == "wwmi"
     assert game_profile("hsr").asset is None
+    archive = asset_spec("SILVER_PALACE").unreal_archive
+    assert extraction_profile("silver_palace").asset_type == "SILVER_PALACE" and asset_spec("NTE").unreal_archive is None
+    assert asset_spec("SILVER_PALACE").folder_fields == ("game_folder", "aes_key")
+    assert archive.engine.startswith("GAME_") and archive.archive_folders and archive.recursive_archives is True
+    assert archive.folder(archive.animation_root, "Hero01").endswith("/Hero01")
+    assert archive.rig_mesh.search("SK_Hero01_Body01") and archive.exclude_meshes.search("SK_Hero01_State01_Body01")
     assert game_profile("unknown") is None
     assert game_profile(None) is None
     assert [fmt.id for fmt in format_profiles()] == [
@@ -241,6 +247,22 @@ def test_new_profile_works_without_code(tmp_path):
 _MINIMAL = {"schema": 1, "id": "examplegame", "label": "Example Game", "formats": []}
 
 
+def _archive_asset(change):
+    """A valid profile-driven archive Asset spec with *change* applied (None removes a key)."""
+    archive = {"engine": "GAME_UE5_4", "content_root": "Game/Content", "archive_folders": ["Game/Content/Paks"],
+               "recursive_archives": False, "character_roots": ["Client/Content/Characters"],
+               "character_meshes": "{character}/Meshes", "rig_mesh": "_Body$",
+               "animation_root": "Client/Content/Animations/{character}", "base_color_parameter": "BaseMap"}
+    asset = {"type": "XMI", "layout": "component_metadata", "extraction": "examplegame", "unreal_archive": archive}
+    for key, value in change.items():
+        target = asset if key in ("extraction", "layout", "index_dialect") else archive
+        if value is None:
+            target.pop(key, None)
+        else:
+            target[key] = value
+    return asset
+
+
 @pytest.mark.parametrize("mutate, fragment", [
     pytest.param(lambda d: d.update(bogus=1), "bogus", id="unknown-top-level-key"),
     pytest.param(lambda d: d.update(schema=2), "schema", id="schema-not-one"),
@@ -303,6 +325,27 @@ _MINIMAL = {"schema": 1, "id": "examplegame", "label": "Example Game", "formats"
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
                                            "settings_fields": ["folder"]}),
                  "asset.settings_fields", id="unknown-settings-field"),
+    *[pytest.param(lambda d, change=change: d.update(asset=_archive_asset(change)), fragment, id=name)
+      for name, change, fragment in [
+          ("archive-unknown-key", {"bogus": 1}, "asset.unreal_archive.bogus"),
+          ("archive-missing-engine", {"engine": None}, "asset.unreal_archive.engine"),
+          ("archive-bad-engine", {"engine": "UE5"}, "asset.unreal_archive.engine"),
+          ("archive-missing-folders", {"archive_folders": None}, "asset.unreal_archive.archive_folders"),
+          ("archive-escaping-folder", {"archive_folders": ["../Paks"]}, "asset.unreal_archive.archive_folders"),
+          ("archive-absolute-folder", {"archive_folders": ["C:/Paks"]}, "asset.unreal_archive.archive_folders"),
+          ("archive-non-virtual-root", {"character_roots": ["Game/Characters"]}, "asset.unreal_archive.character_roots"),
+          ("archive-template-outside-segment", {"character_meshes": "A{character}/Meshes"},
+           "asset.unreal_archive.character_meshes"),
+          ("archive-meshes-without-character", {"character_meshes": "Meshes"}, "asset.unreal_archive.character_meshes"),
+          ("archive-animation-without-character", {"animation_root": "Client/Content/Anim"},
+           "asset.unreal_archive.animation_root"),
+          ("archive-bad-rig-pattern", {"rig_mesh": "("}, "asset.unreal_archive.rig_mesh"),
+          ("archive-not-boolean-recursion", {"recursive_archives": "yes"}, "asset.unreal_archive.recursive_archives"),
+          ("archive-unknown-companion-rest", {"companion_rest": "some"}, "asset.unreal_archive.companion_rest"),
+          ("archive-code-extraction-id", {"extraction": "nte"}, "asset.extraction"),
+          ("archive-missing-extraction", {"extraction": None}, "asset.extraction"),
+          ("archive-hash-layout", {"layout": "hash_components", "index_dialect": "gimi"}, "asset.unreal_archive"),
+      ]],
     pytest.param(lambda d: d.update(view={"bogus": 1}), "view.bogus", id="unknown-view-key"),
     pytest.param(lambda d: d.update(view={"upright_rotation": 1}), "view.upright_rotation",
                  id="upright-rotation-not-boolean"),

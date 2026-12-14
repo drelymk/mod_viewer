@@ -227,6 +227,7 @@ export default {
   'folder.readingGame': 'Чтение игры…',
   'folder.characters': '{count} персонажей',
   'folder.gameSourceRequired': 'Выберите папку игры и файл соответствий и введите ключ AES.',
+  'folder.gameSourceKeyRequired': 'Выберите папку игры и введите ключ AES.',
   'mesh.loadMissingParts': 'Загрузить недостающие части',
   'mesh.removeMissingParts': 'Удалить недостающие части',
   'mesh.removeIni': 'Удалить',
