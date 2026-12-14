@@ -23,8 +23,8 @@ from array import array
 import sys
 
 from ..geometry.buffers import POSITION_STRIDE, _res_get
-from .dnf import dnf_not, dnf_or
-from .texture_roles import _condition_difference
+from .dnf import dnf_and, dnf_or
+from .texture_roles import _condition_group_is_consistent
 
 _BLEND_STRIDE = 32
 # Bounds one index-buffer read; larger files are left unresolved.
@@ -76,8 +76,8 @@ def _exclusive_choices(files):
         choices.append({"resource": entry["resource"], "conditions": guard})
     for index, first in enumerate(choices):
         for second in choices[index + 1:]:
-            if _condition_difference(
-                    first["conditions"], dnf_not(second["conditions"])) is not None:
+            if any(_condition_group_is_consistent(group) for group in dnf_and(
+                    first["conditions"], second["conditions"])):
                 return None
     return {"slot": next(iter(files.values()))["slot"], "choices": choices}
 
@@ -114,8 +114,7 @@ def _stream_sets(section_info, drawing, resources, resolve_vertex_info, source):
                 continue
             files = (positions if slot == 0 else texcoords[slot]).setdefault(count, {})
             entry = files.setdefault(_file_key(vertex["filename"]), {
-                "resource": resource, "filename": vertex["filename"],
-                "slot": slot, "conditions": [], "companions": {}})
+                "resource": resource, "slot": slot, "conditions": [], "companions": {}})
             entry["conditions"] = dnf_or(entry["conditions"], item["conditions"] or [[]])
             if slot == 0:
                 for companion_slot, names in companions.items():
@@ -129,14 +128,14 @@ def _stream_sets(section_info, drawing, resources, resolve_vertex_info, source):
                 variants = _exclusive_choices(position_files)
             elif len(position_files) == 1:
                 variants = _exclusive_choices(texcoord_files)
-            if variants is None and position_files and texcoord_files:
-                ambiguous[count] = {
-                    "position_resources": [
-                        item["resource"] for item in position_files.values()],
-                    "texcoord_resources": [
-                        item["resource"] for item in texcoord_files.values()],
-                }
             if variants is None:
+                if texcoord_files:
+                    ambiguous[count] = {
+                        "position_resources": [
+                            item["resource"] for item in position_files.values()],
+                        "texcoord_resources": [
+                            item["resource"] for item in texcoord_files.values()],
+                    }
                 continue
         position = next(iter(position_files.values()))
         texcoord = next(iter(texcoord_files.values()))["resource"]

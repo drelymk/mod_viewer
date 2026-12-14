@@ -278,7 +278,7 @@ def load_mod(folder_path=None, overrides=None, pending_new_sections=None, *,
         mesh_payload = built.meshes
         if not mesh_payload:
             context.skinning_manifest = {}
-            health = _failure_health(context)
+            health = _failure_health(context, parsed.draw_diagnostics)
             return _structured_payload(
                 health=health,
                 error="No mesh data could be extracted (buffer files missing?).",
