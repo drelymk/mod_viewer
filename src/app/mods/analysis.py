@@ -50,6 +50,7 @@ class ParsedModAnalysis:
     animation_control_vars: set = field(default_factory=set)
     resource_files: list = field(default_factory=list)
     texture_override_indexes: list = field(default_factory=list)
+    draw_diagnostics: list = field(default_factory=list)
 
     def __iter__(self):
         """Preserve six-value unpacking for ParsedModAnalysis callers."""
@@ -353,6 +354,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
     animation_control_vars = set()
     resource_files = []
     texture_override_indexes = []
+    draw_diagnostics = []
     geometry_owners = {}
     ini_records = [{
         "ini_path": record.path, "sections": record.sections,
@@ -470,6 +472,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
             info["filename"] for info in analysis.resources.values()
             if info.get("filename"))
         texture_override_indexes.append(analysis.texture_override_index)
+        draw_diagnostics.extend(analysis.draw_diagnostics)
         ini_groups = analysis.draw_groups
         identity_source = _ini_rel(ini_path, folder_path, source=source)
         for group in ini_groups:
@@ -664,6 +667,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
         animation_control_vars=animation_control_vars,
         resource_files=list(dict.fromkeys(resource_files)),
         texture_override_indexes=texture_override_indexes,
+        draw_diagnostics=draw_diagnostics,
     )
 
 

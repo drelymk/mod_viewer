@@ -102,12 +102,13 @@ def _resolve_context(folder_path, ini_paths=None, documents=None, context=None,
     return ModLoadContext(folder_path, snapshot)
 
 
-def _failure_health(context):
+def _failure_health(context, draw_diagnostics=None):
     """Best-effort diagnostics reserved for a failed model load."""
     try:
         return analyze_mod(
             context.mod_dir, ini_paths=context.ini_paths,
-            documents=context.docs, source=context.source)
+            documents=context.docs, source=context.source,
+            draw_diagnostics=draw_diagnostics)
     except Exception:
         traceback.print_exc()
         return {
@@ -250,7 +251,7 @@ def load_mod(folder_path=None, overrides=None, pending_new_sections=None, *,
                     present=parsed.present,
                     state_rules=parsed.state_rules, state_defaults=parsed.defaults,
                     game=parsed.game, source=context.source)
-            health = _failure_health(context)
+            health = _failure_health(context, parsed.draw_diagnostics)
             return _structured_payload(
                 health=health,
                 error=(f"No mesh geometry found across "
@@ -277,7 +278,7 @@ def load_mod(folder_path=None, overrides=None, pending_new_sections=None, *,
         mesh_payload = built.meshes
         if not mesh_payload:
             context.skinning_manifest = {}
-            health = _failure_health(context)
+            health = _failure_health(context, parsed.draw_diagnostics)
             return _structured_payload(
                 health=health,
                 error="No mesh data could be extracted (buffer files missing?).",

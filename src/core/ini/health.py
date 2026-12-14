@@ -529,13 +529,43 @@ def _inventory_files(mod_dir, source=None):
                 yield os.path.join(base, name)
 
 
+def _draw_analysis_issues(draw_diagnostics, mod_dir, source=None):
+    """Turn geometry-analysis findings into report issues.
+
+    The findings come from the shared mod analysis, not from INI text, so the
+    caller supplies them; this module only formats what was already proven.
+    """
+    issues = []
+    for item in draw_diagnostics or ():
+        if item.get("code") != "ambiguous_vertex_streams":
+            continue
+        origin = item.get("source") or {}
+        ini_rel = (_relative(origin["ini_path"], mod_dir, source=source)
+                   if origin.get("ini_path") else None)
+        positions = ", ".join(item["position_resources"])
+        texcoords = ", ".join(item["texcoord_resources"])
+        issues.append(_issue(
+            "ambiguous_vertex_streams", "warning", "resources",
+            f"[{item['section']}] draws {item['vertex_count']} vertices, but "
+            f"several vertex streams match that count (Position: {positions}; "
+            f"Texcoord: {texcoords}). The viewer cannot prove which pair the "
+            "draw uses, so this mesh is not shown.",
+            ini_rel, item["section"], origin.get("line_no"),
+            vertex_count=item["vertex_count"],
+            position_resources=list(item["position_resources"]),
+            texcoord_resources=list(item["texcoord_resources"]),
+        ))
+    return issues
+
+
 def analyze_mod(mod_dir, ini_paths=None, overrides=None, documents=None,
-                source=None):
+                source=None, draw_diagnostics=None):
     """Return a JSON-ready health report for active INIs in ``mod_dir``.
 
     Any staged text in ``overrides`` is analyzed instead of the disk version.
     A bad INI becomes a report issue and never prevents the remaining files
-    from being checked.
+    from being checked. ``draw_diagnostics`` carries geometry findings from
+    the shared mod analysis (``ParsedModAnalysis.draw_diagnostics``).
     """
     overrides = overrides or {}
     documents = documents or {}
@@ -599,6 +629,8 @@ def analyze_mod(mod_dir, ini_paths=None, overrides=None, documents=None,
             doc, ini_rel, path, mod_dir, issues, declared_files, source=source,
             global_variables=visible_globals, run_targets=visible_runs,
             ini_namespace=namespace)
+
+    issues.extend(_draw_analysis_issues(draw_diagnostics, mod_dir, source))
 
     inactive_files = set()
     for path in discover_ini_paths(mod_dir, disabled=True, source=source):

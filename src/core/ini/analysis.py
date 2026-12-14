@@ -34,6 +34,7 @@ class IniAnalysis:
         default_factory=TextureOverrideIndex)
     condition_aliases: dict = field(default_factory=dict)
     geometry_hashes: set = field(default_factory=set)
+    draw_diagnostics: list = field(default_factory=list)
 
 
 def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
@@ -116,13 +117,15 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
         sections, var_prefix, scan_gating_vars, animation_analysis.frame_vars,
         qualified_vars, resources=resources, condition_aliases=condition_aliases,
         canonical_vars=canonical_vars)
+    draw_diagnostics = []
     draw_groups = build_draw_groups(
         sections, resources, var_prefix=var_prefix, source=source,
         seen=seen, gating_vars=scan_gating_vars,
         animation_vars=animation_analysis.frame_vars,
         qualified_vars=qualified_vars, section_info=section_info,
         resource_source=resource_source, external_neutral=external_neutral,
-        handlers=handlers, unformatted_blend=unformatted_blend)
+        handlers=handlers, unformatted_blend=unformatted_blend,
+        diagnostics=draw_diagnostics)
     return IniAnalysis(
         sections=sections,
         canonical_vars=canonical_vars,
@@ -135,6 +138,7 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
         gating_vars=gating_vars,
         animations=list(animation_analysis.clocks),
         draw_groups=draw_groups,
+        draw_diagnostics=draw_diagnostics,
         texture_override_index=section_info.texture_override_index,
         condition_aliases=condition_aliases,
         geometry_hashes={match.hash for name, info in section_info.items()

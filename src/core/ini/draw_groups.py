@@ -270,11 +270,36 @@ def _auto_families(section_info):
     return result
 
 
+def _stream_variant_draws(draws, variants):
+    """Repeat each streamless draw once per proven guarded stream alternative.
+
+    The guard joins both the draw's visibility and binding conditions, so the
+    viewer shows exactly the alternative the authored variable selects. A draw
+    that already binds that slot itself is left as authored.
+    """
+    if not variants:
+        return draws
+    slot = variants["slot"]
+    expanded = []
+    for draw in draws:
+        if slot in draw.vertex_resources:
+            expanded.append(draw)
+            continue
+        for choice in variants["choices"]:
+            expanded.append(replace(
+                draw,
+                vertex_resources={**draw.vertex_resources, slot: choice["resource"]},
+                conditions=dnf_and(draw.conditions or DNF_TRUE, choice["conditions"]),
+                binding_conditions=dnf_and(
+                    draw.binding_conditions or DNF_TRUE, choice["conditions"])))
+    return expanded
+
+
 def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=None,
                       gating_vars=None, animation_vars=None,
                       qualified_vars=None, *, section_info=None, resource_source=None,
                       external_neutral=frozenset(), handlers=HANDLER_IDS,
-                      unformatted_blend=None):
+                      unformatted_blend=None, diagnostics=None):
     """Build resolved component groups while preserving authored draw snapshots.
 
     ``external_neutral`` holds qualified sibling-INI pixel/draw lists that
@@ -352,9 +377,17 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
         getattr(section_info, "global_compute_resources", {}) or {})
     if not draw_sections:
         return []
+    def report_ambiguous_streams(name, info, vertex_count, candidates):
+        if diagnostics is not None:
+            diagnostics.append({
+                "code": "ambiguous_vertex_streams", "section": name,
+                "source": info.get("src"), "vertex_count": vertex_count,
+                **candidates,
+            })
+
     stream_set_for = stream_set_lookup(
         section_info, draw_sections, resources, resolve_vertex_info,
-        resource_source)
+        resource_source, on_ambiguous=report_ambiguous_streams)
 
     # Hash-wide references are manual choices for each same-INI/hash part.
     family_references = {}
@@ -526,6 +559,8 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                 info.get("mask_history_at_end") or [],
                 shared_auto.conditions if shared_auto else []),
         )]
+        authored_draws = _stream_variant_draws(
+            authored_draws, (stream_set or {}).get("variants"))
         auto_sources = (info.get("auto_sources") or
                         family_auto_sources.get(family, []))
         draws = []

@@ -11,12 +11,20 @@ either role with the same count make that count ambiguous. A drawing section
 renders the set whose vertex count is exactly its highest referenced index plus
 one; indices that merely fit a larger set prove nothing (an index-only override
 of native geometry fits too). Anything else stays unresolved.
+
+Several files of one role are not ambiguous when the INI proves they are
+alternatives: every file is bound only under a variable guard, and no two
+guards can hold together. That count becomes a set of guarded variants and the
+caller renders each draw once per variant under its guard, whatever the
+variable is called. Unguarded or overlapping files stay ambiguous.
 """
 
 from array import array
 import sys
 
 from ..geometry.buffers import POSITION_STRIDE, _res_get
+from .dnf import dnf_and, dnf_or
+from .texture_roles import _condition_group_is_consistent
 
 _BLEND_STRIDE = 32
 # Bounds one index-buffer read; larger files are left unresolved.
@@ -54,6 +62,26 @@ def _max_index(source, info):
     return max(values)
 
 
+def _exclusive_choices(files):
+    """Guarded alternatives for one role's files, or None unless proven.
+
+    Every file must be bound only under a guard, and no two guards may hold at
+    once. The result is ``{"slot": N, "choices": [{"resource", "conditions"}]}``.
+    """
+    choices = []
+    for entry in files.values():
+        guard = entry["conditions"]
+        if not guard or any(not group for group in guard):
+            return None
+        choices.append({"resource": entry["resource"], "conditions": guard})
+    for index, first in enumerate(choices):
+        for second in choices[index + 1:]:
+            if any(_condition_group_is_consistent(group) for group in dnf_and(
+                    first["conditions"], second["conditions"])):
+                return None
+    return {"slot": next(iter(files.values()))["slot"], "choices": choices}
+
+
 def _stream_sets(section_info, drawing, resources, resolve_vertex_info, source):
     """``{vertex count: set}`` for counts with exactly one file per role.
 
@@ -86,47 +114,72 @@ def _stream_sets(section_info, drawing, resources, resolve_vertex_info, source):
                 continue
             files = (positions if slot == 0 else texcoords[slot]).setdefault(count, {})
             entry = files.setdefault(_file_key(vertex["filename"]), {
-                "resource": resource, "companions": {}})
+                "resource": resource, "slot": slot, "conditions": [], "companions": {}})
+            entry["conditions"] = dnf_or(entry["conditions"], item["conditions"] or [[]])
             if slot == 0:
                 for companion_slot, names in companions.items():
                     entry["companions"].setdefault(companion_slot, set()).update(names)
-    sets = {}
+    sets, ambiguous = {}, {}
     for count, position_files in positions.items():
         texcoord_files = texcoords[1].get(count) or texcoords[2].get(count) or {}
+        variants = None
         if len(position_files) != 1 or len(texcoord_files) != 1:
-            continue
+            if len(texcoord_files) == 1:
+                variants = _exclusive_choices(position_files)
+            elif len(position_files) == 1:
+                variants = _exclusive_choices(texcoord_files)
+            if variants is None:
+                if texcoord_files:
+                    ambiguous[count] = {
+                        "position_resources": [
+                            item["resource"] for item in position_files.values()],
+                        "texcoord_resources": [
+                            item["resource"] for item in texcoord_files.values()],
+                    }
+                continue
         position = next(iter(position_files.values()))
         texcoord = next(iter(texcoord_files.values()))["resource"]
+        # Only an unambiguous co-bound stream (the Blend) travels along; with
+        # variants it must be the same for every alternative.
+        companions = {}
+        for entry in position_files.values():
+            for slot, names in entry["companions"].items():
+                companions.setdefault(slot, []).append(names)
         sets[count] = {
             "position": position["resource"],
             "texcoord": texcoord,
-            # Only an unambiguous co-bound stream (the Blend) travels along.
             "vertex_resources": {
-                slot: next(iter(names))
-                for slot, names in position["companions"].items()
-                if len(names) == 1 and next(iter(names)) != texcoord
+                slot: next(iter(names[0]))
+                for slot, names in companions.items()
+                if len(names) == len(position_files)
+                and all(item == names[0] and len(item) == 1 for item in names)
+                and next(iter(names[0])) != texcoord
             },
+            **({"variants": variants} if variants else {}),
         }
-    return sets
+    return sets, ambiguous
 
 
 def stream_set_lookup(section_info, draw_sections, resources,
-                      resolve_vertex_info, source):
+                      resolve_vertex_info, source, on_ambiguous=None):
     """Return ``lookup(section name, info)`` giving a data-proven stream set.
 
     Work is lazy: only a section the authored pairings leave unresolved reads
-    file sizes and index data, each at most once per INI.
+    file sizes and index data, each at most once per INI. ``on_ambiguous``
+    receives ``(name, info, vertex_count, candidates)`` when the section's
+    vertex count matches several Position or Texcoord files, so the caller can
+    report the unresolved geometry instead of guessing a pairing.
     """
     drawing = {name for name, _info in draw_sections}
-    sets = None
+    sets = ambiguous = None
     index_cache = {}
 
     def lookup(name, info):
-        nonlocal sets
+        nonlocal sets, ambiguous
         if sets is None:
-            sets = _stream_sets(section_info, drawing, resources,
-                                resolve_vertex_info, source)
-        if not sets:
+            sets, ambiguous = _stream_sets(
+                section_info, drawing, resources, resolve_vertex_info, source)
+        if not sets and not ambiguous:
             return None
         index_resources = [binding["resource"]
                            for binding in info.get("index_binding_history") or ()]
@@ -136,7 +189,12 @@ def stream_set_lookup(section_info, draw_sections, resources,
                     source, _res_get(resources, resource))
         highest = max((value for resource in index_resources + [info.get("ib")]
                        if (value := index_cache.get(resource)) is not None), default=None)
-        return sets.get(highest + 1) if highest is not None else None
+        if highest is None:
+            return None
+        found = sets.get(highest + 1)
+        if found is None and on_ambiguous and highest + 1 in ambiguous:
+            on_ambiguous(name, info, highest + 1, ambiguous[highest + 1])
+        return found
 
     return lookup
 
