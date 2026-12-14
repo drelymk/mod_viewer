@@ -5,6 +5,16 @@ import os
 from . import folders as asset_folders
 
 
+def file_identity(path):
+    """Return a file's cache identity: normcased absolute path, size and mtime_ns.
+
+    Raises OSError when the file cannot be stat'ed and TypeError for a non-path.
+    """
+    path = os.fspath(path)
+    stat = os.stat(path)
+    return os.path.normcase(os.path.abspath(path)), stat.st_size, stat.st_mtime_ns
+
+
 def is_disabled_folder(name):
     """Folder prefixes are case-insensitive, including manually disabled Assets."""
     return name.casefold().startswith("disabled")

@@ -8,10 +8,11 @@ parsed without being stored.
 """
 
 from collections import OrderedDict
-import os
 import threading
 
 from core.geometry.migoto_dump import parse_index_dump, parse_vertex_dump
+
+from .paths import file_identity
 
 
 MAX_CACHE_BYTES = 256 * 1024 * 1024
@@ -21,13 +22,6 @@ _INDEX_ENTRY_BYTES = 36
 _lock = threading.Lock()
 _entries = OrderedDict()  # key -> (value, cost)
 _total = 0
-
-
-def _file_key(path):
-    """Return the identity of a dump file; raises OSError or TypeError when unusable."""
-    path = os.fspath(path)
-    stat = os.stat(path)
-    return (os.path.normcase(os.path.abspath(path)), stat.st_size, stat.st_mtime_ns)
 
 
 def _cached(key, cost_of, parse):
@@ -78,7 +72,7 @@ def read_vertex_dump(path, *, include_skinning=False, skinning_only=False):
         )
 
     try:
-        file_key = _file_key(path)
+        file_key = file_identity(path)
     except (OSError, TypeError):
         return parse()
     key = ("vb", file_key, include, bool(skinning_only))
@@ -92,7 +86,7 @@ def read_index_dump(path, *, vertex_count=None):
         return parse_index_dump(path, vertex_count=vertex_count)
 
     try:
-        file_key = _file_key(path)
+        file_key = file_identity(path)
     except (OSError, TypeError):
         return parse()
     key = ("ib", file_key, vertex_count)

@@ -7,8 +7,9 @@ again. Only the outcome is kept (never the bytes), so the memo stays small.
 
 from collections import OrderedDict
 import hashlib
-import os
 import threading
+
+from .paths import file_identity
 
 MAX_ENTRIES = 4096
 
@@ -21,9 +22,7 @@ def sha256_matches(path, expected, max_bytes):
 
     Raises OSError when the file cannot be read, as reading it directly would.
     """
-    path = os.fspath(path)
-    stat = os.stat(path)
-    key = (os.path.normcase(os.path.abspath(path)), stat.st_size, stat.st_mtime_ns, expected, max_bytes)
+    key = (*file_identity(path), expected, max_bytes)
     with _lock:
         if key in _results:
             _results.move_to_end(key)
