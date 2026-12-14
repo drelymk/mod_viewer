@@ -18,7 +18,7 @@ from core.textures import encode_texture_file
 from core.mod_discovery import discover_ini_paths
 from core.mod_source import ModSourceError, mod_source_for_path
 from core.ini.health import analyze_mod
-from app.mods.analysis import build_mod_ini_snapshot
+from app.mods.analysis import analyze_mod_inis, build_mod_ini_snapshot
 from app.assets.animations import AnimationSessions
 from app.mods.texture_save.service import save_texture_color
 from core.textures.profiles import texture_profile_for
@@ -597,11 +597,20 @@ class ModPreview:
             edit_session.load_documents(
                 folder_path, ini_paths, source=source, documents=discovered_docs)
         try:
+            documents = edit_session.documents_for(folder_path)
+            try:
+                draw_diagnostics = analyze_mod_inis(
+                    ini_paths, folder_path, documents=documents,
+                    source=source).draw_diagnostics
+            except Exception:
+                # Geometry findings are optional; the text checks still run.
+                traceback.print_exc()
+                draw_diagnostics = None
             report = analyze_mod(
                 folder_path, ini_paths=ini_paths,
                 overrides={},
-                documents=edit_session.documents_for(folder_path),
-                source=source)
+                documents=documents,
+                source=source, draw_diagnostics=draw_diagnostics)
             return edit_session.cache_diagnostics(folder_path, report)
         except Exception:
             return edit_session.cache_diagnostics(folder_path, {

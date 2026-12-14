@@ -1116,9 +1116,20 @@ def test_streamless_ib_sections_take_the_stream_set_their_indices_prove(
         (tmp_path / name).write_bytes(b"".join(
             value.to_bytes(4, "little") for value in values))
     sections = parse_sections(str(tmp_path / "source-01.ini"), text=text)
+    found = []
     groups = build_draw_groups(sections, extract_resources(sections),
-                               resource_source=DirectoryModSource(tmp_path))
+                               resource_source=DirectoryModSource(tmp_path),
+                               diagnostics=found)
 
+    # Only a count several files share is reported; an unmatched count is not.
+    if change == "ambiguous_position":
+        assert [(item["code"], item["section"], item["vertex_count"],
+                 item["position_resources"], item["texcoord_resources"])
+                for item in found] == [(
+                    "ambiguous_vertex_streams", "TextureOverride005", 4,
+                    ["Resource001", "Resource021"], ["Resource003"])]
+    else:
+        assert found == []
     resolved = {group["name"]: group["draws"] for group in groups}
     sections_by_set = {"a": "005", "b": "006"}
     assert set(resolved) == {sections_by_set[key] for key in expected}
@@ -1131,6 +1142,81 @@ def test_streamless_ib_sections_take_the_stream_set_their_indices_prove(
         assert [draw.ib_file for draw in draws] == ["a-part-one.buf", "a-part-two.buf"]
         # The Blend bound with the proven Position skins the inferred draws.
         assert {draw.skinning_source.file for draw in draws} == {"a-blend.buf"}
+
+
+_GUARDED_STREAMS_INI = """
+[Constants]
+global $mode = 0
+global $other = 0
+
+[TextureOverrideVertex]
+hash = 11111111
+{binding}
+vb1 = ref Resource003
+
+[TextureOverrideDraw]
+hash = 22222222
+handling = skip
+ib = ref Resource004
+drawindexed = 3, 0, 0
+drawindexed = 3, 0, 0
+
+[Resource001]
+stride = 40
+filename = one-position.buf
+[Resource002]
+stride = 40
+filename = two-position.buf
+[Resource003]
+stride = 20
+filename = texcoord.buf
+[Resource004]
+format = DXGI_FORMAT_R32_UINT
+filename = index.buf
+"""
+
+
+@pytest.mark.parametrize("binding,resolved", [
+    # Alternatives selected by one variable: each draw repeats per file, guarded.
+    ("if $mode == 0\n vb0 = ref Resource001\nelse\n vb0 = ref Resource002\nendif", True),
+    ("if $mode == 0\n vb0 = ref Resource001\nelif $mode == 1\n vb0 = ref Resource002\nendif", True),
+    # Guards that can hold together prove no alternative.
+    ("if $mode == 0\n vb0 = ref Resource001\nendif\nif $other == 0\n vb0 = ref Resource002\nendif", False),
+    # A file that is also bound unguarded is not a guarded alternative.
+    ("vb0 = ref Resource001\nif $mode == 0\n vb0 = ref Resource002\nendif", False),
+])
+def test_exclusively_guarded_streams_become_guarded_draw_variants(tmp_path, binding, resolved):
+    from core.mod_source import DirectoryModSource
+
+    for name, size in (("one-position.buf", 3 * 40), ("two-position.buf", 3 * 40),
+                       ("texcoord.buf", 3 * 20)):
+        (tmp_path / name).write_bytes(bytes(size))
+    (tmp_path / "index.buf").write_bytes(b"".join(
+        value.to_bytes(4, "little") for value in (0, 1, 2)))
+    sections = parse_sections(
+        str(tmp_path / "source-01.ini"),
+        text=_GUARDED_STREAMS_INI.replace("{binding}", binding))
+    found = []
+    groups = build_draw_groups(sections, extract_resources(sections),
+                               resource_source=DirectoryModSource(tmp_path),
+                               diagnostics=found)
+
+    if not resolved:
+        assert groups == []
+        assert [item["code"] for item in found] == ["ambiguous_vertex_streams"]
+        return
+    assert found == []
+    draws = groups[0]["draws"]
+    assert [(draw.position_file, draw.start) for draw in draws] == [
+        ("one-position.buf", 0), ("two-position.buf", 0),
+        ("one-position.buf", 0), ("two-position.buf", 0)]
+    # Each variant is visible only under its own stream's guard.
+    first, second, third, fourth = (
+        {(clause["var"], clause["value"], clause["negate"])
+         for clause in draw.conditions[0]} for draw in draws)
+    assert ("mode", "0", False) in first and ("mode", "0", False) not in second
+    assert (first, second) == (third, fourth)
+    assert len({draw.label for draw in draws}) == 4
 
 
 _COMPUTE_SKIN_INI = """

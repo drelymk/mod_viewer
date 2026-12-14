@@ -382,3 +382,64 @@ def test_namespaced_duplicate_global_section_is_not_assumed_ignored(tmp_path):
     report = analyze_mod(str(tmp_path))
     assert [issue["section"] for issue in report["issues"]
             if issue["code"] == "duplicate_section"] == ["textureoverridea"]
+
+
+def test_ambiguous_vertex_streams_are_reported_when_geometry_is_dropped(tmp_path):
+    from app.mods.analysis import analyze_mod_inis
+
+    # Two Position files share the drawn vertex count and nothing guards
+    # them as alternatives: the draw's pairing is not provable.
+    _write(tmp_path / "mod.ini", """
+[TextureOverrideVertexA]
+hash = aaaaaaaa
+vb0 = ResourcePositionOne
+vb1 = ResourceTexcoord
+
+[TextureOverrideVertexB]
+hash = cccccccc
+vb0 = ResourcePositionTwo
+
+[TextureOverrideDraw]
+hash = bbbbbbbb
+handling = skip
+ib = ResourceIndex
+drawindexed = 3, 0, 0
+
+[ResourcePositionOne]
+stride = 40
+filename = one.buf
+[ResourcePositionTwo]
+stride = 40
+filename = two.buf
+[ResourceTexcoord]
+stride = 20
+filename = texcoord.buf
+[ResourceIndex]
+format = DXGI_FORMAT_R32_UINT
+filename = index.buf
+""")
+    for name, size in (("one.buf", 3 * 40), ("two.buf", 3 * 40),
+                       ("texcoord.buf", 3 * 20)):
+        _write(tmp_path / name, bytes(size), binary=True)
+    _write(tmp_path / "index.buf", b"".join(
+        value.to_bytes(4, "little") for value in (0, 1, 2)), binary=True)
+
+    # The draw is dropped, and the load failure's own report explains why.
+    result = mod_loader.load_mod(str(tmp_path))
+    assert "error" in result
+    issues = [item for item in result["health"]["issues"]
+              if item["code"] == "ambiguous_vertex_streams"]
+    assert len(issues) == 1
+    issue = issues[0]
+    assert (issue["severity"], issue["category"], issue["ini"], issue["section"]) == (
+        "warning", "resources", "mod.ini", "TextureOverrideDraw")
+    assert issue["line"] > 0
+    assert issue["vertex_count"] == 3
+    assert issue["position_resources"] == ["ResourcePositionOne", "ResourcePositionTwo"]
+    assert issue["texcoord_resources"] == ["ResourceTexcoord"]
+
+    # Lazy diagnostics get the same finding from the shared analysis.
+    parsed = analyze_mod_inis([str(tmp_path / "mod.ini")], str(tmp_path))
+    report = analyze_mod(str(tmp_path), draw_diagnostics=parsed.draw_diagnostics)
+    assert _codes(report).count("ambiguous_vertex_streams") == 1
+    assert "ambiguous_vertex_streams" not in _codes(analyze_mod(str(tmp_path)))

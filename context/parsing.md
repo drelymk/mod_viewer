@@ -85,7 +85,11 @@
   wrap ranges. Match artwork by selector identity and image binding, never file
   order. A failed call tree discards its own artwork evidence and budget only.
 - Lazy diagnostics explain unresolved menu cycles and clamped compute controls
-  without inventing shader deformations.
+  without inventing shader deformations. Same-count Position/Texcoord files are
+  guarded variants only when each is bound solely under a variable guard and no
+  two guards can hold together; the draws then repeat per file under that guard
+  (any variable name). Otherwise the section is dropped and reported as
+  `ambiguous_vertex_streams` (`draw_diagnostics`); never guess a pairing.
 
 ## Texture bindings and slots
 
