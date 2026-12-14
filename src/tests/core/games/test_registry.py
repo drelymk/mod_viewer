@@ -80,7 +80,7 @@ filename = Meshes/ShapeKeyVertexOffset.buf
 def test_bundled_profiles_define_the_supported_games():
     assert [profile.id for profile in game_profiles()] == [
         "genshin", "zzz", "wuwa", "hsr", "nte", "silver_palace"]
-    assert asset_types() == ("GIMI", "ZZMI", "WWMI", "NTE", "SILVER_PALACE")
+    assert asset_types() == ("GIMI", "ZZMI", "WWMI", "NTE", "SV")
     assert game_for_asset_type("WWMI") == "wuwa"
     assert asset_type_for_game("GENSHIN") == "GIMI"
     assert asset_type_for_game("hsr") is None
@@ -103,9 +103,9 @@ def test_bundled_profiles_define_the_supported_games():
     assert asset_spec("ZZMI").capture == "zzz"
     assert asset_spec("WWMI").capture == "wwmi"
     assert game_profile("hsr").asset is None
-    archive = asset_spec("SILVER_PALACE").unreal_archive
-    assert extraction_profile("silver_palace").asset_type == "SILVER_PALACE" and asset_spec("NTE").unreal_archive is None
-    assert asset_spec("SILVER_PALACE").folder_fields == ("game_folder", "aes_key")
+    archive = asset_spec("SV").unreal_archive
+    assert extraction_profile("silver_palace").asset_type == "SV" and asset_spec("NTE").unreal_archive is None
+    assert asset_spec("SV").folder_fields == ("game_folder", "aes_key")
     assert archive.engine.startswith("GAME_") and archive.archive_folders and archive.recursive_archives is True
     assert archive.folder(archive.animation_root, "Hero01").endswith("/Hero01")
     assert archive.rig_mesh.search("SK_Hero01_Body01") and archive.exclude_meshes.search("SK_Hero01_State01_Body01")

@@ -104,8 +104,8 @@ def test_profile_drives_character_listing_asset_build_and_rig_layout(adapter, tm
 
 def test_archive_session_finds_the_install_and_sends_layout_then_key_over_stdin(adapter, tmp_path, monkeypatch):
     # Bundled profiles: an unreal_archive profile is served by the profile-driven adapter, code adapters by their module.
-    assert isinstance(backends.backend_for("SILVER_PALACE"), unreal_archive.Adapter)
-    assert backends.backend_for("SILVER_PALACE").EXTRACTION == "silver_palace" and backends.backend_for("NTE") is nte
+    assert isinstance(backends.backend_for("SV"), unreal_archive.Adapter)
+    assert backends.backend_for("SV").EXTRACTION == "silver_palace" and backends.backend_for("NTE") is nte
     assert extraction_profile("synthetic_archive").asset_type == "SYNTHETIC"
 
     spec = adapter.spec

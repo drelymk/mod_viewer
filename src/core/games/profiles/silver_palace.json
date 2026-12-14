@@ -5,7 +5,7 @@
   "formats": [],
   "order": 60,
   "asset": {
-    "type": "SILVER_PALACE",
+    "type": "SV",
     "add_fields": ["character"],
     "folder_fields": ["game_folder", "aes_key"],
     "settings_fields": ["default_animation", "aes_key"],
