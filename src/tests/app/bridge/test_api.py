@@ -209,7 +209,7 @@ def test_game_profiles_bridge_is_a_read_only_profile_listing():
                             "settingsFields": ["default_animation"],
                             "view": {"uprightRotation": True, "initialRotationYDeg": 0.0}}
     assert by_id["hsr"]["assetType"] is None
-    assert (by_id["silver_palace"]["assetType"], by_id["silver_palace"]["folderFields"]) == ("SV", ["game_folder", "aes_key"])
+    assert (by_id["silver_palace"]["assetType"], by_id["silver_palace"]["folderFields"]) == ("SVP", ["game_folder", "aes_key"])
 
 
 def test_viewer_preferences_bridge_round_trip_and_invalid_config(tmp_path, monkeypatch):

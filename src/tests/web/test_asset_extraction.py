@@ -161,3 +161,41 @@ def test_dialog_fields_come_only_from_the_asset_type_profile(module_page):
         'library/DUMPMI': [False, True], 'library/SRCMI': [True, False], 'library/BAREMI': [True, True]}
     assert result['folder'] == {
         'DUMPMI': [True, True, True, True], 'SRCMI': [False, False, False, False], 'BAREMI': [True, True, True, True]}
+
+
+def test_add_asset_folder_dialog_shows_a_failed_add(module_page):
+    result = module_page.evaluate('''async () => {
+      const html = await (await fetch('./index.html')).text();
+      document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
+      const style = document.createElement('link');
+      style.rel = 'stylesheet'; style.href = './css/app.css';
+      await new Promise((resolve, reject) => {style.onload = resolve; style.onerror = reject; document.head.append(style);});
+      const {setGameProfiles} = await import('./js/app/game-profiles.js');
+      setGameProfiles({games: [{id: 'src', label: 'Source', assetType: 'SRCMI', addAssetFields: ['character'],
+        folderFields: ['game_folder', 'aes_key'], view: {uprightRotation: false, initialRotationYDeg: 0}}]});
+      window.pywebview = {api: {
+        get_asset_folders: async () => ({folders: []}),
+        list_asset_subfolders: async () => ({folders: []}),
+        get_game_source: async () => ({}),
+        select_asset_folder: async () => 'library',
+        select_game_source_folder: async () => ({token: 'grant', path: 'game', kind: 'SRCMI'}),
+        add_asset_folder: async () => ({error: 'synthetic failure'}),
+      }};
+      const {initAssetFolderPanel} = await import('./js/panels/asset-folder-panel.js');
+      initAssetFolderPanel({getCurrentSource: () => null, switchAsset: async () => true});
+      const $ = id => document.getElementById(id);
+      const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+      await settle();
+      $('asset-folder-add').click();
+      await settle();
+      $('afm-browse').click();
+      $('afm-game-browse').click();
+      await settle();
+      $('afm-game-key').value = '0x' + '11'.repeat(32);
+      $('afm-form').requestSubmit();
+      await settle();
+      const error = $('afm-error');
+      return [error.textContent, getComputedStyle(error).display,
+              $('asset-folder-modal-backdrop').classList.contains('show')];
+    }''')
+    assert result == ['synthetic failure', 'block', True]
