@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from core.games.detection_rules import CONDITION_KINDS
 from core.games.formats import enabled_handlers, enabled_unformatted_blend, format_profile, format_profiles, load_formats
 from core.games.handlers import HANDLER_IDS
 from core.games.registry import (
@@ -24,7 +25,7 @@ from core.ini.parser import extract_resources
 from core.ini.shapes import extract_shape_sliders
 from core.ini.sections import parse_sections
 from core.ini.texture_roles import _semantic_texture_role
-from core.materials.game_profile import detect_game
+from core.materials.game_profile import CONDITION_EVALUATORS, detect_game
 from core.materials.profiles import material_profile_for
 from core.textures.profiles import texture_profile_for
 
@@ -187,6 +188,65 @@ def test_new_format_and_game_work_without_code(tmp_path):
     assert format_profile("exfmt") is None
 
 
+def test_every_condition_kind_has_an_evaluator():
+    assert CONDITION_EVALUATORS.keys() == CONDITION_KINDS.keys()
+
+
+def test_new_format_declares_a_composite_detection_rule(tmp_path):
+    game_dir = tmp_path / "games"
+    format_dir = tmp_path / "format_profiles"
+    game_dir.mkdir()
+    format_dir.mkdir()
+    for path in PROFILE_DIRECTORY.glob("*.json"):
+        shutil.copy(path, game_dir / path.name)
+    for path in FORMAT_DIRECTORY.glob("*.json"):
+        shutil.copy(path, format_dir / path.name)
+    (format_dir / "exfmt.json").write_text(json.dumps({
+        "schema": 1, "id": "exfmt", "label": "Example Format", "order": 70,
+        "texture_namespace": {"name": "ExampleNS"},
+        "detection": {"rules": [{
+            "id": "example_route",
+            "require": {
+                "route": {"kind": "line", "pattern": r"^\$example_route\s*=\s*1\b"},
+                "blend": {"kind": "blend_binding", "slot": 3},
+                "texture": {"kind": "namespace_texture", "namespace": "ExampleNS"},
+            },
+            "optional": {"textures": {"kind": "legacy_direct_texture"}},
+            "unless": [{"kind": "runtime_marker", "format": "srmi"}],
+            "emit": [{"code": "exfmt_route", "at": "route"},
+                     {"code": "exfmt_route_textures", "at": "textures"}],
+        }]},
+    }), encoding="utf-8")
+    (game_dir / "examplegame.json").write_text(json.dumps({
+        "schema": 1, "id": "examplegame", "label": "Example Game", "order": 50,
+        "formats": ["exfmt"], "detection": {"evidence": {"exfmt_route": 80}},
+    }), encoding="utf-8")
+    mod = {
+        "TextureOverrideBody": [r"$example_route = 1",
+                                "vb3 = ResourceBodyBlend",
+                                r"run = CommandList\ExampleNS\SetTextures"],
+        "ResourceBodyBlend": ["filename = body.buf"],
+    }
+
+    def codes(sections):
+        detection = detect_game(sections)
+        return detection.game, {item.code for item in detection.evidence}
+
+    with use_profile_directory(game_dir, format_dir):
+        game, found = codes(mod)
+        assert game == "examplegame"
+        assert "exfmt_route" in found
+        # An optional condition that did not match emits nothing.
+        assert "exfmt_route_textures" not in found
+        # Every required condition must hold.
+        game, found = codes({**mod, "TextureOverrideBody": [
+            r"$example_route = 1", r"run = CommandList\ExampleNS\SetTextures"]})
+        assert (game, "exfmt_route" in found) == ("unknown", False)
+        # A matching ``unless`` condition suppresses the rule.
+        game, found = codes({**mod, "Constants": ["namespace = SRMI"]})
+        assert "exfmt_route" not in found
+
+
 def test_new_profile_works_without_code(tmp_path):
     for path in PROFILE_DIRECTORY.glob("*.json"):
         shutil.copy(path, tmp_path / path.name)
@@ -326,6 +386,15 @@ _MINIMAL = {"schema": 1, "id": "examplegame", "label": "Example Game", "formats"
         "made_up", id="unknown-shadow-model"),
     pytest.param(lambda d: d.update(materials=[
         {"texture_apis": [], "fields": {}}]), "texture_apis", id="empty-texture-apis"),
+    pytest.param(lambda d: d.update(modules=[]), "modules", id="modules-not-object"),
+    pytest.param(lambda d: d.update(modules={"export": {}}), "modules.export",
+                 id="unknown-pipeline"),
+    pytest.param(lambda d: d.update(modules={"load_mod": {"skinning": "buffer_draws"}}),
+                 "modules.load_mod.skinning", id="unknown-slot"),
+    pytest.param(lambda d: d.update(modules={"load_mod": {"controls": "buffer_draws"}}),
+                 "unknown controls module", id="module-from-another-slot"),
+    pytest.param(lambda d: d.update(modules={"load_mod": {"controls": 3}}),
+                 "modules.load_mod.controls", id="module-id-not-text"),
 ])
 def test_invalid_profiles_are_rejected(tmp_path, mutate, fragment):
     data = dict(_MINIMAL)
@@ -362,6 +431,13 @@ def test_duplicate_asset_values_name_both_files(tmp_path, assets, fragment):
 _MINIMAL_FORMAT = {"schema": 1, "id": "exfmt", "label": "Example Format"}
 
 
+def _rule(kind="line", at="a", unless=(), **params):
+    """One composite rule with a single required condition ``a``."""
+    condition = {"kind": kind, **({"pattern": "x"} if kind == "line" else {}), **params}
+    return {"id": "r", "require": {"a": condition}, "unless": list(unless),
+            "emit": [{"code": "exfmt_rule", "at": at}]}
+
+
 @pytest.mark.parametrize("mutate, fragment", [
     pytest.param(lambda d: d.update(bogus=1), "bogus", id="unknown-format-key"),
     pytest.param(lambda d: d.update(runtime_markers=["("]), "runtime_markers[0]",
@@ -382,6 +458,22 @@ _MINIMAL_FORMAT = {"schema": 1, "id": "exfmt", "label": "Example Format"}
                  "Blend stride", id="blend-stride-not-numeric"),
     pytest.param(lambda d: d.update(skinning={"layouts": {}}), "layouts",
                  id="unknown-skinning-key"),
+    pytest.param(lambda d: d.update(detection={"rules": [_rule(kind="made_up")]}),
+                 "unknown condition kind", id="rule-unknown-condition-kind"),
+    pytest.param(lambda d: d.update(detection={"rules": [_rule(pattern="(")]}),
+                 "invalid regex", id="rule-bad-regex"),
+    pytest.param(lambda d: d.update(detection={"rules": [_rule(kind="blend_binding")]}),
+                 "slot", id="rule-condition-missing-parameter"),
+    pytest.param(lambda d: d.update(detection={"rules": [_rule(at="missing")]}),
+                 "unknown condition name", id="rule-emit-at-unknown-name"),
+    pytest.param(lambda d: d.update(detection={"rules": [_rule(), _rule()]}),
+                 "duplicate rule id", id="rule-duplicate-id"),
+    pytest.param(lambda d: d.update(detection={"rules": [_rule(
+        unless=[{"kind": "runtime_marker", "format": "srmi"}])]}),
+        "no format 'srmi'", id="rule-unknown-marker-format"),
+    pytest.param(lambda d: d.update(detection={"rules": [_rule(
+        kind="namespace_texture", namespace="missing")]}),
+        "unknown texture namespace", id="rule-unknown-namespace"),
 ])
 def test_invalid_formats_are_rejected(tmp_path, mutate, fragment):
     data = dict(_MINIMAL_FORMAT)

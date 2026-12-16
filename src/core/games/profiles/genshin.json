@@ -16,6 +16,14 @@
     "face_alignment": true,
     "weightless_attachment": true
   },
+  "modules": {
+    "load_mod": {
+      "mesh_build": "buffer_draws",
+      "asset_enrichment": "asset_folders",
+      "material_profiles": "material_kind_rules",
+      "controls": "ini_controls"
+    }
+  },
   "detection": {
     "evidence": {
       "gimi_position_blend_texcoord": 75,

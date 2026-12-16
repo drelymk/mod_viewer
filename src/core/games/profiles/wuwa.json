@@ -23,6 +23,14 @@
       "wwmi_runtime_marker": 100
     }
   },
+  "modules": {
+    "load_mod": {
+      "mesh_build": "buffer_draws",
+      "asset_enrichment": "asset_folders",
+      "material_profiles": "material_kind_rules",
+      "controls": "ini_controls"
+    }
+  },
   "texture": {
     "normal_y_sign": -1,
     "bind_normal_map": false,

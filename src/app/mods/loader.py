@@ -10,7 +10,6 @@ import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from core.geometry.mesh_builder import build_mesh_result, build_mesh_semantics
 from core.geometry.build_cache import MeshGeometryCache
 from core.geometry.buffers import BufferStore
 from core.ini.health import analyze_mod
@@ -23,21 +22,16 @@ from core.mod_source import (
 from app.mods.analysis import ParsedModAnalysis  # noqa: F401
 from app.mods.analysis import analyze_mod_inis, build_mod_ini_snapshot
 from core.ini.snapshot import ModIniSnapshot
+from app.mods import load_modules
 from app.mods.controls import (
     _control_semantic_projection,
     _gating_vars,
     _gating_vars_from_mesh_semantics,
-    build_menu_panel,
-    build_toggle_panel,
     load_control_state,  # noqa: F401
     load_present_state,  # noqa: F401
     unwired_pending_sections,  # noqa: F401
 )
-from app.mods.enrichment import (
-    _assign_material_profiles,
-    _register_material_profile,
-    enrich_mod_analysis,
-)
+from app.mods.enrichment import _register_material_profile
 
 
 # Re-export discovery under the helper name used by existing imports.
@@ -171,16 +165,18 @@ def _structured_payload(meshes=None, textures=None, toggles=None, menu=None,
 
 def _mesh_semantic_projection(parsed, context, active_mesh_keys=None):
     """Build the mesh projection shared by narrow and combined reads."""
-    _bindings, asset_resolution = enrich_mod_analysis(parsed, context)
-    mesh_payload = build_mesh_semantics(
-        parsed.groups, context.mod_dir, game_profile=parsed.game.game,
-        active_mesh_keys=active_mesh_keys, source=context.source)
+    detected = parsed.game
+    _bindings, asset_resolution = load_modules.resolve(
+        detected, "asset_enrichment").enrich(parsed, context)
+    mesh_payload = load_modules.resolve(detected, "mesh_build").semantics(
+        parsed, context, active_mesh_keys=active_mesh_keys)
     # Keep semantic refresh on the same authoritative material-resolution
     # chain as a full model load. Viewer-only choices affect evidence here but
     # never edit the source INI.
     from .metadata import hydrate_component_material_kinds
     hydrate_component_material_kinds(mesh_payload, context.metadata)
-    material_profiles = _assign_material_profiles(mesh_payload, parsed.game)
+    material_profiles = load_modules.resolve(
+        parsed.game, "material_profiles").assign(mesh_payload, parsed.game)
     return mesh_payload, material_profiles, asset_resolution
 
 
@@ -258,23 +254,24 @@ def load_mod(folder_path=None, overrides=None, pending_new_sections=None, *,
                        f"{len(context.ini_paths)} ini file(s)."),
                 game=parsed.game, source=context.source)
 
+        # The INI-detected game selects the stages that run before an Asset
+        # type can override it; both build passes share one builder.
+        detected = parsed.game
+        mesh_build = load_modules.resolve(detected, "mesh_build")
         cache = MeshGeometryCache(BufferStore(
             source=context.source, overrides=context.buffer_overrides))
-        build_options = dict(
-            game_profile=parsed.game.game, source=context.source,
-            animations=parsed.animations, geometry_cache=cache)
-        built = build_mesh_result(
-            parsed.groups, context.mod_dir, geometry=geometry,
-            geometry_only=True, **build_options)
+        built = mesh_build.build(
+            parsed, context, cache=cache, geometry=geometry,
+            geometry_only=True)
         asset_resolution = None
         if built.meshes:
             # Asset bindings can change draw grouping, but not the packed
             # vertices. Finalize material semantics using the same geometry.
-            _bindings, asset_resolution = enrich_mod_analysis(parsed, context)
-            build_options["game_profile"] = parsed.game.game
-            built = build_mesh_result(
-                parsed.groups, context.mod_dir, geometry=built.geometry,
-                texture_source=texture_source, **build_options)
+            _bindings, asset_resolution = load_modules.resolve(
+                detected, "asset_enrichment").enrich(parsed, context)
+            built = mesh_build.build(
+                parsed, context, cache=cache, geometry=built.geometry,
+                texture_source=texture_source)
         mesh_payload = built.meshes
         if not mesh_payload:
             context.skinning_manifest = {}
@@ -291,19 +288,18 @@ def load_mod(folder_path=None, overrides=None, pending_new_sections=None, *,
         # field used by the classifier. This never edits the source INI.
         from .metadata import hydrate_component_material_kinds
         hydrate_component_material_kinds(mesh_payload, context.metadata)
-        material_profiles = _assign_material_profiles(mesh_payload, parsed.game)
-        toggles = build_toggle_panel(
-            parsed.toggles, parsed.defaults,
-            _gating_vars(mesh_payload)
+        material_profiles = load_modules.resolve(
+            parsed.game, "material_profiles").assign(mesh_payload, parsed.game)
+        controls = load_modules.resolve(parsed.game, "controls").build(
+            parsed, context,
+            gating_vars=_gating_vars(mesh_payload)
             | set(getattr(parsed, "animation_control_vars", ()) or ()),
-            context.mod_dir, pending_new_sections,
-            state_rules=parsed.state_rules)
-        menu = build_menu_panel(
-            parsed.menu, parsed.defaults, context.mod_dir,
-            source=context.source, image_source=menu_image_source)
+            pending_new_sections=pending_new_sections,
+            menu_image_source=menu_image_source)
         payload = _structured_payload(
-            meshes=mesh_payload, textures=built.textures, toggles=toggles,
-            menu=menu, present=parsed.present,
+            meshes=mesh_payload, textures=built.textures,
+            toggles=controls["toggles"], menu=controls["menu"],
+            present=parsed.present,
             state_rules=parsed.state_rules, state_defaults=parsed.defaults,
             game=parsed.game, material_profiles=material_profiles,
             asset_resolution=asset_resolution, source=context.source,

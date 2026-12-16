@@ -25,7 +25,25 @@
       "zzmi_resource_namespace": 18,
       "zzmi_resource_assignment": 18,
       "zzmi_direct_binding": 18
-    }
+    },
+    "rules": [
+      {
+        "id": "draw_type_route",
+        "require": {
+          "route": {"kind": "line", "pattern": "\\$?draw_type\\s*==\\s*(?:2|4)\\b"},
+          "blend": {"kind": "blend_binding", "slot": 2},
+          "check_ib": {"kind": "line", "pattern": "^checktextureoverride\\s*=\\s*ib\\b"},
+          "texture": {"kind": "namespace_texture", "namespace": "zzmi"}
+        },
+        "unless": [{"kind": "runtime_marker", "format": "srmi"}],
+        "emit": [
+          {"code": "zzz_draw_type_vb2_blend", "at": "route"},
+          {"code": "zzmi_vb2_blend_binding", "at": "blend"},
+          {"code": "zzz_draw_type_checktextureoverride", "at": "check_ib"}
+        ],
+        "notes": "DRAW_TYPE + vb2=Blend is shared by SRMI and other modern templates. ZZZ needs its 2/4 route plus checktextureoverride = ib and a ZZMI texture binding; the SRMI runtime marker suppresses the rule."
+      }
+    ]
   },
   "vocabulary": {
     "texture_check_sections": {
