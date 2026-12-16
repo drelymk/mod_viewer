@@ -74,7 +74,9 @@ and props as the viewer plays them. How each game produces them is in the
   `peekArray` reads without landing.
 - The Weight/Rig tab's Weight, Rig and Animation sections start collapsed on every
   model, are never persisted and load only when expanded (a replaced model collapses
-  them again). Expanding one decodes the shared weights (then one ready paint) and
+  them again). With auto-load on, a mod's skin decode is requested once its load
+  returns and taken once for that path (`model-skinning-prefetch.js`); a new load drops it.
+  Expanding one decodes the shared weights (then one ready paint) and
   runs only its branch: Weight (saved selection, then Physics), Rig (model rig
   build) or Animation (clip library). Requests add work without cancelling earlier
   ones; running and successful branches are shared per generation, only failed ones

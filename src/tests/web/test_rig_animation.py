@@ -43,8 +43,9 @@ def test_auto_weight_rig_cancels_deferred_work_on_model_switch(viewer, stage):
         assert requests
     else:
         page.wait_for_function("stage=>window.__bridge.calls.some(call=>call.name===stage)", arg=stage)
-    if stage != 'weights':
-        assert bridge_calls(page, 'weights') == []
+    # The skin decode is prefetched with the load; only installing it waits for this stage.
+    page.wait_for_function("window.__bridge.calls.some(call=>call.name==='weights')")
+    assert bridge_calls(page, 'weights') == [['model01']]
     open_model(page, 'model02')
     wait_loaded(page)
     if stage == 'texture':
@@ -60,7 +61,7 @@ def test_auto_weight_rig_cancels_deferred_work_on_model_switch(viewer, stage):
       return !feature.getModelRigState().loaded && !feature.getRigAnimationState().clips.length &&
         feature.getModelWeightState().sources.length===0;
     }''')
-    assert bridge_calls(page, 'weights') == ([['model01']] if stage == 'weights' else [])
+    assert bridge_calls(page, 'weights') == [['model01']]
     assert page.locator('#animation-playback').is_hidden()
 
 
@@ -109,7 +110,8 @@ def test_auto_weight_rig_load_order_and_viewport_playback_lifecycle(viewer, kind
         open_model(page, 'model01')
         wait_loaded(page)
         page.wait_for_function("window.__bridge.calls.some(call=>call.name==='fill')")
-        assert bridge_calls(page, 'weights') == []
+        # Prefetched with the load (still blocked) and taken once fill settles: never asked twice.
+        assert bridge_calls(page, 'weights') == [['model01']]
         page.evaluate("window.__bridge.release('fill')")
     else:
         assert page.evaluate("window.modViewer.switchAsset('model01',{asset:true})")
@@ -117,8 +119,10 @@ def test_auto_weight_rig_load_order_and_viewport_playback_lifecycle(viewer, kind
         assert bridge_calls(page, 'fill') == []
     page.wait_for_function("window.__bridge.calls.some(call=>call.name==='weights')")
     assert page.locator('#weight-rig-panel').is_hidden()
+    # The mod's request may precede the feature (it is prefetched); wait for the feature itself.
     assert not page.evaluate('''async () => {
       const {getLoadedWeightRigFeature}=await import('./js/weight-rig/weight-rig-feature.js');
+      for (let i = 0; i < 500 && !getLoadedWeightRigFeature(); i++) await new Promise(r => setTimeout(r, 10));
       return getLoadedWeightRigFeature().getRigAnimationState().playing;
     }''')
     page.evaluate("window.__bridge.release('weights')")

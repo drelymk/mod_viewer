@@ -3,6 +3,7 @@
 import { isAssetTextureKey, splitTextureKey } from '../textures/texture-key.js';
 import { viewerState } from '../app/state.js';
 import { setGameMaterialColorAdjustment } from './material-profile.js';
+import { claimMeshMaterial } from './material-sharing.js';
 import { DEFAULT_COLOR_ADJUSTMENT, isNeutralColorAdjustment, normalizeColorAdjustment } from './color-adjustment.js';
 import { requestRender } from '../scene/render-scheduler.js';
 import { bridgeReady, reportPersistenceFailure } from '../app/bridge.js';
@@ -75,7 +76,7 @@ export function syncMeshColorAdjustment(mesh, { render = true } = {}) {
   if (!mesh?.material) return false;
   const adjustment = getMeshColorAdjustment(mesh);
   const eligibility = canEditMeshColor(mesh);
-  const changed = setGameMaterialColorAdjustment(mesh.material, adjustment, {
+  const changed = setGameMaterialColorAdjustment(claimMeshMaterial(mesh), adjustment, {
     enabled: eligibility.editable && !isNeutralColorAdjustment(adjustment),
   });
   if (render && (changed || mesh.visible)) requestRender();

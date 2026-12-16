@@ -565,21 +565,39 @@ export async function prepareToDraw(entries, isCurrent) {
 }
 
 // A newly displayed model's first frame would build every visible part's shaders
-// synchronously in each pass (one long stall). Hold viewport frames while they build
-// in yielding steps; the bound keeps a lost device from freezing the viewport.
+// synchronously in each pass (one long stall). Hold viewport frames while the main
+// pass builds in yielding steps; the bound keeps a lost device from freezing the
+// viewport. The mirror floor's reflection pass shows nothing until its own shaders
+// are built after that first frame, so it neither delays the model nor stalls it.
 const MODEL_WARMUP_LIMIT_MS = 4000;
+const warmupLimit = () => new Promise((resolve) => setTimeout(resolve, MODEL_WARMUP_LIMIT_MS));
 export async function warmModelShaders(meshes) {
   if (!isRendererAvailable()) return;
+  const visible = meshes.filter((mesh) => mesh.visible);
+  const releaseReflection = environmentController.holdReflection();
   const release = holdRendering();
   try {
-    const warm = Promise.all(meshes.filter((mesh) => mesh.visible).map((mesh) => precompileObject(mesh))).catch(
+    const warm = Promise.all(visible.map((mesh) => renderer.compileAsync(mesh, camera, scene))).catch(
       // The first frame builds whatever could not be precompiled.
       (error) => console.warn('Could not prepare model shaders:', error),
     );
-    await Promise.race([warm, new Promise((resolve) => setTimeout(resolve, MODEL_WARMUP_LIMIT_MS))]);
+    await Promise.race([warm, warmupLimit()]);
   } finally {
     release();
   }
+  void warmReflection(visible).finally(() => {
+    releaseReflection();
+    requestRender();
+  });
+}
+
+async function warmReflection(meshes) {
+  // Wait for the first model frame so the reflection builds never sit in front of it.
+  await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  const warm = Promise.all(meshes.map((mesh) => environmentController.compileReflection(mesh, camera))).catch((error) =>
+    console.warn('Could not prepare mirror reflection shaders:', error),
+  );
+  await Promise.race([warm, warmupLimit()]);
 }
 
 export function getRenderCount() {

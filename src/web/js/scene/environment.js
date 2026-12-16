@@ -432,6 +432,10 @@ function ditherBackground(rgb) {
  */
 function createMirrorFloor(floor) {
   const strength = uniform(0);
+  // 0 while a hold keeps the pass from drawing (and so from building shaders synchronously):
+  // the floor then shows no reflection rather than a stale one.
+  const released = uniform(1);
+  let holds = 0;
   const target = new THREE.Object3D();
   target.rotation.x = -Math.PI / 2;
   target.updateMatrixWorld(true);
@@ -453,7 +457,7 @@ function createMirrorFloor(floor) {
   base.updateBefore = (frame) => {
     // A precompile that includes the backdrop must not draw a whole reflection: it
     // would synchronously build every mesh's shaders for a context no frame uses.
-    if (strength.value === 0 || frame.renderer._isPreCompiling) return false;
+    if (strength.value === 0 || released.value === 0 || frame.renderer._isPreCompiling) return false;
     reflectionDepth = frame.renderer._callDepth + 1;
     const backgroundNode = frame.scene.backgroundNode;
     frame.scene.backgroundNode = null;
@@ -473,7 +477,8 @@ function createMirrorFloor(floor) {
     const fade = smoothstep(MIRROR.fadeStart, MIRROR.fadeEnd, length(point)).oneMinus();
     // Stronger toward grazing angles, like a polished floor.
     const grazing = down.oneMinus().pow(2).mul(0.6).add(0.4);
-    const covered = step(reflectedDepth.x, MIRROR_EMPTY_DEPTH);
+    // A held pass reflects nothing: its last output may still show a previous model.
+    const covered = step(reflectedDepth.x, MIRROR_EMPTY_DEPTH).mul(released);
     const weight = strength.mul(visible).mul(fade).mul(grazing);
     // The model's reflection occludes the sky's: stars and moon must not show
     // through its translucent mirror weight.
@@ -527,12 +532,27 @@ function createMirrorFloor(floor) {
     }
   }
 
+  /** Hide and skip the pass until the returned release runs (each release once). */
+  function holdReflection() {
+    holds += 1;
+    released.value = 0;
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      holds -= 1;
+      if (holds === 0) released.value = 1;
+    };
+  }
+
   return {
     compose,
     setGround,
     compileReflection,
+    holdReflection,
     getDebugState: () => ({
       active: strength.value > 0,
+      held: holds > 0,
       hasOutput: base.hasOutput,
     }),
     dispose: () => reflection.dispose(),
@@ -1407,6 +1427,8 @@ export function createEnvironmentController({
     getDominantLightDirection,
     getDebugState,
     compileReflection,
+    // Keep the mirror pass from drawing until the returned release runs.
+    holdReflection: mirror.holdReflection,
     setGround,
     dispose,
   };

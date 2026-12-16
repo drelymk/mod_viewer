@@ -20,6 +20,7 @@ import { splitTextureKey } from '../textures/texture-key.js';
 import { CHARACTER_AO_LAYER } from '../scene/viewer-layers.js';
 import { blendFromPayload } from './blend-state.js';
 import { attachBlendLayers, isBlended } from './blend-layers.js';
+import { claimMeshMaterial, isMaterialShared } from './material-sharing.js';
 
 // Textures arrive as data URIs or same-origin localhost URLs keyed by name;
 // loaders are cached so several meshes sharing a texture share one GPU upload.
@@ -312,6 +313,7 @@ function trackTextureUser(mesh, key) {
 }
 
 function primePendingTexture(mesh, role, texture) {
+  claimMeshMaterial(mesh);
   updateGameMaterialTextures(
     mesh,
     { [role]: texture },
@@ -432,13 +434,16 @@ function getTexture(mesh, key) {
  * textures on/off switch. Falls back to the name-guessed flat colour, which is
  * also what an untextured mesh has always shown. */
 export function refreshMeshTexture(mesh, { render = true } = {}) {
+  claimMeshMaterial(mesh);
+  const requestTextures = mesh.visible !== false && mesh.userData.textureRequestsDeferred !== true;
+  // A hidden mesh requests nothing; it must not clear the maps its visible sharers show.
+  if (!requestTextures && isMaterialShared(mesh)) return false;
   const showDiffuse = textureMode !== 'none';
   const showMaterialMaps = textureMode === 'all';
   const showNormal = showMaterialMaps || textureMode === 'diffuse-normal';
   const gameMaterialSources = getGameMaterialSources(mesh.material);
   const usePackedSource = (role) => showMaterialMaps && gameMaterialSources.has(role);
   const normalSource = mesh.material?.userData?.gameMaterial?.normalSource || 'normal_map';
-  const requestTextures = mesh.visible !== false && mesh.userData.textureRequestsDeferred !== true;
   const texture = (key) => (requestTextures ? getTexture(mesh, key) : null);
   const map = showDiffuse ? texture(mesh.userData.texKey) : null;
   const normalMap =
@@ -642,6 +647,8 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.defaultOpacityMapKey = mesh.userData.opacityMapKey;
   mesh.userData.fallbackColor = fallback;
   mesh.userData.textureRequestsDeferred = options.deferTextureRequests === true;
+  // Model meshes with equal material inputs draw with one material (material-sharing.js).
+  mesh.userData.sharesMaterial = true;
   mesh.castShadow = mesh.receiveShadow = true;
   attachBlendLayers(mesh);
   refreshMeshTexture(mesh);

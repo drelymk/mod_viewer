@@ -24,6 +24,7 @@ import { clearInspector } from '../panels/inspector-panel.js';
 import { activeMeshes, refreshAll, removeMesh, reset, setStateRules } from '../mesh/visibility.js';
 import { activateMeshTextures, setTextures, waitForModelTextures } from '../mesh/mesh-factory.js';
 import { buildPayloadMeshes } from '../mesh/mesh-model-builder.js';
+import { clearModelSkinningPrefetch, prefetchModelSkinning } from './model-skinning-prefetch.js';
 import { resetAnimationRuntime } from '../mesh/animation-runtime.js';
 import { buildMeshPanel, hasUnappliedMeshChanges, removeMeshPanelMeshes } from '../panels/mesh-panel.js';
 import { setMeshesAvailable } from '../panels/left-dock.js';
@@ -189,6 +190,7 @@ function beginModLoad(path, message, { preserveModelOrientation = false, onReloa
   viewerState.semanticRefreshEpoch += 1;
   clearScene({ preserveModelOrientation });
   clearPendingState();
+  clearModelSkinningPrefetch();
   window.dispatchEvent(
     new CustomEvent('mod-viewer-mod-load-started', {
       detail: { path },
@@ -415,6 +417,12 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false) {
     await alertDialog(t('errors.loadMod', { detail: data.error }));
     return false;
   }
+  // Mirrors the weight session's eligible meshes; it reads the preview by `modPath`.
+  const skinned = Object.values(data?.meshes || {}).some(
+    (entry) =>
+      entry?.asset_fill !== true && (entry?.skinning_available === true || entry?.rig_attachment_available === true),
+  );
+  if (skinned && samePath(viewerState.currentModPath, path)) prefetchModelSkinning(viewerState.currentModPath);
   try {
     await displayMeshPayload(data, {
       preserveCamera: preserveViewerPose,
