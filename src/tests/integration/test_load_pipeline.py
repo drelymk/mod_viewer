@@ -12,6 +12,7 @@ import pytest
 from app.session import edit as edit_session
 from app.mods import metadata as metadata
 from app.mods import loader as mod_loader
+from app.mods.load_modules import default as load_default
 from app.mods import analysis as mod_analysis
 from app.mods import controls as mod_controls
 from app.mods import enrichment as mod_enrichment
@@ -346,11 +347,11 @@ def test_full_and_semantic_material_resolution_are_in_parity(tmp_path):
         return {"Component01-1": {"source": "Root.ini", "component": "Component01"}}
 
     with patch.object(mod_loader, "analyze_mod_inis", return_value=parsed), \
-            patch.object(mod_loader, "enrich_mod_analysis",
+            patch.object(load_default, "enrich_mod_analysis",
                          return_value=([], {"index_status": "unavailable"})), \
-            patch.object(mod_loader, "build_mesh_semantics",
+            patch.object(load_default, "build_mesh_semantics",
                          side_effect=semantic_meshes), \
-            patch.object(mod_loader, "build_mesh_result",
+            patch.object(load_default, "build_mesh_result",
                          return_value=SimpleNamespace(
                              meshes=semantic_meshes(), textures={}, geometry=b"")):
         semantic_result = mod_loader.load_mesh_semantics(context)
@@ -642,9 +643,9 @@ def test_mesh_semantics_returns_asset_resolution_summary(tmp_path):
             patch.object(mod_enrichment.asset_resolver, "resolve_groups",
                          side_effect=resolve), \
             patch.object(mod_enrichment.asset_enrichment, "apply"), \
-            patch.object(mod_loader, "build_mesh_semantics",
+            patch.object(load_default, "build_mesh_semantics",
                          return_value={"Component01-1": {}}), \
-            patch.object(mod_loader, "_assign_material_profiles",
+            patch.object(load_default, "_assign_material_profiles",
                          return_value={}):
         result = mod_loader.load_mesh_semantics(context)
 
@@ -676,7 +677,7 @@ def test_control_semantics_filter_wired_toggles_to_displayed_meshes(
     context = snapshot_context(
         str(tmp_path), [str(tmp_path / "mod.ini")], {}, {})
     with patch.object(mod_controls, "analyze_mod_inis", return_value=parsed), \
-            patch.object(mod_controls, "build_mesh_semantics", return_value={
+            patch.object(load_default, "build_mesh_semantics", return_value={
                 "Component01-1": {"conditions": [[{
                     "var": "visible", "value": "1", "negate": False,
                 }]]},
@@ -720,10 +721,10 @@ def test_combined_semantic_state_analyzes_and_builds_meshes_once(tmp_path):
         return mesh_semantics
 
     with patch.object(mod_loader, "analyze_mod_inis", side_effect=analyze), \
-            patch.object(mod_loader, "build_mesh_semantics", side_effect=build), \
-            patch.object(mod_loader, "enrich_mod_analysis",
+            patch.object(load_default, "build_mesh_semantics", side_effect=build), \
+            patch.object(load_default, "enrich_mod_analysis",
                          return_value=(None, {"index_status": "ready"})), \
-            patch.object(mod_loader, "_assign_material_profiles",
+            patch.object(load_default, "_assign_material_profiles",
                          return_value={}):
         result = mod_loader.load_semantic_state(
             context, active_mesh_keys={"Component01-1"})
@@ -780,7 +781,7 @@ def test_present_state_read_uses_staged_documents_without_geometry(
 
     api = ModViewerAPI()
     api._access.remember_mod_picker_selection(root)
-    with patch.object(mod_loader, "build_mesh_result",
+    with patch.object(load_default, "build_mesh_result",
                       side_effect=AssertionError("geometry must not be built")):
         result = api.get_present_state(root)
 

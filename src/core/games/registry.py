@@ -21,6 +21,7 @@ import typing
 from .formats import (
     RESERVED_IDS, GameProfileError, _check_notes, _fail, _ID_RE, _is_int, _object,
     evidence_codes, format_profiles, iter_json_documents, use_format_directory)
+from .modules import DEFAULT_MODULES, parse_modules
 from ..textures.profiles import TextureProfile
 from ..geometry.conventions import GeometryConvention
 from ..materials.profiles import ChannelRef, MaterialInterpretation
@@ -56,6 +57,7 @@ _ASSET_KEYS = frozenset({
 _TOP_LEVEL_KEYS = frozenset({
     "schema", "id", "label", "order", "asset", "view",
     "detection", "texture", "geometry", "materials", "notes", "formats",
+    "modules",
 })
 _RULE_KEYS = frozenset({"texture_apis", "material_kind", "id", "fields", "notes"})
 _CHANNEL_KEYS = frozenset({"source", "channel", "invert"})
@@ -122,6 +124,8 @@ class GameProfile:
     materials: tuple  # tuple[MaterialRule, ...]
     formats: tuple = ()  # format ids this game uses; validated against loaded formats
     view: ViewSpec = ViewSpec()
+    # pipeline -> slot -> module id, complete (omitted slots hold the default)
+    modules: MappingProxyType = DEFAULT_MODULES
 
     @property
     def asset_type(self):
@@ -381,6 +385,7 @@ def parse_profile(data, source="<profile>", expected_id=None, *, formats=None):
 
     asset = _parse_asset(data.get("asset"), source)
     view = _parse_view(data.get("view"), source)
+    modules = parse_modules(data.get("modules"), source)
 
     detection = _object(data.get("detection", {}), source, "detection", ("evidence",))
     evidence = detection.get("evidence", {})
@@ -438,6 +443,7 @@ def parse_profile(data, source="<profile>", expected_id=None, *, formats=None):
         materials=materials,
         formats=tuple(game_formats),
         view=view,
+        modules=modules,
     )
 
 
@@ -576,6 +582,19 @@ def asset_type_for_game(game):
     return profile.asset_type if profile else None
 
 
+def pipeline_module(game, pipeline, slot):
+    """Return the module id a game selects for a pipeline slot.
+
+    ``game`` is a game id, detection object or metadata dict; a game without
+    a profile uses the slot's default module.
+    """
+    if slot not in DEFAULT_MODULES[pipeline]:
+        raise ValueError(f"unknown {pipeline} slot {slot!r}")
+    profile = game_profile(game)
+    modules = profile.modules if profile is not None else DEFAULT_MODULES
+    return modules[pipeline][slot]
+
+
 def asset_types():
     """Return the Asset types in profile order, without duplicates."""
     return tuple(dict.fromkeys(
@@ -588,6 +607,7 @@ __all__ = [
     "PROFILE_DIRECTORY",
     "asset_capability", "asset_spec", "asset_type_for_game", "asset_types",
     "extraction_profile", "game_for_asset_type", "game_profile",
+    "pipeline_module",
     "game_profiles",
     "is_component_metadata", "is_hash_components", "load_profiles",
     "use_profile_directory",

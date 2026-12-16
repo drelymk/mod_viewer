@@ -19,6 +19,14 @@
     "initial_rotation_y_deg": 180,
     "notes": "Unreal Engine skeletal meshes share the Z-up, opposite-facing convention of the other Unreal game."
   },
+  "modules": {
+    "load_mod": {
+      "mesh_build": "buffer_draws",
+      "asset_enrichment": "asset_folders",
+      "material_profiles": "material_kind_rules",
+      "controls": "ini_controls"
+    }
+  },
   "texture": {
     "normal_y_sign": -1,
     "bind_normal_map": false,
