@@ -135,6 +135,7 @@ def _prepare_draw_vertices(
     position_stride = draw_streams.position_stride
     texcoord_stride = draw_streams.texcoord_stride
     pos_size = len(pos_data)
+    position_bias = draw.position_bias
     tc_size = len(tc_data) if tc_data else 0
     uv_offset = draw_streams.uv_offset
     position_unpack = struct.Struct("<fff").unpack_from
@@ -150,7 +151,7 @@ def _prepare_draw_vertices(
         cached = decoded_vertices.get(index, missing)
         if cached is not missing:
             return cached
-        pos_offset = index * position_stride + POSITION_OFFSET
+        pos_offset = (index - position_bias) * position_stride + POSITION_OFFSET
         if pos_offset < 0:
             decoded_vertices[index] = None
             return None
@@ -380,7 +381,9 @@ def _pack_draw_geometry_python(
             normal_data = (pos_data if same(normal_path, prepared.position_path)
                            else buffers.raw(normal_path))
             normal_bytes = decode_normals(
-                normal_source, normal_data, used,
+                normal_source, normal_data,
+                [vertex - draw.position_bias for vertex in used]
+                if draw.position_bias else used,
                 zero_out_of_bounds=prepared.zero_out_of_bounds)
 
     shape_buffers = _build_shape_buffers(
@@ -574,6 +577,8 @@ def pack_animation_position_frame(
     if not position_path or not exists(position_path):
         return None
     position_stride = draw.position_stride or POSITION_STRIDE
+    if draw.position_bias:
+        used_vertices = [vertex - draw.position_bias for vertex in used_vertices]
     if position_data is None:
         position_data = buffers.transient(position_path)
     packed = _pack_animation_positions(

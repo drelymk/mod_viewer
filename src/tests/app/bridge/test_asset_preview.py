@@ -71,7 +71,7 @@ def test_asset_fill_uses_non_replacing_publication(monkeypatch):
     monkeypatch.setattr(preview, "_asset_fill_plan", lambda *_args: Plan())
     monkeypatch.setattr(
         "app.bridge.asset_preview.server.begin_texture_publication",
-        lambda _folder: publication)
+        lambda _folder, source=None: publication)
     monkeypatch.setattr(
         "app.bridge.asset_preview.asset_loader.load_asset_parts",
         lambda *_args, **_kwargs: SimpleNamespace(parts=["hair"], warnings=[]),
@@ -87,8 +87,13 @@ def test_asset_fill_uses_non_replacing_publication(monkeypatch):
         "app.bridge.asset_preview.server.publish_payload_geometry",
         lambda *_args, **kwargs: published.append(kwargs),
     )
+    monkeypatch.setattr(
+        "app.bridge.asset_preview.analyze_mod_inis",
+        lambda _ini: SimpleNamespace(
+            texture_override_indexes=[], component_texture_bindings=[]))
 
-    result = preview.load_missing_asset_parts("mod", SimpleNamespace())
+    result = preview.load_missing_asset_parts(
+        "mod", SimpleNamespace(source=None, mod_dir="mod", ini=None))
 
     assert result["status"] == "loaded"
     assert published == [{"replace": False}]

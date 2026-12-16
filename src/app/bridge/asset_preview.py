@@ -20,10 +20,14 @@ from app.assets.skinning import attachment_skinning, decode_captured_skinning
 from app.assets.rig import game_attachment, resolve_game_rig
 from app.assets.resolver import AssetComponentBinding
 from app.assets.composition import plan_missing_asset_parts
+from app.assets.enrichment import fill_replacement_draws
 from app.assets.loader.models import build_asset_fill_payload
+from app.mods.analysis import analyze_mod_inis
 from app.runtime import server
 from app.session import edit as edit_session
 from app.settings import config
+from core.geometry.texture_bindings import (
+    TextureRegistry, apply_draw_texture_bindings)
 from core.textures import split_texture_key
 from core.games.registry import game_for_asset_type
 from core.textures.profiles import texture_profile_for
@@ -397,7 +401,8 @@ class AssetPreview:
                 return summary
 
             geometry = GeometryBlob()
-            publication = server.begin_texture_publication(folder_path)
+            publication = server.begin_texture_publication(
+                folder_path, source=context.source)
             try:
                 loaded = asset_loader.load_asset_parts(
                     plan.asset_type, plan.root, plan.asset,
@@ -406,6 +411,8 @@ class AssetPreview:
                 payload = build_asset_fill_payload(
                     plan.asset_type, plan.root, plan.asset, loaded.parts,
                     geometry=geometry, warnings=loaded.warnings)
+                self._bind_fill_texture_rules(
+                    payload, loaded.parts, plan, context, publication)
                 server.publish_payload_geometry(
                     payload, geometry, replace=False)
                 publication.commit(replace=False)
@@ -434,6 +441,25 @@ class AssetPreview:
             traceback.print_exc()
             return {"status": "error",
                     "error": "Could not load missing Asset parts. See the application log for details."}
+
+    @staticmethod
+    def _bind_fill_texture_rules(payload, parts, plan, context, publication):
+        """Apply the mod's texture rules for original components to restored parts."""
+        parsed = analyze_mod_inis(context.ini)
+        draws = fill_replacement_draws(
+            parts, plan.root, parsed.texture_override_indexes,
+            parsed.component_texture_bindings)
+        if not draws:
+            return
+        profile = texture_profile_for(game_for_asset_type(plan.asset_type))
+        registry = TextureRegistry(
+            context.mod_dir, profile, texture_source=publication.register,
+            source=context.source)
+        for key, draw in draws.items():
+            entry = payload["meshes"].get(f"asset-fill::{key}")
+            if entry is not None:
+                apply_draw_texture_bindings(entry, draw, registry=registry)
+        payload["textures"].update(registry.sources)
 
     def remove_missing_asset_parts(self, folder_path, fill_id=None):
         """Remove the current session-only original Asset fill."""

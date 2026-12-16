@@ -10,7 +10,7 @@ from .shapes import extract_shape_sliders
 from .draw_groups import build_draw_groups
 from .draw_scan import _scan_sections_for_draws
 from .dnf import build_bool_alias_map
-from .texture_roles import TextureOverrideIndex
+from .texture_roles import ComponentTextureBinding, TextureOverrideIndex
 from .animations import discover_animation_clocks
 from ..games.handlers import HANDLER_IDS
 
@@ -35,6 +35,42 @@ class IniAnalysis:
     condition_aliases: dict = field(default_factory=dict)
     geometry_hashes: set = field(default_factory=set)
     draw_diagnostics: list = field(default_factory=list)
+    component_texture_bindings: tuple = ()
+
+
+_BINDING_ROLES = ("diffuse", "normal_map", "light_map", "material_map")
+
+
+def _component_texture_bindings(section_info, resources):
+    """Return the unconditional role bindings of geometry-free TextureOverrides.
+
+    Such a section leaves its component to the original game, so the bindings
+    only matter to a restored original part. A role bound conditionally, more
+    than once or to an unresolved file is left out; the Asset texture stays.
+    """
+    table = ResourceTable.normalize(resources)
+    result = []
+    for section, info in section_info.items():
+        match = info.get("geometry_match_at_end")
+        if (match is None or not str(section).casefold().startswith("textureoverride")
+                or info["draws"] or info["auto_draws"]
+                or info.get("index_binding_history")
+                or info.get("vertex_resources_at_end")):
+            continue
+        roles = []
+        for role in _BINDING_ROLES:
+            variants = (info.get("diffuse_variants_at_end") if role == "diffuse"
+                        else ((info.get("aux_maps_at_end") or {}).get(role) or {})
+                        .get("variants")) or []
+            if len(variants) != 1 or variants[0].get("cond"):
+                continue
+            filename = table.get_ci(variants[0].get("res")).get("filename")
+            if filename:
+                roles.append((role, filename))
+        if roles:
+            result.append(ComponentTextureBinding(
+                match.hash, match.first_index, tuple(roles)))
+    return tuple(result)
 
 
 def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
@@ -140,6 +176,8 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
         draw_groups=draw_groups,
         draw_diagnostics=draw_diagnostics,
         texture_override_index=section_info.texture_override_index,
+        component_texture_bindings=_component_texture_bindings(
+            section_info, resources),
         condition_aliases=condition_aliases,
         geometry_hashes={match.hash for name, info in section_info.items()
                          if name.lower().startswith("textureoverride")

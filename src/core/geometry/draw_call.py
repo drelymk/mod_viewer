@@ -139,6 +139,10 @@ class DrawCall(MutableMapping):
     position_file: str | None = None
     texcoord_file: str | None = None
     position_stride: int | None = None
+    # Source vertex ID of the position stream's first record. Texcoords keep
+    # the unshifted ID: a stream-out window appends a frame's vertices after
+    # the vertices of earlier draws in one shared vertex space.
+    position_bias: int = 0
     texcoord_stride: int | None = None
     normal_source: VertexAttributeSource | None = None
 
@@ -200,7 +204,7 @@ class DrawCall(MutableMapping):
     _RENDER_IDENTITY_FIELDS: ClassVar[tuple[str, ...]] = (
         "count", "start", "base",
         "ib_file", "index_size",
-        "position_file", "position_stride",
+        "position_file", "position_stride", "position_bias",
         "texcoord_file", "texcoord_stride",
         "normal_source",
         "animation_bindings",
