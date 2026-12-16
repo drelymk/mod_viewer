@@ -20,8 +20,8 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   may use bounded NumPy batches that must equal the scalar paths (per-vertex
   failures, `sum()` rounding, unique-nearest ties); unusual inputs take the scalar
   path. Surface graphs build on at most eight same-origin module workers started
-  with Weight loading (copying only each view's bytes), with the cooperative
-  main-thread build as fallback. Keep source and member order.
+  with Weight loading (copying only each view's bytes), else cooperatively
+  on the main thread. Keep source and member order.
 
 ## Source rigs
 
@@ -57,20 +57,21 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   they only withhold the face-morph binding and stream evidence. Only identity and
   safety stop it: no exact binding to an enabled Asset, an invalid or missing
   `Rig.json`, no palette for the bound component, a v1 rig for ZZMI/GIMI, and
-  attachment weights (strict: they belong to separate geometry).
+  attachment weights (strict: separate geometry).
 - Palette identity includes `metadata_file`: captures of one index buffer in separate
   `hash.json` files stay distinct; a binding picks by its own file.
 - A ZZMI/GIMI section without `match_first_index` matches every draw of its hash, so it
-  has no range: it is never exact evidence for an Asset, but when the mod's exact parts
+  has no range: never exact evidence for an Asset, but when the mod's exact parts
   prove one Asset it binds to it with an unknown range. Its rig prefers the one native
   stream every captured component of that hash shares (no attachment, no conflicting
   stream), else the first palette, and carries no morph reference. A first index matching no captured
-  range binds like a hash-only draw, its range unknown.
+  range binds like a hash-only draw.
 - Retain every proof in the loaded manifest/skinning source; never reread INIs on
   Weight access. Admission never depends on character/mod names or numeric ID
   ranges, and generic admission verifies every referenced captured VB/IB.
-- A proven palette missing some used IDs still binds: those IDs get no joint, are
-  reported in `game_unmapped_bone_ids` and their weight holds the bind pose.
+- A proven palette missing some used IDs still binds, reporting them in
+  `game_unmapped_bone_ids`. Mod meshes give them the heaviest mapped joint (unproven,
+  `game_fallback_bone_ids`); Asset captures keep them at rest.
 - Meshes sharing a weight source may carry different sparse subsets of its bone
   map: merge them for source-Rig admission, keep each mesh's exact palette for
   playback, require every mapped ID to name a valid joint, reject conflicting
@@ -93,7 +94,7 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   INI that never runs a skeleton/Blend remapper or assigns `vs`, `vs-cb3/4`, Blend
   layout or palette variables outside custom shader sections, with an unaltered
   file-backed R8 Blend. Its domain names the root override and must equal the exact
-  Asset binding; IDs outside the component's palette stay at rest.
+  Asset binding; IDs outside the palette stay at rest.
 - WWMI external calls are limited to WWMI core, RabbitFX pixel helpers, output-only
   built-ins and sibling pixel/draw lists. A sibling INI's list (unique namespace or
   unique un-namespaced global) may only branch, write unqualified/RabbitFX variables
@@ -120,8 +121,8 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   maps, 4/8 influences, R16/R32 tables. Blend and VertexVG hold equal vertex counts;
   `custom_vertex_count` may overstate but must cover every vertex the remapped draw
   uses; an unremapped tail may serve other draws natively. Tables read lazily
-  through ModSource/BufferStore; invalid or truncated maps fail Weight explicitly.
-  Shared Asset palettes may reach 1024 entries when a verified proxy program
+  through ModSource/BufferStore; invalid or truncated maps fail Weight.
+  Shared Asset palettes may reach 1024 entries when a verified proxy
   projects each drawn palette to R8.
 - Exporter variants that cannot change bone-ID mapping keep the proof (mesh scale,
   CB copies with/without `ref`, spacing, dotted names, pixel/flag state, ignored
