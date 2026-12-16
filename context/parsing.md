@@ -6,7 +6,9 @@
   full `sources` list; edits fan out to all authored sources. Draw labels are
   unique across active INIs and distinct from UI display names.
 - Recognize `elif` and `else if`. Draw DNF keeps contradictions and treats empty
-  DNF as true; only state-rule DNF may drop contradictory groups.
+  DNF as true; only state-rule DNF may drop contradictory groups. Branch frames
+  extend the earlier branches' negation (`next_branch`) and must stay exactly
+  equal to re-negating them; never re-negate per `elif`.
 - Guards on untracked variables do not hide draws, except where the root's own
   execution already assigned finite values (`core.ini.path_values`): branches no
   combination of them reaches execute nothing, guards narrow values inside their

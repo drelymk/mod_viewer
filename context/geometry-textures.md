@@ -20,7 +20,7 @@
   BLAS; idle worker stacks inflate memory commitment).
 - Keep authored normals; reconstruct only as fallback and never weld for
   smoothing. Normalize winding independently of normal direction. Every consumer
-  uses `decode_normals`; large inputs use bounded batches with scalar-equivalent
+  uses `decode_normals`; all but tiny inputs use bounded batches with scalar-equivalent
   Float64 math, canonical Float32 bytes and unchanged whole-stream validity checks.
   Missing animation elements read as zero. Shared strided views validate layout
   only; attribute validation stays in each decoder.

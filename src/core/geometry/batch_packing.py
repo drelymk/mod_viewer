@@ -7,7 +7,7 @@ from . import packing
 from .array_views import UnsupportedLayout, strided_view
 
 
-_MIN_BATCH_INDICES = 4096
+_MIN_BATCH_INDICES = 64
 _MAX_BATCH_INDICES = 1048576
 
 

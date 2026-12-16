@@ -8,7 +8,8 @@
 - Keep three separate boundaries and never merge or duplicate their rules:
   picker/root authorization, `core.resource_paths.safe_resource_path()` for mod
   resources (rejects absolute/drive paths and excessive traversal), and the
-  server's static-root join.
+  server's static-root join. `core.realpath_cache` may memoize `realpath` only
+  within one load scope; never cache resolutions across operations.
 - Serve the privileged UI from ephemeral `127.0.0.1`: no `NavigateToString`,
   runtime CDN or third-party scripts. Publish geometry through one shared
   localhost blob, with no base64 round trip or internal builder keys in payloads.

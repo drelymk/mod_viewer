@@ -2,8 +2,8 @@
 
 import re
 
-from .dnf import (DNF_TRUE, build_bool_alias_map, dnf_and, dnf_not,
-                      dnf_or, normalize_dnf, ordered_conditions_supported,
+from .dnf import (DNF_TRUE, build_bool_alias_map, dnf_and, next_branch,
+                      normalize_dnf, ordered_conditions_supported,
                       parse_condition_dnf)
 from .sections import canonical_var_names
 
@@ -98,12 +98,11 @@ def _literal_rules(lines, tracked, aliases, var_prefix, canon, targets=None):
                 frame["supported"] = False
             elif match:
                 branch = parse_condition_dnf(match.group(1), aliases)
-                frame["cur"] = dnf_and(dnf_not(frame["seen"]), branch)
-                frame["seen"] = dnf_or(frame["seen"], branch)
+                next_branch(frame, branch)
                 frame["supported"] = (frame["supported"]
                                       and guard_supported(match.group(1)))
             else:
-                frame["cur"] = dnf_not(frame["seen"])
+                next_branch(frame)
             continue
         if low.startswith("if "):
             expression = line[3:]

@@ -19,7 +19,8 @@ from core.mod_source import mod_source_for_path
 class _Session:
     __slots__ = ("mod_dir", "source", "docs", "baselines", "dirty", "new_sections",
                  "present_names_baseline", "present_names", "revision",
-                 "diagnostics_cache", "ib_edits", "import_buffers", "import_summary")
+                 "diagnostics_cache", "texture_rules_cache", "ib_edits",
+                 "import_buffers", "import_summary")
 
     def __init__(self, mod_dir, source=None):
         self.mod_dir = mod_dir
@@ -33,6 +34,7 @@ class _Session:
         self.present_names = _NO_METADATA_BASELINE
         self.revision = 0
         self.diagnostics_cache = None
+        self.texture_rules_cache = None
         self.ib_edits = {}
         self.import_buffers = {}
         self.import_summary = None
@@ -247,6 +249,7 @@ def _touch(sess):
     """Advance the authoritative document revision and invalidate derived data."""
     sess.revision += 1
     sess.diagnostics_cache = None
+    sess.texture_rules_cache = None
 
 
 def _ib_key(path):
@@ -350,6 +353,28 @@ def cache_diagnostics(mod_dir, report):
         return deepcopy(report)
     _session.diagnostics_cache = (_session.revision, deepcopy(report))
     return deepcopy(report)
+
+
+def cached_texture_rules(mod_dir, ini_paths):
+    """Return detached INI texture rules analysed at the current revision."""
+    if not _same_mod(mod_dir) or _session.texture_rules_cache is None:
+        return None
+    revision, paths, rules = _session.texture_rules_cache
+    if revision != _session.revision or paths != tuple(ini_paths):
+        return None
+    return deepcopy(rules)
+
+
+def cache_texture_rules(mod_dir, revision, ini_paths, rules):
+    """Keep texture rules analysed from the documents of ``revision``.
+
+    A result from an older revision is dropped, so an edit made while the
+    analysis ran is never hidden behind stale rules.
+    """
+    if (revision is not None and _same_mod(mod_dir)
+            and revision == _session.revision):
+        _session.texture_rules_cache = (
+            revision, tuple(ini_paths), deepcopy(rules))
 
 
 def invalidate_diagnostics(mod_dir):

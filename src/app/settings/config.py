@@ -5,6 +5,8 @@ import json
 import os
 from threading import RLock
 
+from core.realpath_cache import realpath
+
 from . import paths
 from .process_lock import process_lock
 
@@ -34,7 +36,7 @@ def normalize_path(value):
         return ""
     if not isinstance(value, str) or not value.strip():
         return ""
-    return os.path.normcase(os.path.realpath(os.path.abspath(value)))
+    return os.path.normcase(realpath(os.path.abspath(value)))
 
 
 def is_within(path, root):

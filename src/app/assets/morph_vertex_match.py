@@ -17,7 +17,7 @@ from itertools import product
 CELL_SCALE = 10000
 MATCH_DISTANCE = 1e-8
 _NEIGHBOR_DELTAS = tuple(product((-1, 0, 1), repeat=3))
-_MIN_BATCH_VERTICES = 2048
+_MIN_BATCH_VERTICES = 256
 _QUERY_CHUNK = 16384
 # Cell coordinates stay exactly representable in Float64 and packed keys in int64.
 _MAX_CELL = 2 ** 52
