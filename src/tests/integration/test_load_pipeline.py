@@ -759,6 +759,29 @@ def test_diagnostics_cache_tracks_authoritative_revision():
             edit_session.discard(root)
 
 
+def test_texture_rules_cache_tracks_revision_and_ini_paths():
+    with tempfile.TemporaryDirectory() as root:
+        path = os.path.join(root, "mod.ini")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("[Constants]\n$active = 0\n")
+        try:
+            edit_session.load_documents(root, [path])
+            revision = edit_session.current_revision(root)
+            rules = ([TextureOverrideIndex()], ())
+            edit_session.cache_texture_rules(root, revision, [path], rules)
+            cached = edit_session.cached_texture_rules(root, [path])
+            assert cached == rules and cached[0][0] is not rules[0][0]
+            assert edit_session.cached_texture_rules(root, []) is None
+
+            edit_session.update_text(root, "mod.ini", "[Constants]\n$active = 1\n")
+            assert edit_session.cached_texture_rules(root, [path]) is None
+            # An analysis of the pre-edit documents must not refill the cache.
+            edit_session.cache_texture_rules(root, revision, [path], rules)
+            assert edit_session.cached_texture_rules(root, [path]) is None
+        finally:
+            edit_session.discard(root)
+
+
 def test_present_state_read_uses_staged_documents_without_geometry(
         tmp_path):
     root = os.path.normcase(os.path.abspath(str(tmp_path)))

@@ -6,7 +6,7 @@ import json
 import re
 
 from .condition import compile_expression
-from .dnf import (DNF_TRUE, build_bool_alias_map, dnf_and, dnf_not, dnf_or,
+from .dnf import (DNF_TRUE, build_bool_alias_map, dnf_and, next_branch, open_branch,
                   normalize_dnf, ordered_conditions_supported,
                   parse_condition_dnf)
 from .sections import canonical_var_names
@@ -323,16 +323,15 @@ def _condition_stack_line(line, stack, aliases):
         if stack:
             frame = stack[-1]
             branch = parse_condition_dnf(match.group(1), aliases)
-            frame["cur"] = dnf_and(dnf_not(frame["seen"]), branch)
-            frame["seen"] = dnf_or(frame["seen"], branch)
+            next_branch(frame, branch)
         return True
     if low.startswith("if "):
         branch = parse_condition_dnf(line[3:], aliases)
-        stack.append({"cur": branch, "seen": branch})
+        stack.append(open_branch(branch))
         return True
     if low == "else":
         if stack:
-            stack[-1]["cur"] = dnf_not(stack[-1]["seen"])
+            next_branch(stack[-1])
         return True
     if low == "endif":
         if stack:

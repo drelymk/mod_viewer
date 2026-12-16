@@ -2,9 +2,9 @@
 
 import re
 
-from .dnf import (DNF_TRUE, build_bool_alias_map, dnf_and, dnf_not,
-                      dnf_or, normalize_dnf, ordered_conditions_supported,
-                      parse_condition_dnf)
+from .dnf import (DNF_TRUE, build_bool_alias_map, dnf_and, next_branch,
+                  normalize_dnf, open_branch, ordered_conditions_supported,
+                  parse_condition_dnf)
 from .sections import canonical_var_names
 
 _ASSIGN_RE = re.compile(r"^\$(\w+)\s*=\s*(-?\d+(?:\.\d+)?)\s*$")
@@ -98,12 +98,11 @@ def _literal_rules(lines, tracked, aliases, var_prefix, canon, targets=None):
                 frame["supported"] = False
             elif match:
                 branch = parse_condition_dnf(match.group(1), aliases)
-                frame["cur"] = dnf_and(dnf_not(frame["seen"]), branch)
-                frame["seen"] = dnf_or(frame["seen"], branch)
+                next_branch(frame, branch)
                 frame["supported"] = (frame["supported"]
                                       and guard_supported(match.group(1)))
             else:
-                frame["cur"] = dnf_not(frame["seen"])
+                next_branch(frame)
             continue
         if low.startswith("if "):
             expression = line[3:]
@@ -111,7 +110,7 @@ def _literal_rules(lines, tracked, aliases, var_prefix, canon, targets=None):
                        and _guard_kind(expression, tracked_keys) == "runtime")
             branch = (DNF_TRUE if runtime
                       else parse_condition_dnf(expression, aliases))
-            stack.append({"runtime": runtime, "cur": branch, "seen": branch,
+            stack.append({**open_branch(branch), "runtime": runtime,
                           "supported": runtime or guard_supported(expression)})
             continue
         if low == "endif":

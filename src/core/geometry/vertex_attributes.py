@@ -7,7 +7,7 @@ import struct
 from .array_views import UnsupportedLayout, strided_view
 
 
-_MIN_BATCH_NORMALS = 4096
+_MIN_BATCH_NORMALS = 64
 _NORMAL_BATCH_SIZE = 65536
 
 

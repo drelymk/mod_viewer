@@ -8,6 +8,7 @@ from threading import RLock
 import webview
 
 from core.geometry.mesh_builder import GeometryBlob
+from core.realpath_cache import with_realpath_scope
 
 from app.assets import folders as asset_folders
 from app.assets import index as asset_index
@@ -23,6 +24,7 @@ from app.assets.composition import plan_missing_asset_parts
 from app.assets.enrichment import fill_replacement_draws
 from app.assets.loader.models import build_asset_fill_payload
 from app.mods.analysis import analyze_mod_inis
+from app.mods.loader import texture_rules
 from app.runtime import server
 from app.session import edit as edit_session
 from app.settings import config
@@ -134,6 +136,7 @@ class AssetPreview:
                 "The selected folder is a category or is not present in the Asset index.")
         return requested, entry, index, record
 
+    @with_realpath_scope
     def load_asset(self, folder_path):
         """Load one exact indexed Asset without creating or editing an INI."""
         generation = self.clear_preview()
@@ -386,6 +389,7 @@ class AssetPreview:
         except (PermissionError, ValueError, OSError) as error:
             return {"error": str(error)}
 
+    @with_realpath_scope
     def load_missing_asset_parts(self, folder_path, context):
         """Append original Asset parts not covered by the current mod INIs."""
         try:
@@ -445,10 +449,16 @@ class AssetPreview:
     @staticmethod
     def _bind_fill_texture_rules(payload, parts, plan, context, publication):
         """Apply the mod's texture rules for original components to restored parts."""
-        parsed = analyze_mod_inis(context.ini)
+        # Reuse the rules the mod load analysed at this revision.
+        rules = edit_session.cached_texture_rules(
+            context.mod_dir, context.ini_paths)
+        if rules is None:
+            rules = texture_rules(analyze_mod_inis(context.ini))
+            edit_session.cache_texture_rules(
+                context.mod_dir, context.revision, context.ini_paths, rules)
+        texture_indexes, bindings = rules
         draws = fill_replacement_draws(
-            parts, plan.root, parsed.texture_override_indexes,
-            parsed.component_texture_bindings)
+            parts, plan.root, texture_indexes, bindings)
         if not draws:
             return
         profile = texture_profile_for(game_for_asset_type(plan.asset_type))

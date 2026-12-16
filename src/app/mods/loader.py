@@ -22,6 +22,7 @@ from core.mod_source import (
 from app.mods.analysis import ParsedModAnalysis  # noqa: F401
 from app.mods.analysis import analyze_mod_inis, build_mod_ini_snapshot
 from core.ini.snapshot import ModIniSnapshot
+from core.realpath_cache import with_realpath_scope
 from app.mods import load_modules
 from app.mods.controls import (
     _control_semantic_projection,
@@ -49,6 +50,10 @@ class ModLoadContext:
     asset_folder_loader: Callable[[], list] | None = None
     skinning_manifest: dict = field(default_factory=dict)
     buffer_overrides: dict = field(default_factory=dict)
+    # Edit-session revision the INI snapshot was taken at, and the texture
+    # rules its analysis produced, so Asset Fill need not analyse again.
+    revision: int | None = None
+    texture_rules: tuple | None = None
 
     def __post_init__(self):
         if not isinstance(self.ini, ModIniSnapshot):
@@ -180,6 +185,12 @@ def _mesh_semantic_projection(parsed, context, active_mesh_keys=None):
     return mesh_payload, material_profiles, asset_resolution
 
 
+def texture_rules(parsed):
+    """Texture-override indexes and role bindings of one analysis."""
+    return (list(parsed.texture_override_indexes),
+            tuple(parsed.component_texture_bindings))
+
+
 def load_mesh_semantics(context, active_mesh_keys=None):
     """Read draw and material semantics without building geometry."""
     parsed = analyze_mod_inis(context.ini)
@@ -210,6 +221,7 @@ def load_semantic_state(context, pending_new_sections=None,
     }
 
 
+@with_realpath_scope
 def load_mod(folder_path=None, overrides=None, pending_new_sections=None, *,
              ini_paths=None, documents=None, geometry=None, context=None,
              texture_source=None, menu_image_source=None):
@@ -241,6 +253,7 @@ def load_mod(folder_path=None, overrides=None, pending_new_sections=None, *,
 
     try:
         parsed = analyze_mod_inis(context.ini)
+        context.texture_rules = texture_rules(parsed)
         if not parsed.groups:
             if has_removed_inis:
                 return _structured_payload(

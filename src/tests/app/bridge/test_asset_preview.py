@@ -93,7 +93,8 @@ def test_asset_fill_uses_non_replacing_publication(monkeypatch):
             texture_override_indexes=[], component_texture_bindings=[]))
 
     result = preview.load_missing_asset_parts(
-        "mod", SimpleNamespace(source=None, mod_dir="mod", ini=None))
+        "mod", SimpleNamespace(source=None, mod_dir="mod", ini=None,
+                               ini_paths=[], revision=None))
 
     assert result["status"] == "loaded"
     assert published == [{"replace": False}]

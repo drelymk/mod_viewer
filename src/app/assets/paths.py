@@ -2,6 +2,8 @@
 
 import os
 
+from core.realpath_cache import realpath
+
 from . import folders as asset_folders
 
 
@@ -49,8 +51,8 @@ def _relative_candidate(root, relative, *, file=False):
     if not root or not os.path.isdir(root):
         return None
     candidate = os.path.abspath(os.path.join(root, relative))
-    resolved_root = os.path.realpath(root)
-    resolved = os.path.realpath(candidate)
+    resolved_root = realpath(root)
+    resolved = realpath(candidate)
     if not _real_within(resolved, resolved_root):
         return None
     if is_disabled_path(os.path.relpath(resolved, resolved_root), file=file):
@@ -88,8 +90,8 @@ def relative_asset_path(root, path):
     path = asset_folders.normalize_path(path)
     if not root or not path:
         return None
-    resolved_root = os.path.realpath(root)
-    resolved_path = os.path.realpath(path)
+    resolved_root = realpath(root)
+    resolved_path = realpath(path)
     if not _real_within(resolved_path, resolved_root):
         return None
     return os.path.relpath(path, root).replace(os.sep, "/")

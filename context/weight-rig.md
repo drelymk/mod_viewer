@@ -16,7 +16,7 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   filtered choices. Picking is distance-weighted on the exact hit mesh within 2%
   of model radius, with triangle fallback; discovery never selects bones or
   enables Physics.
-- Large Blend streams without VertexVG remaps, and rest-position morph matching,
+- Blend streams without VertexVG remaps, and rest-position morph matching,
   may use bounded NumPy batches that must equal the scalar paths (per-vertex
   failures, `sum()` rounding, unique-nearest ties); unusual inputs take the scalar
   path. Surface graphs build on at most eight same-origin module workers started

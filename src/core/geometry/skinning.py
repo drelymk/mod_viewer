@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 
 # Streams below this size stay on the scalar decoder.
-_MIN_BATCH_VERTICES = 2048
+_MIN_BATCH_VERTICES = 64
 
 # Skinning encoding -> (Blend stride, influences per vertex). Wire strings are
 # persisted, so an encoding keeps its name once shipped.

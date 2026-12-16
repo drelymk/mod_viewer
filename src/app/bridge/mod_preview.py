@@ -13,6 +13,7 @@ from core.geometry.skinning import (
     SkinningPreviewError, decode_skinning,
     skinning_source_descriptor, read_blend_remap_tables,
 )
+from core.realpath_cache import with_realpath_scope
 from core.resource_paths import safe_resource_path
 from core.textures import encode_texture_file
 from core.mod_discovery import discover_ini_paths
@@ -95,7 +96,8 @@ class ModPreview:
             ini_paths, folder_path, edit_session.documents_for(folder_path),
             source=source, require_documents=True)
         context = mod_loader.ModLoadContext(
-            folder_path, metadata=saved_metadata, ini=snapshot)
+            folder_path, metadata=saved_metadata, ini=snapshot,
+            revision=edit_session.current_revision(folder_path))
         context.buffer_overrides = edit_session.ib_overrides_for(folder_path)
         if defer_assets:
             context.asset_folder_loader = self._load_asset_folders
@@ -190,6 +192,7 @@ class ModPreview:
         except (KeyError, ValueError, ModSourceError, OSError) as error:
             return {"error": str(error)}
 
+    @with_realpath_scope
     def load_mod(self, folder_path, disabled_ini=False):
         self.clear_loaded_model()
         try:
@@ -222,6 +225,10 @@ class ModPreview:
                 self._skinning_manifests.pop(folder_path, None)
                 return result
 
+            if context.texture_rules is not None:
+                edit_session.cache_texture_rules(
+                    folder_path, context.revision, context.ini_paths,
+                    context.texture_rules)
             saved_metadata = context.metadata
             import_summary = edit_session.import_summary_for(folder_path)
             if import_summary is not None:
