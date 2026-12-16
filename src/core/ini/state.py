@@ -3,8 +3,8 @@
 import re
 
 from .dnf import (DNF_TRUE, build_bool_alias_map, dnf_and, next_branch,
-                      normalize_dnf, ordered_conditions_supported,
-                      parse_condition_dnf)
+                  normalize_dnf, open_branch, ordered_conditions_supported,
+                  parse_condition_dnf)
 from .sections import canonical_var_names
 
 _ASSIGN_RE = re.compile(r"^\$(\w+)\s*=\s*(-?\d+(?:\.\d+)?)\s*$")
@@ -110,7 +110,7 @@ def _literal_rules(lines, tracked, aliases, var_prefix, canon, targets=None):
                        and _guard_kind(expression, tracked_keys) == "runtime")
             branch = (DNF_TRUE if runtime
                       else parse_condition_dnf(expression, aliases))
-            stack.append({"runtime": runtime, "cur": branch, "seen": branch,
+            stack.append({**open_branch(branch), "runtime": runtime,
                           "supported": runtime or guard_supported(expression)})
             continue
         if low == "endif":

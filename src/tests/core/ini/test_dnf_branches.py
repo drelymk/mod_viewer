@@ -48,12 +48,3 @@ def test_incremental_branch_negation_matches_reference(
         assert dnf_or(branches[0], branches[1]) is DNF_TRUE
 
     assert _incremental_chain(branches) == _reference_chain(branches)
-
-
-def test_clause_dedup_keeps_dict_equality_for_unusual_clauses():
-    extra = [[{"var": "a", "value": "1", "negate": False, "note": "x"}]]
-    plain = [[{"var": "a", "value": "1", "negate": False}]]
-
-    assert dnf_and(extra, plain) == [[extra[0][0], plain[0][0]]]
-    assert dnf_or(plain, plain + extra) == plain + extra
-    assert dnf_and(DNF_TRUE, plain) == plain

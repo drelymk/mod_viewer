@@ -35,13 +35,10 @@ def realpath(path):
     cache = _cache.get()
     if cache is None:
         return os.path.realpath(path)
-    try:
-        return cache[path]
-    except KeyError:
+    resolved = cache.get(path)
+    if resolved is None:
         resolved = cache[path] = os.path.realpath(path)
-        return resolved
-    except TypeError:
-        return os.path.realpath(path)
+    return resolved
 
 
 def with_realpath_scope(func):

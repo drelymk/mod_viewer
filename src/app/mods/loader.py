@@ -8,7 +8,6 @@ implementation details.
 
 import traceback
 from collections.abc import Callable
-from copy import deepcopy
 from dataclasses import dataclass, field
 
 from core.geometry.build_cache import MeshGeometryCache
@@ -187,9 +186,9 @@ def _mesh_semantic_projection(parsed, context, active_mesh_keys=None):
 
 
 def texture_rules(parsed):
-    """Detached texture-override indexes and role bindings of one analysis."""
-    return deepcopy((list(parsed.texture_override_indexes),
-                     tuple(parsed.component_texture_bindings)))
+    """Texture-override indexes and role bindings of one analysis."""
+    return (list(parsed.texture_override_indexes),
+            tuple(parsed.component_texture_bindings))
 
 
 def load_mesh_semantics(context, active_mesh_keys=None):

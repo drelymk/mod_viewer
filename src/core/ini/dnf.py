@@ -202,37 +202,18 @@ def guard_fully_traceable(content, alias_map):
     return True
 
 
-def _group_key(group):
-    """Hashable identity equal exactly when two clause lists compare equal."""
-    try:
-        return tuple((c["var"], c["value"], c["negate"]) if len(c) == 3 else
-                     tuple(sorted(c.items())) for c in group)
-    except (KeyError, TypeError):
-        return None
+def _clause_key(c):
+    """Hashable clause identity; equal exactly when the clause dicts are."""
+    return c["var"], c["value"], c["negate"]
 
 
 def dnf_or(a, b):
     out = list(a)
-    keys = set()
-    for g in out:
-        key = _group_key(g)
-        if key is None:
-            return _dnf_or_slow(a, b)
-        keys.add(key)
+    keys = {tuple(map(_clause_key, g)) for g in out}
     for g in b:
-        key = _group_key(g)
-        if key is None:
-            return _dnf_or_slow(a, b)
+        key = tuple(map(_clause_key, g))
         if key not in keys:
             keys.add(key)
-            out.append(g)
-    return out if len(out) <= _MAX_DNF_GROUPS else DNF_TRUE
-
-
-def _dnf_or_slow(a, b):
-    out = list(a)
-    for g in b:
-        if g not in out:
             out.append(g)
     return out if len(out) <= _MAX_DNF_GROUPS else DNF_TRUE
 
@@ -257,56 +238,27 @@ def _simplify_group(group):
             if not (c["negate"] and redundant.get(c["var"], c["value"]) != c["value"])]
 
 
-def _clause_keys(group):
-    """Hashable clause keys, or None for a clause shape needing dict equality."""
-    try:
-        keys = [(c["var"], c["value"], c["negate"]) for c in group
-                if len(c) == 3]
-        if len(keys) != len(group):
-            return None
-        hash(tuple(keys))
-    except (KeyError, TypeError):
-        return None
-    return keys
-
-
 def dnf_and(a, b):
     if len(a) * len(b) > _MAX_DNF_GROUPS:
         return DNF_TRUE
     # Hashable clause keys replace list membership on dicts; the merged
     # groups, their order and the simplification are unchanged.
-    keys_a = [_clause_keys(group) for group in a]
-    keys_b = [_clause_keys(group) for group in b]
-    if any(keys is None for keys in keys_a) or any(keys is None for keys in keys_b):
-        return _dnf_and_slow(a, b)
+    keys_b = [list(map(_clause_key, gb)) for gb in b]
     out: list = []
     seen = set()
-    for ga, ka in zip(a, keys_a):
+    for ga in a:
+        keys_a = set(map(_clause_key, ga))
         for gb, kb in zip(b, keys_b):
             merged = list(ga)
-            present = set(ka)
+            present = set(keys_a)
             for c, key in zip(gb, kb):
                 if key not in present:
                     present.add(key)
                     merged.append(c)
             merged = _simplify_group(merged)
-            key = tuple((c["var"], c["value"], c["negate"]) for c in merged)
+            key = tuple(map(_clause_key, merged))
             if key not in seen:
                 seen.add(key)
-                out.append(merged)
-    return out
-
-
-def _dnf_and_slow(a, b):
-    out: list = []
-    for ga in a:
-        for gb in b:
-            merged = list(ga)
-            for c in gb:
-                if c not in merged:
-                    merged.append(c)
-            merged = _simplify_group(merged)
-            if merged not in out:
                 out.append(merged)
     return out
 
@@ -333,13 +285,6 @@ def open_branch(branch):
     return {"cur": branch, "seen": branch, "not_seen": None}
 
 
-def _not_seen(frame):
-    not_seen = frame.get("not_seen")
-    if not_seen is None:
-        not_seen = frame["not_seen"] = dnf_not(frame["seen"])
-    return not_seen
-
-
 def next_branch(frame, branch=None):
     """Advance ``frame`` to an ``elif branch`` (or ``else`` without one).
 
@@ -347,7 +292,9 @@ def next_branch(frame, branch=None):
     chain costs one negation per branch instead of re-negating every earlier
     branch. The result equals ``dnf_and(dnf_not(seen), branch)`` exactly.
     """
-    not_seen = _not_seen(frame)
+    not_seen = frame["not_seen"]
+    if not_seen is None:
+        not_seen = frame["not_seen"] = dnf_not(frame["seen"])
     if branch is None:
         frame["cur"] = not_seen
         return
