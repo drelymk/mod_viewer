@@ -12,6 +12,7 @@ from .draw_scan import _scan_sections_for_draws
 from .dnf import build_bool_alias_map
 from .texture_roles import ComponentTextureBinding, TextureOverrideIndex
 from .animations import discover_animation_clocks
+from ..geometry.draw_call import DrawCall
 from ..games.handlers import HANDLER_IDS
 
 
@@ -38,9 +39,6 @@ class IniAnalysis:
     component_texture_bindings: tuple = ()
 
 
-_BINDING_ROLES = ("diffuse", "normal_map", "light_map", "material_map")
-
-
 def _component_texture_bindings(section_info, table):
     """Return the unconditional role bindings of geometry-free TextureOverrides.
 
@@ -57,7 +55,7 @@ def _component_texture_bindings(section_info, table):
                 or info.get("vertex_resources_at_end")):
             continue
         roles = []
-        for role in _BINDING_ROLES:
+        for role in DrawCall._TEXTURE_PREFIX:
             variants = (info.get("diffuse_variants_at_end") if role == "diffuse"
                         else ((info.get("aux_maps_at_end") or {}).get(role) or {})
                         .get("variants")) or []

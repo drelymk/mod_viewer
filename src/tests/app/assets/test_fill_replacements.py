@@ -107,6 +107,7 @@ def test_analysis_reports_only_unconditional_geometry_free_bindings():
         "TextureOverrideFace": [
             "hash = aaaaaaaa",
             "Resource\\ZZMI\\Diffuse = ref ResourceFace",
+            "Resource\\RabbitFX\\GlowMap = ref ResourceGlow",
             "run = CommandList\\ZZMI\\SetTextures"],
         "TextureOverrideConditional": [
             "hash = bbbbbbbb", "if $mode == 1",
@@ -117,6 +118,7 @@ def test_analysis_reports_only_unconditional_geometry_free_bindings():
             "Resource\\ZZMI\\Diffuse = ref ResourceFace",
             "run = CommandList\\ZZMI\\SetTextures"],
         "ResourceFace": ["filename = Face.dds"],
+        "ResourceGlow": ["filename = Glow.dds"],
         "ResourceIB": ["type = Buffer", "format = DXGI_FORMAT_R32_UINT",
                        "filename = Face.ib"],
     }
@@ -124,4 +126,5 @@ def test_analysis_reports_only_unconditional_geometry_free_bindings():
     result = analyze_ini(sections).component_texture_bindings
 
     assert result == (ComponentTextureBinding(
-        "aaaaaaaa", None, (("diffuse", "Face.dds"),)),)
+        "aaaaaaaa", None,
+        (("diffuse", "Face.dds"), ("emission_map", "Glow.dds"))),)
