@@ -50,7 +50,7 @@ def try_pack_draw_geometry(
     Selection remains per draw and uses source vertex IDs, never position-based
     welding. Array working sets are bounded by the authored index range.
     """
-    if group.get("_compute_animation"):
+    if group.get("_compute_animation") or draw.position_bias:
         return None
     if any(not isinstance(shape.get("stride"), int) or shape["stride"] < 12
            for shape in group.get("shape_sliders", ())):

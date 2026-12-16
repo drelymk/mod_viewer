@@ -45,6 +45,23 @@ class TextureReplacement:
         return _thaw_dnf(self.conditions)
 
 
+@dataclass(frozen=True, slots=True)
+class ComponentTextureBinding:
+    """Unconditional semantic roles a geometry-free override binds to a component.
+
+    ``roles`` pairs a role with the authored resource's mod-relative file. A
+    missing first index covers every range of the hash.
+    """
+
+    geometry_hash: str
+    first_index: int | None
+    roles: tuple[tuple[str, str], ...]
+
+    def matches(self, geometry_hash, first_index):
+        return (geometry_hash == self.geometry_hash
+                and (self.first_index is None or first_index == self.first_index))
+
+
 @dataclass(slots=True)
 class TextureOverrideIndex:
     """Resource/hash and reverse hash/replacement views from one INI."""
@@ -345,5 +362,5 @@ def _effective_role_assignments(assignments):
 
 
 __all__ = [
-    "TextureReplacement", "TextureOverrideIndex",
+    "ComponentTextureBinding", "TextureReplacement", "TextureOverrideIndex",
 ]

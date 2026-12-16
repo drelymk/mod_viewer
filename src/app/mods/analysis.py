@@ -50,6 +50,7 @@ class ParsedModAnalysis:
     animation_control_vars: set = field(default_factory=set)
     resource_files: list = field(default_factory=list)
     texture_override_indexes: list = field(default_factory=list)
+    component_texture_bindings: list = field(default_factory=list)
     draw_diagnostics: list = field(default_factory=list)
 
     def __iter__(self):
@@ -354,6 +355,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
     animation_control_vars = set()
     resource_files = []
     texture_override_indexes = []
+    component_texture_bindings = []
     draw_diagnostics = []
     geometry_owners = {}
     ini_records = [{
@@ -472,6 +474,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
             info["filename"] for info in analysis.resources.values()
             if info.get("filename"))
         texture_override_indexes.append(analysis.texture_override_index)
+        component_texture_bindings.extend(analysis.component_texture_bindings)
         draw_diagnostics.extend(analysis.draw_diagnostics)
         ini_groups = analysis.draw_groups
         identity_source = _ini_rel(ini_path, folder_path, source=source)
@@ -667,6 +670,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
         animation_control_vars=animation_control_vars,
         resource_files=list(dict.fromkeys(resource_files)),
         texture_override_indexes=texture_override_indexes,
+        component_texture_bindings=component_texture_bindings,
         draw_diagnostics=draw_diagnostics,
     )
 

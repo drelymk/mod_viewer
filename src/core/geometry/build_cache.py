@@ -9,7 +9,8 @@ from .draw_call import _freeze
 def draw_geometry_key(draw):
     """Project the authored inputs that affect packed vertex/index data."""
     return (draw.count, draw.start, draw.base, draw.ib_file, draw.index_size,
-            draw.position_file, draw.position_stride, draw.texcoord_file,
+            draw.position_file, draw.position_stride, draw.position_bias,
+            draw.texcoord_file,
             draw.texcoord_stride, draw.normal_source)
 
 

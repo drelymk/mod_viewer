@@ -84,6 +84,11 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
   hashes never establish component identity. Once one Asset is uniquely selected,
   explicit skips also cover its matching ranges alongside auxiliary VB bindings,
   but those hashes cannot select a different Asset.
+- Restored parts take the mod's texture rules for their original component through the
+  exact-draw path: unconditional role bindings of a geometry-free override and every
+  INI's Asset-texture-hash (`this =`) overrides, authored outranking hash, conditions
+  kept as variants. Differing files for one role and a non-diffuse hash several
+  restored parts carry keep the Asset texture.
 - Filling needs one unique Asset, keeps component/range provenance and is
   session-only (removed on reload/switch). Asset fill in mods is preview-only;
   direct Asset previews never fill.
