@@ -3,9 +3,9 @@
 import {
   captureGameMaterialViewerState,
   createGameMaterial,
-  disposeGameMaterial,
   restoreGameMaterialViewerState,
 } from './material-profile.js';
+import { releaseMeshMaterial } from './material-sharing.js';
 import { setMeshTextureState } from './mesh-factory.js';
 import { initializeMeshRenderModes } from '../scene/render-modes.js';
 import { requestRender } from '../scene/render-scheduler.js';
@@ -101,14 +101,11 @@ export function replaceMeshMaterial(mesh, profile, metadata = {}, { render = tru
     for (const [field, value] of Object.entries(previousTextureState)) {
       mesh.userData[field] = value;
     }
-    disposeGameMaterial(nextMaterial);
-    nextMaterial.dispose();
+    releaseMeshMaterial(mesh, nextMaterial);
     throw error;
   }
-  if (disposeOld) {
-    disposeGameMaterial(oldMaterial);
-    oldMaterial.dispose();
-  }
+  if (disposeOld) releaseMeshMaterial(mesh, oldMaterial);
   if (render) requestRender();
-  return disposeOld ? true : { material: nextMaterial, oldMaterial };
+  // The mesh may have joined an equal shared material in place of the new one.
+  return disposeOld ? true : { material: mesh.material, oldMaterial };
 }

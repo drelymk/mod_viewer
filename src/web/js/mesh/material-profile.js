@@ -872,7 +872,49 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
     fallbackColor,
     blend,
   });
+  // The construction inputs: equal inputs build the same node graph, so they let
+  // meshes share one material and let a sharer split off an equivalent copy.
+  material.userData.gameMaterialSource = { profile: profile || null, fallbackColor, hasUv, blend };
   return material;
+}
+
+/** A new material with the same construction, viewer state and texture bindings. */
+export function cloneGameMaterial(material) {
+  const source = material?.userData?.gameMaterialSource;
+  const state = material?.userData?.gameMaterial;
+  if (!source || !state) return null;
+  const clone = createGameMaterial(source.profile, source.fallbackColor, { hasUv: source.hasUv, blend: source.blend });
+  restoreGameMaterialViewerState(clone, captureGameMaterialViewerState(material));
+  copyGameMaterialTextures(material, clone);
+  copyGameMaterialRenderModes(material, clone);
+  return clone;
+}
+
+/** Give `target` the viewer-wide render modes `source` shows (wireframe, shading, rim, toon, debug view). */
+export function copyGameMaterialRenderModes(source, target) {
+  const from = source?.userData?.gameMaterial;
+  const to = target?.userData?.gameMaterial;
+  if (!from || !to) return;
+  if (target.flatShading !== source.flatShading) target.needsUpdate = true;
+  for (const field of ['wireframe', 'flatShading', 'roughness']) target[field] = source[field];
+  to.rimEnabledNode.value = from.rimEnabledNode.value;
+  to.toonEnabledNode.value = from.toonEnabledNode.value;
+  to.debugModeNode.value = from.debugModeNode.value;
+}
+
+/** Bind `target` to the textures `source` shows (same roles; placeholders stay each material's own). */
+export function copyGameMaterialTextures(source, target) {
+  const from = source?.userData?.gameMaterial;
+  const to = target?.userData?.gameMaterial;
+  if (!from || !to) return;
+  for (const [role, binding] of Object.entries(from.bindings)) {
+    const next = to.bindings[role];
+    if (!next) continue;
+    next.textureNode.value =
+      binding.textureNode.value === binding.placeholder ? next.placeholder : binding.textureNode.value;
+    next.enabledNode.value = binding.enabledNode.value;
+  }
+  to.normalScaleNode.value.copy(from.normalScaleNode.value);
 }
 
 /** Attach stable profile-specific TSL nodes to a material. */
@@ -1073,6 +1115,7 @@ export function disposeGameMaterial(material) {
     binding.enabledNode.value = false;
   }
   delete material.userData.gameMaterial;
+  delete material.userData.gameMaterialSource;
 }
 
 /** Change developer visualization through stable uniforms only. */

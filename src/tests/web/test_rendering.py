@@ -1097,6 +1097,7 @@ def test_texture_save_requires_confirmation_flushes_metadata_and_blocks_duplicat
     page = _open_fixture(viewer, textured_payload(2, extension='dds'))
     page.evaluate("""async () => {
       const {setMeshColorAdjustment} = await import('./js/mesh/mesh-color-session.js');
+      window.__unadjusted = window.modViewer.activeMeshes.map(mesh => mesh.material);
       for (const mesh of window.modViewer.activeMeshes) setMeshColorAdjustment(mesh, {brightness: 0.6}, {persist: true});
       window.modViewer.activeMeshes[1].visible = false;
       window.__bridge.blocked.textureSave = true;
@@ -1132,14 +1133,14 @@ def test_texture_save_requires_confirmation_flushes_metadata_and_blocks_duplicat
         saved_meshes: meshes.map(mesh => ({semantic_key: mesh.userData.semanticKey, metadata_key: mesh.userData.metadataKey})),
         metadata_reset: {cleared: meshes.map(mesh => mesh.userData.metadataKey), preserved: [], failed: []},
       };
-      window.__materials = meshes.map(mesh => mesh.material);
     }""")
     page.locator('.inspector-texture-bake').click()
     page.locator('#texture-bake-confirm').click()
     page.wait_for_function('window.modViewer.activeMeshes.every(mesh => mesh.userData.colorAdjustment.brightness === 1)')
     page.locator('.texture-bake-summary').first.wait_for(state='visible')
     assert len(bridge_calls(page, 'textureSave')) == 2
-    assert page.evaluate('window.modViewer.activeMeshes.every((mesh, i) => mesh.material === window.__materials[i])')
+    # The reset rejoins the already-built material the meshes shared before adjusting: nothing rebuilds.
+    assert page.evaluate('window.modViewer.activeMeshes.every((mesh, i) => mesh.material === window.__unadjusted[i])')
 
 
 def test_shape_changes_update_stable_attributes_and_restore_authored_normals(viewer):
@@ -2398,11 +2399,16 @@ def test_new_models_and_parts_build_main_and_mirror_shaders_before_their_first_f
       return mirrorDrawn();
     }""")
     assert mirror
-    # A second model is warmed while frames are held, then first drawn without building.
+    # A second model's main pass is warmed while frames are held; its mirror pass draws
+    # nothing until its shaders are warmed after that first frame. Neither builds when drawn.
     open_model(page, 'fixture-02')
     wait_loaded(page)
     model = page.evaluate("""async () => {
+      const s = await import('./js/scene/scene.js');
       const { requestRender } = await import('./js/scene/render-scheduler.js');
+      for (let i = 0; i < 240 && s.getEnvironmentDebugState().mirror.held; i++) {
+        requestRender(); await new Promise(requestAnimationFrame);
+      }
       for (let i = 0; i < 4; i++) { requestRender(); await new Promise(requestAnimationFrame); }
       const meshes = new Set(window.modViewer.activeMeshes);
       const builds = window.__builds.splice(0).filter(item => meshes.has(item.object));

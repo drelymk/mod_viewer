@@ -9,7 +9,7 @@ import {
   resetModelOrientation,
 } from '../scene/scene.js';
 import { dnfSatisfied, getControlValue } from '../editing/control-state.js';
-import { disposeGameMaterial } from './material-profile.js';
+import { disposeSharedMaterials, releaseMeshMaterial } from './material-sharing.js';
 import { refreshMeshTexture, setMeshTextureState, updateGeometryNormals } from './mesh-factory.js';
 import { replaceMeshMaterial, updateMeshMaterialMetadata } from './mesh-material-state.js';
 import {
@@ -205,11 +205,9 @@ export function resetMeshes({ preserveModelOrientation = false } = {}) {
     scene.remove(mesh);
     mesh.geometry.dispose();
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    materials.forEach((material) => {
-      disposeGameMaterial(material);
-      material.dispose();
-    });
+    materials.forEach((material) => releaseMeshMaterial(mesh, material));
   });
+  disposeSharedMaterials();
   activeMeshes.length = 0;
   clearTextureRunGroups();
   resetModelOrientation({ preserveRotation: preserveModelOrientation });
@@ -255,10 +253,7 @@ export function removeMesh(mesh) {
   scene.remove(mesh);
   mesh.geometry?.dispose?.();
   const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-  materials.forEach((material) => {
-    disposeGameMaterial(material);
-    material?.dispose?.();
-  });
+  materials.forEach((material) => releaseMeshMaterial(mesh, material));
   activeMeshes.splice(index, 1);
   forgetSceneModelMeshes([mesh]);
   return true;
@@ -411,8 +406,7 @@ export function updateMeshSemantics(semantics, { materialProfiles = {} } = {}) {
       const currentMaterial = getSkinningBaseMaterial(mesh);
       const materialToDispose = currentMaterial === oldMaterial ? newMaterial : currentMaterial;
       if (materialToDispose && materialToDispose !== oldMaterial) {
-        disposeGameMaterial(materialToDispose);
-        materialToDispose.dispose();
+        releaseMeshMaterial(mesh, materialToDispose);
       }
       withSkinningBaseMaterial(mesh, () => {
         mesh.material = oldMaterial;
@@ -423,10 +417,7 @@ export function updateMeshSemantics(semantics, { materialProfiles = {} } = {}) {
     snapshots.forEach(restoreMeshSemantics);
     return { success: false, materialChangedMeshes: [] };
   }
-  replacements.forEach(({ oldMaterial }) => {
-    disposeGameMaterial(oldMaterial);
-    oldMaterial.dispose();
-  });
+  replacements.forEach(({ mesh, oldMaterial }) => releaseMeshMaterial(mesh, oldMaterial));
   return { success: true, materialChangedMeshes };
 }
 

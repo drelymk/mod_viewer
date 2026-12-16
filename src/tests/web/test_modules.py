@@ -530,6 +530,142 @@ def test_payload_meshes_consume_identity_for_mod_and_asset_choices(module_page):
         ], 'rejected': True, 'built': 2}
 
 
+def test_equal_mesh_inputs_share_one_material_and_split_or_rejoin_on_change(module_page):
+    # Render modes reach the renderer's scene; material replacement only needs a no-op here.
+    module_page.route('**/js/scene/render-modes.js', lambda route: route.fulfill(
+        content_type='text/javascript', body='export const initializeMeshRenderModes = () => {};'))
+    result = module_page.evaluate("""async () => {
+      const T = await import('three/webgpu');
+      const {createGameMaterial, getGameMaterialTexture, updateGameMaterialTextures} =
+        await import('./js/mesh/material-profile.js');
+      const sharing = await import('./js/mesh/material-sharing.js');
+      const {refreshMeshTexture, setMeshTextureState} = await import('./js/mesh/mesh-factory.js');
+      const {setMeshColorAdjustment} = await import('./js/mesh/mesh-color-session.js');
+      const {replaceMeshMaterial} = await import('./js/mesh/mesh-material-state.js');
+      const disposed = new Set(), seen = new Set();
+      const track = material => {
+        if (!seen.has(material)) { seen.add(material); material.addEventListener('dispose', () => disposed.add(material)); }
+        return material;
+      };
+      const profile = {id: 'profile-01'};
+      const geometry = new T.BufferGeometry();
+      geometry.setAttribute('position', new T.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3));
+      geometry.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
+      const base = {diffuse: 'diffuse::Textures/Part01.dds', light_map: 'light_map::Textures/Part01_Light.dds'};
+      const alternate = {...base, diffuse: 'diffuse::Textures/Part01_Alt.dds'};
+      const make = () => {
+        const mesh = new T.Mesh(geometry, track(createGameMaterial(profile, 0xcccccc, {hasUv: true})));
+        Object.assign(mesh.userData, {sharesMaterial: true, materialProfile: profile, fallbackColor: 0xcccccc});
+        setMeshTextureState(mesh, base, {render: false});
+        return mesh;
+      };
+      const [a, b, c] = [make(), make(), make()];
+      const shared = track(a.material);
+      const built = {oneMaterial: b.material === shared && c.material === shared, duplicatesDisposed: disposed.size};
+      setMeshTextureState(a, alternate, {render: false});
+      const variant = track(a.material);
+      setMeshTextureState(b, alternate, {render: false});
+      const variantGroup = {split: variant !== shared && c.material === shared, joined: b.material === variant};
+      setMeshTextureState(a, base, {render: false});
+      setMeshTextureState(b, base, {render: false});
+      const rejoined = a.material === shared && b.material === shared && !disposed.has(variant);
+      setMeshColorAdjustment(c, {brightness: 0.5}, {render: false});
+      const adjusted = track(c.material);
+      const brightness = material => material.userData.gameMaterial.colorBrightnessNode.value;
+      const color = {own: adjusted !== shared, values: [brightness(shared), brightness(adjusted)]};
+      const texture = new T.Texture();
+      updateGameMaterialTextures(a, {diffuse: texture});
+      b.visible = false;
+      const hidden = {skipped: refreshMeshTexture(b, {render: false}) === false,
+        kept: getGameMaterialTexture(shared, 'diffuse') === texture};
+      const materials = sharing.getMaterialSharingStats().materials;
+      replaceMeshMaterial(c, profile, {}, {render: false});
+      const replaced = {sameGroup: c.material === adjusted, groupKept: !disposed.has(adjusted),
+        noNewMaterial: sharing.getMaterialSharingStats().materials === materials};
+      sharing.releaseMeshMaterial(a);
+      sharing.releaseMeshMaterial(b);
+      const released = !disposed.has(shared);
+      sharing.disposeSharedMaterials();
+      return {built, variantGroup, rejoined, color, hidden, replaced, released,
+        finallyDisposed: [shared, variant, adjusted].every(material => disposed.has(material)),
+        stats: sharing.getMaterialSharingStats()};
+    }""")
+    assert result == {
+        'built': {'oneMaterial': True, 'duplicatesDisposed': 2},
+        'variantGroup': {'split': True, 'joined': True},
+        'rejoined': True,
+        'color': {'own': True, 'values': [1, 0.5]},
+        'hidden': {'skipped': True, 'kept': True},
+        # The replacement built for an equal group is dropped in favour of that group.
+        'replaced': {'sameGroup': True, 'groupKept': True, 'noNewMaterial': True},
+        'released': True,
+        'finallyDisposed': True,
+        'stats': {'groups': 0, 'materials': 0, 'users': 0},
+    }
+
+
+def test_mirror_hold_counts_releases_once_per_hold(module_page):
+    result = module_page.evaluate("""async () => {
+      const T = await import('three/webgpu');
+      const {createEnvironmentController} = await import('./js/scene/environment.js');
+      const renderer = {getRenderTarget: () => null, getMRT: () => null, setMRT: () => {}, setRenderTarget: () => {}};
+      const controller = createEnvironmentController({renderer, scene: new T.Scene(),
+        ambientLight: new T.AmbientLight(), hemisphereLight: new T.HemisphereLight(), lightTarget: new T.Object3D()});
+      const held = () => controller.getDebugState().mirror.held;
+      const first = controller.holdReflection(), second = controller.holdReflection();
+      const states = [held()];
+      first(); first();
+      states.push(held());
+      second();
+      states.push(held());
+      controller.dispose();
+      return states;
+    }""")
+    assert result == [True, True, False]
+
+
+def test_model_skinning_prefetch_is_taken_once_for_its_path(module_page):
+    module_page.route('**/js/ui/settings.js', lambda route: route.fulfill(
+        content_type='text/javascript',
+        body='export const getAutoLoadSections = async () => window.autoSections;'))
+    result = module_page.evaluate("""async () => {
+      const calls = [];
+      const api = {get_model_skinning_preview: async path => {
+        calls.push(path);
+        if (window.failNext) { window.failNext = false; throw new Error('preview failed'); }
+        return {path, call: calls.length};
+      }};
+      window.pywebview = {api};
+      const prefetch = await import('./js/app/model-skinning-prefetch.js');
+      window.autoSections = {animation: true, rig: false};
+      prefetch.prefetchModelSkinning('mod-01');
+      const taken = await prefetch.takeModelSkinningPreview(api, 'mod-01');
+      const again = await prefetch.takeModelSkinningPreview(api, 'mod-01');
+      prefetch.prefetchModelSkinning('mod-01');
+      const otherPath = await prefetch.takeModelSkinningPreview(api, 'mod-02');
+      prefetch.clearModelSkinningPrefetch();
+      const cleared = await prefetch.takeModelSkinningPreview(api, 'mod-01');
+      window.autoSections = {animation: false};
+      prefetch.prefetchModelSkinning('mod-01');
+      const skipped = await prefetch.takeModelSkinningPreview(api, 'mod-01');
+      window.autoSections = {animation: true};
+      window.failNext = true;
+      prefetch.prefetchModelSkinning('mod-01');
+      const recovered = await prefetch.takeModelSkinningPreview(api, 'mod-01');
+      return {taken, again, otherPath, cleared, skipped, recovered, calls};
+    }""")
+    assert result == {
+        'taken': {'path': 'mod-01', 'call': 1},
+        'again': {'path': 'mod-01', 'call': 2},
+        # mod-02 asks itself; the unclaimed mod-01 prefetch (call 4) is dropped.
+        'otherPath': {'path': 'mod-02', 'call': 3},
+        'cleared': {'path': 'mod-01', 'call': 5},
+        'skipped': {'path': 'mod-01', 'call': 6},
+        'recovered': {'path': 'mod-01', 'call': 8},
+        'calls': ['mod-01', 'mod-01', 'mod-02'] + ['mod-01'] * 5,
+    }
+
+
 def test_condition_table_expands_shared_variant_conditions_at_the_bridge_boundary(module_page):
     result = module_page.evaluate("""async () => {
       const {expandConditionTable} = await import('./js/app/condition-table.js');

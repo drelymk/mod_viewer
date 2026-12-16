@@ -18,6 +18,12 @@
   programming errors. Keep packed RGBA and role bindings intact; never map channels
   to stock PBR inputs without evidence. Binding updates use stable texture/enabled
   nodes and valid placeholders, never material rebuilds or shader patches.
+- three builds node graphs per material instance, so model meshes (`sharesMaterial`) with
+  equal construction (profile object, UV, blend, fallback) and material inputs (texture
+  keys, normal-map settings, color adjustment) share one material (`material-sharing.js`).
+  Every per-mesh write first calls `claimMeshMaterial`, which moves the mesh to the group of
+  its inputs (or a copy); a hidden sharer never writes. Release through
+  `releaseMeshMaterial`; groups outlive their users until the model is cleared.
 - Lighting model and decoder ids in profile rules are structural (`toon_ndotl`,
   `toon_shadow_mask`, `classified_shadow`, `packed_body_specular`, `five_region_scalar`)
   and their tuning fields carry no game prefix; a game selects a model by id, never
