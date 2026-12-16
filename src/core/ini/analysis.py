@@ -41,14 +41,13 @@ class IniAnalysis:
 _BINDING_ROLES = ("diffuse", "normal_map", "light_map", "material_map")
 
 
-def _component_texture_bindings(section_info, resources):
+def _component_texture_bindings(section_info, table):
     """Return the unconditional role bindings of geometry-free TextureOverrides.
 
     Such a section leaves its component to the original game, so the bindings
     only matter to a restored original part. A role bound conditionally, more
     than once or to an unresolved file is left out; the Asset texture stays.
     """
-    table = ResourceTable.normalize(resources)
     result = []
     for section, info in section_info.items():
         match = info.get("geometry_match_at_end")

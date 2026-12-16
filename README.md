@@ -6,7 +6,8 @@ rebuilds the model in a WebGPU viewport, and lets you preview toggles and
 animations, inspect textures and weights, pose the model, and stage INI or mesh
 edits that are written only when you click `Export`.
 
-Supports ZZMI, GIMI and WWMI mods, with conservative support for SRMI. NTE characters can be built as Assets straight from the game files.
+Supports Zenless Zone Zero (ZZMI), Genshin Impact (GIMI) and Wuthering Waves
+(WWMI) mods, with conservative support for Honkai: Star Rail (SRMI).
 
 ![3DMigoto Mod Viewer](https://github.com/drelymk/mod_viewer/blob/main/media/3DMigoto%20Mod%20Viewer.gif)
 
@@ -53,17 +54,16 @@ its tools into:
   `Diffuse and NormalMap`, `Diffuse only`, `No textures`) and `Emission bloom`
   when a GlowMap is found.
 - **Lighting:** `Key light` intensity, plus environments `Default`, `Studio`,
-  `Indoor`, `Outdoor`, `Sunset` and `Night`. Drag the light marker to move it (hold Shift
+  `Indoor`, `Outdoor` and `Sunset`. Drag the light marker to move it (hold Shift
   to move it toward or away from the camera).
 - **View:** `Reset`, `Turn`, `Tilt`, the navigation gizmo (drag to orbit, click an
   axis to snap).
 
 **Panels.** The left icon rail switches between `Meshes`, `Mod Library` and
 `Assets`; the right dock holds `Inspector`, `Controls` and `Weight/Rig`. Drag a
-dock edge to resize it. Panels stay open by default; `Hide panels` (beside the
-animation toggle) makes the docks and viewport toolbar tuck away and pop out
-while the pointer is over their screen edge or the panel itself. `Fullscreen`
-(`F11`) fills the screen and always auto-hides the panels, header and footer.
+dock edge to resize it. The left dock, right dock and the viewport toolbar hide
+automatically and pop out while the pointer is over their screen edge (marked by a
+faint handle) or over the panel itself.
 
 **Meshes.** Eye buttons show or hide an INI, component or mesh; headers show
 visible/total counts. Type in the filter box to search mesh, component and INI
@@ -93,8 +93,7 @@ triangle layout over the diffuse texture, including tiling outside 0–1;
 
 Open `Controls`. Each `Key Toggle` row has a cycle button (and a previous-value
 button for three or more positions); `Menu Toggle` buttons and shape sliders work
-the same way. Keys whose sections are driven by commands (`run`, assignments or
-`if` lines) are listed as read-only toggles: the Toggle editor will not edit them. Control changes only touch meshes wired to the changed variables,
+the same way. Control changes only touch meshes wired to the changed variables,
 so your manual visibility choices elsewhere stay put.
 
 **Animation.** Supported animations play automatically while their conditions
@@ -185,9 +184,8 @@ presets` saves named poses to `.mod_viewer.json`.
 
 When an original Asset has an extracted game rig (step 9), Assets and compatible
 mods use its named skeleton instead, and `ANIMATION` lists the game's clips and
-sequences. Clips include facial morphs, spring-bone secondary motion and props,
-which load per clip; in-game cloth simulation and game events are not replayed
-(NTE outfit cloth is the exception: the game's own physics chains are simulated). Animation suspends
+sequences. Clips include facial morphs, spring-bone secondary motion and props;
+in-game cloth simulation and game events are not replayed. Animation suspends
 Weight physics, and manual posing stops playback. `Settings` > `Auto load Weight`,
 `Auto load Rig` and `Auto load Animation` each expand and load their section (the
 Weight/Rig tab's `WEIGHT`, `RIG` and `ANIMATION` sections start collapsed) after the
@@ -238,11 +236,7 @@ rigs and animations.
    then `Add`. The character list is read once and stored in the Asset Folder;
    `Rebuild asset index` re-reads it. Right-click an NTE Asset Folder > `Add asset`,
    choose a character and `OK` to build it from the game files. The key stays in
-   local settings only. Right-click the built Asset > `Extract Rig/Animation` for
-   its rig, clips, props spawned by clip notifies and equipped weapon, and outfit
-   cloth. Outfit skins that borrow the original's Skeleton reuse its clips and
-   props. Only the BaseColor texture is bound, and translucent parts blend by
-   diffuse alpha times the game's opacity.
+   local settings only.
 
 ### 10. Check, edit and export
 
@@ -288,7 +282,8 @@ manual visibility, camera and live physics are session-only.
   Diagnostics still works on them.
 - Animation, shapes, Rig tools and mesh editing depend on recognized layouts.
   Texture saving supports mod-owned BC7 DDS files only.
-- Asset folders and game extraction support ZZMI, GIMI, WWMI and NTE.
+- Asset folders support ZZMI, GIMI and WWMI. Game extraction covers Wuthering
+  Waves, Zenless Zone Zero and Genshin Impact.
 - Password-protected archives are not supported.
 
 ## Running from source
@@ -298,8 +293,7 @@ pip install -r src/requirements.txt
 python src/viewer_app.py
 ```
 
-Source runs show every feature. Launch with `--reuse-window` to open the mod in an
-already running viewer instead of a new window. To build the portable app into `dist/`:
+Source runs show every feature. To build the portable app into `dist/`:
 
 ```console
 python src/build.py
