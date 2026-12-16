@@ -111,8 +111,7 @@ function retained(material) {
 
 function disposeMaterial(material) {
   disposeGameMaterial(material);
-  material.dispose();
-  forget({ target: material });
+  material.dispose(); // fires `forget` for a group member
 }
 
 function displayMaterial(mesh, material) {

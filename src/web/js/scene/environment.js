@@ -1347,11 +1347,6 @@ export function createEnvironmentController({
     return shown ? mirror.compileReflection(renderer, scene, camera, object) : null;
   }
 
-  /** Keep the mirror pass from drawing until the returned release runs. */
-  function holdReflection() {
-    return mirror.holdReflection();
-  }
-
   function getDebugState() {
     const resources = [...iblResources.values()];
     const presetShown = presetBackdropShown();
@@ -1432,7 +1427,8 @@ export function createEnvironmentController({
     getDominantLightDirection,
     getDebugState,
     compileReflection,
-    holdReflection,
+    // Keep the mirror pass from drawing until the returned release runs.
+    holdReflection: mirror.holdReflection,
     setGround,
     dispose,
   };

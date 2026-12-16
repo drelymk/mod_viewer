@@ -417,10 +417,12 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false) {
     await alertDialog(t('errors.loadMod', { detail: data.error }));
     return false;
   }
+  // Mirrors the weight session's eligible meshes; it reads the preview by `modPath`.
   const skinned = Object.values(data?.meshes || {}).some(
-    (entry) => entry?.skinning_available === true || entry?.rig_attachment_available === true,
+    (entry) =>
+      entry?.asset_fill !== true && (entry?.skinning_available === true || entry?.rig_attachment_available === true),
   );
-  if (skinned && samePath(viewerState.currentModPath, path)) prefetchModelSkinning(path);
+  if (skinned && samePath(viewerState.currentModPath, path)) prefetchModelSkinning(viewerState.currentModPath);
   try {
     await displayMeshPayload(data, {
       preserveCamera: preserveViewerPose,
