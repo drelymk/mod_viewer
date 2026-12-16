@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from app.assets import index
-from app.assets.game_extract import component_textures, native, pipeline, runtime, unity_dds, wuwa_props
+from app.assets.game_extract import component_textures, native, pipeline, runtime, unity_dds, wuwa_layout, wuwa_props
 from app.assets.loader import load_asset
 from app.assets.game_extract.native import capture, read_mesh, match_components, make_rig, humanoid_controls
 from app.assets.rig import validate_rig
@@ -156,9 +156,9 @@ def test_oversized_extraction_files_are_rejected_before_reading(tmp_path, monkey
         if kind in ("base", "layer"):
             if kind == "base":
                 with pytest.raises(ValueError, match="Native animation exceeds its size limit"):
-                    pipeline.build(client, str(root), record, tmp_path / "output", "Character01", lambda *_: None, threading.Event())
+                    pipeline.build(client, str(root), record, tmp_path / "output", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
             else:
-                result, _ = pipeline.build(client, str(root), record, tmp_path / "output", "Character01", lambda *_: None, threading.Event())
+                result, _ = pipeline.build(client, str(root), record, tmp_path / "output", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
                 assert result["secondary"] == 0 and result["skipped_layers"] == 1
         else:
             with pytest.raises(ValueError, match="size limit"):
@@ -212,13 +212,13 @@ def test_mesh_name_is_tried_first_then_captured_geometry(tmp_path):
     queries = []
     original = client.search
     client.search = lambda query, kind, under: queries.append((query, under)) or ([] if query else original(query, kind, under))
-    result, _ = pipeline.build(client, str(root), record, tmp_path / "output", "Unrelated Name", lambda *_: None, threading.Event())
+    result, _ = pipeline.build(client, str(root), record, tmp_path / "output", "Unrelated Name", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert result["bones"] == 2 and result["unmatched_components"] == 0
     assert queries[0] == ("Unrelated Name", pipeline.ROLE_ROOT)
     assert {under.rsplit("/", 1)[-1] for query, under in queries if not query} >= {"FemaleMS", "MaleMS"}
     queries.clear()
     client.search = lambda query, kind, under: (queries.append(query) if kind != "AnimMontage" else None) or original(query, kind, under)
-    pipeline.build(client, str(root), record, tmp_path / "named", "Character01", lambda *_: None, threading.Event())
+    pipeline.build(client, str(root), record, tmp_path / "named", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert queries == ["Character01", ""]  # mesh by name, then the animation search
 
 
@@ -278,16 +278,16 @@ def test_extraction_uses_verified_source_reference_with_mesh_specific_rest_rotat
     output = tmp_path / "output"
     if mode not in ("Animation", "short", "empty", "oversized"):
         with pytest.raises(ValueError, match="unsupported retargeting"):
-            pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event())
+            pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
         assert exports == [SKELETON] and not (asset / "Rig.json").exists()
         return
-    result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event())
+    result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert result["imported"] == 1 and exports == [SKELETON]
     omitted = (output / "Animation/Clip01.bin").read_bytes()
     assert struct.unpack_from("<4f", omitted, 28 + 12) == pytest.approx(rotation)
     authored = True
     output = tmp_path / "authored"
-    pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event())
+    pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     keys = (output / "Animation/Clip01.bin").read_bytes()
     assert struct.unpack_from("<4f", keys, 28 + 12) == (0, 0, 0, 1)
     assert keys[:28] == omitted[:28]
@@ -455,7 +455,7 @@ def test_clips_on_a_partial_skeleton_import_the_named_bones_and_keep_the_rest_po
     root, _asset, record, client, base_rows = fixture(tmp_path)
     bones = read_mesh(client.export("mesh", MESH, client.work / "original")[0])["bones"]
     _partial_skeleton_client(client, bones)
-    result, _ = pipeline.build(client, str(root), record, tmp_path / "partial", "Character01", lambda *_: None, threading.Event())
+    result, _ = pipeline.build(client, str(root), record, tmp_path / "partial", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert result["imported"] == 1 and result["secondary"] == 0
     clip = json.loads((tmp_path / "partial/Animation/Clip01.json").read_text())
     assert clip["keyed_bones"] == [0]
@@ -519,10 +519,10 @@ def _reordered_skeleton_client(client, bones, *, rename=None, virtual=False, ext
 @pytest.mark.parametrize("virtual, extra", [(False, False), (True, False), (False, True), (True, True)])
 def test_clips_on_a_reordered_skeleton_are_mapped_to_rig_bones_by_name(tmp_path, virtual, extra):
     root, _asset, record, client, _ = fixture(tmp_path)
-    baseline, _ = pipeline.build(client, str(root), record, tmp_path / "baseline", "Character01", lambda *_: None, threading.Event())
+    baseline, _ = pipeline.build(client, str(root), record, tmp_path / "baseline", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     bones = read_mesh(client.export("mesh", MESH, client.work / "original")[0])["bones"]
     _reordered_skeleton_client(client, bones, virtual=virtual, extra=extra)
-    result, _ = pipeline.build(client, str(root), record, tmp_path / "reordered", "Character01", lambda *_: None, threading.Event())
+    result, _ = pipeline.build(client, str(root), record, tmp_path / "reordered", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert result["imported"] == baseline["imported"] and result["secondary"] == baseline["secondary"] == 1
     assert (tmp_path / "reordered/Animation/Clip01.bin").read_bytes() == (tmp_path / "baseline/Animation/Clip01.bin").read_bytes()
     clips = [json.loads((tmp_path / name / "Animation/Clip01.json").read_text()) for name in ("reordered", "baseline")]
@@ -538,7 +538,7 @@ def test_reordered_skeleton_with_other_names_is_not_mapped(tmp_path, rename):
     bones = read_mesh(client.export("mesh", MESH, client.work / "original")[0])["bones"]
     _reordered_skeleton_client(client, bones, rename=rename)
     with pytest.raises(ValueError, match="No usable animation library"):
-        pipeline.build(client, str(root), record, tmp_path / "output", "Character01", lambda *_: None, threading.Event())
+        pipeline.build(client, str(root), record, tmp_path / "output", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert not (asset / "Rig.json").exists()
 
 
@@ -554,7 +554,7 @@ def test_prop_geometry_in_another_mesh_does_not_block_the_body(tmp_path):
     (prop / "Component 0.ib").write_bytes(struct.pack("<6H", 0, 1, 2, 3, 3, 3))
     (prop / "Metadata.json").write_text(json.dumps(dict(vb0_hash="22222222", components=[dict(index_offset=0, index_count=6, vertex_count=4)])))
     record = index.build_index("WWMI", str(root))["assets"][0]
-    result, _ = pipeline.build(client, str(root), record, tmp_path / "output", "", lambda *_: None, threading.Event())
+    result, _ = pipeline.build(client, str(root), record, tmp_path / "output", "", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert result["proven_components"] == 1 and result["unmatched_components"] == 1
 
 
@@ -704,7 +704,7 @@ def test_companion_extraction_exposes_animation_for_every_preview_source(tmp_pat
     # A ready index deliberately lacks the accessory; it cannot replace the broader native search.
     cached = GameIndex({MESH: [[3, 3]]}) if indexed else None
     output = tmp_path / "output"
-    result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), cached)
+    result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), cached, layout=wuwa_layout.LAYOUT)
     assert result["proven_components"] == 2 and result["unmatched_components"] == 0
     report = json.loads((output / "RigExtraction.json").read_text())
     assert report["companion_meshes"] == [package]
@@ -755,7 +755,7 @@ def test_truncated_animation_discovery_preserves_direct_and_nested_clips(tmp_pat
 
     client.search, client.folders, client.batch = search_tree, folders, export_batch
     output = tmp_path / "output"
-    result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event())
+    result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert result["imported"] == result["clips"] == 2 and result["secondary"] == 1
     assert {row["source"] for row in result["animations"]} == {direct, BASE}
     assert result["skipped"] == 0
@@ -785,7 +785,7 @@ def test_incomplete_animation_discovery_never_produces_sidecars(tmp_path, failur
     output = tmp_path / "output"
     expected = runtime.SearchTruncated if failure == "direct" else runtime.ExtractionCancelled
     with pytest.raises(expected, match="folder exceeds|cancelled"):
-        pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, cancel)
+        pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, cancel, layout=wuwa_layout.LAYOUT)
     assert not output.exists() and not (asset / "Rig.json").exists() and not (asset / "Animation").exists()
 
 
@@ -802,7 +802,7 @@ def test_layer_fills_a_body_listed_track_that_never_leaves_the_reference_pose(tm
             file.write_text(json.dumps(document))
         return result
     client.batch = list_both_bones
-    result, _ = pipeline.build(client, str(root), record, tmp_path / "output", "Character01", lambda *_: None, threading.Event())
+    result, _ = pipeline.build(client, str(root), record, tmp_path / "output", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert result["secondary"] == 1 and result["skipped"] == 0
     clip = json.loads((tmp_path / "output/Animation/Clip01.json").read_text())
     # Bone 1 is in the body track table, yet its unmoved rows let the layer supply its motion.
@@ -831,7 +831,7 @@ def test_native_proof_and_secondary_pipeline_lifecycle(tmp_path):
     client.search, client.batch = search_montages, batch_montages
     phases = []
     result, fingerprints = pipeline.build(client, str(root), record, tmp_path / "output", "Character01",
-        lambda phase, *_: phases.append(phase), threading.Event())
+        lambda phase, *_: phases.append(phase), threading.Event(), layout=wuwa_layout.LAYOUT)
     assert result["bones"] == 2 and result["imported"] == result["secondary"] == result["clips"] == 1
     assert result["skipped"] == 0 and fingerprints
     assert phases[:3] == ["search", "rig", "animations"]
@@ -865,7 +865,7 @@ def test_native_proof_and_secondary_pipeline_lifecycle(tmp_path):
     clip_file.write_text(json.dumps(custom))
     (asset / "Animation/Clip01.bin").write_bytes(custom_binary)
     (asset / "Animation/source.psa").write_bytes(b"user export")
-    result, _ = pipeline.build(client, str(root), record, tmp_path / "updated", "Character01", lambda *_: None, threading.Event())
+    result, _ = pipeline.build(client, str(root), record, tmp_path / "updated", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert result["clips"] == 2 and result["imported"] == 1
     assert (tmp_path / "updated/Animation/Clip01.bin").read_bytes() == custom_binary
     assert (tmp_path / "updated/Animation/source.psa").read_bytes() == b"user export"
@@ -877,7 +877,7 @@ def test_native_proof_and_secondary_pipeline_lifecycle(tmp_path):
     struct.pack_into("<f", modified, 0, .01)
     file.write_bytes(modified)
     with pytest.raises(ValueError, match="unique matching"):
-        pipeline.build(client, str(root), record, tmp_path / "failed", "Character01", lambda *_: None, threading.Event())
+        pipeline.build(client, str(root), record, tmp_path / "failed", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert not (tmp_path / "failed").exists()
 
 
@@ -924,7 +924,7 @@ def test_secondary_alignment_preserves_body_and_reports_rejected_companions(tmp_
 
     client.batch = batch
     output = tmp_path / "output"
-    result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event())
+    result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     raw = (output / "Animation/Clip01.bin").read_bytes()
     _, body = pipeline.convert_clip(psa(bones, body_rows, 1.5), {"bones": bones}, 1.5)
     assert result["clips"] == result["imported"] == 1
@@ -966,7 +966,7 @@ def test_secondary_companion_matches_package_name_case_insensitively(tmp_path, n
 
     client.batch = renamed
     output = tmp_path / "output"
-    result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event())
+    result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     data = list(struct.iter_unpack("<7f", (output / "Animation/Clip01.bin").read_bytes()))
     if len(layers) == 1:
         assert result["secondary"] == 1 and result["skipped_layers"] == 0
@@ -982,7 +982,7 @@ def test_secondary_companion_matches_package_name_case_insensitively(tmp_path, n
 def test_scaled_reference_extraction_identity_errors_and_ambiguity(tmp_path, monkeypatch):
     root, _asset, record, client, _rows = fixture(tmp_path, (.75, .75, .75))
     output = tmp_path / "output"
-    result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event())
+    result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert result["bones"] == 2 and result["clips"] == 1
     rig = validate_rig(json.loads((output / "Rig.json").read_text()))
     assert rig["bones"][0]["scale"] == [.75] * 3
@@ -999,11 +999,11 @@ def test_scaled_reference_extraction_identity_errors_and_ambiguity(tmp_path, mon
     mesh["bones"][0]["scale"] = [.75, .75, 1]
     monkeypatch.setattr(pipeline, "read_mesh", lambda _: mesh)
     with pytest.raises(ValueError, match="Reference bone scales must be uniform"):
-        pipeline.build(client, str(root), record, tmp_path / "invalid", "Character01", lambda *_: None, threading.Event())
+        pipeline.build(client, str(root), record, tmp_path / "invalid", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert not (tmp_path / "invalid").exists()
     monkeypatch.setattr(client, "search", lambda *_: [MESH, MESH + "Other"])
     with pytest.raises(ValueError, match="unique matching game mesh"):
-        pipeline.build(client, str(root), record, tmp_path / "ambiguous", "Character01", lambda *_: None, threading.Event())
+        pipeline.build(client, str(root), record, tmp_path / "ambiguous", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert not (tmp_path / "ambiguous").exists()
 
 
@@ -1022,7 +1022,7 @@ def test_section_matching_preserves_captured_ranges_and_native_morph_corresponde
     assert palette["bone_map"] == [0, 1]
     monkeypatch.setattr(pipeline, "read_mesh", lambda _: mesh)
     output = tmp_path / "shifted"
-    result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event())
+    result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert result["proven_components"] == 1 and result["unmatched_components"] == 0
     rig = validate_rig(json.loads((output / "Rig.json").read_text()))
     assert rig["components"][0]["first_index"] == 0
@@ -1034,7 +1034,7 @@ def test_section_matching_preserves_captured_ranges_and_native_morph_corresponde
     with pytest.raises(ValueError, match="one unique native mesh section"):
         match_components(captured, mesh)
     with pytest.raises(ValueError, match="unique matching game mesh"):
-        pipeline.build(client, str(root), record, tmp_path / "ambiguous-sections", "Character01", lambda *_: None, threading.Event())
+        pipeline.build(client, str(root), record, tmp_path / "ambiguous-sections", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert not (tmp_path / "ambiguous-sections").exists()
 
 
@@ -1124,7 +1124,7 @@ def test_equal_weight_palette_is_retained_in_extracted_rig_and_animation(tmp_pat
     vertex_file.write_bytes(vertices)
     monkeypatch.setattr(pipeline, "read_mesh", lambda _: mesh)
     output = tmp_path / "output"
-    result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event())
+    result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert result["proven_components"] == result["clips"] == 1
     assert result["unmatched_components"] == 0
     rig = validate_rig(json.loads((output / "Rig.json").read_text()))
@@ -1157,7 +1157,7 @@ def test_biped_humanoid_controls_require_exact_names_and_hierarchy():
 def test_library_survives_semantic_rig_fingerprint_change(tmp_path):
     root, _asset, record, client, _rows = fixture(tmp_path, (1, 1, 1))
     output = tmp_path / "output"
-    pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event())
+    pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     previous = validate_rig(json.loads((output / "Rig.json").read_text()))
     changed = {**previous, "id": "f" * 64}
     kept = tmp_path / "kept"
@@ -1325,7 +1325,7 @@ def test_a_masked_section_with_the_translucent_switch_records_its_see_through_ma
 
 def test_rig_extraction_writes_component_opacity_beside_the_rig(tmp_path, monkeypatch):
     root, asset, record, client, _rows = fixture(tmp_path)
-    plain = pipeline.build(client, str(root), record, tmp_path / "plain", "Character01", lambda *_: None, threading.Event())[0]
+    plain = pipeline.build(client, str(root), record, tmp_path / "plain", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)[0]
     # A mesh without section materials still extracts; the viewer then draws every component as opaque.
     assert plain["opacity_components"] == 0 and len(plain["unread_opacity"]) == 1 and not (tmp_path / "plain/Opacity.json").exists()
 
@@ -1354,7 +1354,7 @@ def test_rig_extraction_writes_component_opacity_beside_the_rig(tmp_path, monkey
     client.export, client.texture = with_materials, read
     stage = root / "stage01"
     output = stage / "output"
-    result = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event())[0]
+    result = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)[0]
 
     assert result["opacity_components"] == 1 and result["unread_opacity"] == [] and "opacity_error" not in result
     assert json.loads((output / "Opacity.json").read_text()) == dict(
@@ -1965,7 +1965,7 @@ def test_morph_extraction_maps_native_vertices_and_upgrades_existing_clips(tmp_p
 
     # Upgrade a pre-existing bone-only library without changing its clip identity.
     output = tmp_path / "before"
-    pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event())
+    pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     shutil.copytree(output / "Animation", asset / "Animation")
     shutil.copyfile(output / "Rig.json", asset / "Rig.json")
     client.export, client.batch = export, batch
@@ -1973,7 +1973,7 @@ def test_morph_extraction_maps_native_vertices_and_upgrades_existing_clips(tmp_p
     client.search = lambda query, kind, under: original_search(query, kind, under) + (
         [unrelated] if kind == "AnimSequence" else [])
     output = tmp_path / "with-morphs"
-    pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event())
+    pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     rig = validate_rig(json.loads((output / "Rig.json").read_text()))
     catalog = json.loads((output / "Animation/manifest.json").read_text())
     assert [entry["id"] for entry in catalog["clips"]] == ["Clip01"]
@@ -2078,7 +2078,7 @@ def test_character_ribbon_layers_pair_with_shared_clips_by_name_and_exact_timing
 
     client.batch = layered_batch
     output = tmp_path / "output"
-    report, _ = pipeline.build(client, str(root), record, output, "", lambda *_: None, threading.Event())
+    report, _ = pipeline.build(client, str(root), record, output, "", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     manifest = json.loads((output / "Animation/manifest.json").read_text())
     # Rib_Walk01 matches Walk01 exactly; Rib_Run01's frame count differs, so Run01 keeps physics only.
     [entry] = manifest["shared_layers"]
@@ -2271,7 +2271,7 @@ def test_wuwa_props_need_an_attachment_and_clip_timing(tmp_path, monkeypatch, sc
 
     client.export, client.batch, client.search, client.texture = export, batch, search, texture
     output = tmp_path / "output"
-    report, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event())
+    report, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     manifest = json.loads((output / "Animation/manifest.json").read_text())
     assert [entry["id"] for entry in manifest["clips"]] == ["Clip01"]
     # The regular weapon is never read or reported, in any scenario.

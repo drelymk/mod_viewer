@@ -12,7 +12,7 @@ from app.assets import paths
 from app.assets.loader.component_metadata import _metadata_paths
 from app.settings import game_folders
 from core.games.registry import extraction_profile
-from . import native, nte_assets, nte_runtime, pipeline, runtime, skin_reuse
+from . import native, nte_assets, nte_layout, nte_runtime, pipeline, runtime, skin_reuse
 
 
 EXTRACTION = nte_runtime.EXTRACTION
@@ -72,5 +72,5 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         # The character folder's own packages (sibling outfit folders share its prefix; the trailing slash
         # excludes them); geometry verification picks the mesh, whether or not its name says "skin".
         query = f"Player/{character}/"
-    return pipeline.build(client, root, record, output, query, progress, cancel, index, layout=pipeline.NTE_LAYOUT,
+    return pipeline.build(client, root, record, output, query, progress, cancel, index, layout=nte_layout.LAYOUT,
                           originals=lambda: skin_reuse.indexed_assets(root, EXTRACTION))

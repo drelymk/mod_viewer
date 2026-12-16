@@ -4,6 +4,7 @@ from dataclasses import replace
 import hashlib
 
 from ..core import Unsupported
+from .family import CaptureFamily
 
 
 def split_components(mesh, names):
@@ -243,3 +244,6 @@ def layout(header, raw, slot, role):
             raise Unsupported("Missing second ATTRIBUTE blend group")
         return result
     raise Unsupported(f"Unsupported split ATTRIBUTE {role} stride or channels")
+
+
+FAMILY = CaptureFamily(id="wwmi", material_evidence=material_evidence)

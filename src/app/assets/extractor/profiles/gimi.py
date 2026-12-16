@@ -4,6 +4,8 @@ GIMI's ORFix supports several slot layouts. Capture evidence, color output,
 bound resource identity and neighboring texture formats are required together.
 """
 
+from .family import CaptureFamily
+
 
 def _bound(textures):
     return {t["slot"]: t for t in textures
@@ -86,3 +88,27 @@ def pixel_role(sample):
             and sample.get("active_gray_fraction", 1) < 0.5):
         return "LightMap"
     return None
+
+
+def _role_note(level):
+    if level == 2:
+        return "Base iris diffuse identified by the complete layered GIMI eye material family."
+    return None
+
+
+def _keep_decoded_mesh(component, mesh):
+    return component.provenance.get("geometry_kind") == "direct" or len(mesh.vertices) <= 4096
+
+
+def _finish_components(inv, calls, components, decoded_meshes, context):
+    from .gimi_faces import classify_faces, split_gated_shells
+    from .gimi_placement import placement_resolver, record_placements
+    split_gated_shells(components, decoded_meshes)
+    resolve = placement_resolver(inv, calls, components, context)
+    classify_faces(decoded_meshes, context)
+    record_placements(inv, calls, components, context, resolve=resolve)
+
+
+FAMILY = CaptureFamily(
+    id="gimi", material_evidence=material_evidence, captured_role_note=_role_note,
+    packed_pixel_role=pixel_role, keep_decoded_mesh=_keep_decoded_mesh, finish_components=_finish_components)

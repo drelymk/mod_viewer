@@ -14,16 +14,17 @@ import struct
 from app.assets import opacity as opacity_sidecar
 from app.assets.index.index import MAX_CHARACTER_MESHES, MAX_CHARACTERS
 from . import nte_runtime
+from .nte_layout import LAYOUT
 from .materials import MASKED_BLEND, MaterialReader, blend_mode, mesh_sections, section_material
 from .native import read_mesh
-from .pipeline import NTE_LAYOUT, document
+from .pipeline import document
 from .runtime import ExtractionCancelled, check_cancelled
 from .wuwa_props import _dds
 
 
-PLAYER_ROOT = NTE_LAYOUT.search_root
+PLAYER_ROOT = LAYOUT.search_root
 # Character folders live under either root (many outfits ship in the second); a folder name is the character id.
-PLAYER_ROOTS = (PLAYER_ROOT, *NTE_LAYOUT.extra_search_roots)
+PLAYER_ROOTS = (PLAYER_ROOT, *LAYOUT.extra_search_roots)
 MAX_PALETTE = 256
 OPACITY_SCALAR = "Opacity"
 SYNTHETIC_HASH_NOTE = "Object hashes are synthetic (SHA-256 of the game package path), not 3DMigoto hashes."

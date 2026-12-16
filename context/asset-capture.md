@@ -110,6 +110,10 @@ rules they must follow.
   format/size/shared-resource signature (e.g. GIMI material triplets, layered eye
   families, WWMI hair/face/eye/unlit families). A complete family outranks simpler
   or inherited ones; partial, distinct or contaminated members cannot prove it.
+- A capture family is a `CaptureFamily` (`extractor/profiles/family.py`) registered in `extractor/profiles.FAMILIES`,
+  whose keys must equal core `ASSET_CAPTURE_FAMILIES`. Shared classifier code (`textures`, `pixel_roles`, `discovery`)
+  calls only its hooks and never compares a family id; the id still names persisted
+  `inferred_<family>_pass_format_bindings` confidences.
   Classify with the full binding set while legacy triplet ranking keeps its
   first-three-slot scope; replaced ramp snapshots prove nothing. Never infer GIMI
   MaterialMap, never relabel sRGB eye layers as LightMap/MaterialMap, never infer

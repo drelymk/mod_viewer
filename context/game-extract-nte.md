@@ -2,7 +2,7 @@
 
 Shared rules are in [game-extract.md](game-extract.md). NTE builds Assets straight from
 the game archives (no 3DMigoto runtime); its adapter is `game_extract/nte.py`, its layout
-is `pipeline.NTE_LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
+is `nte_layout.LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
 
 ## Key, mappings and folder
 

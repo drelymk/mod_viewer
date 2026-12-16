@@ -251,13 +251,12 @@ def analyze(dump, context=None, *, capture_family=None):
     outlines, colors = _surface_overlap_groups(components)
     surface_ids = {c.id for c in (*outlines, *colors)} if outlines and colors else set()
     surface_signatures, decoded_meshes = {}, {}
+    family = inv.family
     for i, c in enumerate(components, 1):
         c.name = f"Component{i:03d}"
         try:
             mesh = decode_component(inv, c, ctx)
-            if inv.capture_family == "gimi" and (
-                c.provenance.get("geometry_kind") == "direct" or len(mesh.vertices) <= 4096
-            ):
+            if family and family.keep_decoded_mesh and family.keep_decoded_mesh(c, mesh):
                 decoded_meshes[c.id] = mesh
             if c.id in surface_ids:
                 surface_signatures[c.id] = _surface_signatures(mesh)
@@ -268,13 +267,8 @@ def analyze(dump, context=None, *, capture_family=None):
             c.diagnostics.append(str(error))
     if surface_ids:
         classify_surface_overlaps(outlines, colors, surface_signatures)
-    if inv.capture_family == "gimi":
-        from .profiles.gimi_faces import classify_faces, split_gated_shells
-        from .profiles.gimi_placement import placement_resolver, record_placements
-        split_gated_shells(components, decoded_meshes)
-        resolve = placement_resolver(inv, calls, components, ctx)
-        classify_faces(decoded_meshes, ctx)
-        record_placements(inv, calls, components, ctx, resolve=resolve)
+    if family and family.finish_components:
+        family.finish_components(inv, calls, components, decoded_meshes, ctx)
     for component in components:
         if component.status == "included" and component.requires_review:
             component.reason = "Decodable direct geometry; target-asset membership is unproven"

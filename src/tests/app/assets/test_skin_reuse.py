@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from app.assets import animations, shared_animations
-from app.assets.game_extract import native, nte, pipeline, skin_reuse, wwmi
+from app.assets.game_extract import native, nte, pipeline, skin_reuse, wuwa_layout, wwmi
 from app.assets.rig import validate_rig
 from .test_game_extraction import BASE, CHARACTER, LAYER, MESH, SKELETON, attributes, fixture, psa, string
 
@@ -27,7 +27,7 @@ SEQUENCE = dict(id="Sequence01", name="Sequence01", cyclic=False, restart=0, ste
     dict(clip="Clip01", start=0, leave=.5, fade=0), dict(clip="Clip01", start=0, leave=1, fade=0)])
 
 
-def _extract(tmp_path, client, root, record, name, originals=None, layout=pipeline.WUWA_LAYOUT, mesh=None):
+def _extract(tmp_path, client, root, record, name, originals=None, layout=wuwa_layout.LAYOUT, mesh=None):
     """Extract *name*; any *originals* (even none) enable skin reuse, as both Unreal games do.
 
     The mesh is the outfit sitting beside the Skeleton unless *originals* are offered: then it is a sibling
@@ -173,10 +173,8 @@ CHAIN = dict(damping=0.3, stiffness=0.05, world_damping_location=0.95, world_dam
 
 def test_the_physics_layer_bones_reach_original_and_skin_manifests(tmp_path, monkeypatch, published):
     root, _asset, record, client, _rows = fixture(tmp_path)
-    layout = dataclasses.replace(pipeline.WUWA_LAYOUT, physics_layers=True)
     found = {}
-    monkeypatch.setattr(pipeline.nte_physics, "physics_bones",
-                        lambda _client, skeleton, rig, _cancel: found.update(skeleton=skeleton) or ("Layer01", [1], [CHAIN]))
+    layout = dataclasses.replace(wuwa_layout.LAYOUT, physics_bones=lambda _client, skeleton, rig, _cancel: found.update(skeleton=skeleton) or ("Layer01", [1], [CHAIN]))
     report, built = _extract(tmp_path, client, root, record, "built", layout=layout)
     assert found["skeleton"] == SKELETON and (report["physics_layer"], report["physics_bones"], report["physics_settings"]) == ("Layer01", 1, True)
     manifest = _json(built / "Animation/manifest.json")
@@ -201,14 +199,14 @@ def test_the_physics_layer_bones_reach_original_and_skin_manifests(tmp_path, mon
     clip = load()
     assert clip["secondary_bones"] == [1] and "secondary_chains" not in clip
     # Bones without settings (an unreadable curve) are written without them.
-    monkeypatch.setattr(pipeline.nte_physics, "physics_bones", lambda *_args: ("Layer01", [1], None))
+    layout = dataclasses.replace(layout, physics_bones=lambda *_args: ("Layer01", [1], None))
     report, unsettled = _extract(tmp_path, client, root, record, "unsettled", layout=layout)
     assert report["physics_settings"] is False and "physics_settings" not in _json(unsettled / "Animation/manifest.json")
 
     # An unreadable layer is reported and leaves the key-statistics fallback.
     def fail(*_args):
         raise ValueError("The game holds more physics layers than the extractor reads.")
-    monkeypatch.setattr(pipeline.nte_physics, "physics_bones", fail)
+    layout = dataclasses.replace(layout, physics_bones=fail)
     report, failed = _extract(tmp_path, client, root, record, "failed", layout=layout)
     assert report["physics_error"].startswith("The game holds") and report["physics_bones"] == 0
     assert "physics_layer" not in report and "physics_bones" not in _json(failed / "Animation/manifest.json")
