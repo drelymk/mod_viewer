@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.assets.game_extract import morphs, pipeline
+from app.assets.game_extract import morphs, nte_layout, pipeline, wuwa_layout
 
 SKELETON = "Client/Content/Synthetic/Skeleton"
 
@@ -73,16 +73,16 @@ def test_layouts_derive_character_and_animation_folders():
     wuwa_mesh = "Client/Content/Aki/Character/Role/FemaleM/Model/Body/synthetic_body"
     nte_mesh = "Client/Content/Characters/Player/synthetic_char/synthetic_skin"
 
-    assert pipeline.WUWA_LAYOUT.character_root(wuwa_mesh) == "Client/Content/Aki/Character/Role/FemaleM/Model"
-    assert pipeline.WUWA_LAYOUT.animation_root is None
-    assert (pipeline.WUWA_LAYOUT.props, pipeline.WUWA_LAYOUT.shared_layers,
-            pipeline.WUWA_LAYOUT.structural_fallback) == (True, True, True)
-    assert pipeline.NTE_LAYOUT.game == "nte"
-    assert pipeline.NTE_LAYOUT.search_root == "Client/Content/Characters/Player"
-    assert pipeline.NTE_LAYOUT.character_root(nte_mesh) == "Client/Content/Characters/Player/synthetic_char"
-    assert pipeline.NTE_LAYOUT.animation_root(SKELETON) == "Client/Content/Synthetic/animation"
-    assert (pipeline.NTE_LAYOUT.props, pipeline.NTE_LAYOUT.shared_layers,
-            pipeline.NTE_LAYOUT.structural_fallback) == (False, False, False)
+    assert wuwa_layout.LAYOUT.character_root(wuwa_mesh) == "Client/Content/Aki/Character/Role/FemaleM/Model"
+    assert wuwa_layout.LAYOUT.animation_root is None
+    assert (wuwa_layout.LAYOUT.extract_props is not None, wuwa_layout.LAYOUT.shared_layers,
+            wuwa_layout.LAYOUT.structural_fallback) == (True, True, True)
+    assert nte_layout.LAYOUT.game == "nte"
+    assert nte_layout.LAYOUT.search_root == "Client/Content/Characters/Player"
+    assert nte_layout.LAYOUT.character_root(nte_mesh) == "Client/Content/Characters/Player/synthetic_char"
+    assert nte_layout.LAYOUT.animation_root(SKELETON) == "Client/Content/Synthetic/animation"
+    assert (nte_layout.LAYOUT.extract_props is not None, nte_layout.LAYOUT.shared_layers,
+            nte_layout.LAYOUT.structural_fallback) == (True, False, False)
 
 
 def test_rig_build_searches_only_the_recorded_character_folder(monkeypatch, tmp_path):
@@ -109,4 +109,4 @@ def test_morph_export_keeps_normal_deltas_only_where_the_layout_does(tmp_path, n
     row = struct.unpack("<I6f", (tmp_path / result["file"]).read_bytes())
     assert row[1:4] == (1.0, 2.0, 3.0)
     assert row[4:] == expected
-    assert pipeline.NTE_LAYOUT.morph_normals is False and pipeline.WUWA_LAYOUT.morph_normals is True
+    assert nte_layout.LAYOUT.morph_normals is False and wuwa_layout.LAYOUT.morph_normals is True

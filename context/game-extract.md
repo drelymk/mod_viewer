@@ -44,6 +44,9 @@ Rules every game backend follows. Per-game proof lives in
 - Adapters own validation, native clients, indexing and package building; the
   shared bridge owns authorization, jobs and atomic installation.
 - Genshin and ZZZ share the Unity pipeline (`unity_*` modules); `zzz_*`/`gi_*` hold only game-specific layout, index rules and proofs.
+- Unreal games (WuWa, NTE) share `pipeline.build`; each game's `Layout` (`wuwa_layout`, `nte_layout`) holds its package roots,
+  flags and stage hooks (`physics_bones`, `extract_props`). The shared pipeline imports no game's stage module and has
+  no default layout. `backends._ADAPTERS` must equal core `ASSET_EXTRACTION_BACKENDS` (checked at import).
 - Unreal games (WuWa, NTE) reuse an original's clips for a skin whose mesh declares the original's Skeleton: its folder
   differs from the mesh's (`skin_reuse.borrows`). Such a skin installs its rig, morph targets and a pointer to the
   extracted original of the same Asset Folder (`skin_reuse.indexed_assets`), as in [game-extract-nte.md](game-extract-nte.md);

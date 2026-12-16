@@ -5,6 +5,8 @@ dimensions and complete neighboring bindings are required. Other roles stay unkn
 Reference: leotorrez/ZZMI-Package, SlotFix.ini and Matches.ini (see docs/THIRD_PARTY_NOTICES.md).
 """
 
+from .family import CaptureFamily
+
 
 def material_roles(textures, color_target, shader):
     by_slot = {t["slot"]: t for t in textures}
@@ -64,6 +66,16 @@ def material_evidence(textures, color_target, shader):
     return roles, 2 if primary else 1
 
 
-def auxiliary(texture):
-    return texture["format"] in ("R16_UNORM", "R16_FLOAT", "R16_TYPELESS", "R10G10B10A2_UNORM") or (
-        texture.get("width", 0) <= 4 and texture.get("height", 0) <= 4 and texture.get("width", 0) > 0)
+def pass_kind(roles):
+    return "outline" if roles.get(2) == "Diffuse" else "color" if roles.get(3) == "Diffuse" else "unknown"
+
+
+def texture_override(texture, roles):
+    if roles.get(3) == "Diffuse" and texture["slot"] == 4 and texture["format"] == "R16G16B16A16_FLOAT":
+        return dict(auxiliary=True, role_confidence="unsupported_face_normal_encoding",
+                    role_note="Floating-point face shader resource is not validated as a tangent-space normal map; retained as a captured candidate without an automatic role.")
+    return None
+
+
+FAMILY = CaptureFamily(id="zzz", material_evidence=material_evidence, roles_without_color_target=True,
+                       pass_kind=pass_kind, texture_override=texture_override)

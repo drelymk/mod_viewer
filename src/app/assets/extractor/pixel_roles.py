@@ -5,7 +5,6 @@ from collections import Counter
 
 from core.textures import load_texture_image
 from core.textures.classifier import classify_dds
-from .profiles.gimi import pixel_role as gimi_pixel_role
 
 
 def _edges(pixels, width):
@@ -153,7 +152,8 @@ def apply_fallback(inv, textures, color_target, context):
         return
     normal_candidates = []
     light_candidates = []
-    gimi = inv.capture_family == "gimi"
+    family = inv.family
+    packed = family.packed_pixel_role if family else None
     for t in unknown:
         if t["role"] == "Diffuse" or t["file"] not in samples:
             continue
@@ -162,23 +162,23 @@ def apply_fallback(inv, textures, color_target, context):
         evidence = t["pixel_analysis"]
         evidence["diffuse_layout_match"] = round(match, 4)
         linear = not t["format"].endswith("_SRGB") and sample["color_score"] == 0
-        gimi_role = gimi_pixel_role(sample) if gimi and linear else None
-        if gimi_role:
-            evidence["suggested_roles"] = [gimi_role]
+        packed_role = packed(sample) if packed and linear else None
+        if packed_role:
+            evidence["suggested_roles"] = [packed_role]
             # The primary material family supplies association even when a face
             # SDF or sparse atlas has few boundaries in common with the diffuse.
             primary = t["slot"] in (0, 1, 2) and (
                 t["width"] >= diffuse[0]["width"] / 4
                 and t["height"] >= diffuse[0]["height"] / 4)
-            if primary and _bound(t) and not any(v["role"] == gimi_role for v in textures):
-                evidence["game_profile"] = "gimi_packed_channels"
-                (normal_candidates if gimi_role == "NormalMap" else light_candidates).append(t)
+            if primary and _bound(t) and not any(v["role"] == packed_role for v in textures):
+                evidence["game_profile"] = family.packed_pixel_profile
+                (normal_candidates if packed_role == "NormalMap" else light_candidates).append(t)
         elif linear and sample["normal_score"] >= 0.95:
             evidence["suggested_roles"] = ["NormalMap"]
             if match >= 0.8 and _bound(t) and not any(v["role"] == "NormalMap" for v in textures):
                 normal_candidates.append(t)
         elif linear and match >= 0.4 and sample["texture_class"] in {"packed_mask", "packed_data", "single_channel_mask", "unknown"}:
-            evidence["suggested_roles"] = ["LightMap"] if gimi else ["LightMap", "MaterialMap"]
+            evidence["suggested_roles"] = ["LightMap"] if packed else ["LightMap", "MaterialMap"]
             evidence["confidence"] = "ambiguous"
     if len(normal_candidates) == 1:
         normal_candidates[0].update(
@@ -187,4 +187,4 @@ def apply_fallback(inv, textures, color_target, context):
     if len(light_candidates) == 1:
         light_candidates[0].update(
             role="LightMap", role_confidence="inferred_pixels_high",
-            role_note="Light map inferred from packed GIMI channels in the primary material family; captured roles retain priority.")
+            role_note=family.packed_light_note)
