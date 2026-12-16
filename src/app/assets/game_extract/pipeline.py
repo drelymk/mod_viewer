@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 import shutil
-from typing import Any, Callable, Optional
+from typing import Callable, Optional
 
 from app.assets.animation_conversion import (ReferencePoseMismatch, convert_clip, convert_partial_clip, inverse_order, merge_reference_layer,
                                              partial_skeleton, reference_layer_timing, reference_pose_bones)
@@ -626,32 +626,6 @@ BODY_FOLDERS = ("FemaleM", "FemaleMS", "FemaleS", "FemaleXL", "MaleM", "MaleMS",
 
 
 @dataclass(frozen=True)
-class PropInputs:
-    """Everything a game's prop extractor reads from one extraction, passed as one value."""
-    client: Any
-    root: Path
-    record: Any
-    captured: Any
-    # Component index -> palette, for components the capture proved and that have no companion mesh.
-    palettes: Any
-    mesh_package: str
-    mesh_document: Any
-    rig: Any
-    skeleton: str
-    own_clips: Any
-    clip_effects: Any
-    library: Path
-    cancel: Any
-    shown: Any
-    placed: Any
-    windows: Any
-    # Clip id -> (duration, spawn notifies); empty unless the layout spawns props.
-    clip_spawns: Any
-    # (clip id -> (duration, weapon facts), unmapped weapon montages); empty unless the layout spawns props.
-    weapon: Any
-
-
-@dataclass(frozen=True)
 class Layout:
     """Where one game's skeletal meshes, animations and optional stages live in the virtual package tree."""
     game: str
@@ -663,7 +637,7 @@ class Layout:
     structural_fallback: bool
     # Reads the bones a game's outfit physics simulates: (client, skeleton, rig, cancel) -> found | None.
     physics_bones: Optional[Callable] = None
-    # Reads the game's props from one PropInputs: returns (props, skipped_props); None means no props.
+    # Reads the game's props from build's keyword arguments (see build): returns (props, skipped_props).
     extract_props: Optional[Callable] = None
     # Props the game spawns on a socket from a clip notify (NTE; see nte_props).
     spawn_props: bool = False
@@ -1484,13 +1458,15 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                 clip_weapon[item["id"]] = (entries[item["id"]]["duration"], facts)
     if layout.extract_props:
         try:
-            props, skipped_props = layout.extract_props(PropInputs(
+            # palettes: components the capture proved that have no companion mesh. clip_spawns and
+            # weapon stay empty unless the layout spawns props.
+            props, skipped_props = layout.extract_props(
                 client=client, root=Path(root), record=record, captured=captured,
                 palettes={index: palette_by_component[index] for index in proven if index not in companions},
                 mesh_package=mesh_package, mesh_document=mesh_document, rig=rig, skeleton=skeleton,
                 own_clips=own_clips, clip_effects=clip_effects, library=library, cancel=cancel,
                 shown=clip_shown, placed=clip_placed, windows=clip_windows,
-                clip_spawns=clip_spawns, weapon=(clip_weapon, unmapped_weapon)))
+                clip_spawns=clip_spawns, weapon=(clip_weapon, unmapped_weapon))
         except ExtractionCancelled:
             raise
         except (ValueError, KeyError, TypeError, IndexError, OSError) as error:

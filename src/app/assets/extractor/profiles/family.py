@@ -22,12 +22,8 @@ class CaptureFamily:
     captured_role_note: Optional[Callable] = None
     # (texture, roles) -> dict | None, applied after auxiliary classification
     texture_override: Optional[Callable] = None
-    # (sample) -> role | None, pixel fallback for packed channels
+    # (sample) -> role | None, pixel fallback for packed channels (evidence profile "<id>_packed_channels")
     packed_pixel_role: Optional[Callable] = None
-    # evidence["game_profile"] value for packed candidates
-    packed_pixel_profile: Optional[str] = None
-    # role_note for a packed-channel LightMap
-    packed_light_note: Optional[str] = None
     # (component, mesh) -> bool, keep decoded mesh for finish_components
     keep_decoded_mesh: Optional[Callable] = None
     # (inv, calls, components, decoded_meshes, context) -> None

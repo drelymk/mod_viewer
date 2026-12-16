@@ -9,12 +9,11 @@ def _character_root(mesh_package):
     return "/".join(parts[:role + 3])
 
 
-def _extract_props(inputs):
+def _extract_props(*, client, root, record, captured, palettes, mesh_package, mesh_document, rig, own_clips,
+                   clip_effects, library, cancel, shown, placed, windows, **_):
     from . import wuwa_props
-    return wuwa_props.extract(
-        inputs.client, inputs.root, inputs.record, inputs.captured, inputs.palettes, inputs.mesh_package,
-        inputs.mesh_document, inputs.rig, inputs.own_clips, inputs.clip_effects, inputs.library, inputs.cancel,
-        shown=inputs.shown, placed=inputs.placed, windows=inputs.windows)
+    return wuwa_props.extract(client, root, record, captured, palettes, mesh_package, mesh_document, rig, own_clips,
+                              clip_effects, library, cancel, shown=shown, placed=placed, windows=windows)
 
 
 LAYOUT = pipeline.Layout(game=runtime.EXTRACTION, search_root=pipeline.ROLE_ROOT, character_root=_character_root,

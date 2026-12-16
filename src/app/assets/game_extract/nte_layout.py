@@ -16,10 +16,9 @@ def _physics_bones(client, skeleton, rig, cancel):
     return nte_physics.physics_bones(client, skeleton, rig, cancel)
 
 
-def _extract_props(inputs):
+def _extract_props(*, client, rig, skeleton, clip_spawns, library, cancel, weapon, **_):
     from . import nte_props
-    return nte_props.extract(inputs.client, inputs.rig, inputs.skeleton, inputs.clip_spawns, inputs.library,
-                             inputs.cancel, weapon=inputs.weapon)
+    return nte_props.extract(client, rig, skeleton, clip_spawns, library, cancel, weapon=weapon)
 
 
 LAYOUT = pipeline.Layout(game=nte_runtime.EXTRACTION, search_root="Client/Content/Characters/Player",

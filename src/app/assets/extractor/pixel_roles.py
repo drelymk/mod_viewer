@@ -171,7 +171,7 @@ def apply_fallback(inv, textures, color_target, context):
                 t["width"] >= diffuse[0]["width"] / 4
                 and t["height"] >= diffuse[0]["height"] / 4)
             if primary and _bound(t) and not any(v["role"] == packed_role for v in textures):
-                evidence["game_profile"] = family.packed_pixel_profile
+                evidence["game_profile"] = f"{family.id}_packed_channels"
                 (normal_candidates if packed_role == "NormalMap" else light_candidates).append(t)
         elif linear and sample["normal_score"] >= 0.95:
             evidence["suggested_roles"] = ["NormalMap"]
@@ -187,4 +187,5 @@ def apply_fallback(inv, textures, color_target, context):
     if len(light_candidates) == 1:
         light_candidates[0].update(
             role="LightMap", role_confidence="inferred_pixels_high",
-            role_note=family.packed_light_note)
+            role_note=f"Light map inferred from packed {family.id.upper()} channels in the primary material family; "
+                      "captured roles retain priority.")

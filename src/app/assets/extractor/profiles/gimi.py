@@ -111,6 +111,4 @@ def _finish_components(inv, calls, components, decoded_meshes, context):
 
 FAMILY = CaptureFamily(
     id="gimi", material_evidence=material_evidence, captured_role_note=_role_note,
-    packed_pixel_role=pixel_role, packed_pixel_profile="gimi_packed_channels",
-    packed_light_note="Light map inferred from packed GIMI channels in the primary material family; captured roles retain priority.",
-    keep_decoded_mesh=_keep_decoded_mesh, finish_components=_finish_components)
+    packed_pixel_role=pixel_role, keep_decoded_mesh=_keep_decoded_mesh, finish_components=_finish_components)
