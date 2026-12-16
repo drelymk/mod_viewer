@@ -25,7 +25,7 @@ from core.textures.profiles import texture_profile_for
 from core.games.registry import asset_types
 
 from app.assets import folders as asset_folders
-from app.assets.rig import resolve_game_rig
+from app.assets.rig import resolve_game_rig, unmapped_joint_fallback
 from app.mods import loader as mod_loader
 from app.bridge import mesh_edit
 from app.mods import metadata
@@ -449,8 +449,14 @@ class ModPreview:
                         entry["game_rig_id"] = rig_id
                         entry["game_bone_map"] = game_rig["bone_map"]
                         if game_rig["unmapped_bone_ids"]:
-                            # Used IDs the proven palette lacks stay at rest during playback.
+                            # Used IDs the proven palette lacks follow the mesh's dominant mapped
+                            # joint (unproven, so reported apart) instead of holding the bind pose.
                             entry["game_unmapped_bone_ids"] = game_rig["unmapped_bone_ids"]
+                            fallback = unmapped_joint_fallback(
+                                game_rig["bone_map"], game_rig["unmapped_bone_ids"], entry["weight_stats"])
+                            if fallback:
+                                entry["game_bone_map"] = {**game_rig["bone_map"], **fallback}
+                                entry["game_fallback_bone_ids"] = game_rig["unmapped_bone_ids"]
                         if game_rig["morph_binding"]:
                             entry["game_morph_binding"] = game_rig["morph_binding"]
                 except SkinningPreviewError as error:

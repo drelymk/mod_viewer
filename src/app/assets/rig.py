@@ -454,6 +454,21 @@ def _game_bone_mapping(bone_map, bone_ids, offset=0):
     return mapping, sorted({int(bone) for bone in bone_ids if str(bone) not in mapping})
 
 
+def unmapped_joint_fallback(bone_map, unmapped_ids, weight_stats):
+    """Unproven fallback joint for IDs a proven palette lacks, as ``{str(id): joint}``.
+
+    Every such ID follows the joint of the mapped ID carrying the most total weight in
+    the mesh (lowest ID on ties), so its weight moves with the mesh instead of holding
+    the bind pose. Empty when no mapped ID has weight.
+    """
+    ranked = [(stats.get("total_weight", 0), -int(bone)) for bone, stats in weight_stats.items()
+              if bone in bone_map and stats.get("total_weight", 0) > 0]
+    if not unmapped_ids or not ranked:
+        return {}
+    joint = bone_map[str(-max(ranked)[1])]
+    return {str(bone): joint for bone in unmapped_ids}
+
+
 def _merged_family_bone_map(rig, family):
     """A WWMI merged family's component palettes joined in layout order, or None if any is not a list."""
     references = [next(p for p in rig["components"] if
