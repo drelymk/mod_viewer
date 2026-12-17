@@ -107,11 +107,14 @@
   ground plane, with the same fade, in the backdrop shader rather than a pass; the
   model's reflection occludes that sky reflection, so stars and moon never show through it).
   Precompiles warm the mirror pass too, at the nesting depth of the last frame that drew
-  its backdrop, held or not (three keys render contexts by depth), and the mirror never draws while three precompiles.
+  its backdrop, held or not (three keys render contexts by depth), and the mirror never
+  draws while three precompiles.
 - Selecting a preset (or restoring the saved one at startup) only requests it: the shown
   preset stays whole until the request's sky capture, staged backdrop pipeline
   (`backdrop-precompile.js`) and lawn are ready, then backdrop, lights and IBL swap in one
   frame; a prepared preset swaps at once and a superseded request stops at its next step.
+  Meanwhile the shown backdrop and lawn fade to a dim grey through one uniform already
+  in their shaders (never in captures or the model), so the fade changes no shader.
   Presets never re-key model shaders: the accent light is always visible (dark in Default)
   and the IBL is one `scene.environmentNode` whose value swaps (a neutral black target and
   intensity 0 for none). three caches a layout function's code from the first shader that
@@ -127,9 +130,10 @@
   matches the blades' colour and starts its haze where they end. The lawn is an island:
   blades and floor (`water.js`) share one shore and beach-width formula (JS and TSL
   forms in `grass-field.js`), so blades thin exactly where the turf gives way to sand
-  and none stands in the water. The water samples the preset's own sky capture (nodes
-  built later too; a palette stand-in until it exists), never a mirror pass, so it never shows the model;
-  its ripples are one baked, mipmapped slope texture whose lost slope becomes roughness.
+  and none stands in the water. The water samples the preset's own sky capture (also
+  in nodes built after it is set; a palette stand-in until it exists), never a mirror
+  pass, so it never shows the model; its ripples are one baked, mipmapped slope texture
+  whose lost slope becomes roughness.
 - A displayed model's visible parts precompile their main pass concurrently while viewport
   frames are held (`holdRendering`, bounded) and the loading overlay stays up; the load
   itself continues. Its mirror pass is held (`holdReflection`: no draw, no reflected model,
@@ -155,9 +159,10 @@
   keeps the user's preference. Normal and selection hulls need slope-aware raster
   depth bias scaled to display pixel density.
 - Tabs and library expansion live only in localStorage; the left dock, right dock,
-  viewport toolbar and top environment tabs (one text tab per preset; the selected tab is `aria-busy` until shown)
-  are docked open by default. The "Hide panels" toggle (left of the animation-controls
-  toggle, saved as the `panelAutoHide` viewer preference, off by default) makes them
+  viewport toolbar and top environment tabs (one text tab per preset; the selected tab
+  is `aria-busy` until shown) are docked open by default. The "Hide panels" toggle (left
+  of the animation-controls toggle, saved as the `panelAutoHide` viewer preference, off
+  by default) makes them
   auto-hide on hover (`dock-autohide.js`); there is no collapse button,
   tab-click close, shortcut or focus mode, and panel visibility itself is never persisted.
   Fullscreen always auto-hides regardless of the toggle.

@@ -324,10 +324,11 @@ export const RendererUtils = {
       await controller.prepare();
       const cold = environmentProbe.generators;
       controller.setPreset('outdoor');
-      // The shown preset changes only once the requested one is prepared.
+      // The shown preset changes only once the requested one is prepared, faded meanwhile.
       const waiting = controller.getPreset().id === 'default' && controller.getDebugState().requested === 'outdoor'
-        && controller.getDebugState().mirror.shown;
+        && controller.getDebugState().mirror.shown && controller.getDebugState().loadingFade;
       await controller.prepare();
+      const unfaded = !controller.getDebugState().loadingFade;
       const outdoor = scene.backgroundNode;
       const sun = controller.getDebugState().atmosphere.sunDirection;
       const direction = lightTarget.children[0].position.clone().normalize().toArray();
@@ -396,7 +397,7 @@ export const RendererUtils = {
       await new Promise(r => setTimeout(r,0));
       const stateFailure = unexpected.getDebugState().resources.outdoor.error === 'renderer state failed';
       unexpected.dispose();
-      return {cold, waiting, consistent, placed, grounded, derived, smallReflections:environmentProbe.captures.every(c => c.size === 256), skipped, sunset, reused, restored,
+      return {cold, waiting, unfaded, consistent, placed, grounded, derived, smallReflections:environmentProbe.captures.every(c => c.size === 256), skipped, sunset, reused, restored,
         roomLighting, roomReuse, roomDisposals,
         balanced, rejected, captures:environmentProbe.captures.length, notifications,
         failure:!failure.environmentActive && !!failure.resources.outdoor.error,
@@ -406,10 +407,10 @@ export const RendererUtils = {
         stateFailure, unhandled};
     }""")
     assert result == {
-        'cold': 0, 'waiting': True, 'consistent': True, 'placed': True, 'grounded': True, 'derived': True,
+        'cold': 0, 'waiting': True, 'unfaded': True, 'consistent': True, 'placed': True, 'grounded': True, 'derived': True,
         'smallReflections': True, 'skipped': True, 'sunset': True,
         'reused': True, 'restored': True, 'balanced': True, 'rejected': True,
-        'captures': 4, 'notifications': 7, 'failure': True, 'allDisposed': True,
+        'captures': 4, 'notifications': 36, 'failure': True, 'allDisposed': True,
         'roomLighting': True, 'roomReuse': True, 'roomDisposals': 2,
         'generators': 2, 'disposed': 6, 'rendererRestored': True,
         'passive': True, 'recovered': True, 'cachedRecovery': True,

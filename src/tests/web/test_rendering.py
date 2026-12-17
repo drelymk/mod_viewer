@@ -480,9 +480,10 @@ def test_environment_switches_prepare_off_the_frame_path(viewer):
           const previous = s.getEnvironmentPreset().id;
           s.setEnvironmentPreset(id);
           const kept = s.getEnvironmentPreset().id === previous;
+          const faded = s.getEnvironmentDebugState().loadingFade;
           while (s.getEnvironmentPreset().id !== id || s.getEnvironmentDebugState().preparationInFlight) await frames(1);
           await frames(6);
-          switches.push({id, kept, syncAfterSwap: sync});
+          switches.push({id, kept, faded, syncAfterSwap: sync, fadedAfterSwap: s.getEnvironmentDebugState().loadingFade});
         }
       } finally {
         window.removeEventListener(s.ENVIRONMENT_APPLIED_EVENT, applied);
@@ -491,14 +492,17 @@ def test_environment_switches_prepare_off_the_frame_path(viewer):
       }
       return {switches, rebuilt};
     }""", ['outdoor', 'studio', 'night', 'default', 'outdoor'])
-    # A preset's first visit keeps the shown one until it is prepared; a prepared preset
-    # shows at once. Neither builds a pipeline when drawn, and the model's shaders stay.
+    # A preset's first visit keeps the shown one, faded, until it is prepared; a prepared
+    # preset shows at once. Neither builds a pipeline when drawn, and the model's shaders stay.
+    def switch(id, kept):
+        return {'id': id, 'kept': kept, 'faded': kept, 'syncAfterSwap': [], 'fadedAfterSwap': False}
+
     assert result == {'switches': [
-        {'id': 'outdoor', 'kept': True, 'syncAfterSwap': []},
-        {'id': 'studio', 'kept': True, 'syncAfterSwap': []},
-        {'id': 'night', 'kept': True, 'syncAfterSwap': []},
-        {'id': 'default', 'kept': False, 'syncAfterSwap': []},
-        {'id': 'outdoor', 'kept': False, 'syncAfterSwap': []},
+        switch('outdoor', True),
+        switch('studio', True),
+        switch('night', True),
+        switch('default', False),
+        switch('outdoor', False),
     ], 'rebuilt': 0}, result
 
 

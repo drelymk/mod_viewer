@@ -1,5 +1,14 @@
 // Helpers shared by the procedural backdrop, lawn and water.
-import { smoothstep } from 'three/tsl';
+import { luminance, mix, smoothstep, vec3 } from 'three/tsl';
+
+// While another environment preset is prepared, the shown scenery fades toward a dim grey.
+const LOADING_FADE = Object.freeze({ saturation: 0.3, brightness: 0.45 });
+
+/** `rgb` faded by `loading`, a 0/1 uniform, so the fade never changes a shader. */
+export function loadingFade(rgb, loading) {
+  const faded = mix(vec3(luminance(rgb)), rgb, LOADING_FADE.saturation).mul(LOADING_FADE.brightness);
+  return mix(rgb, faded, loading);
+}
 
 /** A seeded random source in [0, 1), so generated scenery is the same every run. */
 export function mulberry32(seed) {

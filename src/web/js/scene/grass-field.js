@@ -40,7 +40,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl';
-import { mulberry32 } from './procedural.js';
+import { loadingFade, mulberry32 } from './procedural.js';
 
 const freeze = Object.freeze;
 const { lerp } = THREE.MathUtils;
@@ -249,7 +249,7 @@ class GrassMaterial extends THREE.MeshLambertNodeMaterial {
   }
 }
 
-function createGrassMaterial(look, clock) {
+function createGrassMaterial(look, clock, loading) {
   const data = attribute('aBlade', 'vec4');
   const rise = data.y;
   const seed = data.z;
@@ -292,13 +292,13 @@ function createGrassMaterial(look, clock) {
   })();
 
   // Per blade, in the vertex stage: dark root to bright tip, its own tone, and a
-  // share of dry straw blades.
+  // share of dry straw blades; faded with the backdrop while another preset loads.
   const shade = varying(
     Fn(() => {
       const green = mix(look.root, look.tip, rise.pow(0.8));
       const straw = look.straw.mul(rise.mul(0.4).add(0.7));
       const dry = step(fract(seed.mul(31.3)), look.dry);
-      return mix(green, straw, dry).mul(fract(seed.mul(5.77)).mul(0.35).add(0.82));
+      return loadingFade(mix(green, straw, dry).mul(fract(seed.mul(5.77)).mul(0.35).add(0.82)), loading);
     })(),
   );
   const material = new GrassMaterial({ side: THREE.DoubleSide });
@@ -320,9 +320,9 @@ function createGrassMaterial(look, clock) {
 /**
  * The lawn, added to `scene` at once (hidden) so presets never change the scene's
  * children. `precompile(mesh)` builds its shaders before it first shows; until it
- * resolves the lawn stays hidden.
+ * resolves the lawn stays hidden. `loading` (a 0/1 uniform) fades it like the backdrop.
  */
-export function createGrassField({ scene, precompile = null, onVisualChange = null }) {
+export function createGrassField({ scene, loading = uniform(0), precompile = null, onVisualChange = null }) {
   const look = freeze({
     root: uniform(new THREE.Color()),
     tip: uniform(new THREE.Color()),
@@ -343,7 +343,7 @@ export function createGrassField({ scene, precompile = null, onVisualChange = nu
   });
 
   const geometry = new THREE.BufferGeometry();
-  const material = createGrassMaterial(look, clock);
+  const material = createGrassMaterial(look, clock, loading);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'viewer-grass';
   mesh.visible = false;
@@ -418,8 +418,7 @@ export function createGrassField({ scene, precompile = null, onVisualChange = nu
     look.straw.value.set(grass.straw);
     look.dry.value = grass.dry;
     look.transmit.value = grass.transmit;
-    build();
-    warmUp();
+    void prepare();
     mesh.visible = warm;
   }
 

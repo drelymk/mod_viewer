@@ -39,7 +39,7 @@ import {
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { DEFAULT_SHADOW_SHADE } from './character-shadow-controller.js';
 import { createGrassField } from './grass-field.js';
-import { resolved } from './procedural.js';
+import { loadingFade, resolved } from './procedural.js';
 import { coastSurface, createRippleTexture, createSkyProbe } from './water.js';
 
 const freeze = Object.freeze;
@@ -483,6 +483,14 @@ function ditherBackground(rgb) {
 }
 
 /**
+ * Finish a displayed backdrop: faded while another preset loads, then dithered.
+ * Captures never use this, so a capture taken meanwhile never fades.
+ */
+function finishBackdrop(rgb, loading) {
+  return vec4(ditherBackground(loadingFade(rgb, loading)), 1);
+}
+
+/**
  * Mirror floor for the Default backdrop: a planar reflection of the scene,
  * composited into the background like the preset floors, so it is never
  * clipped and never covers outlines or model parts below the floor. One
@@ -621,13 +629,13 @@ function createMirrorFloor(floor) {
 }
 
 /** The Default backdrop: a soft screen-space vignette with the mirror floor. */
-function createDefaultBackdrop(mirror) {
+function createDefaultBackdrop(mirror, loading) {
   return Fn(() => {
     const aspect = screenSize.x.div(max(screenSize.y, 1));
     const offset = screenUV.sub(vec2(0.5, 0.45)).mul(vec2(aspect, 1));
     const falloff = smoothstep(0.05, 0.95, length(offset));
     const vignette = mix(color(DEFAULT_BACKDROP.center), color(DEFAULT_BACKDROP.edge), falloff);
-    return vec4(ditherBackground(mirror.compose(vignette, normalWorldGeometry.normalize())), 1);
+    return finishBackdrop(mirror.compose(vignette, normalWorldGeometry.normalize()), loading);
   })();
 }
 
@@ -1001,7 +1009,7 @@ function compositeFloor({ direction, backdrop, reflection, look, palette, floor,
 }
 
 /** Build a preset's displayed background and, for atmospheres, its floorless sky for IBL. */
-function createPresetBackground(preset, floor, mirror, ripples) {
+function createPresetBackground(preset, floor, mirror, ripples, loading) {
   const { palette, lightDirection, floor: look } = preset;
   const sky = preset.atmosphere ? createAtmosphereNode(preset.atmosphere) : null;
   const room = sky ? null : createRoomBackdrop(preset);
@@ -1025,7 +1033,7 @@ function createPresetBackground(preset, floor, mirror, ripples) {
           lightDirection,
           coast: probe && { sky: probe, ripples },
         });
-    return vec4(ditherBackground(composite), 1);
+    return finishBackdrop(composite, loading);
   })();
   return { display, sky: sky?.capture ?? null, probe };
 }
@@ -1255,7 +1263,8 @@ const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
  * - precompileCapture(captureScene, near, far): build a sky capture's pipelines.
  * - precompileMirror(): build the model's mirror-pass shaders; entering a mirror
  *   backdrop holds the reflection until they are built.
- * `onPresetApplied(preset)` runs whenever the shown preset or its capture changes.
+ * `onPresetApplied()` runs whenever the shown preset or its capture changes, just
+ * before `onVisualChange()`.
  */
 export function createEnvironmentController({
   renderer,
@@ -1309,8 +1318,10 @@ export function createEnvironmentController({
     scale: uniform(DEFAULT_FLOOR_SCALE),
   });
   const mirror = createMirrorFloor(floorUniforms);
-  const defaultBackdrop = createDefaultBackdrop(mirror);
-  const grass = createGrassField({ scene, precompile, onVisualChange });
+  // 1 while the requested preset is not the shown one: the shown backdrop and lawn fade.
+  const loading = uniform(0);
+  const defaultBackdrop = createDefaultBackdrop(mirror, loading);
+  const grass = createGrassField({ scene, loading, precompile, onVisualChange });
   let ripples = null;
   const resources = new Map(
     Object.keys(ENVIRONMENT_PRESETS).map((id) => [
@@ -1373,7 +1384,7 @@ export function createEnvironmentController({
     if (resource.backgroundNode) return resource;
     const preset = ENVIRONMENT_PRESETS[id];
     if (preset.floor?.water) ripples ||= createRippleTexture();
-    const { display, sky, probe } = createPresetBackground(preset, floorUniforms, mirror, ripples);
+    const { display, sky, probe } = createPresetBackground(preset, floorUniforms, mirror, ripples, loading);
     resource.backgroundNode = display;
     resource.skyNode = sky;
     resource.probe = probe;
@@ -1392,7 +1403,7 @@ export function createEnvironmentController({
     );
   }
 
-  /** Show a preset at once, with its capture if it has one. */
+  /** Show a preset at once, with its capture if it has one (its probe already reflects it). */
   function show(id) {
     const enteringMirror = usesMirror(id) && !usesMirror(currentPresetId);
     currentPresetId = id;
@@ -1402,7 +1413,6 @@ export function createEnvironmentController({
       const preset = ENVIRONMENT_PRESETS[id];
       const resource = ensureNodes(id);
       const capture = resource.available ? resource.texture : null;
-      resource.probe?.setTexture(capture);
       scene.background = originalBackground;
       scene.backgroundNode = resource.backgroundNode;
       grass.setLook(preset.grass ?? null);
@@ -1410,7 +1420,22 @@ export function createEnvironmentController({
       setEnvironment(capture, preset.ibl.intensity);
     }
     if (enteringMirror) warmMirror();
-    onPresetApplied?.(ENVIRONMENT_PRESETS[id]);
+    updateLoadingFade();
+    onPresetApplied?.();
+    onVisualChange?.();
+  }
+
+  // Fade the shown backdrop while another preset is requested; true when the fade changed.
+  function updateLoadingFade() {
+    const fade = requestedPresetId === currentPresetId ? 0 : 1;
+    const changed = loading.value !== fade;
+    loading.value = fade;
+    return changed;
+  }
+
+  // Show the requested preset once it is prepared, unless it is shown as it is now.
+  function showIfReady(id) {
+    if (wanted(id) && isReady(id) && shownState !== stateOf(id)) show(id);
   }
 
   // The mirror pass draws the model in a context of its own. A model shown under
@@ -1434,10 +1459,10 @@ export function createEnvironmentController({
     if (!preset) return false;
     requestedPresetId = preset.id;
     // Until the renderer can prepare it, the selection waits behind the shown preset.
-    if (!preparationEnabled) return true;
-    if (isReady(preset.id) && shownState !== stateOf(preset.id)) show(preset.id);
-    // Prepares it in the background; another explicit selection retries a failed capture.
-    void prepareResource(preset.id, true);
+    // An explicit selection retries a failed capture.
+    if (preparationEnabled) void prepareResource(preset.id, true);
+    // A preset not shown at once fades the shown one meanwhile.
+    if (updateLoadingFade()) onVisualChange?.();
     return true;
   }
 
@@ -1522,14 +1547,13 @@ export function createEnvironmentController({
   function prepareResource(id, retry = false) {
     const resource = resources.get(id);
     if (disposed || !resource) return Promise.resolve(false);
+    // A prepared preset shows at once, even while a retried capture is pending.
+    showIfReady(id);
     if (resource.promise) return resource.promise;
     // Only another explicit selection retries a failure; passive preparation
     // and repeated selections during one pending capture never schedule more work.
     const needsCapture = () => id !== 'default' && !resource.available && (!resource.attempted || retry);
-    if (isReady(id) && !needsCapture()) {
-      if (wanted(id) && shownState !== stateOf(id)) show(id);
-      return Promise.resolve(true);
-    }
+    if (isReady(id) && !needsCapture()) return Promise.resolve(true);
     resource.promise = (async () => {
       try {
         // Let startup and rapid preset changes settle before expensive GPU work.
@@ -1544,10 +1568,7 @@ export function createEnvironmentController({
         await compileBackdrop(id);
         if (ENVIRONMENT_PRESETS[id].grass) await grass.prepare();
         if (!wanted(id)) return false;
-        if (shownState !== stateOf(id)) {
-          show(id);
-          onVisualChange?.();
-        }
+        showIfReady(id);
         return true;
       } catch (error) {
         resource.error ||= error?.message || String(error);
@@ -1582,19 +1603,20 @@ export function createEnvironmentController({
   }
 
   function getDebugState() {
-    const entries = [...resources.entries()];
-    const resourceList = entries.map(([, resource]) => resource);
+    const resourceList = [...resources.values()];
     const presetShown = presetBackdropShown();
-    const environmentTexture = environmentNode.value;
+    // setEnvironment() shows a capture or the neutral stand-in, nothing else.
+    const capture = environmentNode.value === neutralEnvironment.texture ? null : environmentNode.value;
     return {
       preset: currentPresetId,
       requested: requestedPresetId,
-      environmentActive: resourceList.some((resource) => resource.texture && environmentTexture === resource.texture),
-      environmentTexture: environmentTexture === neutralEnvironment.texture ? null : (environmentTexture?.uuid ?? null),
+      loadingFade: loading.value === 1,
+      environmentActive: !!capture,
+      environmentTexture: capture?.uuid ?? null,
       environmentIntensity: scene.environmentIntensity,
       preparationInFlight: resourceList.some((resource) => resource.promise !== null || resource.compiling !== null),
       resources: Object.fromEntries(
-        entries.map(([id, { attempted, available, compiled, generationCount, error }]) => [
+        [...resources].map(([id, { attempted, available, compiled, generationCount, error }]) => [
           id,
           { attempted, available, compiled, generationCount, error },
         ]),

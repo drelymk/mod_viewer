@@ -168,10 +168,9 @@ const environmentController = createEnvironmentController({
   hemisphereLight,
   lightTarget: keyLight.target,
   onVisualChange: requestRender,
-  onPresetApplied: (preset) => {
+  onPresetApplied: () => {
     applyEnvironmentLook();
-    requestRender();
-    window.dispatchEvent(new CustomEvent(ENVIRONMENT_APPLIED_EVENT, { detail: { id: preset.id } }));
+    window.dispatchEvent(new Event(ENVIRONMENT_APPLIED_EVENT));
   },
   // The outdoor presets' lawn builds its shaders before it first shows.
   precompile: precompileObject,
@@ -620,22 +619,25 @@ export async function warmModelShaders(meshes) {
   });
 }
 
+// Build `meshes`' mirror-pass shaders, bounded like the main-pass warm-up.
+function compileReflections(meshes) {
+  const warm = Promise.all(meshes.map((mesh) => environmentController.compileReflection(mesh, camera)));
+  return Promise.race([warm, warmupLimit()]);
+}
+
 // Entering a mirror backdrop: build the shown model's mirror-pass shaders, which a
 // model shown under another backdrop has not; null when there is no model.
 function warmMirrorPass() {
   const meshes = viewportRenderPipeline.getMeshes().filter((mesh) => mesh.visible);
-  if (!meshes.length || !isRendererAvailable()) return null;
-  const warm = Promise.all(meshes.map((mesh) => environmentController.compileReflection(mesh, camera)));
-  return Promise.race([warm, warmupLimit()]);
+  return meshes.length && isRendererAvailable() ? compileReflections(meshes) : null;
 }
 
 async function warmReflection(meshes) {
   // Wait for the first model frame so the reflection builds never sit in front of it.
   await new Promise((resolve) => requestAnimationFrame(() => resolve()));
-  const warm = Promise.all(meshes.map((mesh) => environmentController.compileReflection(mesh, camera))).catch((error) =>
+  await compileReflections(meshes).catch((error) =>
     console.warn('Could not prepare mirror reflection shaders:', error),
   );
-  await Promise.race([warm, warmupLimit()]);
 }
 
 export function getRenderCount() {
