@@ -294,7 +294,7 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
           });
           const snapshot = () => JSON.stringify({
             lights:presetLights.map(light => [light.uuid,light.visible,light.intensity,light.color.getHex()]),
-            environment:s.scene.environment.uuid, intensity:s.scene.environmentIntensity,
+            environment:s.getEnvironmentDebugState().environmentTexture, intensity:s.scene.environmentIntensity,
             generations:s.getEnvironmentDebugState().totalPmremGenerationCount,
           });
           const original = snapshot(), position = key.position.clone();
@@ -446,6 +446,64 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
     page.wait_for_timeout(250)
     assert page.evaluate('window.modViewer.getRenderCount()') == before
     assert errors == []
+
+
+def test_environment_switches_prepare_off_the_frame_path(viewer):
+    page = viewer({'fixture-01': model_payload()})
+    open_model(page, 'fixture-01')
+    wait_loaded(page)
+    result = page.evaluate("""async ids => {
+      const s = await import('./js/scene/scene.js');
+      const { requestRender } = await import('./js/scene/render-scheduler.js');
+      const frames = async count => {
+        for (let i = 0; i < count; i++) { requestRender(); await new Promise(requestAnimationFrame); }
+      };
+      await frames(4);
+      // A synchronous pipeline stalls every frame until the GPU process compiles it.
+      const device = s.renderer.backend.device, createRenderPipeline = device.createRenderPipeline;
+      const nodes = s.renderer._nodes, getForRender = nodes.getForRender;
+      const meshes = new Set(window.modViewer.activeMeshes);
+      let sync = [], rebuilt = 0;
+      device.createRenderPipeline = descriptor => {
+        sync.push(descriptor.label);
+        return createRenderPipeline.call(device, descriptor);
+      };
+      nodes.getForRender = (renderObject, useAsync = false) => {
+        if (meshes.has(renderObject.object) && nodes.get(renderObject).nodeBuilderState === undefined) rebuilt++;
+        return getForRender.call(nodes, renderObject, useAsync);
+      };
+      const applied = () => { sync = []; };
+      window.addEventListener(s.ENVIRONMENT_APPLIED_EVENT, applied);
+      const switches = [];
+      try {
+        for (const id of ids) {
+          const previous = s.getEnvironmentPreset().id;
+          s.setEnvironmentPreset(id);
+          const kept = s.getEnvironmentPreset().id === previous;
+          const faded = s.getEnvironmentDebugState().loadingFade;
+          while (s.getEnvironmentPreset().id !== id || s.getEnvironmentDebugState().preparationInFlight) await frames(1);
+          await frames(6);
+          switches.push({id, kept, faded, syncAfterSwap: sync, fadedAfterSwap: s.getEnvironmentDebugState().loadingFade});
+        }
+      } finally {
+        window.removeEventListener(s.ENVIRONMENT_APPLIED_EVENT, applied);
+        device.createRenderPipeline = createRenderPipeline;
+        nodes.getForRender = getForRender;
+      }
+      return {switches, rebuilt};
+    }""", ['outdoor', 'studio', 'night', 'default', 'outdoor'])
+    # A preset's first visit keeps the shown one, faded, until it is prepared; a prepared
+    # preset shows at once. Neither builds a pipeline when drawn, and the model's shaders stay.
+    def switch(id, kept):
+        return {'id': id, 'kept': kept, 'faded': kept, 'syncAfterSwap': [], 'fadedAfterSwap': False}
+
+    assert result == {'switches': [
+        switch('outdoor', True),
+        switch('studio', True),
+        switch('night', True),
+        switch('default', False),
+        switch('outdoor', False),
+    ], 'rebuilt': 0}, result
 
 
 def test_webgpu_texture_and_visibility_reach_the_frame(viewer):
@@ -2394,7 +2452,8 @@ def test_new_models_and_parts_build_main_and_mirror_shaders_before_their_first_f
       const { requestRender } = await import('./js/scene/render-scheduler.js');
       const mirrorDrawn = () => { const mirror = s.getEnvironmentDebugState().mirror;
         return mirror.shown && mirror.active && mirror.hasOutput; };
-      for (let i = 0; i < 60 && !mirrorDrawn(); i++) { requestRender(); await new Promise(requestAnimationFrame); }
+      // The first model's mirror pass is held while it warms, as a later model's is.
+      for (let i = 0; i < 240 && !mirrorDrawn(); i++) { requestRender(); await new Promise(requestAnimationFrame); }
       // Record every shader built for the main view or the mirror (the shadow camera is orthographic).
       const nodes = s.renderer._nodes, build = nodes.getForRender.bind(nodes);
       window.__builds = [];

@@ -128,15 +128,18 @@ export function createSkyProbe(palette) {
   placeholder.mapping = THREE.EquirectangularReflectionMapping;
   placeholder.needsUpdate = true;
   const nodes = [];
+  let current = placeholder;
   return {
+    // Shaders call this as they build, which can be after setTexture().
     sample(direction, roughness) {
-      const node = pmremTexture(placeholder, direction, roughness);
+      const node = pmremTexture(current, direction, roughness);
       nodes.push(node);
       return node;
     },
     /** Reflect the capture's PMREM texture, or the stand-in for null. */
     setTexture(capture) {
-      for (const node of nodes) node.value = capture ?? placeholder;
+      current = capture ?? placeholder;
+      for (const node of nodes) node.value = current;
     },
     dispose() {
       for (const node of nodes) node.dispose();

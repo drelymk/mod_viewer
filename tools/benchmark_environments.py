@@ -157,9 +157,11 @@ def capture(
                 """
               const start=performance.now();
               if(!window.modViewer.setEnvironmentPreset(arg)) throw new Error(`Unsupported preset: ${arg}`);
-              while(s.getEnvironmentDebugState().preparationInFlight) await new Promise(r=>setTimeout(r,0));
+              while(s.getEnvironmentDebugState().preparationInFlight || s.getEnvironmentPreset().id!==arg)
+                await new Promise(r=>setTimeout(r,0));
               await frame();
-              const sky=s.scene.background, env=s.scene.environment;
+              const sky=s.scene.background;
+              const env=s.getEnvironmentDebugState().environmentTexture?s.scene.environmentNode.value:null;
               return {activationMs:performance.now()-start, skyTexelBytes:sky?.isCubeTexture?6*sky.image[0].width**2*8:0,
                 pmremTexelBytes:env?env.image.width*env.image.height*8:0};
             """,

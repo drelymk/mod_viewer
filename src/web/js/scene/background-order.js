@@ -9,14 +9,26 @@
 // overlays) still draw after it: it would otherwise paint over them wherever
 // they cover nothing else.
 
-/** Defer `scene`'s backdrop on `renderer` (after renderer.init()). */
+const deferredScenes = new WeakMap();
+
+/**
+ * Defer `scene`'s backdrop on `renderer` (after renderer.init()). Staging scenes
+ * that precompile backdrops are deferred too, so their pipelines match the viewer's.
+ */
 export function deferBackgroundDraw(renderer, scene) {
   const background = renderer._background;
   if (!background) throw new Error('deferBackgroundDraw needs an initialized renderer.');
+  let scenes = deferredScenes.get(renderer);
+  if (scenes) {
+    scenes.add(scene);
+    return;
+  }
+  scenes = new WeakSet([scene]);
+  deferredScenes.set(renderer, scenes);
   const update = background.update;
   background.update = function (target, renderList, renderContext) {
     const result = update.call(this, target, renderList, renderContext);
-    if (target !== scene) return result;
+    if (!scenes.has(target)) return result;
     const mesh = this.get(target).backgroundMesh;
     const opaque = renderList.opaque;
     if (mesh && opaque[0]?.object === mesh) {

@@ -326,6 +326,7 @@ export function createViewportRenderPipeline({ renderer, scene, camera }) {
     setMeshes,
     adoptMeshes,
     forgetMeshes,
+    getMeshes: () => [...meshes],
     invalidateGeometry,
     reset,
     getAmbientOcclusionStrength: () => configuredStrength,
