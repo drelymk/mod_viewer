@@ -1,7 +1,7 @@
 // Model-scaled, on-demand directional shadows and their transparent receiver.
 
 import * as THREE from 'three/webgpu';
-import { float, reference } from 'three/tsl';
+import { float, min, output, reference, uniform, vec4 } from 'three/tsl';
 import { computeModelBounds, computeRestBounds } from './model-bounds.js';
 import { stableShadowFilter } from './stable-shadow-filter.js';
 
@@ -9,8 +9,10 @@ const FIT_MARGIN = 0.12;
 const MAX_GROUND_REACH = 2.5;
 const NORMAL_BIAS_SCALE = 0.0015;
 const MIN_SIZE = 0.001;
-const SHADOW_OPACITY = 0.32;
 const SHADOW_REFERENCE_INTENSITY = 1.0;
+// What is left of the floor's light in the full shadow of a full-intensity key,
+// until an environment sets its own (setShade).
+export const DEFAULT_SHADOW_SHADE = 0.68;
 const FRUSTUM_STEPS = 32;
 
 function finiteBox(box) {
@@ -32,7 +34,27 @@ function sameVector(left, right) {
 }
 
 function shadowOpacityForIntensity(intensity) {
-  return SHADOW_OPACITY * THREE.MathUtils.clamp(intensity / SHADOW_REFERENCE_INTENSITY, 0, 1);
+  return THREE.MathUtils.clamp(intensity / SHADOW_REFERENCE_INTENSITY, 0, 1);
+}
+
+/**
+ * Multiply the floor behind the receiver by mix(1, shade, a), a being the
+ * material's shadowed alpha: a coloured shadow that keeps the floor's detail.
+ * The blend is dst * (1 - srcAlpha) + dst * srcColor with srcAlpha = a times
+ * the shade's darkest loss and srcColor the rest, so other render targets
+ * (bloom's emissive) darken by that loss as they did under a plain black shadow.
+ */
+function shadeFloor(material, shade) {
+  const lift = min(shade.r, min(shade.g, shade.b));
+  material.outputNode = vec4(shade.sub(lift).mul(output.a), lift.oneMinus().mul(output.a));
+  material.blending = THREE.CustomBlending;
+  material.blendEquation = THREE.AddEquation;
+  material.blendSrc = THREE.DstColorFactor;
+  material.blendDst = THREE.OneMinusSrcAlphaFactor;
+  material.blendEquationAlpha = THREE.AddEquation;
+  material.blendSrcAlpha = THREE.OneFactor;
+  material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
+  return material;
 }
 
 // Grow a light-space range in model-scaled steps and snap its centre to the
@@ -87,20 +109,28 @@ export function createCharacterShadowController({
   floorLight.shadow.autoUpdate = false;
   floorLight.shadow.mapSize.set(2048, 2048);
   floorLight.shadow.filterNode = stableShadowFilter;
+  const shade = uniform(new THREE.Color(DEFAULT_SHADOW_SHADE, DEFAULT_SHADOW_SHADE, DEFAULT_SHADOW_SHADE));
   // Double-sided so the receiver keeps showing the shadow from just under the floor.
-  const groundMaterial = new THREE.ShadowMaterial({
-    color: 0x000000,
-    opacity: shadowOpacityForIntensity(light.intensity),
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const floorMaterial = new THREE.MeshBasicNodeMaterial({
-    color: 0x000000,
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
+  // Their alpha is the shadowed share scaled by the key's intensity (`opacity`).
+  const groundMaterial = shadeFloor(
+    new THREE.ShadowMaterial({
+      color: 0x000000,
+      opacity: shadowOpacityForIntensity(light.intensity),
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+    shade,
+  );
+  const floorMaterial = shadeFloor(
+    new THREE.MeshBasicNodeMaterial({
+      color: 0x000000,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+    shade,
+  );
   floorMaterial.opacityNode = float(new THREE.ShadowNode(floorLight))
     .oneMinus()
     .mul(reference('opacity', 'float', groundMaterial));
@@ -400,6 +430,7 @@ export function createCharacterShadowController({
       groundAnchored,
       shadowFrustum: ['left', 'right', 'bottom', 'top'].map((side) => light.shadow.camera[side]),
       normalBias: light.shadow.normalBias,
+      shade: shade.value.toArray(),
     };
   }
 
@@ -415,5 +446,7 @@ export function createCharacterShadowController({
     update,
     reset,
     getDebugState,
+    /** Set the floor's remaining light in full shadow (linear RGB, each 0..1). */
+    setShade: (rgb) => shade.value.setRGB(...rgb),
   };
 }

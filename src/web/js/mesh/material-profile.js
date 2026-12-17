@@ -29,12 +29,14 @@ import {
 import { SOLID_ALPHA, blendPlan, normalizeBlend } from './blend-state.js';
 import {
   abs,
+  cameraViewMatrix,
   clamp,
   color,
   diffuseColor,
   floor,
   float,
   Fn,
+  fwidth,
   ior,
   materialIOR,
   materialSpecularColor,
@@ -495,15 +497,27 @@ function applyDebugOverride(state, result) {
 }
 
 // Environment-owned rim look shared by every material: a tint the silhouette
-// leans toward and a strength scale. Uniforms keep preset changes rebuild-free.
+// leans toward, a strength scale and the world direction toward the light the
+// rim wraps. Uniforms keep preset changes rebuild-free.
 const RIM_TINT_MIX = 0.45;
+// The rim is that light catching the edges: RIM_BACK where an edge turns toward
+// it with the eye looking into it (a backlight), RIM_FRONT where it is lit from
+// the eye's side, and RIM_FLOOR on edges turned away, so the whole outline still
+// reads for inspection. Downward-facing edges keep RIM_UNDER: the rim is sky
+// light, not floor light.
+const RIM_BACK = 2.4;
+const RIM_FRONT = 0.6;
+const RIM_FLOOR = 0.3;
+const RIM_UNDER = 0.45;
 const viewerRimTintNode = uniform(new Color(1, 1, 1));
 const viewerRimScaleNode = uniform(1);
+const viewerRimDirectionNode = uniform(new Vector3(0, 0, -1));
 
-/** Apply an environment preset's rim `{ color, strength }`. */
-export function setViewerRimLook({ color: tint, strength }) {
+/** Apply an environment preset's rim `{ color, strength, direction }` (direction toward the light, world space). */
+export function setViewerRimLook({ color: tint, strength, direction }) {
   viewerRimTintNode.value.set(tint);
   viewerRimScaleNode.value = strength;
+  viewerRimDirectionNode.value.fromArray(direction);
 }
 
 /** The active rim look, for diagnostics and tests. */
@@ -511,6 +525,7 @@ export function getViewerRimLook() {
   return {
     color: viewerRimTintNode.value.getHex(),
     strength: viewerRimScaleNode.value,
+    direction: viewerRimDirectionNode.value.toArray(),
   };
 }
 
@@ -520,11 +535,25 @@ function applyViewerRim(state, result) {
   }
   const facing = abs(normalView.dot(positionViewDirection)).clamp(0, 1);
   const edge = float(1).sub(facing);
+  const light = cameraViewMatrix.mul(vec4(viewerRimDirectionNode, 0)).xyz.normalize();
+  const up = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz;
+  // A light behind the model grazes its silhouette (normals across the light), so
+  // edges count as turned toward it well before they face it.
+  const turned = smoothstep(-0.45, 0.25, normalView.dot(light));
+  const into = smoothstep(-0.05, 0.85, positionViewDirection.dot(light).negate());
+  const lit = turned.mul(mix(float(RIM_FRONT), float(RIM_BACK), into));
+  const upward = smoothstep(-0.45, 0.35, normalView.dot(up));
+  // Geometry that turns through a large angle inside one pixel (hair strands,
+  // beads, chain links) would sparkle as it moves; the rim stays off it.
+  const calm = smoothstep(0.3, 0.95, fwidth(normalViewGeometry).length()).oneMinus().mul(0.92).add(0.08);
   const amount = edge
     .pow(state.rimPowerNode)
     .mul(state.rimStrengthNode)
     .mul(viewerRimScaleNode)
-    .mul(state.rimEnabledNode);
+    .mul(state.rimEnabledNode)
+    .mul(mix(float(RIM_FLOOR), float(1), lit))
+    .mul(mix(float(RIM_UNDER), float(1), upward))
+    .mul(calm);
   const tint = mix(diffuseColor.rgb, viewerRimTintNode, float(RIM_TINT_MIX));
   return vec4(result.rgb.add(tint.mul(amount)), result.a);
 }

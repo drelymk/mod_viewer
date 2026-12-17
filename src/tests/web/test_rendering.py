@@ -326,10 +326,17 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
           const {getViewerRimLook} = await import('./js/mesh/material-profile.js');
           const children = [...s.scene.children];
           s.setEnvironmentPreset(preset);
-          const rimFollows = () => JSON.stringify(getViewerRimLook()) === JSON.stringify(s.getEnvironmentPreset().rim);
+          // The rim, the key's hue and the floor shadow's shade all follow the preset.
+          const rimFollows = () => {
+            const look = s.getEnvironmentPreset(), json = JSON.stringify;
+            const key = s.scene.children.find(light => light.isDirectionalLight && light.castShadow);
+            return json(getViewerRimLook()) === json(look.rim) && json(key.color.toArray()) === json(look.keyColor)
+              && json(s.getCharacterShadowDebugState().shade) === json(look.shadowShade);
+          };
           const presetRim = rimFollows();
           const presetMirror = s.getEnvironmentDebugState().mirror.shown;
           const presetMirrorShown = s.getEnvironmentDebugState().mirror.presetShown;
+          const presetGrass = s.getEnvironmentDebugState().grass.shown;
           const background = s.scene.backgroundNode;
           const initial = {near:s.camera.near, far:s.camera.far, position:s.camera.position.clone()};
           s.camera.near = 0.00001; s.camera.far = 0.01; s.camera.updateProjectionMatrix();
@@ -348,6 +355,7 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
           const {mirror} = s.getEnvironmentDebugState();
           return {procedural:background.isNode, isolated, picking, fog:s.scene.fog, rim:presetRim && rimFollows(),
             mirror:!presetMirror && mirror.shown && mirror.active, presetMirrorShown,
+            grass:[presetGrass, s.getEnvironmentDebugState().grass.shown],
             clippedFrame, origin:[rect.left,rect.top],
             generations:s.getEnvironmentDebugState().totalPmremGenerationCount,
             restored:s.scene.background.isColor && s.scene.backgroundNode === window.__defaultBackdrop, active:s.getEnvironmentDebugState().environmentActive};
@@ -358,7 +366,8 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
             clipped_color = image.convert('RGB').getpixel((int(700-left), int(250-top)))
         assert max(abs(a-b) for a, b in zip(expected_color, clipped_color)) <= 2, (preset, expected_color, clipped_color)
         assert result == {'procedural': True, 'isolated': True, 'picking': True, 'fog': None, 'rim': True, 'mirror': True,
-                          'presetMirrorShown': preset == 'night', 'generations': 5, 'restored': True, 'active': False}
+                          'presetMirrorShown': preset == 'night', 'grass': [preset in ('outdoor', 'sunset'), False],
+                          'generations': 5, 'restored': True, 'active': False}
     page.evaluate("window.modViewer.setEnvironmentPreset('indoor')")
     for scale in [0.001, 1000, 1]:
         page.evaluate("""async scale => {

@@ -93,8 +93,14 @@
   the backdrop palette. Procedural floors only modulate that palette around its mean
   and fade detail by pixel footprint, as do sky clouds and stars (Night's moon and Milky Way
   band sit behind and above the model, inside the default home view). Displayed backdrops (Default's vignette
-  included) are dithered; IBL captures never are. Presets tint/scale the shared
-  material viewer rim through uniforms, never extra directional lights. The one
+  included) are dithered; IBL captures never are. Presets tint/scale/aim the shared
+  material viewer rim through uniforms, never extra directional lights: it wraps the
+  preset's light direction (backlit edges strongest, a floor on the rest of the
+  outline) and stays off geometry whose normal turns inside a pixel. Displayed
+  atmosphere skies draw a soft sun after tone mapping; their IBL captures have no
+  sun. The backdrop draws after the opaque depth writers, depth-tested at the far
+  plane (`background-order.js`), and before any opaque item that writes no depth
+  (outline hulls, overlays), which it would otherwise paint over. The one
   shared mirror is the only reflector: one no-bounce pass per frame, composited into
   the backdrop (masked by reflected depth), never geometry. Default and Night use it
   (Night has no procedural floor; it also reflects its direction-only sky about the
@@ -102,6 +108,18 @@
   model's reflection occludes that sky reflection, so stars and moon never show through it).
   Precompiles warm the mirror pass too, at the nesting depth it last rendered at (three
   keys render contexts by depth), and the mirror never draws while three precompiles.
+- The outdoor presets' lawn is the one environment geometry: a static blade mesh
+  (`grass-field.js`) in model-size units on the locked ground frame, added hidden at
+  startup so presets never change scene children, shown only once its shaders
+  precompile, never raycast (`isViewerGround`), receiving but never casting shadows, and
+  collapsed when seen from under the floor. Its wind advances only on frames already
+  drawn (one step at most after a pause), so it never schedules frames. The turf floor
+  matches the blades' colour and starts its haze where they end. The lawn is an island:
+  blades and floor (`water.js`) share one shore and beach-width formula (JS and TSL
+  forms in `grass-field.js`), so blades thin exactly where the turf gives way to sand
+  and none stands in the water. The water samples the preset's own sky capture (a
+  palette stand-in until it exists), never a mirror pass, so it never shows the model;
+  its ripples are one baked, mipmapped slope texture whose lost slope becomes roughness.
 - A displayed model's visible parts precompile their main pass concurrently while viewport
   frames are held (`holdRendering`, bounded) and the loading overlay stays up; the load
   itself continues. Its mirror pass is held (`holdReflection`: no draw, no reflected model,
@@ -111,12 +129,15 @@
 - The movable key light's default (set at each model fit from the home camera) sits in front of the model,
   above the top of the frame and left of the view axis by the same amount, at a 45 degree elevation
   (a standing model's shadow is as long as it is tall, thrown 45 degrees back to the right), so its handle starts hidden; it
-  lights every preset the same way. Tests that need a specific light place it explicitly.
+  lights every preset from the same place at the same brightness, and presets only turn its hue toward their own light
+  (luminance kept). Tests that need a specific light place it explicitly.
 - Floor, grid and shadow receiver share one ground frame locked from the visible
   rest-pose base (never padded animation bounds) at fit/load, re-anchored only by
   quarter turns or Reset View. The camera near plane never clips the visible
   floor; the home view leaves room under the model for floor and mirror. The shadow
-  receiver is double-sided and stays shown from below the floor until the camera is
+  receiver multiplies the floor toward the preset's shade (sky / (sky + key) per
+  channel), never paints over it, and keeps other render targets darkening by its
+  darkest channel, as a black shadow did. It is double-sided and stays shown from below the floor until the camera is
   more than 45 degrees under the ground centre; the mirror stays floor-only. Selecting a game-rig clip seats its height once on
   the Avatar ground (y = 0 through the `mesh-space` root); stopping restores the
   rest base. Shadow frustums grow in model-scaled steps and snap to texels.

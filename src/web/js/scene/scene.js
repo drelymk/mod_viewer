@@ -2,6 +2,7 @@
 
 import * as THREE from 'three/webgpu';
 import { ArcballControls } from 'three/addons/controls/ArcballControls.js';
+import { deferBackgroundDraw } from './background-order.js';
 import { createCameraFrame } from './camera-frame.js';
 import { createCharacterShadowController } from './character-shadow-controller.js';
 import { createEnvironmentController } from './environment.js';
@@ -162,8 +163,9 @@ const environmentController = createEnvironmentController({
   hemisphereLight,
   lightTarget: keyLight.target,
   onVisualChange: requestRender,
+  // The outdoor presets' lawn builds its shaders before it first shows.
+  precompile: (object) => precompileObject(object),
 });
-setViewerRimLook(environmentController.getPreset().rim);
 window.addEventListener('pagehide', (event) => {
   if (!event.persisted) environmentController.dispose();
 });
@@ -183,6 +185,16 @@ const characterShadowController = createCharacterShadowController({
   grid,
   onGroundChange: environmentController.setGround,
 });
+
+// The preset's rim, key tint and floor shadow; the key's position and brightness stay the viewer's.
+function applyEnvironmentLook() {
+  const preset = environmentController.getPreset();
+  setViewerRimLook(preset.rim);
+  keyLight.color.setRGB(...preset.keyColor);
+  characterShadowController.setShade(preset.shadowShade);
+}
+applyEnvironmentLook();
+
 const viewportRenderPipeline = createViewportRenderPipeline({
   renderer,
   scene,
@@ -249,6 +261,8 @@ export const rendererReady = initializeRenderer()
     if (!isRendererAvailable()) {
       throw new Error('The renderer is not using the required WebGPU core backend.');
     }
+    // Before the first frame, so the backdrop's pipeline is built depth-tested.
+    deferBackgroundDraw(renderer, scene);
     // Deferred GPU deformations bind their buffers after the requesting frame.
     setAnimationComputeRenderer(renderer, {
       onFlush: () => invalidateCharacterShadowGeometry(),
@@ -270,7 +284,7 @@ export const rendererReady = initializeRenderer()
 export function setEnvironmentPreset(id) {
   const changed = environmentController.setPreset(id);
   if (changed) {
-    setViewerRimLook(environmentController.getPreset().rim);
+    applyEnvironmentLook();
     requestRender();
   }
   return changed;
