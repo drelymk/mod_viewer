@@ -1,6 +1,5 @@
 // Grass for the outdoor presets: clumps of blades covering an island round the
-// model, drawn as one static mesh. The approach follows golden-line's near-field grass,
-// scaled down for a viewer that draws only on demand:
+// model, drawn as one static mesh for a viewer that draws only on demand:
 // - Blades are ribbons turned toward the camera and never thinner than about a
 //   pixel, so distant grass reads as fine lines instead of flicker.
 // - They darken toward the root and shade their own feet. A light the camera
@@ -41,8 +40,10 @@ import {
   vec3,
   vec4,
 } from 'three/tsl';
+import { mulberry32 } from './procedural.js';
 
 const freeze = Object.freeze;
+const { lerp } = THREE.MathUtils;
 
 /**
  * The island the model stands on: its shore lies `radius` model sizes out,
@@ -69,9 +70,9 @@ const aroundNode = (base, waves, angle) =>
     .mul(base);
 
 /** Shore radius (model sizes) at `angle` = atan2(z, x) round the ground centre. */
-export const shoreRadius = (angle) => around(ISLAND.radius, ISLAND.waves, angle);
+const shoreRadius = (angle) => around(ISLAND.radius, ISLAND.waves, angle);
 /** Beach width (model sizes) inland of the shore at `angle`. */
-export const beachWidth = (angle) => around(ISLAND.beach, ISLAND.beachWaves, angle);
+const beachWidth = (angle) => around(ISLAND.beach, ISLAND.beachWaves, angle);
 /** `shoreRadius` and `beachWidth` as TSL nodes of an angle node. */
 export const shoreRadiusNode = (angle) => aroundNode(ISLAND.radius, ISLAND.waves, angle);
 export const beachWidthNode = (angle) => aroundNode(ISLAND.beach, ISLAND.beachWaves, angle);
@@ -98,22 +99,6 @@ const WIND = freeze({ direction: WIND_DIRECTION, waves: 9, speed: 1.6, flutter: 
 // A redraw after a pause moves the wind on by at most one frame's worth.
 const WIND_STEP = 1 / 30;
 
-function mulberry32(seed) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-const lerp = (a, b, t) => a + (b - a) * t;
-const smooth = (a, b, x) => {
-  const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
-  return t * t * (3 - 2 * t);
-};
-
 // Thick and thin places a few clumps across (0..1), so the lawn is no even pile.
 function patchiness(x, z) {
   return (
@@ -128,7 +113,7 @@ function patchiness(x, z) {
  * `aBlade` = [signed half width, height fraction, blade random, blade height]
  * and the centreline tangent in `aTangent`. Seeded, so every lawn is the same.
  */
-export function buildGrassBlades() {
+function buildGrassBlades() {
   const random = mulberry32(0x9e3779b9);
   const steps = Math.ceil(ISLAND_REACH / GRASS.cell);
   const capacity = (2 * steps) ** 2 * GRASS.blades[1] * 5;
@@ -151,8 +136,8 @@ export function buildGrassBlades() {
       const radius = Math.hypot(cx, cz);
       const angle = Math.atan2(cz, cx);
       const beach = beachWidth(angle);
-      const keep = smooth(beach * GRASS.dune, beach + ISLAND.turf, shoreRadius(angle) - radius);
-      const mown = lerp(GRASS.mown.share, 1, smooth(GRASS.mown.inner, GRASS.mown.outer, radius));
+      const keep = THREE.MathUtils.smoothstep(shoreRadius(angle) - radius, beach * GRASS.dune, beach + ISLAND.turf);
+      const mown = lerp(GRASS.mown.share, 1, THREE.MathUtils.smoothstep(radius, GRASS.mown.inner, GRASS.mown.outer));
       const patch = patchiness(cx, cz);
       const tall = lerp(GRASS.height[0], GRASS.height[1], patch * 0.6 + random() * 0.4) * mown * lerp(0.35, 1, keep);
       const count = Math.round(lerp(GRASS.blades[0], GRASS.blades[1], random()) * lerp(0.6, 1, patch));
@@ -391,10 +376,8 @@ export function createGrassField({ scene, precompile = null, onVisualChange = nu
   }
 
   function warmUp() {
-    if (warm || warming || !precompile) {
-      warm ||= !precompile;
-      return;
-    }
+    if (!precompile) warm = true;
+    if (warm || warming) return;
     // Shown only for the synchronous start of the precompile, which projects it.
     mesh.visible = true;
     try {

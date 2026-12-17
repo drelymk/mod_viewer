@@ -9,7 +9,7 @@
 // overlays) still draw after it: it would otherwise paint over them wherever
 // they cover nothing else.
 
-/** Defer `scene`'s backdrop on `renderer` (after renderer.init()); returns the undo. */
+/** Defer `scene`'s backdrop on `renderer` (after renderer.init()). */
 export function deferBackgroundDraw(renderer, scene) {
   const background = renderer._background;
   if (!background) throw new Error('deferBackgroundDraw needs an initialized renderer.');
@@ -29,8 +29,5 @@ export function deferBackgroundDraw(renderer, scene) {
       opaque.splice(index < 0 ? opaque.length : index, 0, item);
     }
     return result;
-  };
-  return () => {
-    background.update = update;
   };
 }

@@ -1,6 +1,5 @@
 // The coast and water round the outdoor presets' island, shaded inside the
-// backdrop (no geometry, no mirror pass). The water follows golden-line's water
-// material, scaled to a single floor shader:
+// backdrop (no geometry, no mirror pass), as a single floor shader:
 // - Wind ripples come from one tileable slope texture baked from many waves. It
 //   stores slope and squared slope, so where the mip chain averages ripples away
 //   their roughness remains, widening the sun's glitter and softening the
@@ -36,6 +35,7 @@ import {
   vec3,
 } from 'three/tsl';
 import { ISLAND, WIND_DIRECTION, beachWidthNode, shoreRadiusNode } from './grass-field.js';
+import { mulberry32, resolved } from './procedural.js';
 
 const freeze = Object.freeze;
 
@@ -59,16 +59,6 @@ const WATER = freeze({
   murk: 10,
   clarity: 24,
 });
-
-function mulberry32(seed) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /**
  * A tileable field of wind ripples: the sum of many waves, each a whole number
@@ -154,9 +144,6 @@ export function createSkyProbe(palette) {
     },
   };
 }
-
-// Visibility of a feature with the given repeat, from the pixel footprint.
-const resolved = (footprint, period) => smoothstep(period * 0.15, period * 0.6, footprint).oneMinus();
 
 // Slope of the ripples (dh/dx, dh/dz) and the variance of what is too fine to
 // resolve: each layer hands its slope over to roughness as the footprint passes

@@ -164,7 +164,7 @@ const environmentController = createEnvironmentController({
   lightTarget: keyLight.target,
   onVisualChange: requestRender,
   // The outdoor presets' lawn builds its shaders before it first shows.
-  precompile: (object) => precompileObject(object),
+  precompile: precompileObject,
 });
 window.addEventListener('pagehide', (event) => {
   if (!event.persisted) environmentController.dispose();

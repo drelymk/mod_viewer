@@ -20,7 +20,6 @@ import {
   mx_cell_noise_float,
   mx_fractal_noise_float,
   mx_noise_float,
-  mx_worley_noise_float_2d,
   neutralToneMapping,
   normalize,
   normalWorldGeometry,
@@ -39,6 +38,7 @@ import {
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { DEFAULT_SHADOW_SHADE } from './character-shadow-controller.js';
 import { createGrassField } from './grass-field.js';
+import { resolved } from './procedural.js';
 import { coastSurface, createRippleTexture, createSkyProbe } from './water.js';
 
 const freeze = Object.freeze;
@@ -134,13 +134,13 @@ const atmosphereAccent = (atmosphere) => ({
  * - ibl: environment intensity and the lighter fill used once IBL is active.
  * - floor: in model-size units, so tiny and huge mods share one composition.
  *   `surface` picks the procedural material (polished tile, varnished wood
- *   boards, packed dirt or turf); `soak` darkens it where puddles wet it,
- *   `color` replaces the palette's floor colour for it alone, `glow` lights
- *   it looking into the sun and its haze starts `clear` of the model. With
- *   `water`, the floor is the grass field's island: grass gives out over sandy
- *   `soil` onto a beach of `sand`, then `shallow` water deepening to `deep`
- *   that mirrors the sky capture (never the model) with sun `glitter`. A preset with `mirror: true` and no floor uses
- *   Default's faded model mirror instead.
+ *   boards or turf); `color` replaces the palette's floor colour for it alone,
+ *   `glow` lights it looking into the sun and its haze starts `clear` of the
+ *   model. With `water`, the floor is the grass field's island: grass gives out
+ *   over sandy `soil` onto a beach of `sand`, then `shallow` water deepening to
+ *   `deep` that mirrors the sky capture (never the model) with sun `glitter`.
+ *   A preset with `mirror: true` and no floor uses Default's faded model
+ *   mirror instead.
  * - grass: blade colours (root, tip, dry `straw` and the `dry` share) and how
  *   much light `transmit`s through the tips of the lawn around the model.
  * - backdrop: room key spill, daylight wash, optional horizon `glows` and an
@@ -178,7 +178,6 @@ const PRESET_DEFINITIONS = deepFreeze({
       gloss: 0.3,
       puddles: 0,
       haze: 2.6,
-      glint: 0,
     },
     capture: {
       room: { color: 0xa6a6a6, size: [18, 12, 18], y: 1 },
@@ -233,7 +232,6 @@ const PRESET_DEFINITIONS = deepFreeze({
       puddles: 0.12,
       patch: 0.9,
       haze: 3.2,
-      glint: 0,
     },
     capture: {
       room: { color: 0xb99a7b, size: [18, 10, 18], y: 2 },
@@ -394,10 +392,6 @@ const PRESET_DEFINITIONS = deepFreeze({
 const PMREM = freeze({ size: 256, sigma: 0, near: 0.1, far: 100 });
 const CAPTURE_ROOM_LIGHT_INTENSITY = 50;
 const DEFAULT_FLOOR_SCALE = 2;
-// Saltline-style specular clamp: a low sun on a mirror patch must not produce
-// single-pixel fireflies or overwhelm bloom.
-const MAX_GLINT = 4;
-const GLINT_POWER = 300;
 const SKY_TINT = 0.35;
 const GROUND_TINT = 0.65;
 const AMBIENT_TINT = 0.2;
@@ -774,11 +768,6 @@ function createRoomBackdrop({ palette, lightDirection, backdrop: { spill, daylig
  * pixel footprint approaches its size, so distant floor never shimmers.
  */
 
-// Visibility of a feature with the given repeat, from the pixel footprint.
-function resolved(footprint, period) {
-  return smoothstep(period * 0.15, period * 0.6, footprint).oneMinus();
-}
-
 // Box-filtered coverage of a seam (half-width `half`) at distance `d`; once
 // the footprint spans the repeat it settles to the seam's area fraction.
 function seamCoverage(d, half, period, footprint) {
@@ -871,70 +860,6 @@ function woodSurface({ point, footprint }) {
   };
 }
 
-const DIRT = freeze({ clods: 16, stones: 30, relief: 0.002 });
-
-function dirtRelief(point) {
-  const clods = mx_fractal_noise_float(vec3(point.mul(DIRT.clods), 0), 4, 2.1, 0.5);
-  // Stones vary in size and thin out unevenly instead of forming clusters of
-  // identical discs; most Worley cells hold none. Half jitter keeps every
-  // feature point within [0.25, 0.75] of its cell, so a disc no wider than
-  // 0.24 never crosses into a neighbour and per-cell size and presence agree.
-  const stoneCell = point.mul(DIRT.stones);
-  const size = mx_cell_noise_float(stoneCell.add(vec2(0.5, 9.5)));
-  const present = step(0.55, mx_cell_noise_float(stoneCell));
-  const scatter = smoothstep(-0.4, 0.4, mx_noise_float(vec3(point.mul(3), 4)));
-  const radius = mix(0.07, 0.23, size);
-  const stones = smoothstep(radius.mul(0.6), radius, mx_worley_noise_float_2d(stoneCell, 0.5))
-    .oneMinus()
-    .mul(present)
-    .mul(scatter);
-  return { clods, stones, height: clods.mul(0.003).add(stones.mul(0.002)) };
-}
-
-// Packed earth with clods, scattered pebbles, sandy grain and dry grass,
-// relief-lit from the preset's dominant light.
-function dirtSurface({ point, footprint, lightDirection }) {
-  const here = dirtRelief(point);
-  const clods = here.clods.toVar();
-  const stones = here.stones.mul(resolved(footprint, 1 / DIRT.stones)).toVar();
-  // One directional difference toward the light is enough to shade relief.
-  const flat = new THREE.Vector2(lightDirection[0], lightDirection[2]);
-  if (flat.lengthSq() < 1e-10) flat.set(1, 0);
-  flat.normalize();
-  const towardLight = vec2(flat.x, flat.y);
-  const rise = here.height.sub(dirtRelief(point.sub(towardLight.mul(DIRT.relief))).height).div(DIRT.relief);
-  const slope = towardLight.mul(rise.negate()).mul(resolved(footprint, 0.5 / DIRT.clods));
-
-  const region = mx_fractal_noise_float(vec3(point.mul(1.6), 8), 3, 2, 0.5)
-    .mul(0.5)
-    .add(0.5);
-  const hue = mix(vec3(1.08, 0.98, 0.86), vec3(0.9, 0.93, 0.98), clamp(region, 0, 1));
-  const patches = mx_noise_float(vec3(point.mul(6), 2))
-    .mul(0.12)
-    .add(1);
-  const grain = mx_cell_noise_float(point.mul(500)).sub(0.5).mul(0.18).mul(resolved(footprint, 0.002));
-  const soil = hue.mul(patches).mul(clods.mul(0.12).add(1)).add(grain);
-  const pebble = vec3(1.3, 1.27, 1.22).mul(mx_cell_noise_float(point.mul(DIRT.stones)).mul(0.4).add(0.8));
-  const grass = smoothstep(
-    0.62,
-    0.78,
-    mx_fractal_noise_float(vec3(point.mul(2.2), 21), 3, 2, 0.5)
-      .mul(0.5)
-      .add(0.5),
-  )
-    .mul(
-      mx_noise_float(vec3(point.mul(vec2(220, 60)), 5))
-        .mul(0.4)
-        .add(0.6),
-    )
-    .mul(0.7);
-  return {
-    albedo: mix(mix(soil, pebble, stones), vec3(0.92, 1.04, 0.6), grass),
-    gloss: stones.mul(2).add(1),
-    slope,
-  };
-}
-
 const TURF = freeze({ tufts: 45, pile: 220, patches: 2.6 });
 
 // Lawn seen from standing height: tufts with darker gaps between them, broad
@@ -968,7 +893,6 @@ function turfSurface({ point, footprint }) {
 const FLOOR_SURFACES = freeze({
   tile: tileSurface,
   wood: woodSurface,
-  dirt: dirtSurface,
   turf: turfSurface,
 });
 
@@ -1014,11 +938,7 @@ function compositeFloor({ direction, backdrop, reflection, look, palette, floor,
     const edge = max(fwidth(patches), 0.02);
     wet = smoothstep(edge.negate().add(0.6), edge.add(0.66), patches).toVar();
   }
-  const material = FLOOR_SURFACES[look.surface]({
-    point,
-    footprint,
-    lightDirection,
-  });
+  const material = FLOOR_SURFACES[look.surface]({ point, footprint });
   // Standing water fills relief and seams, leaving a flat mirror.
   const slope = material.slope.mul(wet.oneMinus()).toVar();
   gloss = clamp(gloss.mul(material.gloss).add(wet.mul(look.puddles ?? 0)), 0, 1);
@@ -1034,13 +954,11 @@ function compositeFloor({ direction, backdrop, reflection, look, palette, floor,
     0.7,
     1.3,
   );
-  const soaked = wet.mul(look.soak ?? 0).oneMinus();
   const pool = exp(radius.div(look.poolRadius).pow(2).negate());
   let diffuse = color(look.color ?? palette.floor)
     .mul(material.albedo)
     .mul(pool.mul(look.pool).add(look.base))
-    .mul(relief)
-    .mul(soaked);
+    .mul(relief);
   if (look.glow) {
     // Looking into the sun, standing blades glow along their edges.
     const into = max(direction.dot(vec3(...lightDirection)), 0).pow(5);
@@ -1054,7 +972,7 @@ function compositeFloor({ direction, backdrop, reflection, look, palette, floor,
     // Mirror about the tilted normal, to first order in the slope.
     const bend = down.mul(2);
     const mirrored = normalize(vec3(direction.x.sub(bend.mul(slope.x)), down, direction.z.sub(bend.mul(slope.y))));
-    surface = mix(diffuse, reflection(mirrored, gloss), fresnel.mul(gloss));
+    surface = mix(diffuse, reflection(mirrored), fresnel.mul(gloss));
   }
 
   if (coast) {
@@ -1085,15 +1003,9 @@ function createPresetBackground(preset, floor, mirror, ripples) {
   const room = sky ? null : createRoomBackdrop(preset);
   // Water reflects the preset's sky capture once it exists.
   const probe = look?.water ? createSkyProbe(palette) : null;
-  const light = vec3(...lightDirection);
   // The scattering sky depends on vertex-stage varyings and cannot be sampled
   // along another ray, so atmospheres reflect the palette's sky gradient.
-  const reflection = (mirrored, gloss, glinting = look.glint) => {
-    const reflected = room ? room(mirrored) : skyGradient(mirrored, palette, lightDirection);
-    if (!glinting) return reflected;
-    const glint = min(max(0, mirrored.dot(light)).pow(GLINT_POWER).mul(glinting).mul(gloss), MAX_GLINT);
-    return reflected.add(color(palette.sun).mul(glint));
-  };
+  const reflection = (mirrored) => (room ? room(mirrored) : skyGradient(mirrored, palette, lightDirection));
   const display = Fn(() => {
     const direction = normalWorldGeometry.normalize();
     const backdrop = sky ? sky.display.rgb : room(direction);
