@@ -2,6 +2,7 @@
 
 import * as THREE from 'three/webgpu';
 import { ArcballControls } from 'three/addons/controls/ArcballControls.js';
+import { createBackdropPrecompiler } from './backdrop-precompile.js';
 import { deferBackgroundDraw } from './background-order.js';
 import { createCameraFrame } from './camera-frame.js';
 import { createCharacterShadowController } from './character-shadow-controller.js';
@@ -156,6 +157,10 @@ export function setPhysicsInteractionEnabled(enabled) {
   return physicsDragController.setEnabled(enabled);
 }
 
+// Fired on window whenever the shown environment preset (or its capture) changes;
+// a selected preset shows only once it is prepared.
+export const ENVIRONMENT_APPLIED_EVENT = 'mod-viewer-environment-applied';
+const backdropPrecompiler = createBackdropPrecompiler({ renderer, camera });
 const environmentController = createEnvironmentController({
   renderer,
   scene,
@@ -163,11 +168,21 @@ const environmentController = createEnvironmentController({
   hemisphereLight,
   lightTarget: keyLight.target,
   onVisualChange: requestRender,
+  onPresetApplied: (preset) => {
+    applyEnvironmentLook();
+    requestRender();
+    window.dispatchEvent(new CustomEvent(ENVIRONMENT_APPLIED_EVENT, { detail: { id: preset.id } }));
+  },
   // The outdoor presets' lawn builds its shaders before it first shows.
   precompile: precompileObject,
+  precompileBackdrop: backdropPrecompiler.backdrop,
+  precompileCapture: backdropPrecompiler.capture,
+  precompileMirror: warmMirrorPass,
 });
 window.addEventListener('pagehide', (event) => {
-  if (!event.persisted) environmentController.dispose();
+  if (event.persisted) return;
+  environmentController.dispose();
+  backdropPrecompiler.dispose();
 });
 const keyLightController = createKeyLightController({
   scene,
@@ -281,15 +296,15 @@ export const rendererReady = initializeRenderer()
     return false;
   });
 
+/**
+ * Select an environment preset; false for an unknown one. It shows (with its look)
+ * at once when prepared, otherwise once it is prepared in the background.
+ */
 export function setEnvironmentPreset(id) {
-  const changed = environmentController.setPreset(id);
-  if (changed) {
-    applyEnvironmentLook();
-    requestRender();
-  }
-  return changed;
+  return environmentController.setPreset(id);
 }
 
+/** The shown environment preset. */
 export function getEnvironmentPreset() {
   return environmentController.getPreset();
 }
@@ -603,6 +618,15 @@ export async function warmModelShaders(meshes) {
     releaseReflection();
     requestRender();
   });
+}
+
+// Entering a mirror backdrop: build the shown model's mirror-pass shaders, which a
+// model shown under another backdrop has not; null when there is no model.
+function warmMirrorPass() {
+  const meshes = viewportRenderPipeline.getMeshes().filter((mesh) => mesh.visible);
+  if (!meshes.length || !isRendererAvailable()) return null;
+  const warm = Promise.all(meshes.map((mesh) => environmentController.compileReflection(mesh, camera)));
+  return Promise.race([warm, warmupLimit()]);
 }
 
 async function warmReflection(meshes) {

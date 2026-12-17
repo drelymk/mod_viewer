@@ -323,7 +323,11 @@ export const RendererUtils = {
       const controller = create();
       await controller.prepare();
       const cold = environmentProbe.generators;
-      controller.setPreset('outdoor'); await controller.prepare();
+      controller.setPreset('outdoor');
+      // The shown preset changes only once the requested one is prepared.
+      const waiting = controller.getPreset().id === 'default' && controller.getDebugState().requested === 'outdoor'
+        && controller.getDebugState().mirror.shown;
+      await controller.prepare();
       const outdoor = scene.backgroundNode;
       const sun = controller.getDebugState().atmosphere.sunDirection;
       const direction = lightTarget.children[0].position.clone().normalize().toArray();
@@ -344,7 +348,7 @@ export const RendererUtils = {
       let roomDisposals = 0;
       for(const id of ['studio','indoor']) {
         controller.setPreset(id); await controller.prepare();
-        rooms[id] = {node:scene.backgroundNode, texture:scene.environment};
+        rooms[id] = {node:scene.backgroundNode, texture:controller.getDebugState().environmentTexture};
         scene.backgroundNode.addEventListener('dispose', () => roomDisposals++);
       }
       const roomLighting = environmentProbe.rooms.every(capture => {
@@ -358,12 +362,13 @@ export const RendererUtils = {
         controller.setPreset('default');
         for(const id of ['studio','indoor','outdoor']) {
           controller.setPreset(id); await controller.prepare();
-          if(rooms[id]) roomReuse &&= scene.backgroundNode === rooms[id].node && scene.environment === rooms[id].texture;
+          if(rooms[id]) roomReuse &&= scene.backgroundNode === rooms[id].node
+            && controller.getDebugState().environmentTexture === rooms[id].texture;
         }
       }
       const reused = scene.backgroundNode === outdoor && controller.getDebugState().totalPmremGenerationCount === 4;
       controller.dispose(); controller.dispose();
-      const restored = scene.background === original && !scene.backgroundNode && scene.environment === null
+      const restored = scene.background === original && !scene.backgroundNode && !scene.environmentNode
         && ambientLight.intensity === 0.55 && hemisphereLight.intensity === 0.35 && lightTarget.children.length === 0;
       const balanced = environmentProbe.targets.every(target => target.disposed === 1);
       const rejected = !controller.setPreset('outdoor');
@@ -391,7 +396,7 @@ export const RendererUtils = {
       await new Promise(r => setTimeout(r,0));
       const stateFailure = unexpected.getDebugState().resources.outdoor.error === 'renderer state failed';
       unexpected.dispose();
-      return {cold, consistent, placed, grounded, derived, smallReflections:environmentProbe.captures.every(c => c.size === 256), skipped, sunset, reused, restored,
+      return {cold, waiting, consistent, placed, grounded, derived, smallReflections:environmentProbe.captures.every(c => c.size === 256), skipped, sunset, reused, restored,
         roomLighting, roomReuse, roomDisposals,
         balanced, rejected, captures:environmentProbe.captures.length, notifications,
         failure:!failure.environmentActive && !!failure.resources.outdoor.error,
@@ -401,10 +406,10 @@ export const RendererUtils = {
         stateFailure, unhandled};
     }""")
     assert result == {
-        'cold': 0, 'consistent': True, 'placed': True, 'grounded': True, 'derived': True,
+        'cold': 0, 'waiting': True, 'consistent': True, 'placed': True, 'grounded': True, 'derived': True,
         'smallReflections': True, 'skipped': True, 'sunset': True,
         'reused': True, 'restored': True, 'balanced': True, 'rejected': True,
-        'captures': 4, 'notifications': 5, 'failure': True, 'allDisposed': True,
+        'captures': 4, 'notifications': 7, 'failure': True, 'allDisposed': True,
         'roomLighting': True, 'roomReuse': True, 'roomDisposals': 2,
         'generators': 2, 'disposed': 6, 'rendererRestored': True,
         'passive': True, 'recovered': True, 'cachedRecovery': True,

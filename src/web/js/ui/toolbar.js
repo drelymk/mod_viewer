@@ -3,6 +3,7 @@
 import { activeMeshes } from '../mesh/visibility.js';
 import { ENVIRONMENT_PRESETS } from '../scene/environment.js';
 import {
+  ENVIRONMENT_APPLIED_EVENT,
   getAmbientOcclusionStrength,
   getEnvironmentPreset,
   getKeyLightIntensity,
@@ -51,7 +52,10 @@ function intensityToKeyLightLevel(value) {
   return normalizeKeyLightLevel((Number(value) / KEY_LIGHT_MAX_INTENSITY) * 100);
 }
 
-/** The environment presets as text tabs in the top auto-hide panel; selecting a tab applies it. */
+/**
+ * The environment presets as text tabs in the top auto-hide panel; selecting a tab applies it.
+ * The selected tab is busy until its preset, prepared in the background, shows.
+ */
 export function initEnvironmentControl(onChange = () => {}) {
   const list = $('environment-panel');
   let currentId = getEnvironmentPreset().id;
@@ -67,18 +71,20 @@ export function initEnvironmentControl(onChange = () => {}) {
   });
 
   function updateTabs() {
+    const pending = getEnvironmentPreset().id !== currentId;
     for (const tab of tabs) {
       const selected = tab.dataset.environment === currentId;
       tab.textContent = t(`environment.preset.${tab.dataset.environment}`);
       tab.classList.toggle('active', selected);
       tab.setAttribute('aria-selected', String(selected));
+      tab.setAttribute('aria-busy', String(selected && pending));
       tab.tabIndex = selected ? 0 : -1;
     }
   }
 
   function applyEnvironmentPreset(id) {
     if (!setEnvironmentPreset(id)) return false;
-    currentId = getEnvironmentPreset().id;
+    currentId = ENVIRONMENT_PRESETS[id].id;
     updateTabs();
     return true;
   }
@@ -107,6 +113,7 @@ export function initEnvironmentControl(onChange = () => {}) {
   }
   updateTabs();
   window.addEventListener(LANGUAGE_CHANGED, updateTabs);
+  window.addEventListener(ENVIRONMENT_APPLIED_EVENT, updateTabs);
   return applyEnvironmentPreset;
 }
 

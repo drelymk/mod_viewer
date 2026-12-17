@@ -1814,6 +1814,12 @@ html.app-fullscreen .animation-playback { bottom: calc(var(--footer-size) + 62px
 #environment-panel.dock-revealed { transform: translate(-50%, 0) scale(1); }
 #environment-panel:not(.dock-revealed) { transform: translate(-50%, -24px) scale(.96); }
 .environment-tabs .dock-tab { flex: 0 0 auto; padding: 0 14px; white-space: nowrap; }
+/* The selected preset pulses while it is prepared in the background, until it shows. */
+.environment-tabs .dock-tab[aria-busy="true"] { animation: environment-pending .9s ease-in-out infinite alternate; }
+@keyframes environment-pending { to { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) {
+  .environment-tabs .dock-tab[aria-busy="true"] { animation: none; opacity: .7; }
+}
 #tool-panel.viewport-toolbar.dock-revealed, .animation-playback.dock-revealed { transform: translate(-50%, 0) scale(1); }
 #tool-panel.viewport-toolbar:not(.dock-revealed), .animation-playback:not(.dock-revealed) {
   transform: translate(-50%, 24px) scale(.96);

@@ -23,6 +23,7 @@ import {
   neutralToneMapping,
   normalize,
   normalWorldGeometry,
+  pmremTexture,
   reflector,
   screenCoordinate,
   screenUV,
@@ -514,8 +515,11 @@ function createMirrorFloor(floor) {
   base.updateBefore = (frame) => {
     // A precompile that includes the backdrop must not draw a whole reflection: it
     // would synchronously build every mesh's shaders for a context no frame uses.
-    if (strength.value === 0 || released.value === 0 || frame.renderer._isPreCompiling) return false;
+    if (frame.renderer._isPreCompiling) return false;
+    // Known from the first frame that draws this backdrop, drawn or held, so a model's
+    // mirror pass can be warmed before it first draws.
     reflectionDepth = frame.renderer._callDepth + 1;
+    if (strength.value === 0 || released.value === 0) return false;
     const backgroundNode = frame.scene.backgroundNode;
     frame.scene.backgroundNode = null;
     try {
@@ -558,7 +562,7 @@ function createMirrorFloor(floor) {
    * its own context (target, camera and clipping), so main-pass precompiles never
    * cover it; the state set here mirrors `updateBefore` (including its nesting
    * depth, which compileAsync cannot take) for compileAsync's synchronous start.
-   * Null until the pass has rendered once. It compiles even while nothing is
+   * Null until a frame has drawn this backdrop. It compiles even while nothing is
    * grounded (a loading model is often precompiled before its ground is locked),
    * and never culls: the virtual camera still holds the last reflected frame.
    */
@@ -1208,12 +1212,50 @@ function restoreLightState(light, state) {
   light.intensity = state.intensity;
 }
 
+// The black stand-in the environment node samples, at zero intensity, while no capture
+// is shown: a render-target texture in the PMREM layout of a 16-texel cube (3 * 112
+// by 4 * 16), sampled as captures are, so model shaders never change with it. WebGPU
+// creates it zeroed when it is first sampled.
+const NEUTRAL_ENVIRONMENT = freeze({ width: 336, height: 64 });
+
+function createNeutralEnvironment() {
+  const target = new THREE.RenderTarget(NEUTRAL_ENVIRONMENT.width, NEUTRAL_ENVIRONMENT.height, {
+    type: THREE.HalfFloatType,
+    format: THREE.RGBAFormat,
+    colorSpace: THREE.LinearSRGBColorSpace,
+    depthBuffer: false,
+    generateMipmaps: false,
+    magFilter: THREE.LinearFilter,
+    minFilter: THREE.LinearFilter,
+  });
+  target.texture.mapping = THREE.CubeUVReflectionMapping;
+  target.texture.name = 'Environment.neutral';
+  return target;
+}
+
+const usesMirror = (id) => id === 'default' || !!ENVIRONMENT_PRESETS[id].mirror;
+const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 /**
  * Create the synchronously constructible environment controller.
  *
  * Environment presets define baseline scene lighting. The movable key light
  * in scene.js remains an independent user-controlled inspection light layered
  * on top of these presets.
+ *
+ * A selected preset is prepared off the frame path (its sky capture, then its
+ * backdrop's and lawn's shaders) while the shown one stays; then it swaps in at
+ * once. Prepared presets swap at once. Model shaders never depend on the preset:
+ * the accent light is always in the light set and the scene has one environment
+ * node, whose texture and intensity are the preset's.
+ *
+ * Optional hooks, each returning a promise (or null when there is nothing to do):
+ * - precompile(object): build an object's shaders for the shown scene (the lawn).
+ * - precompileBackdrop(node): build a backdrop's pipeline before it is shown.
+ * - precompileCapture(captureScene, near, far): build a sky capture's pipelines.
+ * - precompileMirror(): build the model's mirror-pass shaders; entering a mirror
+ *   backdrop holds the reflection until they are built.
+ * `onPresetApplied(preset)` runs whenever the shown preset or its capture changes.
  */
 export function createEnvironmentController({
   renderer,
@@ -1222,7 +1264,11 @@ export function createEnvironmentController({
   hemisphereLight,
   lightTarget,
   onVisualChange = null,
+  onPresetApplied = null,
   precompile = null,
+  precompileBackdrop = null,
+  precompileCapture = null,
+  precompileMirror = null,
 }) {
   if (!renderer || !scene || !ambientLight || !hemisphereLight || !lightTarget) {
     throw new Error('EnvironmentController needs a renderer, scene, viewer lights and target.');
@@ -1230,18 +1276,28 @@ export function createEnvironmentController({
 
   const originalBackground = scene.background;
   const originalBackgroundNode = scene.backgroundNode;
-  const originalEnvironment = scene.environment;
+  const originalEnvironmentNode = scene.environmentNode;
   const originalEnvironmentIntensity = scene.environmentIntensity;
   const originalAmbient = captureLightState(ambientLight);
   const originalHemisphere = captureLightState(hemisphereLight);
+  // Always in the light set (dark in Default): hiding it would change every model
+  // shader's light key and rebuild them on the next switch.
   const accentLight = new THREE.DirectionalLight(0xffffff, 0);
-  accentLight.visible = false;
   accentLight.target = lightTarget;
   // Preset positions are offsets from the model target. The existing
   // movable key light updates this target whenever the model is reframed.
   lightTarget.add(accentLight);
+  // One environment node for every preset, so its cache key, and the model shaders
+  // that sample it, stay the same; presets swap its texture and intensity.
+  const neutralEnvironment = createNeutralEnvironment();
+  const environmentNode = pmremTexture(neutralEnvironment.texture);
+  scene.environmentNode = environmentNode;
 
+  // The user's selection, and the preset shown until that selection is prepared
+  // (with whether it showed its capture).
+  let requestedPresetId = 'default';
   let currentPresetId = 'default';
+  let shownState = 'default:false';
   let disposed = false;
   let preparationEnabled = false;
   let pmremGenerator = null;
@@ -1256,15 +1312,17 @@ export function createEnvironmentController({
   const defaultBackdrop = createDefaultBackdrop(mirror);
   const grass = createGrassField({ scene, precompile, onVisualChange });
   let ripples = null;
-  const iblResources = new Map(
-    Object.keys(PRESET_DEFINITIONS).map((id) => [
+  const resources = new Map(
+    Object.keys(ENVIRONMENT_PRESETS).map((id) => [
       id,
       {
         promise: null,
-        target: null,
-        backgroundNode: null,
+        compiling: null,
+        compiled: false,
+        backgroundNode: id === 'default' ? defaultBackdrop : null,
         skyNode: null,
         probe: null,
+        target: null,
         texture: null,
         attempted: false,
         available: false,
@@ -1274,10 +1332,12 @@ export function createEnvironmentController({
     ]),
   );
 
-  scene.backgroundNode = defaultBackdrop;
+  function setEnvironment(texture, intensity = 0) {
+    environmentNode.value = texture ?? neutralEnvironment.texture;
+    scene.environmentIntensity = texture ? intensity : 0;
+  }
 
   function applyAccent(config) {
-    accentLight.visible = !!config;
     accentLight.intensity = config?.intensity ?? 0;
     if (!config) return;
     accentLight.color.set(config.color);
@@ -1295,75 +1355,129 @@ export function createEnvironmentController({
     grass.setFill((preset.lights.ambient + preset.lights.hemisphere) / (intensities.ambient + intensities.hemisphere));
   }
 
-  function restoreEnvironment() {
-    scene.environment = originalEnvironment;
-    scene.environmentIntensity = originalEnvironmentIntensity;
-  }
-
   function applyDefault() {
     scene.background = originalBackground;
     scene.backgroundNode = defaultBackdrop;
-    restoreEnvironment();
+    setEnvironment(null);
     restoreLightState(ambientLight, originalAmbient);
     restoreLightState(hemisphereLight, originalHemisphere);
     applyAccent(null);
     grass.setLook(null);
   }
 
-  function applyPreset(id) {
-    if (id === 'default') {
-      applyDefault();
-      return;
-    }
+  scene.backgroundNode = defaultBackdrop;
+  applyDefault();
+
+  function ensureNodes(id) {
+    const resource = resources.get(id);
+    if (resource.backgroundNode) return resource;
     const preset = ENVIRONMENT_PRESETS[id];
-    const resource = iblResources.get(id);
-    if (!resource.backgroundNode) {
-      if (preset.floor?.water) ripples ||= createRippleTexture();
-      const { display, sky, probe } = createPresetBackground(preset, floorUniforms, mirror, ripples);
-      resource.backgroundNode = display;
-      resource.skyNode = sky;
-      resource.probe = probe;
+    if (preset.floor?.water) ripples ||= createRippleTexture();
+    const { display, sky, probe } = createPresetBackground(preset, floorUniforms, mirror, ripples);
+    resource.backgroundNode = display;
+    resource.skyNode = sky;
+    resource.probe = probe;
+    return resource;
+  }
+
+  const stateOf = (id) => `${id}:${resources.get(id).available}`;
+  const wanted = (id) => !disposed && requestedPresetId === id;
+
+  function isReady(id) {
+    const resource = resources.get(id);
+    return (
+      resource.compiled &&
+      (id === 'default' || resource.attempted) &&
+      (!ENVIRONMENT_PRESETS[id].grass || grass.isWarm())
+    );
+  }
+
+  /** Show a preset at once, with its capture if it has one. */
+  function show(id) {
+    const enteringMirror = usesMirror(id) && !usesMirror(currentPresetId);
+    currentPresetId = id;
+    shownState = stateOf(id);
+    if (id === 'default') applyDefault();
+    else {
+      const preset = ENVIRONMENT_PRESETS[id];
+      const resource = ensureNodes(id);
+      const capture = resource.available ? resource.texture : null;
+      resource.probe?.setTexture(capture);
+      scene.background = originalBackground;
+      scene.backgroundNode = resource.backgroundNode;
+      grass.setLook(preset.grass ?? null);
+      applyLights(preset, capture ? preset.ibl : preset.lights);
+      setEnvironment(capture, preset.ibl.intensity);
     }
-    resource.probe?.setTexture(resource.available ? resource.texture : null);
-    scene.background = originalBackground;
-    scene.backgroundNode = resource.backgroundNode;
-    grass.setLook(preset.grass ?? null);
-    applyLights(preset, resource.available ? preset.ibl : preset.lights);
-    if (resource.available) {
-      scene.environment = resource.texture;
-      scene.environmentIntensity = preset.ibl.intensity;
-    } else restoreEnvironment();
+    if (enteringMirror) warmMirror();
+    onPresetApplied?.(ENVIRONMENT_PRESETS[id]);
+  }
+
+  // The mirror pass draws the model in a context of its own. A model shown under
+  // another backdrop has not built it yet: reflect nothing until it is built,
+  // rather than building it on the frame path.
+  function warmMirror() {
+    const warm = precompileMirror?.();
+    if (!warm) return;
+    const release = mirror.holdReflection();
+    Promise.resolve(warm)
+      .catch((error) => console.debug('Could not prepare mirror reflection shaders.', error))
+      .finally(() => {
+        release();
+        if (!disposed) onVisualChange?.();
+      });
   }
 
   function setPreset(id) {
     if (disposed) return false;
     const preset = ENVIRONMENT_PRESETS[id];
     if (!preset) return false;
-    currentPresetId = preset.id;
-    applyPreset(id);
-    if (preparationEnabled) void prepareResource(id, true);
+    requestedPresetId = preset.id;
+    // Until the renderer can prepare it, the selection waits behind the shown preset.
+    if (!preparationEnabled) return true;
+    if (isReady(preset.id) && shownState !== stateOf(preset.id)) show(preset.id);
+    // Prepares it in the background; another explicit selection retries a failed capture.
+    void prepareResource(preset.id, true);
     return true;
   }
 
-  function generateIblResource(id) {
-    const preset = ENVIRONMENT_PRESETS[id];
-    const resource = iblResources.get(id);
+  // Build a backdrop's pipeline once; the first frame builds whatever could not be.
+  function compileBackdrop(id) {
+    const resource = resources.get(id);
+    if (resource.compiled || disposed) return Promise.resolve();
+    resource.compiling ||= (async () => {
+      try {
+        await precompileBackdrop?.(resource.backgroundNode);
+      } catch (error) {
+        console.debug(`${id} backdrop shaders could not be prepared.`, error);
+      } finally {
+        resource.compiled = true;
+        resource.compiling = null;
+      }
+    })();
+    return resource.compiling;
+  }
+
+  function createCaptureScene(id, preset, resource) {
+    if (!preset.atmosphere) return createRoomCaptureScene(id, preset);
+    const captureScene = new THREE.Scene();
+    captureScene.userData.iblPresetId = id;
+    // Capture the sky alone: the floor follows the model, while the cached
+    // reflection map must not.
+    captureScene.backgroundNode = resource.skyNode;
+    return captureScene;
+  }
+
+  function generateIblResource(id, captureScene) {
+    const resource = resources.get(id);
     resource.attempted = true;
     resource.error = null;
-    let captureScene = null;
     let generatedTarget = null;
     let rendererState = null;
     try {
       rendererState = THREE.RendererUtils.saveRendererState(renderer);
       renderer.setMRT(null);
       pmremGenerator ||= new THREE.PMREMGenerator(renderer);
-      if (preset.atmosphere) {
-        captureScene = new THREE.Scene();
-        captureScene.userData.iblPresetId = id;
-        // Capture the sky alone: the floor follows the model, while the
-        // cached reflection map must not.
-        captureScene.backgroundNode = resource.skyNode;
-      } else captureScene = createRoomCaptureScene(id, preset);
       generatedTarget = pmremGenerator.fromScene(captureScene, PMREM.sigma, PMREM.near, PMREM.far, {
         size: PMREM.size,
       });
@@ -1375,35 +1489,69 @@ export function createEnvironmentController({
       resource.available = true;
       resource.generationCount += 1;
       generatedTarget = null;
-      return true;
     } finally {
       if (rendererState) THREE.RendererUtils.restoreRendererState(renderer, rendererState);
       generatedTarget?.dispose?.();
+    }
+  }
+
+  // Precompile, then draw, the preset's capture. A failure leaves baseline lighting.
+  async function captureSky(id) {
+    const preset = ENVIRONMENT_PRESETS[id];
+    const resource = resources.get(id);
+    let captureScene = null;
+    try {
+      captureScene = createCaptureScene(id, preset, resource);
+      try {
+        await precompileCapture?.(captureScene, PMREM.near, PMREM.far);
+      } catch (error) {
+        // The capture then builds what it needs as it draws.
+        console.debug(`${id} capture shaders could not be prepared.`, error);
+      }
+      if (!wanted(id)) return;
+      generateIblResource(id, captureScene);
+    } catch (error) {
+      resource.attempted = true;
+      resource.error = error?.message || String(error);
+      console.debug(`${id} environment preparation failed; using baseline lighting.`, error);
+    } finally {
       disposeCaptureScene(captureScene);
     }
   }
 
   function prepareResource(id, retry = false) {
-    const resource = iblResources.get(id);
+    const resource = resources.get(id);
     if (disposed || !resource) return Promise.resolve(false);
     if (resource.promise) return resource.promise;
     // Only another explicit selection retries a failure; passive preparation
     // and repeated selections during one pending capture never schedule more work.
-    if (resource.available || (resource.attempted && !retry)) return Promise.resolve(resource.available);
+    const needsCapture = () => id !== 'default' && !resource.available && (!resource.attempted || retry);
+    if (isReady(id) && !needsCapture()) {
+      if (wanted(id) && shownState !== stateOf(id)) show(id);
+      return Promise.resolve(true);
+    }
     resource.promise = (async () => {
       try {
         // Let startup and rapid preset changes settle before expensive GPU work.
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        if (disposed || currentPresetId !== id) return false;
-        const generated = generateIblResource(id);
-        if (generated && !disposed && currentPresetId === id) {
-          applyPreset(id);
+        await nextTask();
+        if (!wanted(id)) return false;
+        if (id !== 'default') ensureNodes(id);
+        if (needsCapture()) await captureSky(id);
+        if (!wanted(id)) return false;
+        // Water reflects the capture. Set before its backdrop compiles, so the
+        // stand-in's PMREM conversion never runs.
+        resource.probe?.setTexture(resource.available ? resource.texture : null);
+        await compileBackdrop(id);
+        if (ENVIRONMENT_PRESETS[id].grass) await grass.prepare();
+        if (!wanted(id)) return false;
+        if (shownState !== stateOf(id)) {
+          show(id);
           onVisualChange?.();
         }
-        return generated;
+        return true;
       } catch (error) {
-        resource.error = error?.message || String(error);
-        console.debug(`${id} environment preparation failed; using baseline lighting.`, error);
+        resource.error ||= error?.message || String(error);
+        console.debug(`${id} environment preparation failed.`, error);
         return false;
       } finally {
         resource.promise = null;
@@ -1412,14 +1560,19 @@ export function createEnvironmentController({
     return resource.promise;
   }
 
+  /** Start preparing presets (once the renderer is ready); resolves when the selection shows. */
   function prepare() {
     if (disposed) return Promise.resolve(false);
-    preparationEnabled = true;
-    return prepareResource(currentPresetId);
+    if (!preparationEnabled) {
+      preparationEnabled = true;
+      // Default shows first; its staged pipeline outlives a switch to another preset.
+      void compileBackdrop('default');
+    }
+    return prepareResource(requestedPresetId);
   }
 
   function presetBackdropShown() {
-    return currentPresetId !== 'default' && scene.backgroundNode === iblResources.get(currentPresetId)?.backgroundNode;
+    return currentPresetId !== 'default' && scene.backgroundNode === resources.get(currentPresetId)?.backgroundNode;
   }
 
   /** Precompile `object` for the mirror pass while the shown backdrop draws it; else null. */
@@ -1429,20 +1582,24 @@ export function createEnvironmentController({
   }
 
   function getDebugState() {
-    const resources = [...iblResources.values()];
+    const entries = [...resources.entries()];
+    const resourceList = entries.map(([, resource]) => resource);
     const presetShown = presetBackdropShown();
+    const environmentTexture = environmentNode.value;
     return {
       preset: currentPresetId,
-      environmentActive: resources.some((resource) => resource.texture && scene.environment === resource.texture),
+      requested: requestedPresetId,
+      environmentActive: resourceList.some((resource) => resource.texture && environmentTexture === resource.texture),
+      environmentTexture: environmentTexture === neutralEnvironment.texture ? null : (environmentTexture?.uuid ?? null),
       environmentIntensity: scene.environmentIntensity,
-      preparationInFlight: resources.some((resource) => resource.promise !== null),
+      preparationInFlight: resourceList.some((resource) => resource.promise !== null || resource.compiling !== null),
       resources: Object.fromEntries(
-        [...iblResources.entries()].map(([id, { attempted, available, generationCount, error }]) => [
+        entries.map(([id, { attempted, available, compiled, generationCount, error }]) => [
           id,
-          { attempted, available, generationCount, error },
+          { attempted, available, compiled, generationCount, error },
         ]),
       ),
-      totalPmremGenerationCount: resources.reduce((total, resource) => total + resource.generationCount, 0),
+      totalPmremGenerationCount: resourceList.reduce((total, resource) => total + resource.generationCount, 0),
       atmosphere: getPreset().atmosphere || null,
       floorActive: presetShown && !getPreset().mirror,
       grass: grass.getDebugState(),
@@ -1476,6 +1633,7 @@ export function createEnvironmentController({
     return direction ? [...direction] : null;
   }
 
+  /** The shown preset (a selection still being prepared is not shown yet). */
   function getPreset() {
     return ENVIRONMENT_PRESETS[currentPresetId];
   }
@@ -1484,16 +1642,19 @@ export function createEnvironmentController({
     if (disposed) return;
     disposed = true;
     currentPresetId = 'default';
+    requestedPresetId = 'default';
     applyDefault();
     scene.backgroundNode = originalBackgroundNode;
+    scene.environmentNode = originalEnvironmentNode;
+    scene.environmentIntensity = originalEnvironmentIntensity;
     defaultBackdrop.dispose();
     mirror.dispose();
     grass.dispose();
     ripples?.dispose();
     ripples = null;
-    for (const resource of iblResources.values()) {
+    for (const [id, resource] of resources) {
       resource.target?.dispose?.();
-      resource.backgroundNode?.dispose();
+      if (id !== 'default') resource.backgroundNode?.dispose();
       resource.skyNode?.dispose();
       resource.probe?.dispose();
       resource.target = null;
@@ -1503,6 +1664,8 @@ export function createEnvironmentController({
       resource.texture = null;
       resource.available = false;
     }
+    environmentNode.dispose();
+    neutralEnvironment.dispose();
     pmremGenerator?.dispose();
     pmremGenerator = null;
     lightTarget.remove(accentLight);

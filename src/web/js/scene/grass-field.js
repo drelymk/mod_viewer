@@ -377,15 +377,17 @@ export function createGrassField({ scene, precompile = null, onVisualChange = nu
 
   function warmUp() {
     if (!precompile) warm = true;
-    if (warm || warming) return;
+    if (warm) return Promise.resolve();
+    if (warming) return warming;
     // Shown only for the synchronous start of the precompile, which projects it.
     mesh.visible = true;
+    let compiled;
     try {
-      warming = Promise.resolve(precompile(mesh));
+      compiled = Promise.resolve(precompile(mesh));
     } finally {
       mesh.visible = false;
     }
-    warming
+    warming = compiled
       .catch(() => {})
       .then(() => {
         warm = true;
@@ -394,6 +396,14 @@ export function createGrassField({ scene, precompile = null, onVisualChange = nu
         mesh.visible = true;
         onVisualChange?.();
       });
+    return warming;
+  }
+
+  /** Build the blades and their shaders without showing them; resolves once they are warm. */
+  function prepare() {
+    if (disposed) return Promise.resolve();
+    build();
+    return warmUp();
   }
 
   /** Show the lawn with a preset's `grass` colours, or hide it for null. */
@@ -423,6 +433,8 @@ export function createGrassField({ scene, precompile = null, onVisualChange = nu
   return {
     setLook,
     setGround,
+    prepare,
+    isWarm: () => warm,
     setFill: (fill) => {
       look.fill.value = fill;
     },
