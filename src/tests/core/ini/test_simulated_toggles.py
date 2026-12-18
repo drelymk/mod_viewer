@@ -236,10 +236,20 @@ def test_key_condition_compares_fractional_literals_at_float32_precision():
     assert _vars(text)["KeyCollar"]["collar"] == ["0", "1", "0", "1"]
 
 
-def test_active_variant_guard_requires_agreement_across_firing_overrides():
-    text = _PULSE_MENU + "\n" + _body("$collar == 1").replace(
-        "TextureOverrideBody", "TextureOverrideOther")
-    assert "KeyCollar" not in _discover(text)
+@pytest.mark.parametrize("unguarded,expected", [
+    pytest.param("", True, id="guarded-draws"),
+    pytest.param("$ready = 1", True, id="state-only-setup"),
+    pytest.param("draw = 3, 0", False, id="unguarded-draw"),
+    pytest.param("ps-t0 = ResourceOther", False, id="unguarded-binding"),
+])
+def test_active_variant_guard_covers_draws_but_allows_state_setup(unguarded, expected):
+    text = _PULSE_MENU.replace("global $flag = 0", "global $flag = 0\nglobal $ready = 0")
+    text += (
+        "\n[TextureOverrideOther]\nhash = 0a1b2c3d\nmatch_first_index = 30\n"
+        "if $ready == 0\nrun = CommandListSetup\nendif\n"
+        "if $\\Pack\\Master\\swapvar == 2\nvb0 = ResourceOtherVB\nendif\n"
+        f"[CommandListSetup]\n{unguarded}\n")
+    assert ("KeyCollar" in _discover(text)) is expected
 
 
 def test_matching_static_cycles_stay_editable_and_undecided_keys_fall_back():

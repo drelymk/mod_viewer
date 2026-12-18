@@ -101,8 +101,9 @@
 - `toggle_discovery: xxmi_simulation` (`core.ini.simulation`) presses each key in
   a simulated XXMI frame: firing draws (pre, post), `[Present]` pre, the key, then
   `[Present]` post. Draws fire only for TextureOverrides sharing a hash with the
-  mod's own geometry; an enclosing namespaced guard shared by every firing
-  override is assumed to hold.
+  mod's own geometry. Assume a namespaced guard only when it encloses every
+  firing draw or binding, including effects in called helpers. Unguarded
+  state-only setup does not disqualify the guard.
   XXMI parse rules decide which commands exist (dropped unterminated `if`, ignored
   stray `endif`, undeclared reads fail to parse, `sscanf` values, last list entry
   repeats). Draw variables are conditions enclosing a draw/geometry/texture

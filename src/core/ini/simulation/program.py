@@ -45,7 +45,7 @@ _GLOBAL = re.compile(r"global\s+(?:persist\s+)?\$(\w+)(?:\s*=\s*(.+))?$", re.I)
 _LOCAL_DECL = re.compile(r"(?:(?:pre|post)\s+)?local\s+\$(\w+)", re.I)
 # Commands that draw, select geometry or bind a texture: their enclosing
 # conditions are what makes a variable a draw variable.
-_EFFECT = re.compile(r"(?:draw\w*|ib|vb\d+|this|handling|match_first_index|"
+_EFFECT = re.compile(r"(?:draw\w*|ib|vb\d+|this|handling|"
                      r"override_vertex_count|override_byte_stride|[pv]s-t\d+|"
                      r"resource[\w\\.]*)\s*=", re.I)
 _ELIF = re.compile(r"(?:elif|else\s+if)\s+(.+)$", re.I)

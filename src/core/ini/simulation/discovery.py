@@ -34,9 +34,8 @@ _GEOMETRY = re.compile(r"(?:vb\d+|ib|this|draw(?:indexed)?|handling|match_first_
 _RUN = re.compile(r"run\s*=\s*(.+?)\s*$", re.I)
 _PHASE = re.compile(r"^(?:pre|post)\s+", re.I)
 _DRAW_TYPE = re.compile(r"draw_type\s*[!=]=\s*(\d+)", re.I)
-_OUTER_GUARD = re.compile(r"if\s+\$(\\[\w\\]+)\s*==\s*"
+_OUTER_GUARD = re.compile(r"\$(\\[\w\\]+)\s*==\s*"
                           r"([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)", re.I)
-_OVERRIDE_METADATA = re.compile(r"(?:hash|match_\w+)\s*=", re.I)
 
 
 def namespaced_initial_globals(namespace, sections):
@@ -89,28 +88,26 @@ def _draw_types(sections):
     return sorted(kinds) or [2.0]
 
 
-def _outer_guard(lines):
-    commands = [_PHASE.sub("", str(line).strip()).casefold() for line in lines]
-    commands = [line for line in commands if line and not _OVERRIDE_METADATA.match(line)]
-    match = _OUTER_GUARD.fullmatch(commands[0]) if commands else None
-    if not match:
-        return None
-    depth = 1
-    for index, line in enumerate(commands[1:], start=1):
-        if line.startswith(("if ", "if\t")):
-            depth += 1
-        elif line == "endif":
-            depth -= 1
-            if depth == 0 and index == len(commands) - 1:
-                return match.group(1), f32(float(match.group(2)))
-        elif depth == 1 and line.split(maxsplit=1)[0] in ("else", "elif"):
-            return None
-        if depth == 0:
-            return None
-    return None
+def _active_variant_guard(machine):
+    guards = set()
+    for target in machine.draw_sections:
+        conditions = machine.enclosing_draw_conditions(target)
+        if conditions is None:
+            return {}
+        for cond in conditions:
+            match = _OUTER_GUARD.fullmatch(cond)
+            if not match:
+                return {}
+            value = f32(float(match.group(2)))
+            if value is UNKNOWN:
+                return {}
+            guards.add((match.group(1).casefold(), value))
+            if len(guards) > 1:
+                return {}
+    return dict(guards)
 
 
-def _assumptions(sections, draw_sections, mod_globals):
+def _assumptions(machine, mod_globals):
     assume = {}
     for var, text in (mod_globals or {}).items():
         try:
@@ -119,10 +116,7 @@ def _assumptions(sections, draw_sections, mod_globals):
             continue
         if value is not UNKNOWN:
             assume[var.casefold()] = value
-    guards = {_outer_guard(lines) for name, lines in sections.items()
-              if name.casefold() in draw_sections}
-    if len(guards) == 1 and None not in guards:
-        assume.update(guards)
+    assume.update(_active_variant_guard(machine))
     return assume
 
 
@@ -194,7 +188,6 @@ def simulate_keys(sections, mod_globals=None):
     draw_sections = _firing_overrides(sections)
     machine = Machine(sections, draw_sections=draw_sections,
                       draw_types=_draw_types(sections),
-                      assume=_assumptions(sections, set(draw_sections), mod_globals),
                       work_budget=KEY_WORK_BUDGET)
     draw_vars = set()
     for section in machine.draw_sections:
@@ -214,7 +207,7 @@ def simulate_keys(sections, mod_globals=None):
 
     try:
         machine.slice(draw_vars)
-        base, volatile = machine.settle(machine.initial())
+        base, volatile = machine.settle(machine.initial(_assumptions(machine, mod_globals)))
         if volatile:
             machine.havoc(volatile)
             for var in volatile:
