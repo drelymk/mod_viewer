@@ -40,7 +40,7 @@ class PackageModPreview:
         return cancel
 
     def detect(self, folder_path):
-        """``(folder, source, profile)`` when the folder is a package mod of exactly one game, else None.
+        """``(source, profile)`` when the folder is a package mod of exactly one game, else None.
 
         The folder is authorized first. Only a directory without any INI qualifies, and only through a
         profile whose package modules recognize its containers; two games recognizing it is an error."""
@@ -54,23 +54,19 @@ class PackageModPreview:
         if len(accepting) > 1:
             raise ValueError("These package mod containers match more than one game: "
                              + ", ".join(profile.label for profile in accepting) + ".")
-        return (folder, source, accepting[0]) if accepting else None
+        return (source, accepting[0]) if accepting else None
 
     def load_if_package(self, folder_path, disabled_ini=False, character=None):
         """The viewer payload for a package mod folder, or None when it is an ordinary mod folder."""
         found = self.detect(folder_path)
-        if found is None:
-            return None
-        return self._load(*found, disabled_ini=disabled_ini, character=character)
+        return None if found is None else self._load(*found, disabled_ini=disabled_ini, character=character)
 
     def load_character(self, folder_path, character, disabled_ini=False):
         """Show another character of an open package mod."""
-        found = self.detect(folder_path)
-        if found is None:
-            return {"error": "This folder is not a package mod."}
-        return self._load(*found, disabled_ini=disabled_ini, character=character)
+        payload = self.load_if_package(folder_path, disabled_ini, character)
+        return {"error": "This folder is not a package mod."} if payload is None else payload
 
-    def _load(self, _folder, source, profile, *, disabled_ini, character):
+    def _load(self, source, profile, *, disabled_ini, character):
         self._asset_preview.clear_preview()
         self._asset_preview.clear_fill()
         self.clear_loaded_model()
@@ -103,7 +99,7 @@ class PackageModPreview:
                 "profile": profile.id,
                 "character": chosen.id,
                 "characters": [
-                    {"id": item.id, "label": item.id, "replaced_mesh": item.replaced_mesh,
+                    {"id": item.id, "replaced_mesh": item.replaced_mesh,
                      "linked_asset": item.asset.path if item.asset else None}
                     for item in plan.characters],
                 "containers": [{"name": item.name, "enabled": item.enabled} for item in package_set.containers],

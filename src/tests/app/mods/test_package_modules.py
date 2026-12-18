@@ -52,13 +52,11 @@ def test_iostore_index_lifecycle(tmp_path):
     assert found.containers[0].packages == (
         "Client/Content/Characters/Player/Hero/Hero",
         "Client/Content/Characters/Player/Hero/Materials/Skin")
-    assert found.packages == {package.casefold(): "alpha_P.utoc" for package in found.containers[0].packages}
     assert {warning["code"] for warning in found.warnings} == {"outside_content_root"}
 
+    # The disabled container does not claim packages, so the same package is no conflict.
     with_disabled = module.index(source, _spec(), True)
     assert [item.name for item in with_disabled.containers] == ["alpha_P.utoc", "beta_P.utoc"]
-    # The disabled container does not claim packages, so the same package is no conflict.
-    assert len(with_disabled.packages) == 2
 
 
 def test_iostore_index_rejects_conflicts_and_unusable_folders(tmp_path):

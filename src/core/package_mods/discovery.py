@@ -21,7 +21,6 @@ class Container:
     toc: Path
     cas: Path
     enabled: bool
-    pak_bytes: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -87,14 +86,13 @@ def find_containers(source, include_disabled=False):
                 disabled += 1
                 continue
             stub = pak or disabled_pak
-            pak_bytes = (directory / stub).stat().st_size if stub else 0
-            if pak_bytes > STUB_PAK_BYTES:
+            if stub and (directory / stub).stat().st_size > STUB_PAK_BYTES:
                 warnings.append({"code": "pak_content_ignored", "name": name})
             key = (directory / name).resolve()
             if key in seen:
                 continue
             seen.add(key)
-            containers.append(Container(name, directory / name, directory / cas, enabled, pak_bytes))
+            containers.append(Container(name, directory / name, directory / cas, enabled))
             if len(containers) > MAX_CONTAINERS:
                 raise ValueError("This folder holds too many package containers.")
     return Discovery(tuple(containers), tuple(warnings), disabled=disabled)

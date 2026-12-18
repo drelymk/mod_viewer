@@ -65,4 +65,4 @@ class IoStorePackageIndex:
                 container.name, container.toc, container.cas, container.enabled, packages))
         if not containers:
             raise ValueError("No readable package containers were found in this folder.")
-        return PackageSet(tuple(containers), owners, tuple(warnings))
+        return PackageSet(tuple(containers), tuple(warnings))

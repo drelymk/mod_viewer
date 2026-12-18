@@ -5,6 +5,7 @@ directory index that names every package file. The directory index is located by
 walking the fixed layout, never by searching bytes.
 """
 
+import dataclasses
 import struct
 
 MAX_TOC_BYTES = 16 * 1024 * 1024
@@ -24,17 +25,12 @@ _NO_ENTRY = 0xFFFFFFFF
 _FORBIDDEN = frozenset("\\:\0/")
 
 
+@dataclasses.dataclass(frozen=True)
 class TocIndex:
-    """What a container's table of contents declares: its flags and package files."""
+    """What a container's table of contents declares: its version and package files (mounted at ``MOUNT_POINT``)."""
 
-    __slots__ = ("version", "flags", "mount_point", "files")
-
-    def __init__(self, version, flags, mount_point, files):
-        self.version, self.flags, self.mount_point = version, flags, mount_point
-        self.files = tuple(files)
-
-    def __repr__(self):
-        return f"TocIndex(version={self.version}, files={len(self.files)})"
+    version: int
+    files: tuple = dataclasses.field(repr=False)
 
 
 class _Reader:
@@ -169,4 +165,4 @@ def read_toc(path):
             seen_paths.add(folded)
             files.append(full)
             file_index = next_file
-    return TocIndex(version, flags, mount_point, sorted(files))
+    return TocIndex(version, tuple(sorted(files)))

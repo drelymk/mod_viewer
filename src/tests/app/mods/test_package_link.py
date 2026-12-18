@@ -39,7 +39,7 @@ def registry(tmp_path, monkeypatch):
 
 def _package_set(*packages, enabled=True):
     container = PackageContainer("mod_P.utoc", None, None, enabled, tuple(packages))
-    return PackageSet((container,), {package.casefold(): container.name for package in packages}, ())
+    return PackageSet((container,), ())
 
 
 def _link(package_set):
@@ -68,13 +68,14 @@ def test_characters_link_by_recorded_source_and_stay_visible_when_unproven(tmp_p
 def test_two_matching_assets_are_ambiguous_and_disabled_folders_are_ignored(tmp_path, registry):
     first, second, off = tmp_path / "a", tmp_path / "b", tmp_path / "off"
     mesh = f"{ROOT}/Hero/Mesh/Hero_skin"
-    registry(first, [_write_asset(first, "Hero", "Hero", [mesh])])
+    # A character list that does not name Hero never hides a character that Assets do name.
+    registry(first, [_write_asset(first, "Hero", "Hero", [mesh])], characters=[{"id": "other"}])
     registry(second, [_write_asset(second, "Hero2", "Hero", [mesh])])
     registry(off, [_write_asset(off, "Hero3", "Hero", [mesh])], enabled=False)
 
     plan = _link(_package_set(mesh))
 
-    assert plan.characters[0].asset is None
+    assert [item.id for item in plan.characters] == ["Hero"] and plan.characters[0].asset is None
     assert plan.characters[0].warnings == ({"code": "ambiguous_link", "character": "Hero"},)
 
 

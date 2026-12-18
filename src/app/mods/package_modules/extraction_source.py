@@ -46,39 +46,40 @@ def _source_of(file):
         return None
 
 
-def _extracted_assets(asset_type, extraction):
-    """``(LinkedAsset, sources)`` for every enabled registered Asset of the game, bounded."""
-    budget = MAX_METADATA_FILES
+def _asset_folders(asset_type):
+    """``[(root, index)]`` of the game's enabled registered Asset Folders; an unreadable index is empty."""
+    folders = []
     for entry in asset_folders.enabled_entries_for_type(asset_folders.load_registry(), asset_type):
         try:
             index = asset_index.load_index(asset_type, entry["path"])
         except (asset_index.AssetIndexError, OSError):
-            continue
-        for record in (index or {}).get("assets", ()):
+            index = None
+        folders.append((entry["path"], index or {}))
+    return folders
+
+
+def _extracted_assets(folders, asset_type, extraction):
+    """``(LinkedAsset, sources)`` for every Asset of *folders* with a recorded source, bounded."""
+    budget = MAX_METADATA_FILES
+    for root, index in folders:
+        for record in index.get("assets", ()):
             sources = []
             for relative in _metadata_paths(record):
                 if budget <= 0:
                     break
                 budget -= 1
-                file = asset_paths.safe_asset_path(entry["path"], relative)
+                file = asset_paths.safe_asset_path(root, relative)
                 source = _source_of(file) if file else None
                 if source and source["game"] == extraction:
                     sources.append(source)
             if sources:
-                yield LinkedAsset(asset_type, entry["path"], str(record["path"])), sources
+                yield LinkedAsset(asset_type, root, str(record["path"])), sources
 
 
-def _listed_characters(asset_type):
-    """Casefolded character ids the game listed when its enabled Asset Folders were indexed."""
-    listed = set()
-    for entry in asset_folders.enabled_entries_for_type(asset_folders.load_registry(), asset_type):
-        try:
-            index = asset_index.load_index(asset_type, entry["path"]) or {}
-        except (asset_index.AssetIndexError, OSError):
-            continue
-        listed.update(item["id"].casefold() for item in index.get("characters") or ()
-                      if isinstance(item, dict) and isinstance(item.get("id"), str))
-    return listed
+def _listed_characters(folders):
+    """Casefolded character ids the game listed when *folders* were indexed."""
+    return {item["id"].casefold() for _root, index in folders for item in index.get("characters") or ()
+            if isinstance(item, dict) and isinstance(item.get("id"), str)}
 
 
 def _characters(package_set, roots):
@@ -104,10 +105,12 @@ class ExtractionSourceLink:
         profile = game_profile(game)
         asset_type = profile.asset_type
         backend = backends.require_backend(asset_type)
-        roots = backend.package_view.player_roots
-        extraction = profile.asset.extraction
-        replaced = _characters(package_set, roots)
-        assets = list(_extracted_assets(asset_type, extraction))
+        replaced = _characters(package_set, backend.package_view.player_roots)
+        folders = _asset_folders(asset_type)
+        assets = list(_extracted_assets(folders, asset_type, profile.asset.extraction))
+        # When the game's own character list is known (kept in the Asset Folder index), a folder below a
+        # player root that it does not list and no Asset names is no character (shared folders sit there too).
+        listed = _listed_characters(folders)
         plans = []
         for key, (name, packages) in replaced.items():
             matches, mesh_replaced = {}, False
@@ -118,6 +121,8 @@ class ExtractionSourceLink:
                 if by_mesh or by_name:
                     matches[(linked.root, linked.path)] = linked
                     mesh_replaced = mesh_replaced or by_mesh
+            if listed and not matches and key not in listed:
+                continue
             warnings, linked = (), None
             if len(matches) == 1:
                 linked = next(iter(matches.values()))
@@ -126,12 +131,5 @@ class ExtractionSourceLink:
             else:
                 warnings = ({"code": "no_asset", "character": name},)
             plans.append(CharacterPlan(name, mesh_replaced, linked, warnings))
-        # When the game's own character list is known (kept in the Asset Folder index), a folder below a
-        # player root that it does not list and no Asset names is no character (shared folders sit there too).
-        listed = _listed_characters(asset_type)
-        if listed:
-            plans = [plan for plan in plans if plan.asset is not None or plan.id.casefold() in listed]
         plans.sort(key=lambda plan: (not plan.replaced_mesh, plan.id.casefold()))
-        roots = tuple(entry["path"] for entry in
-                      asset_folders.enabled_entries_for_type(asset_folders.load_registry(), asset_type))
-        return LinkPlan(game, asset_type, package_set, tuple(plans), roots)
+        return LinkPlan(game, asset_type, package_set, tuple(plans), tuple(root for root, _index in folders))

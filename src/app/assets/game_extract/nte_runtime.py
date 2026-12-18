@@ -69,7 +69,7 @@ def validate_mappings(path):
 def validate_overlay(containers):
     """Absolute ``.utoc`` paths of unencrypted mod containers, each with its ``.ucas`` beside it."""
     paths = tuple(containers)
-    if not 0 <= len(paths) <= MAX_OVERLAY_CONTAINERS:
+    if len(paths) > MAX_OVERLAY_CONTAINERS:
         raise ValueError(f"Choose at most {MAX_OVERLAY_CONTAINERS} package mod containers.")
     checked = []
     for value in paths:

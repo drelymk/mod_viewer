@@ -16,10 +16,9 @@ class PackageContainer:
 
 @dataclasses.dataclass(frozen=True)
 class PackageSet:
-    """The containers of a mod folder, the packages they replace and warnings."""
+    """The containers of a mod folder (each with the packages it replaces) and warnings."""
 
     containers: tuple
-    packages: dict  # casefolded virtual package path -> container name
     warnings: tuple  # {"code", "name"} rows
 
 

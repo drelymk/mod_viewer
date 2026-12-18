@@ -116,7 +116,8 @@ class _PackageView:
         assets_root = Path(assets_root)
         asset_dir = assets_root / character
         build_asset(client, character, asset_dir, cancel)
-        candidates = [root for root in originals_roots if skin_reuse.indexed_assets(root, EXTRACTION)]
+        candidates = [(root, assets) for root in originals_roots
+                      if (assets := skin_reuse.indexed_assets(root, EXTRACTION))]
         if not candidates:
             return [], None
         index = asset_index.build_index(_asset_type(), str(assets_root))
@@ -124,12 +125,11 @@ class _PackageView:
         if record is None:
             return [{"code": "rig_error", "character": character, "message": "The built character could not be indexed."}], None
         first_error = None
-        for root in candidates:
-            stage = assets_root.parent / "rig-stage"
+        stage = assets_root.parent / "rig-stage"
+        for root, assets in candidates:
             try:
                 pipeline.build(client, str(assets_root), record, stage, f"Player/{character}/", progress, cancel,
-                               layout=nte_layout.LAYOUT,
-                               originals=lambda root=root: skin_reuse.indexed_assets(root, EXTRACTION),
+                               layout=nte_layout.LAYOUT, originals=lambda assets=assets: assets,
                                originals_root=root, always_reuse=True)
                 for item in sorted(stage.iterdir()):
                     shutil.move(str(item), str(asset_dir / item.name))

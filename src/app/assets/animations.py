@@ -272,11 +272,11 @@ def _read_shared_clip(library, entry, rig, animation_dir=None):
     held = sorted(mapping[bone] for bone in excluded or () if bone in mapping)
     if held:
         frames[:, held] = [[*rig["bones"][bone]["translation"], *rig["bones"][bone]["rotation"]] for bone in held]
+    keyed = {mapping[bone] for bone in keyed if bone in mapping}
     # A bone whose rest pose differs between the two meshes holds this rig's rest in clips that do not key it.
-    unkeyed = sorted(set(library.get("moved", ())) - {mapping[bone] for bone in keyed if bone in mapping})
+    unkeyed = sorted(set(library.get("moved", ())) - keyed)
     if unkeyed:
         frames[:, unkeyed] = [[*rig["bones"][bone]["translation"], *rig["bones"][bone]["rotation"]] for bone in unkeyed]
-    keyed = {mapping[bone] for bone in keyed if bone in mapping}
     layer = entry.get("layer")
     if layer is not None:
         if layer["frame_count"] != raw["frame_count"] or not animation_dir:

@@ -36,7 +36,7 @@ function warningText(warning) {
 }
 
 /** Issues for the diagnostics list: bridge warnings plus the switched-off containers shown. */
-export function packageIssues(info) {
+function packageIssues(info) {
   const issues = (info.warnings || []).map((warning) => ({
     severity: 'warning',
     category: 'package',
@@ -64,7 +64,7 @@ export function showPackageMod(payload, onSelect) {
     for (const item of info.characters) {
       const option = document.createElement('option');
       option.value = item.id;
-      option.textContent = item.label;
+      option.textContent = item.id;
       select.append(option);
     }
     select.value = info.character;

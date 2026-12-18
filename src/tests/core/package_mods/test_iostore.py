@@ -18,7 +18,7 @@ def _read(tmp_path, data):
 def test_valid_container_lists_every_package_file_sorted(tmp_path):
     toc = _read(tmp_path, toc_bytes(FILES, entry_count=3, seeds=2, block_count=1))
     assert toc.files == tuple(sorted(FILES))
-    assert toc.mount_point == "../../../" and toc.version == 8
+    assert toc.version == 8
 
 
 def test_signed_container_skips_signature_tables(tmp_path):
