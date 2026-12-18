@@ -27,7 +27,7 @@ SEQUENCE = dict(id="Sequence01", name="Sequence01", cyclic=False, restart=0, ste
     dict(clip="Clip01", start=0, leave=.5, fade=0), dict(clip="Clip01", start=0, leave=1, fade=0)])
 
 
-def _extract(tmp_path, client, root, record, name, originals=None, layout=wuwa_layout.LAYOUT, mesh=None):
+def _extract(tmp_path, client, root, record, name, originals=None, layout=wuwa_layout.LAYOUT, mesh=None, **options):
     """Extract *name*; any *originals* (even none) enable skin reuse, as both Unreal games do.
 
     The mesh is the outfit sitting beside the Skeleton unless *originals* are offered: then it is a sibling
@@ -37,7 +37,8 @@ def _extract(tmp_path, client, root, record, name, originals=None, layout=wuwa_l
     client, search = copy(client), client.search
     client.search = lambda query, kind, under: [mesh] if kind == "SkeletalMesh" else search(query, kind, under)
     result, _ = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(),
-                               layout=layout, originals=None if originals is None else lambda: list(originals))
+                               layout=layout, originals=None if originals is None else lambda: list(originals),
+                               **options)
     return result, output
 
 
@@ -116,6 +117,13 @@ def test_skin_on_another_characters_skeleton_reads_the_original_in_place(tmp_pat
     # An outfit beside a Skeleton of its own converts its own clips even when originals are offered.
     own, built_own = _extract(tmp_path, client, root, record, "own", [root / "Original"], mesh=MESH)
     assert "reused_from" not in own and own["clips"] == 1 and (built_own / "Animation/Clip01.bin").is_file()
+
+    # A view-only build always plays the original's clips, found under the Asset Folder it names.
+    forced, forced_dir = _extract(tmp_path, client, root, record, "forced", [tmp_path / "elsewhere"], mesh=MESH,
+                                  originals_root=tmp_path, always_reuse=True)
+    assert forced["reused_from"] == "elsewhere" and not (forced_dir / "Animation/Clip01.bin").exists()
+    assert _json(forced_dir / "Animation/manifest.json")["original"]["by_name"] is True
+    assert "by_name" not in _json(skin / "Animation/manifest.json")["original"]
 
 
 @pytest.mark.parametrize("change, message", [

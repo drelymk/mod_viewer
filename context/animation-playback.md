@@ -177,6 +177,8 @@ and props as the viewer plays them. How each game produces them is in the
   clip is refused; a skin's original clips instead apply the skin's own extracted morph targets),
   may use the library blink and report only mapped keyed bones. Invalid libraries are skipped independently; discovery
   validates manifests without per-clip checks; loads keep bounded contained reads.
+- A package-mod view (built in the app's cache) passes the registered Asset Folder holding the original as
+  `catalog(original_root=)`; the pointer resolves there, never in the cache or from the browser.
 - Every compatible set is listed (which one a character uses is unreadable gameplay
   configuration); overlapping clip names stay distinct per set. Entries carry
   `shared: true` and appear in their own Shared group (playback picker also has a

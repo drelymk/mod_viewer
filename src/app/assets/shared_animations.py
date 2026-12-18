@@ -216,6 +216,25 @@ def same_hierarchy(left, right):
         for a, b in zip(left, right))
 
 
+def named_joints(source, target):
+    """``{source bone: target bone}`` for the bones of *source* that *target* names with the same parent and rest
+    scale, whatever their order or rest pose: a mesh authored on the same Skeleton may order its joints
+    differently, move a few rest poses and add sockets. A bone the target lacks stays unmapped, with its children."""
+    index = {bone["name"]: number for number, bone in enumerate(target)}
+    mapping = {}
+    for number, bone in enumerate(source):
+        other = index.get(bone["name"])
+        if other is None:
+            continue
+        right = target[other]
+        if ((bone["parent"] < 0) != (right["parent"] < 0)
+                or (bone["parent"] >= 0 and mapping.get(bone["parent"], -1) != right["parent"])
+                or any(abs(x - y) > 1e-4 * abs(y) for x, y in zip(bone["scale"], right["scale"]))):
+            continue
+        mapping[number] = other
+    return mapping
+
+
 def same_rest(a, b):
     """Whether two bones share a rest translation and rotation (the sign of a quaternion is free)."""
     return (max(abs(x - y) for x, y in zip(a["translation"], b["translation"])) < .0001
@@ -228,7 +247,10 @@ def from_original(root, pointer, rig):
     A skin stores only a pointer (``asset`` is the original's folder below *root*, ``label`` its listed
     name). On the original's own Skeleton the rigs have the same bones, so every bone maps by index; a bone
     whose rest pose differs between the meshes holds this rig's rest rows in clips that do not key it (see
-    ``animations._read_shared_clip``). A skin with a Skeleton of its own maps by proof instead, like a shared
+    ``animations._read_shared_clip``). A pointer marked ``by_name`` (a mesh the game builds on that very Skeleton,
+    such as a package mod) maps a differently ordered rig by name, parent and scale instead (``named_joints``),
+    with extra sockets and moved rest poses allowed; the original's whole core body must still map.
+    A skin with a Skeleton of its own maps by proof instead, like a shared
     library (``bone_mapping``). Each of the original's clips has baked its own ribbon layer into the bones it
     names (``reference_layer``); those rows belong to the original's chains, so they are never taken (a clip's
     ``excluded``, see ``body_targets``): the skin's chains are authored by the skin's own layers, which
@@ -252,6 +274,7 @@ def from_original(root, pointer, rig):
                 or len(manifest["clips"]) > MAX_CLIPS):
             return None
         identical = same_hierarchy(source["bones"], rig["bones"])
+        named = None if identical or pointer.get("by_name") is not True else named_joints(source["bones"], rig["bones"])
         count, candidates, seen = len(source["bones"]), [], set()
         for entry in manifest["clips"]:
             key, name, file, duration = (entry.get(field) for field in ("id", "name", "file", "duration"))
@@ -271,10 +294,16 @@ def from_original(root, pointer, rig):
                 layer = layer if isinstance(layer, list) and all(type(bone) is int and 0 <= bone < count for bone in layer) else []
                 candidates.append((dict(id=key, name=name, file=file, duration=duration, keyed_bones=sorted(keyed)),
                                    metadata.get("sha256"), set(layer)))
-        if identical:
-            mapping, clips = {bone: bone for bone in range(count)}, [clip for clip, _, _ in candidates]
-            moved = [bone for bone, (a, b) in enumerate(zip(source["bones"], rig["bones"])) if not same_rest(a, b)]
+        if identical or named is not None:
+            mapping = {bone: bone for bone in range(count)} if identical else named
+            clips = [clip for clip, _, _ in candidates
+                     if structural_bones(source["bones"], clip["keyed_bones"]) <= set(mapping)]
             body = [clip["keyed_bones"] for clip in clips]
+            # A rig without the original's whole body is another character, not a mesh on its Skeleton.
+            if not core_bones(dict(bones=source["bones"], clips=[dict(keyed_bones=keyed) for keyed in body])) <= set(mapping):
+                return None
+            # Target bones whose rest pose differs between the two meshes.
+            moved = sorted(mapping[bone] for bone in mapping if not same_rest(source["bones"][bone], rig["bones"][mapping[bone]]))
         else:
             mapping = bone_mapping(source["bones"], rig["bones"])
             bodies = [[bone for bone in clip["keyed_bones"] if bone not in layer] for clip, _, layer in candidates]

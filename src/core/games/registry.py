@@ -52,7 +52,10 @@ GAME_SETTINGS_FIELDS = frozenset({"default_animation", "aes_key", "mappings"})
 _VIEW_KEYS = frozenset({"upright_rotation", "initial_rotation_y_deg", "notes"})
 _ASSET_KEYS = frozenset({
     "type", "layout", "index_dialect", "texture_api", "clip_label_pattern",
-    "extraction", "capture", "add_fields", "folder_fields", "settings_fields", "notes", *_ASSET_CAPABILITIES})
+    "extraction", "capture", "add_fields", "folder_fields", "settings_fields", "package_mods", "notes",
+    *_ASSET_CAPABILITIES})
+_PACKAGE_MOD_KEYS = frozenset({"content_root", "notes"})
+_CONTENT_ROOT_RE = re.compile(r"[A-Za-z0-9_]+/Content/")
 
 _TOP_LEVEL_KEYS = frozenset({
     "schema", "id", "label", "order", "asset", "view",
@@ -83,6 +86,13 @@ class MaterialRule:
 
 
 @dataclasses.dataclass(frozen=True)
+class PackageModSpec:
+    """How a game's archive-container mods name their packages."""
+
+    content_root: str  # container path prefix of the game's own packages, e.g. "XX/Content/"
+
+
+@dataclasses.dataclass(frozen=True)
 class AssetSpec:
     """Validated Asset Folder layout that a game profile declares."""
 
@@ -100,6 +110,7 @@ class AssetSpec:
     add_fields: tuple = ()  # Add/Update Asset dialog fields (ASSET_ADD_FIELDS)
     folder_fields: tuple = ()  # Add Asset Folder dialog fields (ASSET_FOLDER_FIELDS)
     settings_fields: tuple = ()  # Game settings dialog fields (GAME_SETTINGS_FIELDS)
+    package_mods: PackageModSpec | None = None  # archive-container mods (optional)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -250,6 +261,21 @@ def _parse_rule(item, source, path, profile_id):
         fields=MappingProxyType(parsed))
 
 
+def _parse_package_mods(value, source, layout, extraction):
+    """Validate the optional ``asset.package_mods`` object; None when absent."""
+    if value is None:
+        return None
+    path = "asset.package_mods"
+    if extraction is None or layout != "component_metadata":
+        _fail(source, path, "requires asset.extraction and the component_metadata layout")
+    mods = _object(value, source, path, _PACKAGE_MOD_KEYS)
+    _check_notes(mods.get("notes"), source, f"{path}.notes")
+    root = _required(mods, source, "content_root")
+    if not isinstance(root, str) or not _CONTENT_ROOT_RE.fullmatch(root):
+        _fail(source, f"{path}.content_root", "must match ^[A-Za-z0-9_]+/Content/$")
+    return PackageModSpec(content_root=root)
+
+
 def _parse_asset(value, source):
     """Validate the optional ``asset`` object and return an ``AssetSpec`` or None."""
     if value is None:
@@ -310,6 +336,8 @@ def _parse_asset(value, source):
             _fail(source, f"asset.{name}", f"must be a list of distinct values from {sorted(allowed)}")
         fields[name] = tuple(listed)
 
+    package_mods = _parse_package_mods(asset.get("package_mods"), source, layout, asset.get("extraction"))
+
     return AssetSpec(
         type=asset_type,
         layout=layout,
@@ -318,6 +346,7 @@ def _parse_asset(value, source):
         clip_label_pattern=label_pattern,
         extraction=asset.get("extraction"),
         capture=asset.get("capture"),
+        package_mods=package_mods,
         **fields,
         **values,
     )
@@ -386,6 +415,10 @@ def parse_profile(data, source="<profile>", expected_id=None, *, formats=None):
     asset = _parse_asset(data.get("asset"), source)
     view = _parse_view(data.get("view"), source)
     modules = parse_modules(data.get("modules"), source)
+    declares_package_mods = modules["load_package_mod"]["package_index"] != "none"
+    if declares_package_mods != (asset is not None and asset.package_mods is not None):
+        _fail(source, "modules.load_package_mod",
+              "package modules and asset.package_mods must be declared together")
 
     detection = _object(data.get("detection", {}), source, "detection", ("evidence",))
     evidence = detection.get("evidence", {})
@@ -595,6 +628,12 @@ def pipeline_module(game, pipeline, slot):
     return modules[pipeline][slot]
 
 
+def package_mod_profiles():
+    """Profiles that open package mods, in ``(order, id)`` order."""
+    return tuple(profile for profile in game_profiles()
+                 if profile.modules["load_package_mod"]["package_index"] != "none")
+
+
 def asset_types():
     """Return the Asset types in profile order, without duplicates."""
     return tuple(dict.fromkeys(
@@ -607,7 +646,7 @@ __all__ = [
     "PROFILE_DIRECTORY",
     "asset_capability", "asset_spec", "asset_type_for_game", "asset_types",
     "extraction_profile", "game_for_asset_type", "game_profile",
-    "pipeline_module",
+    "package_mod_profiles", "pipeline_module", "PackageModSpec",
     "game_profiles",
     "is_component_metadata", "is_hash_components", "load_profiles",
     "use_profile_directory",

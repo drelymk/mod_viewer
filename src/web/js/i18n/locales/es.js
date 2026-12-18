@@ -138,6 +138,18 @@ export default {
   'common.loading': 'Cargando…',
   'status.loadingModel': 'Cargando modelo…',
   'status.loadingAsset': 'Cargando Asset…',
+  'status.buildingPackageMod': 'Creando desde los archivos del juego…',
+  'package.character': 'Personaje del MOD de paquete',
+  'package.warning.no_asset': 'Ningún Asset extraído está vinculado a {character}.',
+  'package.warning.ambiguous_link':
+    'Varios Assets extraídos coinciden con {character}, por lo que no se vinculó ninguno.',
+  'package.warning.rig_error': 'Las animaciones no están disponibles para {character}: {detail}',
+  'package.warning.pak_content_ignored': '{name} también tiene contenido .pak heredado, que se ignora.',
+  'package.warning.missing_ucas': '{name} no tiene un archivo .ucas correspondiente y se omitió.',
+  'package.warning.container_unreadable': 'No se pudo leer {name}: {detail}',
+  'package.warning.outside_content_root':
+    '{name} también contiene archivos fuera del contenido del juego, que se ignoran.',
+  'package.warning.disabled_shown': 'Se muestran contenedores desactivados: {name}.',
   'toolbar.noModLoaded': 'No hay MOD cargado',
   'toolbar.edited': 'Editado',
   'toolbar.openMod': 'Abrir MOD',

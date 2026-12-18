@@ -17,6 +17,7 @@ EXTRACTION = "nte"
 MAX_MAPPINGS_BYTES = 128 * 1024 * 1024
 # Unreal mappings files start with this little-endian magic.
 MAPPINGS_MAGIC = b"\xc4\x30"
+MAX_OVERLAY_CONTAINERS = 32
 
 
 def _label():
@@ -65,14 +66,34 @@ def validate_mappings(path):
     return str(file.resolve())
 
 
-class Client(runtime.Client):
-    """A helper session for one NTE installation, key and mappings file."""
+def validate_overlay(containers):
+    """Absolute ``.utoc`` paths of unencrypted mod containers, each with its ``.ucas`` beside it."""
+    paths = tuple(containers)
+    if len(paths) > MAX_OVERLAY_CONTAINERS:
+        raise ValueError(f"Choose at most {MAX_OVERLAY_CONTAINERS} package mod containers.")
+    checked = []
+    for value in paths:
+        toc = Path(value) if isinstance(value, (str, Path)) else None
+        if toc is None or not toc.is_absolute() or toc.suffix.lower() != ".utoc":
+            raise ValueError("A package mod container must be an absolute .utoc path.")
+        for file in (toc, toc.with_suffix(".ucas")):
+            if file.is_symlink() or not file.is_file():
+                raise ValueError("A package mod container is missing its files.")
+        checked.append(str(toc))
+    return tuple(checked)
 
-    def __init__(self, executable, game_folder, mappings, key, work, cancel):
+
+class Client(runtime.Client):
+    """A helper session for one NTE installation, key and mappings file.
+
+    ``overlay`` lists mod containers the helper mounts above every game archive (view-only)."""
+
+    def __init__(self, executable, game_folder, mappings, key, work, cancel, overlay=()):
         self.executable, self.work, self.cancel = Path(executable), Path(work), cancel
         self.paks = find_content(game_folder)
         self.mappings = validate_mappings(mappings)
         self._key = validate_key(key)
+        self.overlay = validate_overlay(overlay)
         self.serial = 0
         self.process = None
 
@@ -84,6 +105,8 @@ class Client(runtime.Client):
         try:
             if self.process is None and operation != "key":
                 super().call("key", timeout=60, key=self._key)
+                if self.overlay:
+                    super().call("overlay", timeout=60, containers=list(self.overlay))
             return super().call(operation, timeout=timeout, **arguments)
         except runtime.ExtractionCancelled:
             raise

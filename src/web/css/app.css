@@ -1122,6 +1122,11 @@ button:focus-visible, input:focus-visible, select:focus-visible,
   font-size: 13px; font-weight: 800;
 }
 .app-icon .icon-glyph { line-height: 1; }
+.package-character {
+  flex: 0 1 auto; max-width: 220px; min-height: 30px; padding: 0 8px; font-size: 12px;
+  color: var(--text); background: var(--panel-fill-inset); border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
 .app-title { font-size: 12px; letter-spacing: .01em; }
 #mod-path {
   flex: 1 1 auto; max-width: 420px; min-height: 30px; display: flex;

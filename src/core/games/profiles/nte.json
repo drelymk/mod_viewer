@@ -12,7 +12,11 @@
     "layout": "component_metadata",
     "extraction": "nte",
     "rig_rest_positions": true,
-    "clip_label_pattern": "char_[^_]+_(.+)"
+    "clip_label_pattern": "char_[^_]+_(.+)",
+    "package_mods": {
+      "content_root": "HT/Content/",
+      "notes": "IoStore mount root of the game's own packages; the helper maps it to the shared virtual Client/Content/ namespace."
+    }
   },
   "view": {
     "upright_rotation": true,
@@ -25,6 +29,11 @@
       "asset_enrichment": "asset_folders",
       "material_profiles": "material_kind_rules",
       "controls": "ini_controls"
+    },
+    "load_package_mod": {
+      "package_index": "unreal_iostore",
+      "asset_link": "extraction_source",
+      "model_build": "extraction_overlay"
     }
   },
   "texture": {

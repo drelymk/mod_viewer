@@ -67,7 +67,7 @@ def test_find_content_rejects_folders_without_archives(tmp_path):
         nte_runtime.find_content(str(tmp_path))
 
 
-def _client(tmp_path, monkeypatch, calls):
+def _client(tmp_path, monkeypatch, calls, overlay=()):
     content = tmp_path / "HT" / "Content" / "Paks"
     content.mkdir(parents=True)
     (content / "main.pak").write_bytes(b"pak")
@@ -80,7 +80,7 @@ def _client(tmp_path, monkeypatch, calls):
 
     monkeypatch.setattr(runtime.Client, "call", fake_call)
     return nte_runtime.Client(tmp_path / "helper.exe", str(tmp_path), str(mappings), KEY,
-                              tmp_path / "work", threading.Event())
+                              tmp_path / "work", threading.Event(), overlay=overlay)
 
 
 def test_client_sends_the_key_first_and_never_on_the_command_line(tmp_path, monkeypatch):
@@ -108,3 +108,41 @@ def test_client_failures_never_echo_the_key(tmp_path, monkeypatch):
     with pytest.raises(ValueError) as error:
         client.call("search", query="synthetic", type="SkeletalMesh", under="Client/Content")
     assert KEY not in str(error.value)
+
+
+def _container(folder, name="mod_P", *, ucas=True):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.utoc").write_bytes(b"toc")
+    if ucas:
+        (folder / f"{name}.ucas").write_bytes(b"cas")
+    return folder / f"{name}.utoc"
+
+
+def test_overlay_is_mounted_after_the_key_and_before_any_operation(tmp_path, monkeypatch):
+    calls = []
+    toc = _container(tmp_path / "mods")
+    client = _client(tmp_path, monkeypatch, calls, overlay=[toc])
+
+    client.call("search", query="synthetic", type="SkeletalMesh", under="Client/Content")
+
+    assert [name for name, _ in calls[:3]] == ["key", "overlay", "search"]
+    assert calls[1][1] == {"containers": [str(toc)]}
+
+
+@pytest.mark.parametrize("make", [
+    lambda folder: "relative/mod_P.utoc",
+    lambda folder: str(folder / "mod_P.pak"),
+    lambda folder: str(_container(folder, "bare", ucas=False)),
+    lambda folder: str(folder / "absent.utoc"),
+    lambda folder: 7,
+])
+def test_overlay_rejects_unusable_containers(tmp_path, make):
+    with pytest.raises(ValueError, match="package mod container"):
+        nte_runtime.validate_overlay([make(tmp_path / "mods")])
+
+
+def test_overlay_is_capped(tmp_path):
+    toc = _container(tmp_path / "mods")
+    assert nte_runtime.validate_overlay([toc] * nte_runtime.MAX_OVERLAY_CONTAINERS) == (str(toc),) * nte_runtime.MAX_OVERLAY_CONTAINERS
+    with pytest.raises(ValueError, match="at most"):
+        nte_runtime.validate_overlay([toc] * (nte_runtime.MAX_OVERLAY_CONTAINERS + 1))

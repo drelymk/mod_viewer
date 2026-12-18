@@ -14,9 +14,11 @@ from .bundle import runtime_directory
 
 EXTRACTION = "wuwa"  # game-folder extraction id; also the persisted report `game`
 PARSER_COMMIT = "cb909733773daea9015a67f6955d6f2ec24d3629"
-VERSION = "direct-12-" + PARSER_COMMIT[:12]
+VERSION = "direct-13-" + PARSER_COMMIT[:12]
 # Helper changes that leave discovery metadata unchanged keep existing game indexes valid.
 INDEX_VERSION = "direct-4-" + PARSER_COMMIT[:12]
+# Every game's packages appear under this virtual prefix, whatever the archive mount root is.
+VIRTUAL_PREFIX = "Client/Content/"
 MAX_RESPONSE = 32 * 1024 * 1024
 MAX_EXPORT_BYTES = 160 * 1024 * 1024
 MAX_WORK_BYTES = 4 * 1024 ** 3
@@ -189,7 +191,7 @@ class Client:
         if result.get("truncated"):
             raise SearchTruncated("The game search is too broad. Use a more specific character name.")
         packages = [row["path"] for row in result.get("results", [])]
-        if any(not isinstance(package, str) or not package.startswith("Client/Content/") for package in packages):
+        if any(not isinstance(package, str) or not package.startswith(VIRTUAL_PREFIX) for package in packages):
             raise ValueError("The game search returned unsupported package identities.")
         return packages
 
