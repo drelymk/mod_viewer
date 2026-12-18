@@ -69,6 +69,9 @@ export default {
   'toolbar.exportAssetTextures': 'Guardar cambios del recurso',
   'confirm.unsavedAssetTextures': 'Este recurso tiene cambios sin guardar. ¿Descartarlos y continuar?',
   'settings.title': 'Ajustes',
+  'settings.ambientMotion': 'Movimiento ambiental',
+  'settings.ambientMotionDescription':
+    'Mantiene en movimiento elementos del escenario como la hierba y el agua aunque no se reproduzca ninguna animación. Mientras se muestra un entorno así, la vista se redibuja en cada fotograma.',
   'settings.autoRestore': 'Restaurar automáticamente las partes del mod que faltan desde los recursos',
   'settings.autoRestoreDescription':
     'Tras cargar un mod, restaura las partes originales que faltan desde un recurso coincidente de tu biblioteca. Las partes restauradas solo se muestran en la vista previa.',

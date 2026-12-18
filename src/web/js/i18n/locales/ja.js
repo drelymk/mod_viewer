@@ -68,6 +68,9 @@ export default {
   'toolbar.exportAssetTextures': 'アセットの変更を保存',
   'confirm.unsavedAssetTextures': 'このアセットには未保存の変更があります。変更を破棄して続行しますか？',
   'settings.title': '設定',
+  'settings.ambientMotion': '環境モーション',
+  'settings.ambientMotionDescription':
+    'アニメーションを再生していないときも、草や水面などの景物を動かし続けます。このような環境を表示している間、ビューポートは毎フレーム再描画されます。',
   'settings.autoRestore': '不足している Mod パーツをアセットから自動復元',
   'settings.autoRestoreDescription':
     'Mod の読み込み後、アセットライブラリ内の一致するアセットから不足している元のパーツを復元します。復元したパーツはプレビュー専用です。',

@@ -876,6 +876,47 @@ def test_render_holds_keep_requests_until_every_hold_is_released(module_page):
     assert result == {'held': 0, 'stillHeld': 0, 'released': 1}
 
 
+def test_kept_rendering_paces_idle_frames_adds_none_to_playback_and_holds_still_pause_it(module_page):
+    result = module_page.evaluate("""async () => {
+      const {holdRendering, keepRendering, requestRender, setRenderCallback} =
+        await import('./js/scene/render-scheduler.js?keep');
+      let renders = 0;
+      setRenderCallback(() => { renders += 1; });
+      // Frames drawn over `ms`; with `playback`, frames requested up to 60 a second, as rig playback does.
+      const run = (ms, playback = false) => new Promise((resolve) => {
+        const before = renders;
+        const end = performance.now() + ms;
+        let last = -Infinity, requests = 0;
+        const step = (now) => {
+          if (playback && now - last >= 1000 / 60 - 2) { last = now; requests += 1; requestRender(); }
+          if (now < end) requestAnimationFrame(step);
+          else resolve({drawn: renders - before, requests});
+        };
+        requestAnimationFrame(step);
+      });
+      await run(100);
+      const release = keepRendering();
+      const idle = (await run(1000)).drawn;
+      const playback = await run(1000, true);
+      const hold = holdRendering();
+      const held = (await run(200)).drawn;
+      hold();
+      const resumed = (await run(500)).drawn;
+      release();
+      release();
+      await run(100);
+      const stopped = (await run(300)).drawn;
+      return {
+        idle: idle >= 24 && idle <= 31 || idle,
+        // One frame either way at the run's edges (the idle lease's last, playback's last).
+        playback: Math.abs(playback.drawn - playback.requests) <= 1 || playback,
+        held, resumed: resumed >= 10 || resumed, stopped,
+      };
+    }""")
+    # About 30 frames a second alone, none beyond playback's own, none while held.
+    assert result == {'idle': True, 'playback': True, 'held': 0, 'resumed': True, 'stopped': 0}
+
+
 def test_detached_outline_emits_dispose_so_renderer_cache_releases_geometry(module_page):
     result = module_page.evaluate("""async () => {
       const THREE = await import('three');

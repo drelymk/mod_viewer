@@ -797,17 +797,27 @@
       </select>
       </label>
     </div>
+    <label class="settings-option" for="settings-ambient-motion">
+      <span class="settings-option-copy">
+        <span id="settings-ambient-motion-label" class="settings-option-title" data-i18n="settings.ambientMotion">Ambient motion</span>
+        <span id="settings-ambient-motion-description" class="help-tip" tabindex="0" role="img" title="Keep moving scenery such as grass and water in motion when no animation is playing. While such an environment is shown, the viewport redraws every frame." data-i18n-aria-label="settings.ambientMotionDescription" data-i18n-title="settings.ambientMotionDescription">?</span>
+      </span>
+      <input id="settings-ambient-motion" type="checkbox" role="switch" aria-labelledby="settings-ambient-motion-label"
+             aria-describedby="settings-ambient-motion-description">
+    </label>
     <label class="settings-option" for="settings-auto-restore">
       <span class="settings-option-copy">
         <span id="settings-auto-restore-label" class="settings-option-title" data-i18n="settings.autoRestore">Auto restore missing mod parts from assets</span>
-        <span id="settings-auto-restore-description" class="modal-field-hint" data-i18n="settings.autoRestoreDescription">After a mod loads, restore missing original parts from a matching asset in your Asset Library. Restored parts are preview-only.</span>
+        <span id="settings-auto-restore-description" class="help-tip" tabindex="0" role="img" title="After a mod loads, restore missing original parts from a matching asset in your Asset Library. Restored parts are preview-only." data-i18n-aria-label="settings.autoRestoreDescription" data-i18n-title="settings.autoRestoreDescription">?</span>
       </span>
       <input id="settings-auto-restore" type="checkbox" role="switch" aria-labelledby="settings-auto-restore-label"
              aria-describedby="settings-auto-restore-description">
     </label>
     <section class="settings-auto-load" aria-labelledby="settings-auto-load-title" aria-describedby="settings-auto-load-description">
-      <h5 id="settings-auto-load-title" class="settings-option-title" data-i18n="settings.autoLoad">Auto load</h5>
-      <p id="settings-auto-load-description" class="modal-field-hint" data-i18n="settings.autoLoadDescription">After a model finishes loading, expand and load these Weight/Rig sections automatically. Animation also plays the default clip.</p>
+      <div class="modal-field-label settings-section-title">
+        <h5 id="settings-auto-load-title" class="settings-option-title" data-i18n="settings.autoLoad">Auto load</h5>
+        <span id="settings-auto-load-description" class="help-tip" tabindex="0" role="img" title="After a model finishes loading, expand and load these Weight/Rig sections automatically. Animation also plays the default clip." data-i18n-aria-label="settings.autoLoadDescription" data-i18n-title="settings.autoLoadDescription">?</span>
+      </div>
       <label class="settings-auto-load-option" for="settings-auto-load-weight">
         <span id="settings-auto-load-weight-label" class="settings-option-title" data-i18n="settings.autoLoadWeight">Weight</span>
         <input id="settings-auto-load-weight" type="checkbox" role="switch" aria-labelledby="settings-auto-load-weight-label">
@@ -821,9 +831,11 @@
         <input id="settings-auto-load-animation" type="checkbox" role="switch" aria-labelledby="settings-auto-load-animation-label">
       </label>
     </section>
-    <section class="settings-game-folders" aria-labelledby="settings-game-folders-title">
-      <h5 id="settings-game-folders-title" class="settings-option-title" data-i18n="settings.gameFolders">Game directory</h5>
-      <p class="modal-field-hint" data-i18n="settings.gameFoldersHint">Saved folders prefill the game folder when extracting.</p>
+    <section class="settings-game-folders" aria-labelledby="settings-game-folders-title" aria-describedby="settings-game-folders-description">
+      <div class="modal-field-label settings-section-title">
+        <h5 id="settings-game-folders-title" class="settings-option-title" data-i18n="settings.gameFolders">Game directory</h5>
+        <span id="settings-game-folders-description" class="help-tip" tabindex="0" role="img" title="Saved folders prefill the game folder when extracting." data-i18n-aria-label="settings.gameFoldersHint" data-i18n-title="settings.gameFoldersHint">?</span>
+      </div>
       <div class="settings-game-rows"></div>
       <template class="settings-game-row-template">
         <div class="settings-game-row" data-game-kind="">

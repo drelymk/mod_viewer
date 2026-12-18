@@ -50,6 +50,9 @@ export default {
   'settings.gameDirectoryFor': '{game} game directory',
   'asset.removeSection': 'Remove',
   'settings.title': 'Settings',
+  'settings.ambientMotion': 'Ambient motion',
+  'settings.ambientMotionDescription':
+    'Keep moving scenery such as grass and water in motion when no animation is playing. While such an environment is shown, the viewport redraws every frame.',
   'settings.autoRestore': 'Auto restore missing mod parts from assets',
   'settings.autoRestoreDescription':
     'After a mod loads, restore missing original parts from a matching asset in your Asset Library. Restored parts are preview-only.',

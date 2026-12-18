@@ -67,6 +67,9 @@ export default {
   'toolbar.exportAssetTextures': '에셋 변경 사항 저장',
   'confirm.unsavedAssetTextures': '이 에셋에 저장하지 않은 변경 사항이 있습니다. 변경 사항을 버리고 계속할까요?',
   'settings.title': '설정',
+  'settings.ambientMotion': '환경 움직임',
+  'settings.ambientMotionDescription':
+    '애니메이션이 재생되지 않을 때도 풀과 물 같은 풍경이 계속 움직입니다. 이런 환경이 표시되는 동안 뷰포트를 매 프레임 다시 그립니다.',
   'settings.autoRestore': '에셋에서 누락된 모드 파츠 자동 복원',
   'settings.autoRestoreDescription':
     '모드를 불러온 후 에셋 라이브러리에서 일치하는 에셋으로 누락된 원본 파츠를 복원합니다. 복원된 파츠는 미리보기에만 표시됩니다.',

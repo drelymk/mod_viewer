@@ -1794,7 +1794,7 @@ def test_lawn_turf_shows_earth_between_blades_only_near_the_camera(viewer):
     assert near > far * 1.1, (near, far)
 
 
-def test_outdoor_water_moves_only_on_drawn_frames(viewer):
+def test_outdoor_water_moves_on_drawn_frames_or_with_ambient_motion(viewer):
     page = _open_outdoor_fixture(viewer)
     page.evaluate("""async () => {
       const s = await import('./js/scene/scene.js');
@@ -1806,6 +1806,10 @@ def test_outdoor_water_moves_only_on_drawn_frames(viewer):
       s.controls.target.set(x, groundHeight, z + size * 3.5); s.camera.lookAt(s.controls.target); s.controls.update();
     }""")
 
+    def shot():
+        with Image.open(io.BytesIO(page.screenshot(clip={'x': 340, 'y': 520, 'width': 600, 'height': 240}))) as image:
+            return image.convert('L').tobytes()
+
     def water(seconds):
         page.evaluate("""async seconds => {
           const {requestRender} = await import('./js/scene/render-scheduler.js');
@@ -1813,8 +1817,12 @@ def test_outdoor_water_moves_only_on_drawn_frames(viewer):
           while (performance.now() < end) { requestRender(); await new Promise(requestAnimationFrame); }
           requestRender(); await new Promise(requestAnimationFrame);
         }""", seconds)
-        with Image.open(io.BytesIO(page.screenshot(clip={'x': 340, 'y': 520, 'width': 600, 'height': 240}))) as image:
-            return image.convert('L').tobytes()
+        return shot()
+
+    def assert_no_frames():
+        count = page.evaluate('window.modViewer.getRenderCount()')
+        page.wait_for_timeout(300)
+        assert page.evaluate('window.modViewer.getRenderCount()') == count
 
     def change(before, after):
         return sum(abs(a - b) for a, b in zip(before, after)) / len(before)
@@ -1824,9 +1832,34 @@ def test_outdoor_water_moves_only_on_drawn_frames(viewer):
     start = water(0)
     assert change(start, water(1)) > 0.5
     # It never asks for frames of its own.
-    count = page.evaluate('window.modViewer.getRenderCount()')
-    page.wait_for_timeout(300)
-    assert page.evaluate('window.modViewer.getRenderCount()') == count
+    assert_no_frames()
+
+    def motion(enabled):
+        page.evaluate("async enabled => (await import('./js/scene/scene.js')).setAmbientMotion(enabled)", enabled)
+
+    def running():
+        return page.evaluate(
+            "async () => (await import('./js/scene/scene.js')).getEnvironmentDebugState().ambientMotion.running")
+
+    # Ambient motion keeps it moving with no frames requested, until it is switched
+    # off or a preset without moving scenery is shown.
+    motion(True)
+    assert running()
+    before = shot()
+    page.wait_for_timeout(1000)
+    assert change(before, shot()) > 0.5
+    motion(False)
+    assert not running()
+    page.wait_for_timeout(100)
+    assert_no_frames()
+    motion(True)
+    page.evaluate("""async () => {
+      const s = await import('./js/scene/scene.js');
+      s.setEnvironmentPreset('studio');
+      while (s.getEnvironmentDebugState().preparationInFlight || s.getEnvironmentPreset().id !== 'studio')
+        await new Promise(resolve => setTimeout(resolve, 0));
+    }""")
+    assert not running()
 
 
 def test_close_zoom_surface_shadow_stays_smooth_without_redrawing_the_map(viewer):

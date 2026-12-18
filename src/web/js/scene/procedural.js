@@ -1,8 +1,9 @@
 // Helpers shared by the procedural backdrop, lawn and water.
 import { luminance, mix, smoothstep, uniform, vec3 } from 'three/tsl';
 
-// A redraw after a pause moves the wind on by at most one frame's worth.
-const WIND_STEP = 1 / 30;
+// A redraw after a pause moves the wind on by at most this much: above the Ambient
+// motion lease's gap (1/30 s plus up to one display frame), so its frames lose no time.
+const WIND_STEP = 1 / 20;
 
 /**
  * Seconds of breeze for the lawn and the water, as a uniform. It advances only

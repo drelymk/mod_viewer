@@ -218,6 +218,12 @@ def test_settings_auto_restore_lifecycle_is_persistent_and_preview_only(viewer):
     checkbox = page.locator('#settings-auto-restore')
     assert checkbox.evaluate('(element) => element === document.activeElement')
     assert not checkbox.is_checked()
+    # Each setting's description is its "?" tip, a stop before its switch.
+    for focused in ('#settings-auto-restore-description', '#settings-ambient-motion',
+                    '#settings-ambient-motion-description'):
+        page.keyboard.press('Shift+Tab')
+        assert page.locator(focused).evaluate('(element) => element === document.activeElement')
+    assert not page.locator('#settings-ambient-motion').is_checked()
     page.keyboard.press('Shift+Tab')
     assert page.locator('#app-language').evaluate('(element) => element === document.activeElement')
     page.keyboard.press('Shift+Tab')

@@ -646,6 +646,7 @@ export const ENVIRONMENT_PRESETS = deepFreeze({
     rim: DEFAULT_RIM,
     keyColor: [1, 1, 1],
     shadowShade: Array(3).fill(DEFAULT_SHADOW_SHADE),
+    ambientMotion: false,
   },
   ...Object.fromEntries(
     Object.entries(PRESET_DEFINITIONS).map(([id, definition]) => {
@@ -661,6 +662,9 @@ export const ENVIRONMENT_PRESETS = deepFreeze({
           lightDirection,
           keyColor: deriveKeyColor(definition.key),
           shadowShade: deriveShadowShade(definition.palette, definition.key, definition.shadow.sun),
+          // Scenery that moves on the shared wind clock (lawn, water). A preset that adds
+          // moving objects adds their term, so the Ambient motion setting keeps them drawing.
+          ambientMotion: Boolean(definition.grass || definition.floor?.water),
         },
       ];
     }),
@@ -1337,6 +1341,8 @@ const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
  *   lies on the lawn too (see `createGrassField`).
  * `onPresetApplied()` runs whenever the shown preset or its capture changes, just
  * before `onVisualChange()`.
+ * `keepRendering()` (the render scheduler's lease) keeps frames drawing while
+ * Ambient motion is on and the shown preset moves.
  */
 export function createEnvironmentController({
   renderer,
@@ -1346,6 +1352,7 @@ export function createEnvironmentController({
   lightTarget,
   onVisualChange = null,
   onPresetApplied = null,
+  keepRendering = null,
   precompile = null,
   precompileBackdrop = null,
   precompileCapture = null,
@@ -1408,6 +1415,25 @@ export function createEnvironmentController({
     onVisualChange,
   });
   let ripples = null;
+  // The Ambient motion setting, and the render lease held while it moves the shown preset.
+  let ambientMotion = false;
+  let releaseMotion = null;
+
+  function syncMotion() {
+    const moving = ambientMotion && !disposed && getPreset().ambientMotion;
+    if (moving && !releaseMotion) releaseMotion = keepRendering?.() ?? null;
+    else if (!moving && releaseMotion) {
+      releaseMotion();
+      releaseMotion = null;
+    }
+  }
+
+  /** Keep a moving preset's scenery in motion without other frames (playback moves it regardless). */
+  function setAmbientMotion(enabled) {
+    ambientMotion = enabled === true;
+    syncMotion();
+  }
+
   const resources = new Map(
     Object.keys(ENVIRONMENT_PRESETS).map((id) => [
       id,
@@ -1514,6 +1540,7 @@ export function createEnvironmentController({
     }
     if (enteringMirror) warmMirror();
     updateLoadingFade();
+    syncMotion();
     onPresetApplied?.();
     onVisualChange?.();
   }
@@ -1718,6 +1745,7 @@ export function createEnvironmentController({
       atmosphere: getPreset().atmosphere || null,
       floorActive: presetShown && !getPreset().mirror,
       grass: grass.getDebugState(),
+      ambientMotion: { enabled: ambientMotion, running: releaseMotion !== null },
       mirror: {
         ...mirror.getDebugState(),
         shown: scene.backgroundNode === defaultBackdrop,
@@ -1759,6 +1787,7 @@ export function createEnvironmentController({
     currentPresetId = 'default';
     requestedPresetId = 'default';
     applyDefault();
+    syncMotion();
     scene.backgroundNode = originalBackgroundNode;
     scene.environmentNode = originalEnvironmentNode;
     scene.environmentIntensity = originalEnvironmentIntensity;
@@ -1789,6 +1818,7 @@ export function createEnvironmentController({
   return {
     prepare,
     setPreset,
+    setAmbientMotion,
     getPreset,
     getDominantLightDirection,
     getDebugState,
