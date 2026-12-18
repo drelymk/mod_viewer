@@ -1332,7 +1332,7 @@ def test_ambient_motion_setting_saves_and_restores_on_the_environment(viewer):
       const tips = [...dialog.querySelectorAll('.help-tip')];
       return {
         tips: tips.map(tip => tip.id),
-        described: tips.every(tip => tip.title && tip.getAttribute('aria-label') === tip.title),
+        described: tips.every(tip => tip.dataset.tip && !tip.title && tip.getAttribute('aria-label') === tip.dataset.tip),
         // Status and error lines are not descriptions.
         text: [...dialog.querySelectorAll('.modal-field-hint:not([role])')].filter(hint => hint.checkVisibility())
           .map(hint => hint.textContent),

@@ -61,6 +61,7 @@ export default {
   'rigExtract.phase.install': 'Guardando archivos de rig y animación…',
   'rigExtract.phase.complete': 'Rig y animación guardados.',
   'gameExtract.available': 'Extracción de rig/animación disponible',
+  'gameExtract.noIndexNeeded': 'Sin índice',
   'gameExtract.unavailable': 'La extracción de rig/animación aún no está disponible para este juego.',
   'gameExtract.supportFailed':
     'No se pudo comprobar la disponibilidad de la extracción. Vuelve a abrir el diálogo para reintentar.',

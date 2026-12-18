@@ -65,6 +65,7 @@ import { initEnvironmentControl, initToolPopovers, initToolbarOverflow } from '.
 import { initPanelCollapse } from './ui/panel-utils.js';
 import { initViewerPreferences } from './ui/viewer-preferences.js';
 import { initSettingsDialog } from './ui/settings.js';
+import { initTooltips } from './ui/tooltip.js';
 import { initAnimationPlayback } from './ui/animation-playback.js';
 import { initPersistenceFeedback } from './ui/persistence-feedback.js';
 
@@ -331,6 +332,7 @@ function syncBloomControl() {
 }
 
 initToolbarOverflow();
+initTooltips();
 initSettingsDialog();
 initOpenModMenu();
 initExportMenu();

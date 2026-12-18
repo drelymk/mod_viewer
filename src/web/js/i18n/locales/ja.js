@@ -61,6 +61,7 @@ export default {
   'rigExtract.phase.install': 'リグとアニメーションを保存中…',
   'rigExtract.phase.complete': 'リグとアニメーションを保存しました。',
   'gameExtract.available': 'リグ・アニメーションを抽出できます',
+  'gameExtract.noIndexNeeded': '索引なし',
   'gameExtract.unavailable': 'このゲームのリグ・アニメーション抽出にはまだ対応していません。',
   'gameExtract.supportFailed': '抽出の対応状況を確認できませんでした。ダイアログを開き直して再試行してください。',
   'settings.gameDirectoryFor': '{game} のゲームディレクトリ',

@@ -807,6 +807,13 @@ body:has(#right-dock.ui-visible) #view-gizmo {
   border: 1px solid var(--text-muted); border-radius: 50%; font-size: 10px; line-height: 1; cursor: help;
 }
 .help-tip:hover, .help-tip:focus-visible { color: var(--text); border-color: var(--text); }
+/* Shared bubble for [data-tip] (ui/tooltip.js); opaque so it stays legible at any panel opacity. */
+.ui-tooltip {
+  position: fixed; z-index: 1000; max-width: 260px; padding: 6px 9px; pointer-events: none;
+  background: var(--bg-panel); color: var(--text); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); box-shadow: 0 8px 24px rgba(0,0,0,.45);
+  font-size: 11px; font-weight: 400; line-height: 1.45; overflow-wrap: anywhere;
+}
 .modal-field input, .modal-field select {
   background: var(--panel-fill-inset); border: 1px solid var(--border); color: var(--text);
   border-radius: 6px; padding: 6px 8px; font-size: 12px; font-family: inherit;
@@ -817,18 +824,18 @@ body:has(#right-dock.ui-visible) #view-gizmo {
 .modal-actions button {
   border-radius: 6px; padding: 6px 14px; font-size: 12px; cursor: pointer; border: 1px solid var(--border);
 }
-.settings-modal { width: 460px; }
-.settings-title-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+.settings-modal { width: 500px; }
+.settings-title-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .settings-title-row h4 { margin: 0; }
-.settings-option {
-  display: flex; align-items: flex-start; gap: 18px; padding: 14px;
-  margin-bottom: 14px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer;
-}
+/* Every setting is one bordered card: a title (with its "?" tip) and its control(s). */
+.settings-card { margin-bottom: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; }
+.settings-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 18px; }
+.settings-option { cursor: pointer; flex-wrap: nowrap; }
 .settings-option-copy { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; }
-.settings-option-title { font-size: 12px; font-weight: 600; line-height: 1.5; color: var(--text); }
+.settings-option-title { margin: 0; font-size: 12px; font-weight: 600; line-height: 1.5; color: var(--text); }
 :is(.settings-option, .settings-auto-load-option) input {
   appearance: none; position: relative; flex-shrink: 0; width: 34px; height: 20px;
-  margin-top: 1px; border: 1px solid var(--text-muted); border-radius: 10px;
+  border: 1px solid var(--text-muted); border-radius: 10px;
   background: var(--panel-fill-control); cursor: pointer;
 }
 :is(.settings-option, .settings-auto-load-option) input::before {
@@ -838,15 +845,25 @@ body:has(#right-dock.ui-visible) #view-gizmo {
 :is(.settings-option, .settings-auto-load-option) input:checked { background: var(--accent); border-color: var(--accent); }
 :is(.settings-option, .settings-auto-load-option) input:checked::before { transform: translateX(14px); }
 :is(.settings-option, .settings-auto-load-option) input:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 3px; }
-.settings-auto-load { margin-bottom: 14px; padding: 14px; border: 1px solid var(--border); border-radius: 8px; }
-.settings-auto-load-option { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 6px 0; cursor: pointer; }
-.settings-game-folders { margin-bottom: 14px; }
-.settings-section-title { margin-bottom: 8px; }
-.settings-section-title h5 { margin: 0; }
+.settings-slider-card .range-control-row { margin-bottom: 8px; }
+.settings-language select {
+  min-width: 130px; padding: 6px 8px; font-size: 12px; color: var(--text);
+  background: var(--panel-fill-control); border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.settings-auto-load-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.settings-auto-load-option { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.settings-section-title { flex: none; margin-bottom: 10px; }
 .settings-game-folders .modal-field-hint { margin: 2px 0 8px; }
 .settings-game-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .settings-game-name { width: 44px; flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--text); }
-.settings-game-path { flex: 1; min-width: 0; font-size: 12px; text-overflow: ellipsis; }
+.settings-game-path {
+  flex: 1; min-width: 0; padding: 6px 8px; font-size: 12px; text-overflow: ellipsis; color: var(--text);
+  background: var(--panel-fill-inset); border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.settings-game-path::placeholder { color: var(--text-muted); }
+/* Fixed width keeps every row's path field the same size whichever buttons are shown. */
+.settings-game-actions { display: flex; flex-shrink: 0; justify-content: flex-end; gap: 8px; width: 136px; }
 .settings-game-row .ui-button { flex-shrink: 0; width: 28px; height: 28px; min-height: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .settings-game-row .ui-button[hidden] { display: none; }
 .settings-game-index-status { margin: -2px 0 6px 52px; }
@@ -1176,16 +1193,6 @@ button:focus-visible, input:focus-visible, select:focus-visible,
 .range-control-value { color: var(--accent-soft); font-variant-numeric: tabular-nums; }
 .range-control-slider {
   width: 100%; accent-color: var(--accent); cursor: pointer;
-}
-.settings-appearance { margin-bottom: 18px; }
-.settings-language {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 12px; margin-top: 18px; font-size: 12px; font-weight: 600;
-}
-.settings-language select {
-  min-width: 130px; padding: 6px 8px; color: var(--text);
-  background: var(--panel-fill-control); border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
 }
 .ui-popover.range-popover { width: 190px; padding: 12px; }
 

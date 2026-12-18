@@ -45,6 +45,7 @@ export default {
   'rigExtract.phase.install': 'Saving rig and animation files…',
   'rigExtract.phase.complete': 'Rig and animation saved.',
   'gameExtract.available': 'Rig/animation extraction available',
+  'gameExtract.noIndexNeeded': 'No index',
   'gameExtract.unavailable': 'Rig/animation extraction is not available for this game yet.',
   'gameExtract.supportFailed': 'Could not check extraction availability. Reopen the dialog to retry.',
   'settings.gameDirectoryFor': '{game} game directory',
