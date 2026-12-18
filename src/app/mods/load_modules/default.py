@@ -1,11 +1,23 @@
 """Default Load Mod modules: the shared stages every shipped game uses."""
 
 from core.geometry.mesh_builder import build_mesh_result, build_mesh_semantics
+from core.ini.toggles import extract_toggle_keys
 
 from app.mods.controls import build_menu_panel, build_toggle_panel
 from app.mods.enrichment import _assign_material_profiles, enrich_mod_analysis
 
 from . import register
+
+
+@register("toggle_discovery", "static_patterns")
+class StaticToggleDiscovery:
+    """Find toggle cycles from the static [Key...] section patterns."""
+
+    def discover(self, sections, *, var_prefix=None, source=None,
+                 canonical_vars=None, mod_globals=None):
+        return extract_toggle_keys(
+            sections, var_prefix=var_prefix, source=source,
+            canonical_vars=canonical_vars)
 
 
 @register("mesh_build", "buffer_draws")

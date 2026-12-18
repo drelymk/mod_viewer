@@ -37,7 +37,7 @@ documentation, comments and tests; use portable fixtures instead.
 | --- | --- |
 | [trust-and-state.md](context/trust-and-state.md) | bridge authorization, server, config, Mod Folders, archives, load pipeline order |
 | [editing.md](context/editing.md) | INI edit session, Export, GLB export, toggles, menus delete, Record, mesh edits, Import Mod |
-| [parsing.md](context/parsing.md) | INI parsing, DNF, draw phases, menus/control flow, texture bindings and slots |
+| [parsing.md](context/parsing.md) | INI parsing, DNF, draw phases, menus/control flow, simulated toggle discovery, texture bindings and slots |
 | [geometry-textures.md](context/geometry-textures.md) | geometry decode, draws, shapes, texture keys/roles, candidate pools, DDS publication |
 | [mod-animation.md](context/mod-animation.md) | INI-driven baked/compute/sparse animation and its playback controls |
 | [assets.md](context/assets.md) | Asset index/preview, Asset texture saves, Asset Fill, legacy face alignment |

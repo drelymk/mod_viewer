@@ -28,6 +28,7 @@
   },
   "modules": {
     "load_mod": {
+      "toggle_discovery": "xxmi_simulation",
       "mesh_build": "buffer_draws",
       "asset_enrichment": "asset_folders",
       "material_profiles": "material_kind_rules",

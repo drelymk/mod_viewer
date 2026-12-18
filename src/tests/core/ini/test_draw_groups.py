@@ -1090,6 +1090,7 @@ filename = b-index.buf
     ("stock", {"a": "a-position.buf", "b": "b-position.buf"}),
     # Indices that merely fit a set prove nothing.
     ("loose_fit", {"b": "b-position.buf"}),
+    ("missing_texcoord", {"b": "b-position.buf"}),
     # A second Position file with the same vertex count makes it ambiguous.
     ("ambiguous_position", {"b": "b-position.buf"}),
 ])
@@ -1106,6 +1107,8 @@ def test_streamless_ib_sections_take_the_stream_set_their_indices_prove(
                "b-index.buf": (0, 2, 4)}
     if change == "loose_fit":
         indices["a-part-two.buf"] = (0, 1, 2)
+    elif change == "missing_texcoord":
+        del files["a-texcoord.buf"]
     elif change == "ambiguous_position":
         text += ("[TextureOverride007]\nhash = 77777777\nvb0 = ref Resource021\n"
                  "[Resource021]\nstride = 40\nfilename = other-position.buf\n")

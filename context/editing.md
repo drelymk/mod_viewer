@@ -49,6 +49,8 @@
   added unwired keys show only while session-pending and block Export.
 - Command-driven toggles (`readonly`) are previewed but never edited, deleted or
   recorded: `find_cycle_section` rejects sections without `type = cycle`.
+  Simulated cycles that differ from the authored list are `readonly` too. PRESENT
+  captures the variables of the toggle discovery the mod's game selects.
 - Toggle identity is its `[Key...]` section plus its complete variable tuple,
   never one variable; duplicate tuples resolve to their last cycle position.
   `[KeyModViewerPresent]` is one aligned mod-wide cycle with atomic fan-out;

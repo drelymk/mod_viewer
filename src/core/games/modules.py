@@ -17,6 +17,7 @@ from .formats import _ID_RE, _fail, _object
 
 # Slot order is the pipeline's execution order.
 LOAD_MOD_SLOTS = (
+    "toggle_discovery",   # [Key...] sections -> toggle cycles (runs inside per-INI analysis)
     "mesh_build",         # draw groups -> mesh payload, textures and geometry
     "asset_enrichment",   # Asset bindings, texture semantics and opacity
     "material_profiles",  # per-mesh material kind and shared profile table
@@ -33,6 +34,7 @@ LOAD_PACKAGE_MOD_SLOTS = (
 
 PIPELINES = MappingProxyType({
     "load_mod": MappingProxyType({
+        "toggle_discovery": frozenset({"static_patterns", "xxmi_simulation"}),
         "mesh_build": frozenset({"buffer_draws"}),
         "asset_enrichment": frozenset({"asset_folders"}),
         "material_profiles": frozenset({"material_kind_rules"}),
@@ -47,6 +49,7 @@ PIPELINES = MappingProxyType({
 
 DEFAULT_MODULES = MappingProxyType({
     "load_mod": MappingProxyType({
+        "toggle_discovery": "static_patterns",
         "mesh_build": "buffer_draws",
         "asset_enrichment": "asset_folders",
         "material_profiles": "material_kind_rules",

@@ -248,7 +248,7 @@ def test_mod_analysis_reuses_control_discovery_for_compute(tmp_path):
     path = tmp_path / "mod.ini"
     path.write_text("[Constants]\nglobal persist $Style = 0\n"
                     "[KeyStyle]\ntype = cycle\n$Style = 0,1\n", encoding="utf-8")
-    with patch("core.ini.analysis.extract_toggle_keys", wraps=toggles.extract_toggle_keys) as keys, \
+    with patch("app.mods.load_modules.default.extract_toggle_keys", wraps=toggles.extract_toggle_keys) as keys, \
          patch("core.ini.analysis.extract_menu_toggles", wraps=menu.extract_menu_toggles) as menus, \
          patch("core.ini.analysis.build_bool_alias_map", wraps=dnf.build_bool_alias_map) as aliases, \
          patch("core.ini.animation_clocks.build_bool_alias_map", side_effect=AssertionError("duplicate condition discovery")), \

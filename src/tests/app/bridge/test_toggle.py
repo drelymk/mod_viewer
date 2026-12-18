@@ -527,3 +527,22 @@ def test_automatic_toggle_binding_order_uses_all_staged_key_sections(api_root):
     assert toggle_api.next_toggle_key(api_root) == {"key": candidates[0]}
     with open(first, encoding="utf-8") as fh:
         assert fh.read() == "[KeyUtility]\nkey = '\nback = L\n"
+
+
+def test_simulated_cycle_rejects_edit_delete_and_record(api_root, monkeypatch):
+    from app.mods import load_modules
+
+    monkeypatch.setattr(load_modules, "pipeline_module",
+                        lambda game, pipeline, slot: "xxmi_simulation")
+    text = FIXTURE.replace("$\\Other\\Master\\Mode", "$Lower").replace(
+        "[Constants]", "[Constants]\nglobal $Lower = 0")
+    path = _fixture(api_root, "mod.ini", text)
+    original = edit_session.peek(api_root, path).to_bytes()
+    args = api_root, "mod.ini", "KeyUpper"
+    for result in (toggle_api.edit_toggle(*args, {"new_name": "Changed"}),
+                   toggle_api.delete_toggle(*args),
+                   toggle_api.get_record_positions(*args),
+                   toggle_api.record_toggle(*args, {}, [])):
+        assert "read-only" in result["error"]
+    assert edit_session.peek(api_root, path).to_bytes() == original
+    assert not edit_session.has_pending(api_root)

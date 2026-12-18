@@ -60,8 +60,11 @@ def details(doc):
     }
 
 
-def capturable_variables(doc):
-    """Local variables controlled by keys, menus, or recognized sliders."""
+def capturable_variables(doc, toggle_discovery=None):
+    """Local variables controlled by keys, menus, or recognized sliders.
+
+    ``toggle_discovery`` finds the key toggles; None uses the static extractor.
+    """
     sections = sections_from_document(doc)
     found = []
     seen = set()
@@ -72,7 +75,7 @@ def capturable_variables(doc):
             seen.add(low)
             found.append(name)
 
-    for info in extract_toggle_keys(sections).values():
+    for info in (toggle_discovery or extract_toggle_keys)(sections).values():
         if info.get("section", "").lower() == SECTION_NAME.lower():
             continue
         for name in info.get("vars", {}):
@@ -85,8 +88,8 @@ def capturable_variables(doc):
     return found
 
 
-def _snapshot_values(doc, snapshot):
-    allowed = capturable_variables(doc)
+def _snapshot_values(doc, snapshot, toggle_discovery=None):
+    allowed = capturable_variables(doc, toggle_discovery=toggle_discovery)
     supplied = {}
     for name, value in (snapshot or {}).items():
         raw = str(name).split("::")[-1].lstrip("$")
@@ -124,13 +127,13 @@ def _existing_condition(doc):
     return ""
 
 
-def add(doc, key_combo, back_combo, snapshot):
+def add(doc, key_combo, back_combo, snapshot, toggle_discovery=None):
     if doc.section(SECTION_NAME) is not None:
         raise ToggleEditError(f"[{SECTION_NAME}] already exists")
     key_combo = str(key_combo or "").strip()
     if not key_combo:
         raise ToggleEditError("a key binding is required")
-    captured = _snapshot_values(doc, snapshot)
+    captured = _snapshot_values(doc, snapshot, toggle_discovery)
     body = [f"[{SECTION_NAME}]"]
     condition = _existing_condition(doc)
     if condition:
@@ -177,9 +180,9 @@ def edit_binding(doc, key_combo, back_combo):
     return details(doc)
 
 
-def duplicate_positions(doc, snapshot, position=None):
+def duplicate_positions(doc, snapshot, position=None, toggle_discovery=None):
     current = details(doc)
-    captured = _snapshot_values(doc, snapshot)
+    captured = _snapshot_values(doc, snapshot, toggle_discovery)
     if position is not None:
         position = int(position)
         if position < 0 or position >= current["count"]:
@@ -210,15 +213,18 @@ def duplicate_positions(doc, snapshot, position=None):
     return duplicates
 
 
-def capture(doc, snapshot, position=None, allow_duplicate=False):
+def capture(doc, snapshot, position=None, allow_duplicate=False,
+            toggle_discovery=None):
     """Append a preset, or replace one existing position when supplied."""
     current = details(doc)
     if position is None and current["count"] >= MAX_PRESENTS:
         raise ToggleEditError(f"a PRESENT key can contain at most {MAX_PRESENTS} presents")
-    duplicates = duplicate_positions(doc, snapshot, position=position)
-    if duplicates and not allow_duplicate:
-        raise DuplicatePresentError(duplicates)
-    captured = _snapshot_values(doc, snapshot)
+    if not allow_duplicate:
+        duplicates = duplicate_positions(
+            doc, snapshot, position=position, toggle_discovery=toggle_discovery)
+        if duplicates:
+            raise DuplicatePresentError(duplicates)
+    captured = _snapshot_values(doc, snapshot, toggle_discovery)
     if position is not None:
         position = int(position)
         if position < 0 or position >= current["count"]:

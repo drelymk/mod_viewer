@@ -73,7 +73,8 @@ def _component_texture_bindings(section_info, table):
 def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
                 seen=None, extra_gating_vars=None, qualified_vars=None,
                 canonical_vars=None, resource_source=None, external_neutral=frozenset(),
-                handlers=HANDLER_IDS, unformatted_blend=None):
+                handlers=HANDLER_IDS, unformatted_blend=None,
+                toggle_discovery=extract_toggle_keys):
     """Analyze ``sections`` once and return all derived semantic models.
 
     Extractors accept the shared canonical spelling map so a normal load does
@@ -84,14 +85,14 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
 
     ``handlers`` limits the palette proofs to the enabled handler ids and
     ``unformatted_blend`` is the detected formats' Blend stride -> encoding map.
+    ``toggle_discovery`` can replace the static toggle extractor.
     """
     if canonical_vars is None:
         canonical_vars = canonical_var_names(sections)
     resources = (ResourceTable.normalize(resources) if resources is not None
                  else extract_resources(sections))
-    toggles = extract_toggle_keys(
-        sections, var_prefix=var_prefix, source=source,
-        canonical_vars=canonical_vars)
+    toggles = toggle_discovery(
+        sections, var_prefix=var_prefix, source=source, canonical_vars=canonical_vars)
     menu = extract_menu_toggles(
         sections, var_prefix=var_prefix, source=source,
         canonical_vars=canonical_vars, resources=resources)
