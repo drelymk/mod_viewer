@@ -338,7 +338,13 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
           const presetMirrorShown = s.getEnvironmentDebugState().mirror.presetShown;
           const presetGrass = s.getEnvironmentDebugState().grass.shown;
           const background = s.scene.backgroundNode;
+          const moving = s.getEnvironmentPreset().ambientMotion;
           const initial = {near:s.camera.near, far:s.camera.far, position:s.camera.position.clone()};
+          // Unclipped, just before: a moving sky (drifting clouds) moves on between
+          // this test's earlier screenshot and here, but not between these two frames.
+          s.renderer.render(s.scene, s.camera);
+          await s.renderer.backend.device.queue.onSubmittedWorkDone();
+          const framedFrame = s.renderer.domElement.toDataURL();
           s.camera.near = 0.00001; s.camera.far = 0.01; s.camera.updateProjectionMatrix();
           s.camera.position.addScalar(100);
           s.renderer.render(s.scene, s.camera);
@@ -356,15 +362,21 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
           return {procedural:background.isNode, isolated, picking, fog:s.scene.fog, rim:presetRim && rimFollows(),
             mirror:!presetMirror && mirror.shown && mirror.active, presetMirrorShown,
             grass:[presetGrass, s.getEnvironmentDebugState().grass.shown],
-            clippedFrame, origin:[rect.left,rect.top],
+            clippedFrame, framedFrame, moving, origin:[rect.left,rect.top],
             generations:s.getEnvironmentDebugState().totalPmremGenerationCount,
             restored:s.scene.background.isColor && s.scene.backgroundNode === window.__defaultBackdrop, active:s.getEnvironmentDebugState().environmentActive};
         }""", preset)
-        clipped_frame = result.pop('clippedFrame').split(',', 1)[1]
         left, top = result.pop('origin')
-        with Image.open(io.BytesIO(base64.b64decode(clipped_frame))) as image:
-            clipped_color = image.convert('RGB').getpixel((int(700-left), int(250-top)))
-        assert max(abs(a-b) for a, b in zip(expected_color, clipped_color)) <= 2, (preset, expected_color, clipped_color)
+
+        def frame_color(key):
+            with Image.open(io.BytesIO(base64.b64decode(result.pop(key).split(',', 1)[1]))) as image:
+                return image.convert('RGB').getpixel((int(700-left), int(250-top)))
+
+        clipped_color, framed_color = frame_color('clippedFrame'), frame_color('framedFrame')
+        assert max(abs(a-b) for a, b in zip(framed_color, clipped_color)) <= 2, (preset, framed_color, clipped_color)
+        # A still sky also matches the screenshot taken through the render pipeline earlier.
+        if not result.pop('moving'):
+            assert max(abs(a-b) for a, b in zip(expected_color, clipped_color)) <= 2, (preset, expected_color, clipped_color)
         assert result == {'procedural': True, 'isolated': True, 'picking': True, 'fog': None, 'rim': True, 'mirror': True,
                           'presetMirrorShown': preset == 'night', 'grass': [preset in ('outdoor', 'sunset'), False],
                           'generations': 5, 'restored': True, 'active': False}
@@ -1794,7 +1806,115 @@ def test_lawn_turf_shows_earth_between_blades_only_near_the_camera(viewer):
     assert near > far * 1.1, (near, far)
 
 
-def test_outdoor_water_moves_on_drawn_frames_or_with_ambient_motion(viewer):
+def test_night_sky_twinkles_streaks_clouds_the_moon_and_hums_its_neon(module_page):
+    result = module_page.evaluate("""async () => {
+      const T = await import('three/webgpu');
+      const {Fn, normalWorldGeometry, step, uniform, vec3} = await import('three/tsl');
+      const {ENVIRONMENT_PRESETS, createRoomBackdrop, nightSky, shootingStars} =
+        await import('./js/scene/environment.js');
+      const [width, height] = [256, 144];
+      const renderer = new T.WebGPURenderer();
+      renderer.setPixelRatio(1); renderer.setSize(width, height);
+      await renderer.init();
+      const target = new T.RenderTarget(width, height);
+      // The home view: level toward -z with a 45 degree vertical field.
+      const camera = new T.PerspectiveCamera(45, width / height, 0.1, 10);
+      camera.lookAt(0, 0, -1);
+      const time = uniform(0);
+      const scene = new T.Scene();
+      // The whole frame, or the red mean of its central 4x4 pixels toward `look`.
+      const draw = async (node, seconds = 0, look = null) => {
+        scene.backgroundNode = node; time.value = seconds;
+        const view = look ? camera.clone() : camera;
+        if (look) view.lookAt(...look);
+        renderer.setRenderTarget(target); renderer.render(scene, view); renderer.setRenderTarget(null);
+        if (!look) return renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height);
+        const centre = await renderer.readRenderTargetPixelsAsync(target, width / 2 - 2, height / 2 - 2, 4, 4);
+        return centre.filter((_, i) => i % 4 === 0).reduce((sum, value) => sum + value, 0) / 16;
+      };
+      const direction = normalWorldGeometry.normalize();
+      // Which way up the read rows run.
+      const sky = await draw(Fn(() => vec3(step(0, direction.y)))());
+      const skyRow = sky[(height - 1) * width * 4] > 128 ? 1 : -1;
+      const meteors = Fn(() => shootingStars(direction, time))();
+      const frames = [];
+      for (let i = 0; i <= 360; i += 1) {
+        const pixels = await draw(meteors, i / 10);
+        const lit = [];
+        for (let p = 0; p < width * height; p += 1)
+          if (pixels[p * 4] > 40) lit.push([p % width, Math.floor(p / width), pixels[p * 4]]);
+        frames.push(lit);
+      }
+      // Each run of lit frames is one shooting star.
+      const runs = [];
+      frames.forEach((lit, i) => {
+        if (!lit.length) return;
+        if (frames[i - 1]?.length) runs.at(-1).push(lit); else runs.push([lit]);
+      });
+      const elongation = (lit) => {
+        const n = lit.length, mx = lit.reduce((s, [x]) => s + x, 0) / n, my = lit.reduce((s, [, y]) => s + y, 0) / n;
+        let xx = 0, yy = 0, xy = 0;
+        for (const [x, y] of lit) { xx += (x - mx) ** 2; yy += (y - my) ** 2; xy += (x - mx) * (y - my); }
+        const mean = (xx + yy) / 2, spread = Math.sqrt(((xx - yy) / 2) ** 2 + xy ** 2);
+        return Math.sqrt((mean + spread) / Math.max(mean - spread, 1e-3));
+      };
+      const brightest = (lit) => lit.reduce((best, pixel) => (pixel[2] > best[2] ? pixel : best));
+      const streaks = runs.map(run => {
+        const longest = run.reduce((best, lit) => (lit.length > best.length ? lit : best));
+        const [first, last] = [brightest(run[0]), brightest(run.at(-1))];
+        return {seconds: run.length / 10, elongation: elongation(longest),
+          falls: (first[1] - last[1]) * skyRow > 0};
+      });
+      // Twinkle between two moments without a shooting star: stars change, the sky's mean does not.
+      const quiet = frames.findIndex((lit, i) => i >= 10 && !lit.length && !frames[i + 7]?.length);
+      const night = Fn(() => nightSky(direction, ENVIRONMENT_PRESETS.night.backdrop.night, time))();
+      const [a, b] = [await draw(night, quiet / 10), await draw(night, quiet / 10 + 0.7)];
+      const again = await draw(night, quiet / 10);
+      let changed = 0, sumA = 0, sumB = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        if (Math.abs(a[i] - b[i]) > 8) changed += 1;
+        sumA += a[i] + a[i + 1] + a[i + 2]; sumB += b[i] + b[i + 1] + b[i + 2];
+      }
+      // Clouds drift over the moon now and then; the room's neon glows hum, now and then stuttering.
+      const preset = ENVIRONMENT_PRESETS.night;
+      const room = createRoomBackdrop(preset, time);
+      const backdrop = Fn(() => room(direction))();
+      // Away from the moon (and the glows) only stars change: no cloud ever drifts there.
+      camera.lookAt(0, 0.35, 1);
+      const [early, late] = [await draw(backdrop, 0), await draw(backdrop, 90)];
+      camera.lookAt(0, 0, -1);
+      let farChanged = 0;
+      for (let i = 0; i < early.length; i += 4) if (Math.abs(early[i] - late[i]) > 8) farChanged += 1;
+      const moon = [];
+      for (let t = 0; t < 240; t += 4) moon.push(await draw(backdrop, t, preset.backdrop.night.moonDirection));
+      const [toward] = preset.backdrop.glows.map(({toward: [x, z]}) => [x, 0.11, z]);
+      const neon = [];
+      for (let t = 0; t < 60; t += 0.1) neon.push(await draw(backdrop, t, toward));
+      const median = [...neon].sort((x, y) => x - y)[neon.length >> 1];
+      renderer.dispose();
+      const clear = Math.max(...moon);
+      return {runs: runs.length, streaks, quiet, changed, mean: sumB / sumA,
+        repeatable: again.every((value, i) => value === a[i]),
+        moon: {dimmed: Math.min(...moon) / clear < 0.95, clear: moon.filter(v => v > clear - 3).length / moon.length,
+          farChanged: farChanged / (width * height)},
+        neon: {low: Math.min(...neon) / median, high: Math.max(...neon) / median,
+          wavers: new Set(neon.map(Math.round)).size}};
+    }""")
+    # A shooting star every several seconds, each a brief elongated streak falling toward the horizon.
+    assert 2 <= result['runs'] <= 12, result
+    assert all(s['seconds'] <= 1.2 and s['elongation'] > 2.5 and s['falls'] for s in result['streaks']), result
+    # Stars twinkle out of step: many change, the sky as a whole stays as bright, and a moment repeats exactly.
+    assert result['quiet'] > 0 and result['changed'] >= 10, result
+    assert 0.9 < result['mean'] < 1.1 and result['repeatable'], result
+    # A passing cloud dims the moon, which is clear most of the time; the rest of the sky stays cloudless.
+    assert result['moon']['dimmed'] and result['moon']['clear'] > 0.4, result
+    assert result['moon']['farChanged'] < 0.03, result
+    # The neon wavers gently and stutters at times, never dropping out or flaring.
+    assert result['neon']['wavers'] >= 5 and 0.45 < result['neon']['low'] < 0.85, result
+    assert result['neon']['high'] < 1.1, result
+
+
+def test_water_and_night_sky_move_on_drawn_frames_or_with_ambient_motion(viewer):
     page = _open_outdoor_fixture(viewer)
     page.evaluate("""async () => {
       const s = await import('./js/scene/scene.js');
@@ -1853,13 +1973,39 @@ def test_outdoor_water_moves_on_drawn_frames_or_with_ambient_motion(viewer):
     page.wait_for_timeout(100)
     assert_no_frames()
     motion(True)
-    page.evaluate("""async () => {
-      const s = await import('./js/scene/scene.js');
-      s.setEnvironmentPreset('studio');
-      while (s.getEnvironmentDebugState().preparationInFlight || s.getEnvironmentPreset().id !== 'studio')
-        await new Promise(resolve => setTimeout(resolve, 0));
-    }""")
+    def show(preset):
+        page.evaluate("""async id => {
+          const s = await import('./js/scene/scene.js');
+          s.setEnvironmentPreset(id);
+          while (s.getEnvironmentDebugState().preparationInFlight || s.getEnvironmentPreset().id !== id)
+            await new Promise(resolve => setTimeout(resolve, 0));
+        }""", preset)
+
+    sky = {'x': 340, 'y': 120, 'width': 600, 'height': 300}
+
+    def sky_moves(seconds):
+        def sky_shot():
+            with Image.open(io.BytesIO(page.screenshot(clip=sky))) as image:
+                return image.convert('L').tobytes()
+
+        page.evaluate("""async () => {
+          const s = await import('./js/scene/scene.js');
+          // Up into open sky, away from the model.
+          const {x, y, z} = s.camera.position;
+          s.controls.target.set(x, y + 0.35, z + 1); s.camera.lookAt(s.controls.target); s.controls.update();
+        }""")
+        before = sky_shot()
+        page.wait_for_timeout(seconds * 1000)
+        return sum(abs(a - b) > 8 for a, b in zip(before, sky_shot())) >= 5
+
+    # Sunset's clouds drift on the same clock.
+    show('sunset')
+    assert running() and sky_moves(2)
+    show('studio')
     assert not running()
+    # So do Night's stars, so the lease runs there too.
+    show('night')
+    assert running() and sky_moves(1)
 
 
 def test_close_zoom_surface_shadow_stays_smooth_without_redrawing_the_map(viewer):
