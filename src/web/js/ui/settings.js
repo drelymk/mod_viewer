@@ -204,6 +204,8 @@ export function initSettingsDialog() {
   $('settings-done').addEventListener('click', close);
   backdrop.addEventListener('click', (event) => {
     if (event.target === backdrop) close();
+    // A description tip inside a switch's row label must not flip the switch.
+    if (event.target.closest?.('.help-tip')) event.preventDefault();
   });
   document.addEventListener(
     'keydown',
@@ -219,7 +221,7 @@ export function initSettingsDialog() {
         close();
       } else if (event.key === 'Tab') {
         const controls = [
-          ...backdrop.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled)'),
+          ...backdrop.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), .help-tip'),
         ];
         const index = controls.indexOf(document.activeElement);
         const next = (index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length;

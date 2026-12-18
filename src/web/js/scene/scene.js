@@ -9,7 +9,7 @@ import { createCharacterShadowController } from './character-shadow-controller.j
 import { createEnvironmentController } from './environment.js';
 import { createKeyLightController } from './key-light-controller.js';
 import { resetOutlineProjectionReference, updateOutlineProjectionScale } from './outline-renderer.js';
-import { holdRendering, requestRender, setRenderCallback } from './render-scheduler.js';
+import { holdRendering, keepRendering, requestRender, setRenderCallback } from './render-scheduler.js';
 import { setCharacterShadowGeometryInvalidator, setCharacterShadowMapInvalidator } from './shadow-invalidation.js';
 import { createViewportRenderPipeline } from './viewport-render-pipeline.js';
 import { createViewGizmoController } from './view-gizmo-controller.js';
@@ -181,6 +181,7 @@ const environmentController = createEnvironmentController({
     applyEnvironmentLook();
     window.dispatchEvent(new Event(ENVIRONMENT_APPLIED_EVENT));
   },
+  keepRendering,
   // The outdoor presets' lawn builds its shaders before it first shows.
   precompile: precompileObject,
   precompileBackdrop: backdropPrecompiler.backdrop,
@@ -308,6 +309,11 @@ export function setEnvironmentPreset(id) {
 /** The shown environment preset. */
 export function getEnvironmentPreset() {
   return environmentController.getPreset();
+}
+
+/** Keep moving environment scenery (lawn, water) in motion when nothing else draws frames. */
+export function setAmbientMotion(enabled) {
+  environmentController.setAmbientMotion(enabled);
 }
 
 export function getEnvironmentDebugState() {

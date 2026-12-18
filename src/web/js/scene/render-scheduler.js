@@ -4,16 +4,25 @@ let renderCallback = null;
 let dirty = false;
 let frameId = null;
 let holds = 0;
+let keeps = 0;
+let lastRender = -Infinity;
+// A lease draws a frame only once none has drawn for this long (the wind clock's
+// step), so playback, which already draws at least as often, gets no extra frames.
+// The tolerance absorbs display-timing jitter.
+const KEPT_INTERVAL = 1000 / 30 - 2;
 
 function schedule() {
   if (frameId !== null || !renderCallback || holds) return;
-  frameId = requestAnimationFrame(() => {
+  frameId = requestAnimationFrame((now) => {
     frameId = null;
     // A frame requested before a hold began waits for its release.
-    if (!renderCallback || !dirty || holds) return;
-    dirty = false;
-    renderCallback();
-    if (dirty) schedule();
+    if (!renderCallback || holds) return;
+    if (dirty || (keeps && now - lastRender >= KEPT_INTERVAL)) {
+      dirty = false;
+      lastRender = now;
+      renderCallback();
+    }
+    if (dirty || keeps) schedule();
   });
 }
 
@@ -33,7 +42,21 @@ export function holdRendering() {
     if (released) return;
     released = true;
     holds -= 1;
-    if (!holds && dirty) schedule();
+    if (!holds && (dirty || keeps)) schedule();
+  };
+}
+
+/** Keep frames drawing, 30 a second when nothing else draws (a hold still pauses them),
+ * until the returned release is called; leases nest, and releasing twice is harmless.
+ * For scenery that moves on its own. */
+export function keepRendering() {
+  keeps += 1;
+  schedule();
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    keeps -= 1;
   };
 }
 

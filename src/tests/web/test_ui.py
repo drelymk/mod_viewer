@@ -1318,6 +1318,44 @@ def test_hide_panels_toggle_docks_panels_by_default_and_persists(viewer):
     restored.wait_for_function("getComputedStyle(document.getElementById('left-dock')).opacity === '0'")
 
 
+def test_ambient_motion_setting_saves_and_restores_on_the_environment(viewer):
+    page = viewer({'fixture-01': model_payload()})
+    state = ("async () => (await import('./js/scene/scene.js'))"
+             ".getEnvironmentDebugState().ambientMotion.enabled")
+    page.locator('#settings-btn').click()
+    switch = page.locator('#settings-ambient-motion')
+    assert not switch.is_checked()
+    assert page.evaluate(state) is False
+    # Descriptions are "?" tips only (as Default animation's), and clicking one flips no switch.
+    assert page.evaluate("""() => {
+      const dialog = document.getElementById('settings-dialog');
+      const tips = [...dialog.querySelectorAll('.help-tip')];
+      return {
+        tips: tips.map(tip => tip.id),
+        described: tips.every(tip => tip.title && tip.getAttribute('aria-label') === tip.title),
+        // Status and error lines are not descriptions.
+        text: [...dialog.querySelectorAll('.modal-field-hint:not([role])')].filter(hint => hint.checkVisibility())
+          .map(hint => hint.textContent),
+      };
+    }""") == {
+        'tips': ['settings-ambient-motion-description', 'settings-auto-restore-description',
+                 'settings-auto-load-description', 'settings-game-folders-description'],
+        'described': True,
+        'text': ['Changes are saved automatically.'],
+    }
+    page.locator('#settings-ambient-motion-description').click()
+    assert not switch.is_checked()
+    assert bridge_calls(page, 'preferencesSave') == []
+    switch.check()
+    page.wait_for_function('window.__bridge.calls.some(call => call.name === "preferencesSave")')
+    assert bridge_calls(page, 'preferencesSave') == [[{'ambientMotion': True}]]
+    assert page.evaluate(state) is True
+
+    restored = viewer({'fixture-01': model_payload()}, preferences={'ambientMotion': True})
+    restored.wait_for_function("document.getElementById('settings-ambient-motion').checked")
+    assert restored.evaluate(state) is True
+
+
 def test_library_folder_context_menus_open_native_folders_without_loading(viewer):
     page = viewer({}, native={
         'folders': {'folders': [{'name': 'Library', 'path': 'root-01', 'exists': True}]},

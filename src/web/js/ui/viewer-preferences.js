@@ -3,6 +3,7 @@
 import { activeMeshes, toggleSmoothShading, toggleToonShading, toggleWireframe } from '../mesh/visibility.js';
 import {
   getBloomEnabled,
+  setAmbientMotion,
   setAmbientOcclusionStrength,
   setBloomEnabled,
   setKeyLightIntensity,
@@ -46,6 +47,7 @@ export function initViewerPreferences({ applyEnvironmentPreset, syncToolControls
   };
   const readBoolean = (name) =>
     name === 'bloom' ? getBloomEnabled() : $(booleanTools[name][0]).getAttribute('aria-pressed') === 'true';
+  const ambientMotion = $('settings-ambient-motion');
   const persistence = createPreferencePersistence({
     getMethod: 'get_viewer_preferences',
     setMethod: 'set_viewer_preferences',
@@ -67,6 +69,10 @@ export function initViewerPreferences({ applyEnvironmentPreset, syncToolControls
         syncToolControls();
       } else if (name === 'panelAutoHide') {
         setPanelAutoHide(value);
+      } else if (name === 'ambientMotion') {
+        if (typeof value !== 'boolean') return;
+        ambientMotion.checked = value;
+        setAmbientMotion(value);
       } else if (name === 'leftDockWidth') {
         setDockWidth('left', value);
       } else if (name === 'rightDockWidth') {
@@ -80,6 +86,10 @@ export function initViewerPreferences({ applyEnvironmentPreset, syncToolControls
       persistence.change(name, readBoolean(name));
     });
   }
+  ambientMotion.addEventListener('change', () => {
+    setAmbientMotion(ambientMotion.checked);
+    persistence.change('ambientMotion', ambientMotion.checked);
+  });
   window.addEventListener(LANGUAGE_CHANGED, () => {
     const button = $('grid-btn');
     const label = t('render.grid', {

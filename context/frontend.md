@@ -144,7 +144,8 @@
   floor-coloured parts in front of the model merge into a raised slab of ground its
   feet seem to sink into. Lawn
   and water share one wind clock (`createWindClock`) that advances only on frames already
-  drawn (one step at most after a pause), so neither schedules frames.
+  drawn (one step at most after a pause), so neither schedules frames; Ambient motion's
+  `keepRendering` lease (preset `ambientMotion`) adds 30/s only where no other frame drew.
   The turf floor matches the blades' colour and starts its haze where they end. The lawn
   is an island: blades and floor (`water.js`) share one shore and beach-width formula
   (JS and TSL forms in `grass-field.js`), so blades thin exactly where the turf gives way

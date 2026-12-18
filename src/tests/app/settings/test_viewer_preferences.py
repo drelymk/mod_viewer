@@ -25,7 +25,7 @@ def test_viewer_preferences_explicit_lifecycle_preserves_other_config(tmp_path):
         "toonShading": True, "grid": False, "smoothShading": False,
         "textureMode": "diffuse", "keyLightIntensity": 0.75,
         "navigationGizmo": False, "autoRestoreMissingAssetParts": True,
-        "panelAutoHide": True, "panelOpacity": 0, "language": "es",
+        "panelAutoHide": True, "ambientMotion": True, "panelOpacity": 0, "language": "es",
         "autoLoadWeight": True, "autoLoadRig": False, "autoLoadAnimation": True,
         "leftDockWidth": 400, "rightDockWidth": 500,
     }
@@ -42,7 +42,7 @@ def test_viewer_preferences_explicit_lifecycle_preserves_other_config(tmp_path):
         "toonShading": False, "grid": True, "smoothShading": True,
         "textureMode": "all", "keyLightIntensity": 1,
         "navigationGizmo": True, "autoRestoreMissingAssetParts": False,
-        "panelAutoHide": False, "panelOpacity": 58, "language": "en",
+        "panelAutoHide": False, "ambientMotion": False, "panelOpacity": 58, "language": "en",
         "autoLoadWeight": False, "autoLoadRig": False, "autoLoadAnimation": False,
         "leftDockWidth": 338, "rightDockWidth": 316,
     }
