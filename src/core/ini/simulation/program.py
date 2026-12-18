@@ -60,7 +60,10 @@ def f32(value):
     """Round to the float32 3DMigoto stores; non-finite values are unknown."""
     if value is UNKNOWN or not math.isfinite(value):
         return UNKNOWN
-    rounded = struct.unpack("f", struct.pack("f", value))[0]
+    try:
+        rounded = struct.unpack("f", struct.pack("f", value))[0]
+    except OverflowError:
+        return UNKNOWN
     return rounded if math.isfinite(rounded) else UNKNOWN
 
 
@@ -84,17 +87,7 @@ def sscanf_float(text):
 def split_cycle(text):
     """``KeyOverrideCycleParam::next``: entries end at a comma or the end of the
     text, so a trailing comma adds no entry while ``1,,0`` keeps a blank one."""
-    out, ptr, text = [], 0, text or ""
-    while ptr < len(text):
-        while ptr < len(text) and text[ptr] == " ":
-            ptr += 1
-        start = ptr
-        while ptr < len(text) and text[ptr] != ",":
-            ptr += 1
-        out.append(text[start:ptr].rstrip(" "))
-        if ptr < len(text):
-            ptr += 1
-    return out
+    return [part.strip(" ") for part in text.removesuffix(",").split(",")] if text else []
 
 
 # -- expressions ---------------------------------------------------------------
@@ -105,7 +98,7 @@ def _binary(fn, zero_guard=False):
             a, b = left(st), right(st)
             if a is UNKNOWN or b is UNKNOWN or (zero_guard and b == 0):
                 return UNKNOWN
-            return fn(a, b)
+            return f32(fn(a, b))
         return run
     return op
 
@@ -135,7 +128,7 @@ def _operand(node, reads):
         except ValueError:
             name = "@" + text.casefold()     # ini parameter or runtime word (time, ...)
         else:
-            value = -value if negative else value
+            value = f32(-value if negative else value)
             return lambda st: value
     reads.add(name)
     if negative:
@@ -231,6 +224,7 @@ def parse_block(lines, section):
     root, ifs = [], []
     stack = [root]
     constants = section == "constants"
+    open_index = 0
     for raw in lines:
         command = parse_command_line(str(raw))
         line, phase = command.text, command.phase
@@ -243,7 +237,9 @@ def parse_block(lines, section):
                 line = f"${match.group(1)} = {match.group(2) if match.group(2) is not None else '0'}"
                 low = line.casefold()
         if low.startswith("if ") or low.startswith("if\t"):
-            node = {"t": "if", "br": [[line[2:].strip(), []]], "parent": stack[-1]}
+            if not ifs:
+                open_index = len(root)
+            node = {"t": "if", "br": [[line[2:].strip(), []]]}
             stack[-1].append(node)
             ifs.append(node)
             stack.append(node["br"][0][1])
@@ -291,7 +287,7 @@ def parse_block(lines, section):
             # Draws and bindings change no variable; kept only to find draw gates.
             stack[-1].append({"t": "effect", "phase": phase or "pre"})
     if ifs:
-        ifs[0]["parent"].remove(ifs[0])
+        del root[open_index:]
     return root
 
 
@@ -363,9 +359,10 @@ def presets(spec):
     for index in range(count):
         values = []
         for var, entries in lists.items():
-            parsed = sscanf_float(entries[0] if first_only and entries else pick(entries, index))
-            if parsed is not None and f32(parsed) is not UNKNOWN:
-                values.append((var, f32(parsed)))
+            parsed = sscanf_float(pick(entries, index))
+            value = UNKNOWN if parsed is None else f32(parsed)
+            if value is not UNKNOWN:
+                values.append((var, value))
         out.append(Preset(tuple(values),
                           spec.condition if first_only else pick(conditions, index),
                           spec.run if first_only else pick(runs, index)))

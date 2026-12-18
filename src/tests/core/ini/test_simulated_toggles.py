@@ -192,10 +192,8 @@ endif
 
 
 def test_key_inert_at_rest_cycles_after_its_precondition_and_reset_keys_drop():
-    context = {}
-    simulation_discovery.simulate_keys(_sections(_FORM), context=context)
-    assert context["KeyTop"] == ["needs a press of [KeyForm] first",
-                                 "after [KeyForm]: different cycle"]
+    outcomes = simulation_discovery.simulate_keys(_sections(_FORM))
+    assert outcomes["KeyTop"] == ("cycle", ["top"], [(0.0,), (1.0,), (2.0,)])
     found = _vars(_FORM)
     assert found["KeyForm"] == {"form": ["0", "1"]}
     assert found["KeyTop"] == {"top": ["0", "1", "2"]}
@@ -211,6 +209,37 @@ def test_repeated_fixed_or_overwritten_presets_are_not_cycles(values, frame):
     text = ("[Constants]\nglobal $part = 0\n[KeyPart]\nkey = p\ntype = cycle\n"
             f"$part = {values}\n{frame}" + _body("$part == 1"))
     assert not _discover(text)
+
+
+@pytest.mark.parametrize("default,values", [("0", "0,1,2"), ("0", "0,1,0"), ("2", "0,1,2")])
+def test_nonwrapping_keys_keep_presets_even_when_the_slot_latches(default, values):
+    sections = _sections(
+        f"[Constants]\nglobal $Part = {default}\n[KeyPart]\nkey = k\nback = l\ntype = cycle\n"
+        f"wrap = false\n$Part = {values}\n" + _body("$Part == 1"))
+    assert discover_toggles(sections) == extract_toggle_keys(sections)
+
+
+def test_simulated_cycle_keeps_draw_columns_added_by_the_key_command():
+    text = ("[Constants]\nglobal $style = 0\nglobal $trim = 0\n"
+            "[KeyStyle]\nkey = k\ntype = cycle\n$style = 0,1\nrun = CommandListTrim\n"
+            "[CommandListTrim]\n$trim = 1 - $trim\n"
+            + _body("$style == 1", "$trim == 1"))
+    entry = _discover(text)["KeyStyle"]
+    assert entry["vars"] == {"style": ["0", "1"], "trim": ["0", "1"]}
+    assert entry["readonly"]
+
+
+def test_key_condition_compares_fractional_literals_at_float32_precision():
+    text = _PULSE_MENU.replace("global $flag = 0", "global $enabled = 0.1\nglobal $flag = 0")
+    text = text.replace("condition = $\\Pack\\Master\\swapvar == 2",
+                        "condition = $enabled == 0.1")
+    assert _vars(text)["KeyCollar"]["collar"] == ["0", "1", "0", "1"]
+
+
+def test_active_variant_guard_requires_agreement_across_firing_overrides():
+    text = _PULSE_MENU + "\n" + _body("$collar == 1").replace(
+        "TextureOverrideBody", "TextureOverrideOther")
+    assert "KeyCollar" not in _discover(text)
 
 
 def test_matching_static_cycles_stay_editable_and_undecided_keys_fall_back():

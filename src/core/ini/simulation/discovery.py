@@ -21,7 +21,7 @@ from ..sections import canonical_var_names, line_source
 from ..toggles import _toggle_entry, extract_toggle_keys
 from .machine import Abort, Machine
 from .program import (
-    MISSING, UNKNOWN, f32, format_value, global_initial_values, sscanf_float)
+    MISSING, UNKNOWN, f32, format_value, global_initial_values, parse_key)
 
 MAX_PRESSES = 64
 KEY_WORK_BUDGET = 2_000_000
@@ -34,7 +34,9 @@ _GEOMETRY = re.compile(r"(?:vb\d+|ib|this|draw(?:indexed)?|handling|match_first_
 _RUN = re.compile(r"run\s*=\s*(.+?)\s*$", re.I)
 _PHASE = re.compile(r"^(?:pre|post)\s+", re.I)
 _DRAW_TYPE = re.compile(r"draw_type\s*[!=]=\s*(\d+)", re.I)
-_OUTER_GUARD = re.compile(r"if\s+\$(\\[\w\\]+)\s*==\s*(-?[\d.]+)", re.I)
+_OUTER_GUARD = re.compile(r"if\s+\$(\\[\w\\]+)\s*==\s*"
+                          r"([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)", re.I)
+_OVERRIDE_METADATA = re.compile(r"(?:hash|match_\w+)\s*=", re.I)
 
 
 def namespaced_initial_globals(namespace, sections):
@@ -87,28 +89,40 @@ def _draw_types(sections):
     return sorted(kinds) or [2.0]
 
 
-def _outer_guards(sections):
-    seen = {}
-    for name, lines in sections.items():
-        if not name.casefold().startswith("textureoverride"):
-            continue
-        first = next((str(line).strip() for line in lines
-                      if str(line).strip().casefold().startswith("if ")), "")
-        match = _OUTER_GUARD.fullmatch(first)
-        if match:
-            value = sscanf_float(match.group(2))
-            if value is not None:
-                seen.setdefault(match.group(1).casefold(), set()).add(value)
-    return {var: values.pop() for var, values in seen.items() if len(values) == 1}
+def _outer_guard(lines):
+    commands = [_PHASE.sub("", str(line).strip()).casefold() for line in lines]
+    commands = [line for line in commands if line and not _OVERRIDE_METADATA.match(line)]
+    match = _OUTER_GUARD.fullmatch(commands[0]) if commands else None
+    if not match:
+        return None
+    depth = 1
+    for index, line in enumerate(commands[1:], start=1):
+        if line.startswith(("if ", "if\t")):
+            depth += 1
+        elif line == "endif":
+            depth -= 1
+            if depth == 0 and index == len(commands) - 1:
+                return match.group(1), f32(float(match.group(2)))
+        elif depth == 1 and line.split(maxsplit=1)[0] in ("else", "elif"):
+            return None
+        if depth == 0:
+            return None
+    return None
 
 
-def _assumptions(sections, mod_globals):
+def _assumptions(sections, draw_sections, mod_globals):
     assume = {}
     for var, text in (mod_globals or {}).items():
-        value = sscanf_float(text)
-        if value is not None and f32(value) is not UNKNOWN:
-            assume[str(var).casefold()] = f32(value)
-    assume.update(_outer_guards(sections))
+        try:
+            value = f32(float(text))
+        except ValueError:
+            continue
+        if value is not UNKNOWN:
+            assume[var.casefold()] = value
+    guards = {_outer_guard(lines) for name, lines in sections.items()
+              if name.casefold() in draw_sections}
+    if len(guards) == 1 and None not in guards:
+        assume.update(guards)
     return assume
 
 
@@ -129,7 +143,7 @@ def _key_cycle(machine, name, start, draw_vars):
     machine.work = 0
     st = dict(start)
     seen, states, volatile_all = {}, [], set()
-    for _ in range(MAX_PRESSES):
+    for _ in range(MAX_PRESSES + 1):
         st, volatile = machine.settle(st, press=name)
         volatile_all |= volatile
         snap = frozenset((var, value) for var, value in st.items()
@@ -166,7 +180,7 @@ def _key_cycle(machine, name, start, draw_vars):
     return changing, tuples
 
 
-def simulate_keys(sections, mod_globals=None, *, context=None):
+def simulate_keys(sections, mod_globals=None):
     """Return ``{key section: outcome}``.
 
     Outcomes: ``("cycle", vars, tuples)``, ``("fixed",)`` for a key that only
@@ -177,24 +191,26 @@ def simulate_keys(sections, mod_globals=None, *, context=None):
             and name.casefold() != _RESERVED]
     if not keys:
         return {}
-    machine = Machine(sections, draw_sections=_firing_overrides(sections),
+    draw_sections = _firing_overrides(sections)
+    machine = Machine(sections, draw_sections=draw_sections,
                       draw_types=_draw_types(sections),
-                      assume=_assumptions(sections, mod_globals),
+                      assume=_assumptions(sections, set(draw_sections), mod_globals),
                       work_budget=KEY_WORK_BUDGET)
     draw_vars = set()
     for section in machine.draw_sections:
         for phase in ("pre", "post"):
             draw_vars |= machine.effect_gates(section, phase)[1]
     draw_vars = {var for var in draw_vars if not var.startswith(("\\", "@", "#"))}
-    total = [0]
+    total_work = 0
 
     def cycle_of(name, start):
-        if total[0] > INI_WORK_BUDGET:
+        nonlocal total_work
+        if total_work >= INI_WORK_BUDGET:
             raise Abort("simulation budget for this INI exhausted")
         try:
             return _key_cycle(machine, name, start, draw_vars)
         finally:
-            total[0] += machine.work
+            total_work += machine.work
 
     try:
         machine.slice(draw_vars)
@@ -207,11 +223,16 @@ def simulate_keys(sections, mod_globals=None, *, context=None):
     except Abort as error:
         return {name: ("undecided", str(error)) for name in keys}
 
-    outcomes, origins = {}, {}
+    outcomes = {}
     for name in keys:
         spec = machine.keys[name]
+        presets = machine.presets[name]
         if not spec.key and not spec.back:
             outcomes[name] = ("undecided", "no key binding")
+            continue
+        # A latched slot can hide reachable presets from repeated forward presses.
+        if spec.type == "cycle" and not spec.wrap and len(set(presets)) > 1:
+            outcomes[name] = ("undecided", "non-wrapping preset sequence")
             continue
         if any(var.startswith("\\") for var in machine.key_writes(name)):
             outcomes[name] = ("undecided", "cross-INI write")
@@ -221,7 +242,6 @@ def simulate_keys(sections, mod_globals=None, *, context=None):
         except Abort as error:
             outcomes[name] = ("undecided", str(error))
             continue
-        presets = machine.presets[name]
         if changing is None or (not changing and spec.type == "cycle" and presets
                                 and presets[0].values and not presets[0].run
                                 and all(p == presets[0] for p in presets)):
@@ -235,18 +255,18 @@ def simulate_keys(sections, mod_globals=None, *, context=None):
     # moves nothing able to reach what the key can drive cannot wake it.
     pressed = {}
 
-    def after(home, other):
-        key = (id(home), other)
-        if key not in pressed:
-            if total[0] > INI_WORK_BUDGET:
+    def after(other):
+        nonlocal total_work
+        if other not in pressed:
+            if total_work >= INI_WORK_BUDGET:
                 raise Abort("simulation budget for this INI exhausted")
             machine.work = 0
             try:
-                st, _volatile = machine.settle(dict(home), press=other)
-                pressed[key] = (st, _moved(home, st))
+                st, _volatile = machine.settle(dict(base), press=other)
+                pressed[other] = (st, _moved(base, st))
             finally:
-                total[0] += machine.work
-        return pressed[key]
+                total_work += machine.work
+        return pressed[other]
 
     for name, outcome in outcomes.items():
         if outcome[0] != "inert":
@@ -263,7 +283,7 @@ def simulate_keys(sections, mod_globals=None, *, context=None):
                     or other.casefold() == _RESERVED:
                 continue
             try:
-                start, moved = after(base, other)
+                start, moved = after(other)
                 if not moved & reach:
                     continue
                 changing, tuples = cycle_of(name, start)
@@ -272,35 +292,12 @@ def simulate_keys(sections, mod_globals=None, *, context=None):
                 continue
             if changing:
                 outcomes[name] = ("cycle", changing, tuples)
-                origins[name] = start
-                if context is not None:
-                    context.setdefault(name, []).append(f"needs a press of [{other}] first")
                 break
             fixed = fixed or changing is None
         else:
             if fixed and not uncertain:
                 outcomes[name] = ("fixed",)
 
-    # Optional pairwise diagnostics do not change the at-rest panel cycle.
-    if context is not None:
-        cycles = [name for name, result in outcomes.items() if result[0] == "cycle"]
-        for name in cycles:
-            _, variables, rows = outcomes[name]
-            reach = machine.influence(name, draw_vars | set(variables))
-            for other in cycles:
-                if other == name:
-                    continue
-                try:
-                    start, moved = after(origins.get(name, base), other)
-                    if not moved & reach:
-                        continue
-                    changed, loop = cycle_of(name, start)
-                    if changed == variables and _rotations_equal(rows, loop):
-                        continue
-                    reason = "different cycle"
-                except Abort as error:
-                    reason = str(error)
-                context.setdefault(name, []).append(f"after [{other}]: {reason}")
     return outcomes
 
 
@@ -339,9 +336,7 @@ def _static_tuples(entry, var_prefix):
 
 
 def _confirms(static_entry, var_prefix, changing, tuples):
-    """True when the simulated loop, seen through the static entry's own
-    variables, is the static loop (derived variables the app already models
-    through aliases and state rules may come along)."""
+    """True when the static entry accounts for the simulated tuple."""
     known = _static_tuples(static_entry, var_prefix) if static_entry else None
     if known is None:
         return False
@@ -349,37 +344,22 @@ def _confirms(static_entry, var_prefix, changing, tuples):
     # Command-driven cycles can omit bookkeeping that never changes.
     moving = [i for i, var in enumerate(order)
               if len({row[i] for row in static_rows}) > 1 or var in changing]
-    if not all(order[i] in changing for i in moving):
+    if [order[i] for i in moving] != changing:
         return False
-    positions = [changing.index(order[i]) for i in moving]
-    projected = [tuple(row[p] for p in positions) for row in tuples]
     static_moving = [tuple(row[i] for i in moving) for row in static_rows]
-    return _rotations_equal(static_moving, projected)
+    return _rotations_equal(static_moving, tuples)
 
 
 def _simulated_entry(sections, name, changing, tuples, canon, var_prefix, source):
     lines = sections[name]
-    spec_key = spec_back = ""
-    spelling = {}
-    for raw in lines:
-        lhs, sep, value = str(raw).partition("=")
-        low = lhs.strip().casefold()
-        if not sep:
-            continue
-        if low == "key" and not spec_key:
-            spec_key = value.strip()
-        elif low == "back" and not spec_back:
-            spec_back = value.strip()
-        elif lhs.strip().startswith("$"):
-            authored = lhs.strip()[1:].strip()
-            spelling[authored.casefold()] = authored
-    src = next((line_source(raw) for raw in lines), None)
+    spec = parse_key(name, lines)
+    src = line_source(lines[0]) if lines else None
     cvars = {}
     for position, var in enumerate(changing):
-        spelled = canon.get(var, spelling.get(var, var))
+        spelled = canon.get(var, spec.spelling.get(var, var))
         key = f"{var_prefix}{spelled}" if var_prefix else spelled
         cvars[key] = [format_value(row[position]) for row in tuples]
-    return _toggle_entry(name, spec_key, spec_back, cvars, source, src, readonly=True)
+    return _toggle_entry(name, spec.key, spec.back, cvars, source, src, readonly=True)
 
 
 def discover_toggles(sections, var_prefix=None, source=None, canonical_vars=None,

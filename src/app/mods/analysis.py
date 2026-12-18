@@ -3,6 +3,7 @@
 import os
 import re
 from collections import Counter
+from functools import partial
 from dataclasses import dataclass, field
 
 from core.geometry.semantics import deduplicate_draws
@@ -363,19 +364,18 @@ def _detect_game(section_maps):
     return resolve_game_detection(game_evidence, runtime_evidence, texture_api_evidence)
 
 
+def _bind_toggle_discovery(detection, entries, module_id=None):
+    module = (load_modules.module("toggle_discovery", module_id) if module_id
+              else load_modules.resolve(detection, "toggle_discovery"))
+    return partial(module.discover, mod_globals=_mod_globals(entries))
+
+
 def toggle_discovery_for_documents(documents):
     """Bind the detected game's discovery to the current staged globals."""
     entries = [(extract_ini_namespace(document=doc), sections_from_document(doc))
                for doc in documents]
     detection = _detect_game(sections for _, sections in entries)
-    module = load_modules.resolve(detection, "toggle_discovery")
-    mod_globals = _mod_globals(entries)
-
-    def discover(sections):
-        return module.discover(sections, canonical_vars=canonical_var_names(sections),
-                               mod_globals=mod_globals)
-
-    return discover
+    return _bind_toggle_discovery(detection, entries)
 
 
 def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
@@ -464,11 +464,9 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
     detection = _detect_game(record["sections"] for record in ini_records)
     handlers = enabled_handlers(detection)
     unformatted_blend = enabled_unformatted_blend(detection)
-    discovery = (load_modules.module("toggle_discovery", toggle_discovery_id)
-                 if toggle_discovery_id
-                 else load_modules.resolve(detection, "toggle_discovery"))
-    mod_globals = _mod_globals((record["namespace"], record["sections"])
-                               for record in ini_records)
+    discovery = _bind_toggle_discovery(
+        detection, ((record["namespace"], record["sections"]) for record in ini_records),
+        toggle_discovery_id)
 
     for record in ini_records:
         ini_path = record["ini_path"]
@@ -485,7 +483,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
             canonical_vars=record["canonical_vars"], resource_source=resource_source,
             external_neutral=external_neutral, handlers=handlers,
             unformatted_blend=unformatted_blend,
-            toggle_discovery=discovery.discover, mod_globals=mod_globals)
+            toggle_discovery=discovery)
         compute = discover_compute_animations(
             secs, resources, mod_dir=folder_path, ini_path=ini_path,
             source=source, var_prefix=var_prefix,
