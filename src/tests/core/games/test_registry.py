@@ -395,6 +395,31 @@ _MINIMAL = {"schema": 1, "id": "examplegame", "label": "Example Game", "formats"
                  "unknown controls module", id="module-from-another-slot"),
     pytest.param(lambda d: d.update(modules={"load_mod": {"controls": 3}}),
                  "modules.load_mod.controls", id="module-id-not-text"),
+    pytest.param(lambda d: d.update(modules={"load_package_mod": {"package_index": "made_up"}}),
+                 "unknown package_index module", id="unknown-package-module"),
+    pytest.param(lambda d: d.update(modules={"load_package_mod": {"package_index": "unreal_iostore"}}),
+                 "modules.load_package_mod", id="package-module-without-package-mods"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           "extraction": "nte",
+                                           "package_mods": {"content_root": "AB/Content/"}}),
+                 "modules.load_package_mod", id="package-mods-without-package-module"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           "package_mods": {"content_root": "AB/Content/"}}),
+                 "asset.package_mods", id="package-mods-without-extraction"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "hash_components",
+                                           "index_dialect": "gimi", "extraction": "gi",
+                                           "package_mods": {"content_root": "AB/Content/"}}),
+                 "asset.package_mods", id="package-mods-on-hash-layout"),
+    pytest.param(lambda d: d.update(
+        asset={"type": "XMI", "layout": "component_metadata", "extraction": "nte",
+               "package_mods": {"content_root": "../Content/"}},
+        modules={"load_package_mod": {"package_index": "unreal_iostore"}}),
+        "asset.package_mods.content_root", id="package-mods-bad-content-root"),
+    pytest.param(lambda d: d.update(
+        asset={"type": "XMI", "layout": "component_metadata", "extraction": "nte",
+               "package_mods": {"content_root": "AB/Content/", "bogus": 1}},
+        modules={"load_package_mod": {"package_index": "unreal_iostore"}}),
+        "asset.package_mods.bogus", id="package-mods-unknown-key"),
 ])
 def test_invalid_profiles_are_rejected(tmp_path, mutate, fragment):
     data = dict(_MINIMAL)
@@ -530,3 +555,22 @@ def test_duplicate_texture_namespace_names_both_formats(tmp_path):
 
     message = str(excinfo.value)
     assert "alpha.json" in message and "beta.json" in message
+
+
+def test_package_mod_pipeline_defaults_to_none_and_nte_declares_its_modules():
+    from core.games import modules as game_modules
+    from core.games.registry import package_mod_profiles
+
+    defaults = game_modules.DEFAULT_MODULES["load_package_mod"]
+    assert tuple(defaults) == game_modules.LOAD_PACKAGE_MOD_SLOTS
+    assert set(defaults.values()) == {"none"}
+    assert [profile.id for profile in package_mod_profiles()] == ["nte"]
+    nte = game_profile("nte")
+    assert dict(nte.modules["load_package_mod"]) == {
+        "package_index": "unreal_iostore", "asset_link": "extraction_source",
+        "model_build": "extraction_overlay"}
+    assert nte.asset.package_mods.content_root == "HT/Content/"
+    for profile in game_profiles():
+        if profile.id != "nte":
+            assert dict(profile.modules["load_package_mod"]) == dict(defaults)
+            assert profile.asset is None or profile.asset.package_mods is None

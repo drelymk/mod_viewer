@@ -987,12 +987,13 @@ def _physics_fields(physics):
     return dict(physics_bones=bones, **({"physics_settings": settings} if settings else {}))
 
 
-def _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics, export_targets, name):
+def _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics, export_targets, name,
+                    by_name=False):
     """Install a skin's rig and a pointer to the extracted original on its Skeleton; the clips stay there.
 
     The face morph weights come with the original's clips, but a skin is its own mesh with its own capture, so
     its morph targets are extracted from that mesh (``export_targets(directory)``) and bind to its own vertices."""
-    link, offered = skin_reuse.find_original(root, originals(), skeleton, rig, name)
+    link, offered = skin_reuse.find_original(root, originals(), skeleton, rig, name, by_name=by_name)
     output.mkdir(parents=True, exist_ok=True)
     library = output / "Animation"
     library.mkdir()
@@ -1018,7 +1019,12 @@ def _reuse_original(root, asset, output, rig, previous, validated_morphs, skelet
     return report
 
 
-def build(client, root, record, output, query, progress, cancel, index=None, *, layout, originals=None):
+def build(client, root, record, output, query, progress, cancel, index=None, *, layout, originals=None,
+          originals_root=None, always_reuse=False):
+    """Rig and animations for the Asset *record* of *root*.
+
+    ``originals_root`` is the Asset Folder holding the extracted originals (default *root*); ``always_reuse`` plays
+    the original's clips even for a mesh on its own Skeleton (a modded original mesh converts nothing)."""
     validated_morphs = set()
     asset = Path(root) / record["path"]
     captured, fingerprints = capture(root, record)
@@ -1110,10 +1116,10 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                              normals=layout.morph_normals)
 
     # A game that offers extracted originals reuses them for a mesh on another character folder's Skeleton.
-    if originals is not None and skin_reuse.borrows(skeleton, mesh_package):
+    if originals is not None and (always_reuse or skin_reuse.borrows(skeleton, mesh_package)):
         # Named for the character whose Skeleton it is: the Skeleton's own folder may be a generic "Model".
-        return _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics,
-                               export_targets, layout.character_root(skeleton).rsplit("/", 1)[-1]), fingerprints
+        return _reuse_original(originals_root or root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics,
+                               export_targets, layout.character_root(skeleton).rsplit("/", 1)[-1], by_name=always_reuse), fingerprints
     anim_root = character_root if layout.animation_root is None else layout.animation_root(skeleton)
     packages = list_packages(client, "AnimSequence", anim_root, cancel)
     if not packages:

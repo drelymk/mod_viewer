@@ -90,6 +90,7 @@ EXPECTED_API_METHODS = {
     "load_asset",
     "load_missing_asset_parts",
     "load_mod",
+    "load_package_mod_character",
     "import_mod",
     "open_mod_folder",
     "open_asset_folder",

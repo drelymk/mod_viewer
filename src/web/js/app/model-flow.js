@@ -46,6 +46,7 @@ import { beginLoadBenchmark, finishLoadBenchmark, measureAsyncLoadStage, measure
 import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
 import { findDefaultAnimationId, gameKindFromPayload } from './default-animation.js';
 import { gameProfile } from './game-profiles.js';
+import { announceLoadMessage, hidePackageCharacters, isPackagePayload, showPackageMod } from './package-mod.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -186,6 +187,7 @@ function beginModLoad(path, message, { preserveModelOrientation = false, onReloa
   viewerState.assetFill.epoch += 1;
   viewerState.currentModPath = path;
   viewerState.currentSource = { kind: 'mod', path, readOnly: false };
+  hidePackageCharacters();
   setSourceUi('mod');
   viewerState.semanticRefreshEpoch += 1;
   clearScene({ preserveModelOrientation });
@@ -214,6 +216,7 @@ function beginAssetLoad(path, entry, message = t('status.loadingAsset'), { prese
     path,
     assetType: entry?.asset_type || null,
   };
+  hidePackageCharacters();
   viewerState.semanticRefreshEpoch += 1;
   clearScene({ preserveModelOrientation });
   clearPendingState();
@@ -259,6 +262,9 @@ export async function displayMeshPayload(
   const controls = payload.controls || {};
   const state = payload.state || {};
   const meshes = payload.meshes || {};
+  // A package mod is built in the app's private cache and shown through the Asset pipeline, but it stays a
+  // read-only mod source: nothing about it is ever saved, and it has no mod folder state of its own.
+  const packageMode = isPackagePayload(payload);
   const assetMode = viewerState.currentSource?.kind === 'asset' || payload.metadata?.source_kind === 'asset';
   const sourceReadOnly = !assetMode && payload.metadata?.source_read_only === true;
   if (!assetMode && viewerState.currentSource?.kind === 'mod') {
@@ -278,12 +284,14 @@ export async function displayMeshPayload(
     };
     setSourceUi('asset');
   }
-  const modelPath = assetMode ? null : viewerState.currentModPath;
+  const modelPath = assetMode || packageMode ? null : viewerState.currentModPath;
   setWeightRigAssetContext(
-    assetMode && payload.metadata?.asset?.rig_session ? { token: payload.metadata.asset.rig_session } : null,
+    (assetMode || packageMode) && payload.metadata?.asset?.rig_session
+      ? { token: payload.metadata.asset.rig_session }
+      : null,
   );
-  setPendingRigMetadata(assetMode ? null : payload.metadata?.rig);
-  setPendingHumanoidRigMetadata(assetMode ? null : payload.metadata?.rig);
+  setPendingRigMetadata(assetMode || packageMode ? null : payload.metadata?.rig);
+  setPendingHumanoidRigMetadata(assetMode || packageMode ? null : payload.metadata?.rig);
   viewerState.lastToggles = controls.toggles || {};
   setStateRules(state.rules || [], state.defaults || {}, {
     toggles: controls.toggles || {},
@@ -389,7 +397,7 @@ export async function displayMeshPayload(
   });
 }
 
-async function loadModAt(path, disabledIni, handlers = {}, importing = false) {
+async function loadModAt(path, disabledIni, handlers = {}, importing = false, character = null) {
   const preserveViewerPose = samePath(viewerState.displayedModPath, path);
   beginModLoad(path, t('status.loadingModel'), {
     preserveModelOrientation: preserveViewerPose,
@@ -401,9 +409,11 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false) {
     data = await measureAsyncLoadStage('bridge_load_mod', () =>
       importing
         ? window.pywebview.api.import_mod(path, disabledIni === true)
-        : disabledIni === undefined
-          ? window.pywebview.api.load_mod(path)
-          : window.pywebview.api.load_mod(path, disabledIni),
+        : character
+          ? window.pywebview.api.load_package_mod_character(path, character, disabledIni === true)
+          : disabledIni === undefined
+            ? window.pywebview.api.load_mod(path)
+            : window.pywebview.api.load_mod(path, disabledIni),
     );
   } catch (error) {
     finishLoadBenchmark({ success: false, error: error?.message || String(error) });
@@ -422,7 +432,10 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false) {
     (entry) =>
       entry?.asset_fill !== true && (entry?.skinning_available === true || entry?.rig_attachment_available === true),
   );
-  if (skinned && samePath(viewerState.currentModPath, path)) prefetchModelSkinning(viewerState.currentModPath);
+  const packageMod = isPackagePayload(data);
+  if (skinned && !packageMod && samePath(viewerState.currentModPath, path)) {
+    prefetchModelSkinning(viewerState.currentModPath);
+  }
   try {
     await displayMeshPayload(data, {
       preserveCamera: preserveViewerPose,
@@ -452,10 +465,17 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false) {
       detail: { path },
     }),
   );
-  // Diagnostics are independent of geometry rendering. Start them after the
-  // mod is visible so the toolbar badge is populated without requiring a
-  // click on the Diagnostics button.
-  void refreshHealthReport();
+  if (packageMod) {
+    // Its report is the bridge's warnings; there are no INI diagnostics to compute.
+    showPackageMod(data, (selected) => {
+      void loadModAt(path, disabledIni, handlers, false, selected);
+    });
+  } else {
+    // Diagnostics are independent of geometry rendering. Start them after the
+    // mod is visible so the toolbar badge is populated without requiring a
+    // click on the Diagnostics button.
+    void refreshHealthReport();
+  }
   finishLoadBenchmark({
     success: true,
     active_meshes: activeMeshes.length,
@@ -731,3 +751,5 @@ export async function exportChanges() {
     await refreshPendingState();
   }
 }
+
+window.addEventListener('mod-viewer-load-message', (event) => announceLoadMessage(event.detail, showLoading));

@@ -39,7 +39,7 @@ def test_new_game_profile_selects_a_new_module_without_changing_others(
     load_mod_ids = dict(game_modules.PIPELINES["load_mod"])
     load_mod_ids["controls"] = load_mod_ids["controls"] | {"example_controls"}
     monkeypatch.setattr(game_modules, "PIPELINES", MappingProxyType({
-        "load_mod": MappingProxyType(load_mod_ids)}))
+        **game_modules.PIPELINES, "load_mod": MappingProxyType(load_mod_ids)}))
     calls = []
 
     load_modules.registered_modules()  # the defaults register first

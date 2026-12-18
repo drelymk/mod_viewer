@@ -23,12 +23,25 @@ LOAD_MOD_SLOTS = (
     "controls",           # toggle and menu panels
 )
 
+# Opening a game's package mod (an archive container that replaces game
+# packages) has its own pipeline; the default is "none" (unsupported).
+LOAD_PACKAGE_MOD_SLOTS = (
+    "package_index",  # containers -> the packages they provide
+    "asset_link",     # replaced packages -> characters and extracted Assets
+    "model_build",    # base + container packages -> a viewable Asset folder
+)
+
 PIPELINES = MappingProxyType({
     "load_mod": MappingProxyType({
         "mesh_build": frozenset({"buffer_draws"}),
         "asset_enrichment": frozenset({"asset_folders"}),
         "material_profiles": frozenset({"material_kind_rules"}),
         "controls": frozenset({"ini_controls"}),
+    }),
+    "load_package_mod": MappingProxyType({
+        "package_index": frozenset({"none", "unreal_iostore"}),
+        "asset_link": frozenset({"none", "extraction_source"}),
+        "model_build": frozenset({"none", "extraction_overlay"}),
     }),
 })
 
@@ -38,6 +51,11 @@ DEFAULT_MODULES = MappingProxyType({
         "asset_enrichment": "asset_folders",
         "material_profiles": "material_kind_rules",
         "controls": "ini_controls",
+    }),
+    "load_package_mod": MappingProxyType({
+        "package_index": "none",
+        "asset_link": "none",
+        "model_build": "none",
     }),
 })
 
@@ -65,4 +83,6 @@ def parse_modules(value, source):
         pipeline: MappingProxyType(slots) for pipeline, slots in selected.items()})
 
 
-__all__ = ["DEFAULT_MODULES", "LOAD_MOD_SLOTS", "PIPELINES", "parse_modules"]
+__all__ = [
+    "DEFAULT_MODULES", "LOAD_MOD_SLOTS", "LOAD_PACKAGE_MOD_SLOTS", "PIPELINES",
+    "parse_modules"]

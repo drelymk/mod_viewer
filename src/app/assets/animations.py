@@ -273,7 +273,7 @@ def _read_shared_clip(library, entry, rig, animation_dir=None):
     if held:
         frames[:, held] = [[*rig["bones"][bone]["translation"], *rig["bones"][bone]["rotation"]] for bone in held]
     # A bone whose rest pose differs between the two meshes holds this rig's rest in clips that do not key it.
-    unkeyed = sorted(set(library.get("moved", ())) - set(keyed))
+    unkeyed = sorted(set(library.get("moved", ())) - {mapping[bone] for bone in keyed if bone in mapping})
     if unkeyed:
         frames[:, unkeyed] = [[*rig["bones"][bone]["translation"], *rig["bones"][bone]["rotation"]] for bone in unkeyed]
     keyed = {mapping[bone] for bone in keyed if bone in mapping}
@@ -408,7 +408,7 @@ def _original_props(library):
         tracks = {shared_animations.catalog_id(library["name"], clip): track
                   for clip, track in prop.get("tracks", {}).items() if clip in shown}
         socket = prop.get("socket")
-        if not tracks or (socket is not None and (socket not in library["mapping"] or socket in library.get("moved", ()))):
+        if not tracks or (socket is not None and (socket not in library["mapping"] or library["mapping"][socket] in library.get("moved", ()))):
             continue
         key = f"{library['name']}-{prop['id']}"
         result[key] = dict(prop, id=key, tracks=tracks, directory=library["directory"],
@@ -632,10 +632,12 @@ class AnimationSessions:
             entries[key] = dict(entry)
         return animation_dir, entries, raw
 
-    def catalog(self, root, asset, rig, is_current, asset_type=None):
+    def catalog(self, root, asset, rig, is_current, asset_type=None, *, original_root=None):
         """Issue opaque clip IDs only after the caller proved its loaded rig.
 
-        ``asset_type`` only affects the names listed for the Asset's own clips (see ``_listed_name``)."""
+        ``asset_type`` only affects the names listed for the Asset's own clips (see ``_listed_name``).
+        ``original_root`` is the registered Asset Folder holding the original a skin's pointer names, for an
+        Asset built outside any registered folder (a package mod view); it defaults to *root*."""
         empty = {"animations": [], "animation_session": None, "animation_sequences": []}
         try:
             animation_dir, entries, raw = self._asset_catalog(root, asset, rig)
@@ -654,7 +656,7 @@ class AnimationSessions:
             # Game-wide libraries at the Asset Folder root follow the Asset's own clips.
             libraries = shared_animations.discover(root, rig)
             # A skin on another Asset's Skeleton plays that Asset's own clips in place, listed first.
-            origin = shared_animations.from_original(root, raw.get("original"), rig) if raw else None
+            origin = shared_animations.from_original(original_root or root, raw.get("original"), rig) if raw else None
             if origin:
                 # The skin's own mesh carries the face targets (see ``_read_shared_clip``).
                 origin["skin_morphs"] = raw.get("morph_targets")

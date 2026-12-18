@@ -5,6 +5,7 @@ import struct
 import pytest
 
 from app.assets import shared_animations
+from app.assets.rig import validate_rig
 from app.assets.animations import AnimationSessions
 
 
@@ -165,3 +166,52 @@ def test_asset_ribbon_layers_and_physics_cover_shared_clip_chains(tmp_path, monk
     catalog = sessions.catalog(str(tmp_path), "Asset01", RIG, lambda: True)
     walk = next(clip["id"] for clip in catalog["animations"] if clip["name"] == "Set01 / Walk01")
     assert sessions.load(catalog["animation_session"], walk)["status"] == "error"
+
+
+def _reordered(bones, order, **rest):
+    """The same bones listed in *order* (parents stay before children), with named bones' rest overridden."""
+    position = {old: new for new, old in enumerate(order)}
+    return [{**bones[old], "parent": position.get(bones[old]["parent"], -1), **rest.get(bones[old]["name"], {})}
+            for old in order]
+
+
+def test_a_reordered_rig_of_the_same_bones_maps_by_name_only_when_the_pointer_asks(tmp_path):
+    original = tmp_path / "Original01"
+    (original / "Animation").mkdir(parents=True)
+    bones = [dict(name="Root", parent=-1, translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1]),
+             dict(name="Spine01", parent=0, translation=[0, 0, 10], rotation=[0, 0, 0, 1], scale=[1, 1, 1]),
+             dict(name="Arm01", parent=1, translation=[1, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1]),
+             dict(name="Leg01", parent=0, translation=[0, 1, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1])]
+    component = dict(geometry_hash="10101010", component_ordinal=0, first_index=0, index_count=6, bone_map=[1],
+                     vertex_sha256="a" * 64, index_sha256="b" * 64)
+    raw = dict(format="mod-viewer-rig", version=1, coordinate_space="asset", bones=bones, components=[component],
+               skin_bindings=[])
+    rig = validate_rig(raw)
+    (original / "Rig.json").write_text(json.dumps(raw))
+    data = frames_for([[[*bone["translation"], 0, 0, 0, 1] for bone in bones]] * 2)
+    (original / "Animation" / "Clip01.bin").write_bytes(data)
+    (original / "Animation" / "Clip01.json").write_text(json.dumps(dict(
+        format="mod-viewer-animation", version=1, coordinate_space="asset", layout="frame-major-tq-f32le",
+        skeleton_id=rig["id"], frame_count=2, bone_count=4, duration=1, data_file="Clip01.bin",
+        sha256=hashlib.sha256(data).hexdigest(), keyed_bones=[0, 1, 2, 3])))
+    (original / "Animation" / "manifest.json").write_text(json.dumps(dict(
+        format="mod-viewer-animations", version=1, skeleton_id=rig["id"],
+        clips=[dict(id="clip01", name="Clip01", file="Clip01.json", duration=1)])))
+
+    # Another bone order, a slightly different rest rotation on one bone (a mesh authored on the same Skeleton).
+    shifted = _reordered(bones, [0, 3, 1, 2], Spine01=dict(rotation=[0.01, 0, 0, 0.99995]))
+    target = dict(id="d" * 64, bones=shifted)  # only the bones are read
+    plain = dict(asset="Original01", label="Original")
+
+    assert shared_animations.from_original(str(tmp_path), plain, target) is None
+    library = shared_animations.from_original(str(tmp_path), dict(plain, by_name=True), target)
+    assert library["mapping"] == {0: 0, 1: 2, 2: 3, 3: 1}
+    assert library["moved"] == [2] and len(library["clips"]) == 1 and "excluded" not in library["clips"][0]
+
+    # Extra sockets are fine; a bone the original's body needs but the mesh lacks (or re-parents) is another character.
+    socket = dict(name="Socket01", parent=0, translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1])
+    assert shared_animations.from_original(str(tmp_path), dict(plain, by_name=True), dict(id="e" * 64, bones=[*shifted, socket]))
+    renamed = _reordered(bones, [0, 3, 1, 2], Spine01=dict(name="Other01"))
+    assert shared_animations.named_joints(bones, renamed) == {0: 0, 3: 1}
+    assert shared_animations.from_original(str(tmp_path), dict(plain, by_name=True), dict(id="f" * 64, bones=renamed)) is None
+    assert shared_animations.named_joints(bones, _reordered(bones, [0, 3, 1, 2], Arm01=dict(parent=0))) == {0: 0, 1: 2, 3: 1}

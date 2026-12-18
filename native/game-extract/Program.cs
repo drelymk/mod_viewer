@@ -16,6 +16,7 @@ using CUE4Parse_Conversion;
 using CUE4Parse_Conversion.Options;
 using CUE4Parse_Conversion.Exporters;
 using CUE4Parse.UE4.Assets.Exports.Engine;
+using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -89,6 +90,10 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
     private DefaultFileProvider? provider;
     private readonly Dictionary<string, DefaultFileProvider> tiers = new(StringComparer.Ordinal);
     private string[] packages = [];
+    // NTE package mods: unencrypted containers mounted above every game archive (view-only).
+    private const long TopReadOrder = 1_000_000;
+    private string[] overlay = [];
+    private readonly List<IoStoreReader> overlays = [];
     private readonly Dictionary<string, string[]> types = new(StringComparer.OrdinalIgnoreCase);
 
     internal static List<KeyValuePair<FGuid, FAesKey>> LoadKeys()
@@ -114,6 +119,8 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         await OodleHelper.InitializeAsync(Path.Combine(AppContext.BaseDirectory, "oodle-data-shared.dll"));
         await ZlibHelper.InitializeAsync(Path.Combine(AppContext.BaseDirectory, "zlib-ng2.dll"));
         var mounted = await Open(layout, layout.Root, userKey);
+        try { MountOverlay(mounted); }
+        catch { mounted.Dispose(); throw; }
         packages = mounted.Files.Values.Where(file => file.IsUePackage)
             .Select(file => file.PathWithoutExtension).Where(path => path.StartsWith(layout.RealPrefix, StringComparison.OrdinalIgnoreCase))
             .Select(layout.Virtual).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -158,6 +165,21 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         catch { mounted.Dispose(); throw; }
     }
 
+    // Each overlay container is mounted at an explicit read order above every game archive, so its packages win
+    // path lookups and imports by id, like a mod the game loads last. Nothing is decrypted or written.
+    private void MountOverlay(DefaultFileProvider mounted)
+    {
+        for (var index = 0; index < overlay.Length; index++)
+        {
+            var reader = new IoStoreReader(new FileInfo(overlay[index]), EIoStoreTocReadOptions.ReadDirectoryIndex, mounted.Versions);
+            overlays.Add(reader);
+            if (reader.IsEncrypted || !reader.HasDirectoryIndex) throw new InvalidDataException();
+            reader.Mount(StringComparer.OrdinalIgnoreCase);
+            mounted.Files.AddFiles(reader.Files, TopReadOrder + index, reader.PackageIdIndex);
+        }
+        if (overlay.Length > 0) PreferPatchedPackages(mounted);
+    }
+
     // A package imported by another (a clip's Skeleton) is found by its id, which the parser indexes in mount
     // order, while a path lookup takes the archive read last. When a live patch replaces a package (NTE's
     // PatchPaks), both must be the patched copy: a clip decoded against the base copy of a since-extended
@@ -198,6 +220,15 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             // Accepted once, before mounting, and only for games whose key the user supplies.
             if (!layout.UserKey || userKey is not null || provider is not null) throw new InvalidDataException();
             userKey = new FAesKey(Contract.Key((string?)request["key"]));
+            return new { ok = true };
+        }
+        if (operation == "overlay")
+        {
+            // Accepted once, after the key and before mounting, and only for the user-keyed game.
+            if (!layout.UserKey || userKey is null || overlay.Length > 0 || provider is not null) throw new InvalidDataException();
+            var containers = request["containers"]?.ToObject<string[]>();
+            if (containers is null || containers.Length is < 1 or > 32) throw new InvalidDataException();
+            overlay = containers.Select(Contract.Container).ToArray();
             return new { ok = true };
         }
         if (operation is not ("search" or "folders" or "names" or "export" or "batch")) throw new InvalidDataException();
@@ -381,6 +412,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
     public void Dispose()
     {
         provider?.Dispose();
+        foreach (var reader in overlays) reader.Dispose();
         foreach (var tier in tiers.Values) tier.Dispose();
     }
 }
@@ -401,6 +433,20 @@ internal static class Contract
     {
         if (value.Length is < 1 or > 256 || value is "." or ".." || value.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')))
             throw new InvalidDataException();
+        return value;
+    }
+
+    // An absolute, existing .utoc that is not a link, with its .ucas beside it.
+    public static string Container(string? value)
+    {
+        if (value is null || value.Length > 1024 || !Path.IsPathFullyQualified(value)
+            || !value.EndsWith(".utoc", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
+        var cas = Path.ChangeExtension(value, ".ucas");
+        foreach (var file in new[] { value, cas })
+        {
+            var info = new FileInfo(file);
+            if (!info.Exists || info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.LinkTarget is not null) throw new InvalidDataException();
+        }
         return value;
     }
 
@@ -436,6 +482,11 @@ internal static class Contract
         {
             try { Package(path); } catch (InvalidDataException) { continue; }
             throw new InvalidOperationException("Unsafe package accepted.");
+        }
+        foreach (var path in new[] { "relative.utoc", Path.Combine(Path.GetTempPath(), "missing-contract.utoc"), Path.Combine(Path.GetTempPath(), "other.pak") })
+        {
+            try { Container(path); } catch (InvalidDataException) { continue; }
+            throw new InvalidOperationException("Unsafe container accepted.");
         }
         var root = Path.Combine(Path.GetTempPath(), "extract-contract");
         Destination(root, Path.Combine(root, "output", "mesh.json"));
