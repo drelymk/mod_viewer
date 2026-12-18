@@ -148,7 +148,8 @@ const atmosphereAccent = (atmosphere) => ({
  *   mirror instead.
  * - grass: blade colours (root, tip, dry `straw` and the `dry` share) and how
  *   much light `transmit`s through the tips of the lawn around the model.
- * - backdrop: room key spill, daylight wash, optional horizon `glows` and an
+ * - backdrop: room key spill, daylight wash, optional horizon `glows` (neon
+ *   that hums on the wind clock) and an
  *   optional `night` sky (star brightness, moon colour and direction, placed
  *   behind and above the model inside the home view).
  * - capture: the room baked into PMREM for indoor presets. Dark capture walls
@@ -353,9 +354,8 @@ const PRESET_DEFINITIONS = deepFreeze({
           color: 0xff3fb4,
           strength: 0.42,
           sharpness: 40,
-          hum: true,
         },
-        { toward: [5.5, -3.5], color: 0x2fd6ff, strength: 0.42, sharpness: 40, hum: true },
+        { toward: [5.5, -3.5], color: 0x2fd6ff, strength: 0.42, sharpness: 40 },
       ],
       // About 22 degrees up and 11 degrees left of straight behind the model:
       // clear of the floating side docks, with its top edge under the header.
@@ -725,14 +725,13 @@ function neonHum(time, seed) {
 }
 
 // A soft light source low on the horizon (neon signage, a lit doorway):
-// sharp in azimuth, fading out above and below the horizon band. A glow with
-// `hum` hums on `time` (seconds), out of step with the others by its `seed`.
-function horizonGlow(direction, { toward, color: tint, strength, sharpness, hum = false }, time, seed) {
+// sharp in azimuth, fading out above and below the horizon band. It hums on
+// `time` (seconds), out of step with the others by its `seed`.
+function horizonGlow(direction, { toward, color: tint, strength, sharpness }, time, seed) {
   const flat = new THREE.Vector2(...toward).normalize();
   const aligned = max(0, vec2(direction.x, direction.z).add(vec2(1e-5, 0)).normalize().dot(vec2(flat.x, flat.y)));
   const band = smoothstep(-0.15, 0.02, direction.y).mul(smoothstep(0.04, 0.5, direction.y).oneMinus());
-  const glow = color(tint).mul(aligned.pow(sharpness).mul(band).mul(strength));
-  return hum ? glow.mul(neonHum(time, seed)) : glow;
+  return color(tint).mul(aligned.pow(sharpness).mul(band).mul(strength).mul(neonHum(time, seed)));
 }
 
 // Twinkle: each star beats at its own rate and phase (rad/s), its depth swelling
@@ -832,9 +831,8 @@ function meteor(direction, time, channel) {
 
 /** The night sky's shooting stars at `time` (seconds), for `direction`. */
 export function shootingStars(direction, time) {
-  let total = meteor(direction, time, 0);
-  for (let channel = 1; channel < METEORS.channels; channel += 1) total = total.add(meteor(direction, time, channel));
-  return total;
+  const meteors = Array.from({ length: METEORS.channels }, (_, channel) => meteor(direction, time, channel));
+  return meteors.reduce((total, streak) => total.add(streak));
 }
 
 // A faint 22 degree ice halo round the moon (`chord` is the ring's chord, 2 sin 11
@@ -869,51 +867,58 @@ const NIGHT_CLOUDS = freeze({
   color: 0x0c1020,
 });
 
-function nightClouds(direction, chord, moon, time) {
+// The night sky `under` the clouds along `direction`, `chord` from the moon.
+function nightClouds(under, direction, chord, moon, time) {
   const height = max(direction.y.add(0.12), 0.02);
   const uv = direction.xz.div(height).mul(NIGHT_CLOUDS.scale).toVar();
-  const footprint = max(length(fwidth(uv)), 1e-5);
-  const p = uv.add(vec2(...NIGHT_CLOUDS.drift).mul(time)).mul(vec2(0.55, 1.4));
-  const evolve = time.mul(NIGHT_CLOUDS.evolve);
-  const warp = vec2(mx_noise_float(vec3(p.mul(0.5), 3.1)), mx_noise_float(vec3(p.mul(0.5), 8.3))).mul(0.6);
-  const base = mx_fractal_noise_float(vec3(p.add(warp), evolve), 3, 2, 0.5)
-    .mul(0.5)
-    .add(0.5);
-  const detail = mx_fractal_noise_float(vec3(p.mul(4), evolve.mul(3).add(5)), 2, 2, 0.5)
-    .mul(resolved(footprint, 0.25))
-    .mul(0.12);
-  const shape = base.add(detail).sub(NIGHT_CLOUDS.threshold);
-  const cover = smoothstep(0, NIGHT_CLOUDS.softness, shape)
-    .mul(NIGHT_CLOUDS.opacity)
-    .mul(smoothstep(...NIGHT_CLOUDS.reach, chord).oneMinus())
-    .mul(smoothstep(0.05, 0.3, direction.y))
-    .toVar();
-  const moonlit = exp(chord.mul(-4))
-    .mul(0.06)
-    .add(exp(chord.mul(-16)).mul(0.3));
-  const lining = cover
-    .oneMinus()
-    .mul(cover)
-    .mul(4)
-    .mul(exp(chord.mul(-10)))
-    .mul(0.6);
-  const shade = color(NIGHT_CLOUDS.color).add(color(moon).mul(moonlit.add(lining)));
-  return { shade, cover };
+  const footprint = max(length(fwidth(uv)), 1e-5).toVar();
+  // Rays past the moon's reach, where the cover is already zero, skip the clouds.
+  const shown = vec3(under).toVar();
+  If(chord.lessThan(NIGHT_CLOUDS.reach[1]), () => {
+    const p = uv.add(vec2(...NIGHT_CLOUDS.drift).mul(time)).mul(vec2(0.55, 1.4));
+    const evolve = time.mul(NIGHT_CLOUDS.evolve);
+    const warp = vec2(mx_noise_float(vec3(p.mul(0.5), 3.1)), mx_noise_float(vec3(p.mul(0.5), 8.3))).mul(0.6);
+    const base = mx_fractal_noise_float(vec3(p.add(warp), evolve), 3, 2, 0.5)
+      .mul(0.5)
+      .add(0.5);
+    const detail = mx_fractal_noise_float(vec3(p.mul(4), evolve.mul(3).add(5)), 2, 2, 0.5)
+      .mul(resolved(footprint, 0.25))
+      .mul(0.12);
+    const shape = base.add(detail).sub(NIGHT_CLOUDS.threshold);
+    const cover = smoothstep(0, NIGHT_CLOUDS.softness, shape)
+      .mul(NIGHT_CLOUDS.opacity)
+      .mul(smoothstep(...NIGHT_CLOUDS.reach, chord).oneMinus())
+      .mul(smoothstep(0.05, 0.3, direction.y))
+      .toVar();
+    const moonlit = exp(chord.mul(-4))
+      .mul(0.06)
+      .add(exp(chord.mul(-16)).mul(0.3));
+    const lining = cover
+      .oneMinus()
+      .mul(cover)
+      .mul(4)
+      .mul(exp(chord.mul(-10)))
+      .mul(0.6);
+    const shade = color(NIGHT_CLOUDS.color).add(color(moon).mul(moonlit.add(lining)));
+    shown.assign(mix(shown, shade, cover));
+  });
+  return shown;
 }
 
 // Night sky: twinkling stars thickening along a faint galactic band, a moon with
 // an ice halo and drifting clouds round it, and shooting stars, moving with
-// `time`, over `behind` (the room backdrop). The home view looks level toward -z with a 45 degree vertical field,
-// so the moon sits behind and above the model, left of centre, and the band rises
-// behind it to the right; both stay inside that default frame, as do the shooting
-// stars, which pass in front of the moon but behind the clouds.
-export function nightSky(direction, { stars, moon, moonDirection }, time, behind = vec3(0)) {
+// `time`, over `behind` (the room backdrop). The home view looks level toward -z
+// with a 45 degree vertical field, so the moon sits behind and above the model,
+// left of centre, and the band rises behind it to the right; both stay inside
+// that default frame, as do the shooting stars, which pass in front of the moon
+// but behind the clouds.
+export function nightSky(direction, night, time, behind = vec3(0)) {
   // Nothing of the night shows under the horizon, so those rays skip it all. The
   // moon sits well above it and the rest is faint there, so a derivative in the
   // branch that reads a neighbour below it marks nothing.
   const shown = vec3(behind).toVar();
   If(direction.y.greaterThanEqual(0), () => {
-    shown.assign(nightAbove(direction, { stars, moon, moonDirection }, time, shown));
+    shown.assign(nightAbove(direction, night, time, shown));
   });
   return shown;
 }
@@ -934,7 +939,7 @@ function nightAbove(direction, { stars, moon, moonDirection }, time, behind) {
   );
   const toward = normalize(vec3(...moonDirection));
   const offset = direction.sub(toward);
-  const chord = length(offset);
+  const chord = length(offset).toVar();
   const radius = 0.03;
   const edge = max(fwidth(chord), 1e-4);
   const disc = smoothstep(edge.negate().add(radius), edge.add(radius), chord).oneMinus().toVar();
@@ -954,8 +959,7 @@ function nightAbove(direction, { stars, moon, moonDirection }, time, behind) {
     .mul(visible)
     .add(surface.mul(disc))
     .add(meteors);
-  const clouds = nightClouds(direction, chord, moon, time);
-  return mix(behind.add(sky), clouds.shade, clouds.cover);
+  return nightClouds(behind.add(sky), direction, chord, moon, time);
 }
 
 // Room backdrops are pure functions of direction so the floor can reuse them
@@ -981,8 +985,7 @@ export function createRoomBackdrop(
     const backdrop = mix(lower, skyGradient(direction, palette, lightDirection), step(0, direction.y))
       .mul(keySpill)
       .add(daylightWash);
-    const glowing = glows.reduce((total, glow, seed) => total.add(horizonGlow(direction, glow, clock, seed)), vec3(0));
-    const lit = backdrop.add(glowing);
+    const lit = glows.reduce((total, glow, seed) => total.add(horizonGlow(direction, glow, clock, seed)), backdrop);
     return night ? nightSky(direction, night, clock, lit) : lit;
   });
 }
@@ -1359,6 +1362,9 @@ function softSun(direction, atmosphere) {
   return tint.mul(core.add(halo)).mul(aboveHorizon);
 }
 
+// Clouds fade out toward the horizon and are gone below this view-ray height.
+const CLOUD_FLOOR = -0.02;
+
 /*
  * Atmosphere clouds, in cloud-layer units: a broad `field` gathers them into
  * groups with clear sky between, cellular `puffs` round their lobes and fine
@@ -1368,9 +1374,6 @@ function softSun(direction, atmosphere) {
  * dissolve as they go rather than sliding as one sheet. The IBL capture and the
  * water's reflection of it keep the clouds where they were when it was taken.
  */
-// Clouds fade out toward the horizon and are gone below this view-ray height.
-const CLOUD_FLOOR = -0.02;
-
 const CLOUDS = freeze({
   drift: 0.015,
   field: { scale: 0.32, speed: 0.75, evolve: 0.003, weight: 1 },
