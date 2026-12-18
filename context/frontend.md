@@ -124,16 +124,35 @@
 - The outdoor presets' lawn is the one environment geometry: a static blade mesh
   (`grass-field.js`) in model-size units on the locked ground frame, added hidden at
   startup so presets never change scene children, shown only once its shaders
-  precompile, never raycast (`isViewerGround`), receiving but never casting shadows, and
-  collapsed when seen from under the floor. Its wind advances only on frames already
-  drawn (one step at most after a pause), so it never schedules frames. The turf floor
-  matches the blades' colour and starts its haze where they end. The lawn is an island:
-  blades and floor (`water.js`) share one shore and beach-width formula (JS and TSL
-  forms in `grass-field.js`), so blades thin exactly where the turf gives way to sand
-  and none stands in the water. The water samples the preset's own sky capture (also
-  in nodes built after it is set; a palette stand-in until it exists), never a mirror
-  pass, so it never shows the model; its ripples are one baked, mipmapped slope texture
-  whose lost slope becomes roughness.
+  precompile, never raycast (`isViewerGround`), never casting shadows, and collapsed
+  when seen from under the floor. It takes the model's shadow only from the shadow
+  controller's `receiverShade` (the receiver's maps, shade and opacity, its floor
+  projection at a low key), never through lighting too, so blades darken exactly as the
+  turf between them. The controller owns the key's one `ShadowNode`
+  (`light.shadow.shadowNode`); the floor-projection map redraws only while the floor
+  uses it. The blades cast no shadows of their own (flattened blade shadows read as hard
+  stripes): they are lit as translucent ribbons, every term continuous in sway and camera
+  (no per-blade sign flips or sharp highlights) and none below a pixel's width, so they
+  never flicker; under them the turf dims by a baked
+  map of where they stand (`stand`), each blade's foot darker still at close range,
+  and shows earth near the camera (`lawnTurf`). A blade's root takes the floor's own
+  colour there (`lawnGround`: the backdrop's turf, pool, glow, `lawnTurf` and coast
+  before haze, from the shown preset's floor uniforms, shadowed like the blade), so it
+  stands in its contact shade rather than floating; on soil and sand, scaled by how
+  bare of turf it is (`coastGround`'s formula, shared with the floor), the floor's
+  colour reaches well up the blade. In full turf only the root takes it: longer
+  floor-coloured parts in front of the model merge into a raised slab of ground its
+  feet seem to sink into. Lawn
+  and water share one wind clock (`createWindClock`) that advances only on frames already
+  drawn (one step at most after a pause), so neither schedules frames.
+  The turf floor matches the blades' colour and starts its haze where they end. The lawn
+  is an island: blades and floor (`water.js`) share one shore and beach-width formula
+  (JS and TSL forms in `grass-field.js`), so blades thin exactly where the turf gives way
+  to sand and none stands in the water. The water samples the preset's own sky capture
+  (also in nodes built after it is set; a palette stand-in until it exists), never a
+  mirror pass, so it never shows the model; its ripples are one baked, mipmapped slope
+  texture whose lost slope becomes roughness. On the wind clock its ripple layers drift,
+  its wind streaks travel, its glints flash and its beach laps with a foam-edged film.
 - A displayed model's visible parts precompile their main pass concurrently while viewport
   frames are held (`holdRendering`, bounded) and the loading overlay stays up; the load
   itself continues. Its mirror pass is held (`holdReflection`: no draw, no reflected model,

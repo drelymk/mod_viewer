@@ -38,9 +38,9 @@ import {
 } from 'three/tsl';
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { DEFAULT_SHADOW_SHADE } from './character-shadow-controller.js';
-import { createGrassField } from './grass-field.js';
-import { loadingFade, resolved } from './procedural.js';
-import { coastSurface, createRippleTexture, createSkyProbe } from './water.js';
+import { createGrassField, lawnTurf } from './grass-field.js';
+import { createWindClock, loadingFade, resolved } from './procedural.js';
+import { coastGround, coastSurface, createRippleTexture, createSkyProbe } from './water.js';
 
 const freeze = Object.freeze;
 
@@ -283,9 +283,9 @@ const PRESET_DEFINITIONS = deepFreeze({
       haze: 5,
       clear: 1.2,
       glow: 0.25,
-      water: { sand: 0xc9b48a, soil: 0x7a6a48, shallow: 0x3f8a80, deep: 0x14405a, glitter: 0.6 },
+      water: { sand: 0xc9b48a, soil: 0x9a8a5e, shallow: 0x3f8a80, deep: 0x14405a, glitter: 0.6 },
     },
-    grass: { root: 0x2c4219, tip: 0x93b257, straw: 0xb9a76c, dry: 0.12, transmit: 0.5 },
+    grass: { root: 0x587a2c, tip: 0x93b257, straw: 0xb9a76c, dry: 0.12, transmit: 0.5 },
   },
   sunset: {
     atmosphere: SUNSET_ATMOSPHERE,
@@ -313,10 +313,10 @@ const PRESET_DEFINITIONS = deepFreeze({
       haze: 5,
       clear: 1.2,
       glow: 0.6,
-      water: { sand: 0xa88b6a, soil: 0x6a5838, shallow: 0x55585a, deep: 0x1f2438, glitter: 1 },
+      water: { sand: 0xa88b6a, soil: 0x8a7350, shallow: 0x55585a, deep: 0x1f2438, glitter: 1 },
     },
     // Drier, golden grass that the low sun behind the model shines through.
-    grass: { root: 0x353416, tip: 0xbba05a, straw: 0xcfae6a, dry: 0.35, transmit: 2.4 },
+    grass: { root: 0x6c6030, tip: 0xbba05a, straw: 0xcfae6a, dry: 0.35, transmit: 2.4 },
   },
   // Moonlit night: a dark violet backdrop, a cool backlight and neon panels in
   // the reflection capture, so glossy and emissive parts have something to
@@ -910,8 +910,9 @@ const FLOOR_SURFACES = freeze({
 
 /**
  * Where a background view ray meets the floor plane at the model's base:
- * `point` in model-size units from the ground centre, `down` the ray's
- * downward component and `visible` whether it hits at all.
+ * `point` in model-size units from the ground centre, `distance` from the camera
+ * in the same units, `down` the ray's downward component and `visible` whether it
+ * hits at all.
  */
 function floorRay(direction, floor) {
   const above = cameraPosition.y.sub(floor.height);
@@ -919,7 +920,62 @@ function floorRay(direction, floor) {
   const visible = step(1e-5, above).mul(step(1e-5, down));
   const travel = min(above.div(max(down, 1e-5)), floor.scale.mul(400));
   const point = cameraPosition.xz.add(direction.xz.mul(travel)).sub(floor.center).div(floor.scale);
-  return { down, visible, point };
+  return { down, visible, point, distance: travel.div(floor.scale) };
+}
+
+/** The floor's light level `radius` model sizes out: its base and a pool round the model. */
+const floorLight = (radius, { base, pool, poolRadius }) =>
+  exp(radius.div(poolRadius).pow(2).negate()).mul(pool).add(base);
+
+/**
+ * Looking into the sun along `direction`, standing blades glow along their edges:
+ * the floor's multiplier, `sun` its colour at full glow.
+ */
+const sunGlow = (direction, lightDirection, sun) => sun.mul(max(direction.dot(lightDirection), 0).pow(5)).add(1);
+
+/**
+ * What a lawn floor shows at `point` (model sizes round the ground centre) before
+ * its haze, seen along `direction` from `distance` model sizes away, as
+ * `compositeFloor` draws it (turf, light pool, glow, the blades' dimming and earth,
+ * coast), but with the preset's floor numbers in `ground` (uniforms, see
+ * `createLawnGround`), and how `bare` of turf it is there (0 in full turf). The
+ * blades blend their roots into it where it is bare.
+ */
+function lawnGround({ point, footprint, distance, direction, stand, ground }) {
+  const radius = length(point);
+  const lit = floorLight(radius, ground).toVar();
+  const turf = ground.color
+    .mul(turfSurface({ point, footprint }).albedo)
+    .mul(lit)
+    .mul(sunGlow(direction, ground.lightDirection, ground.sun));
+  const land = lawnTurf({ stand, point, footprint, distance, turf, soil: ground.soil });
+  const coast = coastGround({ land, point, radius, footprint, lit, sand: ground.sand, soil: ground.soil });
+  return { color: coast.ground, bare: coast.cover.oneMinus() };
+}
+
+/** The uniforms `lawnGround` reads, and `set(preset)` to load an outdoor preset's floor into them. */
+function createLawnGround() {
+  const ground = {
+    color: uniform(new THREE.Color()),
+    base: uniform(1),
+    pool: uniform(0),
+    poolRadius: uniform(1),
+    sun: uniform(new THREE.Color()),
+    lightDirection: uniform(new THREE.Vector3(0, 1, 0)),
+    sand: uniform(new THREE.Color()),
+    soil: uniform(new THREE.Color()),
+  };
+  function set({ floor, palette, lightDirection }) {
+    ground.color.value.set(floor.color ?? palette.floor);
+    ground.base.value = floor.base;
+    ground.pool.value = floor.pool;
+    ground.poolRadius.value = floor.poolRadius;
+    ground.sun.value.set(palette.sun).multiplyScalar(floor.glow ?? 0);
+    ground.lightDirection.value.fromArray(lightDirection);
+    ground.sand.value.set(floor.water.sand);
+    ground.soil.value.set(floor.water.soil);
+  }
+  return { ground, set };
 }
 
 /**
@@ -930,9 +986,21 @@ function floorRay(direction, floor) {
  * the preset light and Fresnel-weighted mirrored reflections on glossy
  * patches, and dissolves into the backdrop with distance from the model and
  * toward the horizon, so it never draws over or clips an animated model.
+ * Under a lawn (`stand`, the blades' stand texture) crowded blades dim the turf,
+ * and near the camera it shows earth between them (`lawnTurf`).
  */
-function compositeFloor({ direction, backdrop, reflection, look, palette, floor, lightDirection, coast = null }) {
-  const { down, visible, point: hit } = floorRay(direction, floor);
+function compositeFloor({
+  direction,
+  backdrop,
+  reflection,
+  look,
+  palette,
+  floor,
+  lightDirection,
+  coast = null,
+  stand = null,
+}) {
+  const { down, visible, point: hit, distance: away } = floorRay(direction, floor);
   const point = hit.toVar();
   const radius = length(point);
   const span = fwidth(point);
@@ -966,15 +1034,16 @@ function compositeFloor({ direction, backdrop, reflection, look, palette, floor,
     0.7,
     1.3,
   );
-  const pool = exp(radius.div(look.poolRadius).pow(2).negate());
+  const lit = floorLight(radius, look);
   let diffuse = color(look.color ?? palette.floor)
     .mul(material.albedo)
-    .mul(pool.mul(look.pool).add(look.base))
+    .mul(lit)
     .mul(relief);
   if (look.glow) {
-    // Looking into the sun, standing blades glow along their edges.
-    const into = max(direction.dot(vec3(...lightDirection)), 0).pow(5);
-    diffuse = diffuse.mul(color(palette.sun).mul(into.mul(look.glow)).add(1));
+    diffuse = diffuse.mul(sunGlow(direction, vec3(...lightDirection), color(palette.sun).mul(look.glow)));
+  }
+  if (stand) {
+    diffuse = lawnTurf({ stand, point, footprint, distance: away, turf: diffuse, soil: color(look.water.soil) });
   }
 
   // A matte floor has nothing to reflect.
@@ -994,7 +1063,7 @@ function compositeFloor({ direction, backdrop, reflection, look, palette, floor,
       radius,
       footprint,
       direction,
-      lit: pool.mul(look.pool).add(look.base),
+      lit,
       water: look.water,
       palette,
       sunDirection: lightDirection,
@@ -1009,7 +1078,7 @@ function compositeFloor({ direction, backdrop, reflection, look, palette, floor,
 }
 
 /** Build a preset's displayed background and, for atmospheres, its floorless sky for IBL. */
-function createPresetBackground(preset, floor, mirror, ripples, loading) {
+function createPresetBackground(preset, floor, mirror, { ripples, wind, stand }, loading) {
   const { palette, lightDirection, floor: look } = preset;
   const sky = preset.atmosphere ? createAtmosphereNode(preset.atmosphere) : null;
   const room = sky ? null : createRoomBackdrop(preset);
@@ -1031,7 +1100,8 @@ function createPresetBackground(preset, floor, mirror, ripples, loading) {
           palette,
           floor,
           lightDirection,
-          coast: probe && { sky: probe, ripples },
+          coast: probe && { sky: probe, ripples, clock: wind },
+          stand,
         });
     return finishBackdrop(composite, loading);
   })();
@@ -1263,6 +1333,8 @@ const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
  * - precompileCapture(captureScene, near, far): build a sky capture's pipelines.
  * - precompileMirror(): build the model's mirror-pass shaders; entering a mirror
  *   backdrop holds the reflection until they are built.
+ * - receiverShade(): the floor shadow receiver's multiply, so the model's shadow
+ *   lies on the lawn too (see `createGrassField`).
  * `onPresetApplied()` runs whenever the shown preset or its capture changes, just
  * before `onVisualChange()`.
  */
@@ -1278,6 +1350,7 @@ export function createEnvironmentController({
   precompileBackdrop = null,
   precompileCapture = null,
   precompileMirror = null,
+  receiverShade = null,
 }) {
   if (!renderer || !scene || !ambientLight || !hemisphereLight || !lightTarget) {
     throw new Error('EnvironmentController needs a renderer, scene, viewer lights and target.');
@@ -1321,7 +1394,19 @@ export function createEnvironmentController({
   // 1 while the requested preset is not the shown one: the shown backdrop and lawn fade.
   const loading = uniform(0);
   const defaultBackdrop = createDefaultBackdrop(mirror, loading);
-  const grass = createGrassField({ scene, loading, precompile, onVisualChange });
+  // One breeze moves the lawn and the water.
+  const wind = createWindClock();
+  // The shown outdoor preset's floor, for the blades' roots.
+  const lawn = createLawnGround();
+  const grass = createGrassField({
+    scene,
+    loading,
+    clock: wind,
+    receiverShade,
+    ground: (at) => lawnGround({ ...at, ground: lawn.ground }),
+    precompile,
+    onVisualChange,
+  });
   let ripples = null;
   const resources = new Map(
     Object.keys(ENVIRONMENT_PRESETS).map((id) => [
@@ -1384,7 +1469,14 @@ export function createEnvironmentController({
     if (resource.backgroundNode) return resource;
     const preset = ENVIRONMENT_PRESETS[id];
     if (preset.floor?.water) ripples ||= createRippleTexture();
-    const { display, sky, probe } = createPresetBackground(preset, floorUniforms, mirror, ripples, loading);
+    const stand = preset.grass ? grass.stand() : null;
+    const { display, sky, probe } = createPresetBackground(
+      preset,
+      floorUniforms,
+      mirror,
+      { ripples, wind, stand },
+      loading,
+    );
     resource.backgroundNode = display;
     resource.skyNode = sky;
     resource.probe = probe;
@@ -1415,6 +1507,7 @@ export function createEnvironmentController({
       const capture = resource.available ? resource.texture : null;
       scene.background = originalBackground;
       scene.backgroundNode = resource.backgroundNode;
+      if (preset.grass) lawn.set(preset);
       grass.setLook(preset.grass ?? null);
       applyLights(preset, capture ? preset.ibl : preset.lights);
       setEnvironment(capture, preset.ibl.intensity);
