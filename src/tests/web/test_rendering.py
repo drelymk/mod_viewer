@@ -1528,7 +1528,7 @@ def test_outline_and_selection_preserve_coplanar_surface_with_visible_border(vie
                for old, new in zip(before, restored))
 
 
-def test_directional_shadows_keep_original_shape_with_a_low_angle_floor_fallback(viewer):
+def _tall_box_payload():
     payload = model_payload()
     mesh = payload['meshes']['mesh-00']
     mesh['pos'] = append_stream(payload, 'f', [
@@ -1542,7 +1542,11 @@ def test_directional_shadows_keep_original_shape_with_a_low_angle_floor_fallback
     ])
     mesh['drawindexed'] = [36, 0, 0]
     mesh.pop('uv')
-    page = _open_fixture(viewer, payload)
+    return payload
+
+
+def test_directional_shadows_keep_original_shape_with_a_low_angle_floor_fallback(viewer):
+    page = _open_fixture(viewer, _tall_box_payload())
     midpoint = page.evaluate("""async () => {
       const {scene, camera, controls, setKeyLightIntensity} = await import('./js/scene/scene.js');
       const {requestRender} = await import('./js/scene/render-scheduler.js');
@@ -1580,6 +1584,243 @@ def test_directional_shadows_keep_original_shape_with_a_low_angle_floor_fallback
             assert sum(unshadowed) - sum(shadowed) > 30, height
         else:
             assert max(abs(a - b) for a, b in zip(unshadowed, shadowed)) < 5, height
+
+
+def test_lawn_takes_the_floor_shadow_in_both_projections(viewer):
+    page = _open_fixture(viewer, _tall_box_payload())
+    midpoint = page.evaluate("""async () => {
+      const {Vector3} = await import('three/webgpu');
+      const s = await import('./js/scene/scene.js');
+      const midpoint = s.controls.target.y;
+      s.setEnvironmentPreset('outdoor');
+      while (s.getEnvironmentDebugState().preparationInFlight || s.getEnvironmentPreset().id !== 'outdoor')
+        await new Promise(resolve => setTimeout(resolve, 0));
+      // Look low across the lawn where the box's shadow falls, so blades fill the view.
+      const point = new Vector3(1, 0, 1).applyMatrix4(window.modViewer.activeMeshes[0].matrixWorld);
+      s.camera.position.set(point.x + 1.8, point.y + 0.45, point.z + 1.8);
+      s.controls.target.copy(point); s.camera.lookAt(point); s.controls.update();
+      return midpoint;
+    }""")
+    [[x, y]] = project_mesh_points(page, [[1, 0, 1]])
+
+    def lawn(casting):
+        previous = page.evaluate('window.modViewer.getRenderCount()')
+        page.evaluate("""async casting => {
+          const s = await import('./js/scene/scene.js');
+          window.modViewer.activeMeshes[0].castShadow = casting; s.invalidateCharacterShadowMap();
+        }""", casting)
+        page.wait_for_function('count => window.modViewer.getRenderCount() > count', arg=previous)
+        with Image.open(io.BytesIO(page.screenshot(clip={'x': x - 12, 'y': y - 12, 'width': 25, 'height': 25}))) as image:
+            data = image.convert('RGB').tobytes()
+        linear = [((v / 255 + 0.055) / 1.055) ** 2.4 for v in data]
+        return [sum(linear[channel::3]) / (len(linear) / 3) for channel in range(3)]
+
+    # The blades darken as the floor between them does, by the preset's shade, for
+    # the key's own projection and for the floor's steeper one at a low key.
+    for height, floor_projected in ((3, False), (midpoint, True)):
+        page.evaluate("""async height => {
+          const {scene} = await import('./js/scene/scene.js');
+          scene.children.find(light => light.isDirectionalLight && light.castShadow).position.set(-2, height, -2);
+        }""", height)
+        lit, shadowed = lawn(False), lawn(True)
+        state = page.evaluate("""async () => {
+          const s = await import('./js/scene/scene.js');
+          const {shade, receiver} = s.getCharacterShadowDebugState();
+          return {shade, receiver, grass: s.getEnvironmentDebugState().grass.visible};
+        }""")
+        ratios = [dark / light for dark, light in zip(shadowed, lit)]
+        assert all(abs(ratio - shade) < 0.02 for ratio, shade in zip(ratios, state['shade'])), (height, ratios, state)
+        assert state['grass'] and state['receiver'] == {'strength': 1, 'floorProjected': floor_projected}
+
+
+def test_lawn_blades_grow_out_of_bare_ground_but_only_touch_it_in_turf(module_page):
+    # A thin slab of lawn seen side-on: the bottom rows hold blade roots, rows a third
+    # of the way up their lower parts, the top rows only the tips of the tallest
+    # blades. The floor under every blade is magenta, first bare ground, then full
+    # turf, where blades meet it only at the root: floor-coloured lower parts in
+    # front of the model would read as raised ground its feet sink into.
+    rows, width, height = 3, 256, 24
+    result = module_page.evaluate("""async ({width, height, rows}) => {
+      const T = await import('three/webgpu');
+      const {uniform, vec3} = await import('three/tsl');
+      const {createGrassField} = await import('./js/scene/grass-field.js');
+      const renderer = new T.WebGPURenderer();
+      await renderer.init();
+      const scene = new T.Scene();
+      scene.background = new T.Color(0x000000);
+      const light = new T.DirectionalLight(0xffffff, 2);
+      light.position.set(0.3, 1, 1); scene.add(light);
+      scene.add(new T.AmbientLight(0xffffff, 1));
+      const bare = uniform(1);
+      const grass = createGrassField({scene, ground: () => ({color: vec3(1, 0, 1), bare})});
+      grass.setGround(0, [0, 0], 1);
+      grass.setLook({root: 0x40a020, tip: 0x60c030, straw: 0x60c030, dry: 0, transmit: 0});
+      // Past the mown ring round the feet, where blades grow to full height.
+      const span = 0.045;
+      const camera = new T.OrthographicCamera(
+        -span * width / height / 2, span * width / height / 2, span / 2, -span / 2, 1.94, 2.06);
+      camera.position.set(0.6, span / 2, 2); camera.lookAt(0.6, span / 2, 0);
+      const target = new T.RenderTarget(width, height, {depthBuffer: true});
+      renderer.setRenderTarget(target);
+      const bands = async () => {
+        renderer.render(scene, camera);
+        const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height);
+        const band = (first) => {
+          const sum = [0, 0, 0]; let count = 0;
+          for (let y = first; y < first + rows; y++) for (let x = 0; x < width; x++) {
+            const i = (y * width + x) * 4;
+            if (pixels[i] + pixels[i + 1] + pixels[i + 2] < 12) continue;
+            for (let c = 0; c < 3; c++) sum[c] += pixels[i + c];
+            count++;
+          }
+          return {mean: sum.map(v => v / Math.max(count, 1)), count};
+        };
+        // Read-back rows run top to bottom.
+        return {top: band(0), low: band(height - 3 * rows), bottom: band(height - rows)};
+      };
+      try {
+        const sand = await bands();
+        bare.value = 0;
+        return {sand, turf: await bands(), webgpu: renderer.backend.isWebGPUBackend === true};
+      } finally {
+        renderer.setRenderTarget(null); target.dispose(); grass.dispose(); renderer.dispose();
+      }
+    }""", {'width': width, 'height': height, 'rows': rows})
+    assert result['webgpu'], result
+    sand, turf = result['sand'], result['turf']
+    assert sand['bottom']['count'] > 100 and sand['top']['count'] > 5, result
+    for r, g, b in (sand['bottom']['mean'], turf['bottom']['mean']):
+        assert r > 2 * g and b > 2 * g, result
+    # On bare ground the floor's colour still leads a third of the way up.
+    r, g, b = sand['low']['mean']
+    assert r > g and b > g, result
+    for r, g, b in (sand['top']['mean'], turf['low']['mean'], turf['top']['mean']):
+        assert g > r and g > b, result
+
+
+def test_lawn_turf_shades_each_blade_foot_only_at_close_range(module_page):
+    # Plain white turf seen from above: at a fine pixel footprint every blade shades
+    # its own foot, so the patch has dark spots; at a clump-wide footprint those
+    # spots average away into the clumps' even dimming.
+    result = module_page.evaluate("""async () => {
+      const T = await import('three/webgpu');
+      const {float, positionWorld, uniform, vec3} = await import('three/tsl');
+      const {createGrassField, lawnTurf} = await import('./js/scene/grass-field.js');
+      const renderer = new T.WebGPURenderer();
+      await renderer.init();
+      const scene = new T.Scene();
+      const grass = createGrassField({scene: new T.Scene()});
+      const footprint = uniform(1e-4);
+      const material = new T.MeshBasicNodeMaterial();
+      material.colorNode = lawnTurf({
+        stand: grass.stand(), point: positionWorld.xz, footprint, distance: float(10), turf: vec3(1), soil: vec3(1),
+      });
+      const size = 0.12, pixels = 128;
+      const floor = new T.Mesh(new T.PlaneGeometry(size, size), material);
+      floor.rotation.x = -Math.PI / 2; floor.position.set(0.6, 0, 0); scene.add(floor);
+      const camera = new T.OrthographicCamera(-size / 2, size / 2, size / 2, -size / 2, 0.1, 2);
+      camera.position.set(0.6, 1, 0); camera.lookAt(0.6, 0, 0);
+      const target = new T.RenderTarget(pixels, pixels);
+      renderer.setRenderTarget(target);
+      const shades = async (value) => {
+        footprint.value = value;
+        renderer.render(scene, camera);
+        const data = await renderer.readRenderTargetPixelsAsync(target, 0, 0, pixels, pixels);
+        const red = [];
+        for (let i = 0; i < data.length; i += 4) red.push(data[i]);
+        red.sort((a, b) => a - b);
+        return {dark: red[Math.floor(red.length * 0.02)], median: red[red.length >> 1]};
+      };
+      try {
+        return {close: await shades(1e-4), far: await shades(0.03), webgpu: renderer.backend.isWebGPUBackend === true};
+      } finally {
+        renderer.setRenderTarget(null); target.dispose(); floor.geometry.dispose(); material.dispose();
+        grass.dispose(); renderer.dispose();
+      }
+    }""")
+    assert result['webgpu'], result
+    close, far = result['close'], result['far']
+    assert close['dark'] < far['dark'] - 25, result
+    assert abs(close['median'] - far['median']) < 30, result
+
+
+def test_lawn_turf_shows_earth_between_blades_only_near_the_camera(viewer):
+    page = _open_fixture(viewer, _tall_box_payload())
+    size = page.evaluate("""async () => {
+      const s = await import('./js/scene/scene.js');
+      s.setEnvironmentPreset('outdoor');
+      while (s.getEnvironmentDebugState().preparationInFlight || s.getEnvironmentPreset().id !== 'outdoor')
+        await new Promise(resolve => setTimeout(resolve, 0));
+      // Only the turf, without the blades themselves, lit from away from the patch.
+      s.scene.getObjectByName('viewer-grass').material.visible = false;
+      s.scene.children.find(light => light.isDirectionalLight && light.castShadow).position.set(-2, 3, -2);
+      const {modelBounds: {min, max}} = s.getCharacterShadowDebugState();
+      return Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+    }""")
+    centre, reach = [-1, 0, -1], 0.2
+    corners = [[centre[0] + dx, 0, centre[2] + dz] for dx in (-reach, reach) for dz in (-reach, reach)]
+
+    def red_to_green(height):
+        # Mean linear red over green of one turf patch, seen from straight above.
+        previous = page.evaluate('window.modViewer.getRenderCount()')
+        page.evaluate("""async ({point, height}) => {
+          const {Vector3} = await import('three/webgpu');
+          const s = await import('./js/scene/scene.js');
+          const {requestRender} = await import('./js/scene/render-scheduler.js');
+          const at = new Vector3(...point).applyMatrix4(window.modViewer.activeMeshes[0].matrixWorld);
+          s.camera.position.set(at.x, at.y + height, at.z + height * 0.05);
+          s.controls.target.copy(at); s.camera.lookAt(at); s.controls.update(); requestRender();
+        }""", {'point': centre, 'height': height})
+        page.wait_for_function('count => window.modViewer.getRenderCount() > count', arg=previous)
+        xs, ys = zip(*project_mesh_points(page, corners))
+        clip = {'x': min(xs), 'y': min(ys), 'width': max(xs) - min(xs), 'height': max(ys) - min(ys)}
+        assert clip['width'] >= 8 and clip['height'] >= 8, clip
+        with Image.open(io.BytesIO(page.screenshot(clip=clip))) as image:
+            data = image.convert('RGB').tobytes()
+        linear = [((v / 255 + 0.055) / 1.055) ** 2.4 for v in data]
+        return sum(linear[0::3]) / sum(linear[1::3])
+
+    # Up close the gaps between blades show earth; from afar the same patch is lawn.
+    near, far = red_to_green(size * 0.2), red_to_green(size * 2)
+    assert near > far * 1.1, (near, far)
+
+
+def test_outdoor_water_moves_only_on_drawn_frames(viewer):
+    page = _open_fixture(viewer, _tall_box_payload())
+    page.evaluate("""async () => {
+      const s = await import('./js/scene/scene.js');
+      s.setEnvironmentPreset('outdoor');
+      while (s.getEnvironmentDebugState().preparationInFlight || s.getEnvironmentPreset().id !== 'outdoor')
+        await new Promise(resolve => setTimeout(resolve, 0));
+      // From the beach, out over open water.
+      const {groundHeight, modelBounds: {min, max}} = s.getCharacterShadowDebugState();
+      const size = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+      const [x, z] = [(min[0] + max[0]) / 2, (min[2] + max[2]) / 2];
+      s.camera.position.set(x, groundHeight + size * 0.5, z + size * 2);
+      s.controls.target.set(x, groundHeight, z + size * 3.5); s.camera.lookAt(s.controls.target); s.controls.update();
+    }""")
+
+    def water(seconds):
+        page.evaluate("""async seconds => {
+          const {requestRender} = await import('./js/scene/render-scheduler.js');
+          const end = performance.now() + seconds * 1000;
+          while (performance.now() < end) { requestRender(); await new Promise(requestAnimationFrame); }
+          requestRender(); await new Promise(requestAnimationFrame);
+        }""", seconds)
+        with Image.open(io.BytesIO(page.screenshot(clip={'x': 340, 'y': 520, 'width': 600, 'height': 240}))) as image:
+            return image.convert('L').tobytes()
+
+    def change(before, after):
+        return sum(abs(a - b) for a, b in zip(before, after)) / len(before)
+
+    # A second of drawn frames moves the ripples, streaks and glints on (the
+    # water stood still before it had a clock).
+    start = water(0)
+    assert change(start, water(1)) > 0.5
+    # It never asks for frames of its own.
+    count = page.evaluate('window.modViewer.getRenderCount()')
+    page.wait_for_timeout(300)
+    assert page.evaluate('window.modViewer.getRenderCount()') == count
 
 
 def test_close_zoom_surface_shadow_stays_smooth_without_redrawing_the_map(viewer):

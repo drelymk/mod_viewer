@@ -160,6 +160,15 @@ export function setPhysicsInteractionEnabled(enabled) {
 // Fired on window whenever the shown environment preset (or its capture) changes;
 // a selected preset shows only once it is prepared.
 export const ENVIRONMENT_APPLIED_EVENT = 'mod-viewer-environment-applied';
+// Before the environment, whose lawn shows the model's shadow as the floor does.
+const characterShadowController = createCharacterShadowController({
+  renderer,
+  scene,
+  light: keyLight,
+  camera,
+  grid,
+  onGroundChange: (frame) => environmentController.setGround(frame),
+});
 const backdropPrecompiler = createBackdropPrecompiler({ renderer, camera });
 const environmentController = createEnvironmentController({
   renderer,
@@ -177,6 +186,7 @@ const environmentController = createEnvironmentController({
   precompileBackdrop: backdropPrecompiler.backdrop,
   precompileCapture: backdropPrecompiler.capture,
   precompileMirror: warmMirrorPass,
+  receiverShade: characterShadowController.receiverShade,
 });
 window.addEventListener('pagehide', (event) => {
   if (event.persisted) return;
@@ -190,14 +200,6 @@ const keyLightController = createKeyLightController({
   controls,
   light: keyLight,
   onChange: requestRender,
-});
-const characterShadowController = createCharacterShadowController({
-  renderer,
-  scene,
-  light: keyLight,
-  camera,
-  grid,
-  onGroundChange: environmentController.setGround,
 });
 
 // The preset's rim, key tint and floor shadow; the key's position and brightness stay the viewer's.

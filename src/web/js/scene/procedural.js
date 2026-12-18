@@ -1,5 +1,25 @@
 // Helpers shared by the procedural backdrop, lawn and water.
-import { luminance, mix, smoothstep, vec3 } from 'three/tsl';
+import { luminance, mix, smoothstep, uniform, vec3 } from 'three/tsl';
+
+// A redraw after a pause moves the wind on by at most one frame's worth.
+const WIND_STEP = 1 / 30;
+
+/**
+ * Seconds of breeze for the lawn and the water, as a uniform. It advances only
+ * on frames already drawn (by one step at most after a pause), so it never
+ * schedules frames; shared, it moves both by the same time.
+ */
+export function createWindClock() {
+  const clock = uniform(0);
+  let lastFrame = null;
+  clock.onFrameUpdate(() => {
+    const now = performance.now();
+    if (lastFrame !== null) clock.value += Math.min((now - lastFrame) / 1000, WIND_STEP);
+    lastFrame = now;
+    return clock.value;
+  });
+  return clock;
+}
 
 // While another environment preset is prepared, the shown scenery fades toward a dim grey.
 const LOADING_FADE = Object.freeze({ saturation: 0.3, brightness: 0.45 });

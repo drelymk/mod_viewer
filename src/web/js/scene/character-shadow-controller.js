@@ -1,7 +1,7 @@
 // Model-scaled, on-demand directional shadows and their transparent receiver.
 
 import * as THREE from 'three/webgpu';
-import { float, min, output, reference, uniform, vec4 } from 'three/tsl';
+import { Fn, If, float, min, mix, output, reference, uniform, vec3, vec4 } from 'three/tsl';
 import { computeModelBounds, computeRestBounds } from './model-bounds.js';
 import { stableShadowFilter } from './stable-shadow-filter.js';
 
@@ -131,9 +131,29 @@ export function createCharacterShadowController({
     }),
     shade,
   );
-  floorMaterial.opacityNode = float(new THREE.ShadowNode(floorLight))
+  const floorShadow = new THREE.ShadowNode(floorLight);
+  floorMaterial.opacityNode = float(floorShadow)
     .oneMinus()
     .mul(reference('opacity', 'float', groundMaterial));
+  // The key's one shadow node (one shadow map), shared by lit materials and by
+  // `receiverShade`, which reads it without lighting from the key.
+  const keyShadow = new THREE.ShadowNode(light);
+  light.shadow.shadowNode = keyShadow;
+  // The receiver's state for `receiverShade`: whether the floor uses its own
+  // projection, and the receiver's opacity while it shows (0 while hidden).
+  const floorProjected = uniform(0);
+  const receiverStrength = uniform(0);
+  // The key's unshadowed share (0..1) on the floor at the fragment, from the map
+  // in use.
+  const receiverLit = Fn(() => {
+    const lit = float(1).toVar();
+    If(floorProjected.greaterThan(0.5), () => {
+      lit.assign(floorShadow);
+    }).Else(() => {
+      lit.assign(keyShadow);
+    });
+    return lit;
+  });
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), groundMaterial);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
@@ -307,6 +327,7 @@ export function createCharacterShadowController({
     const needsFloorProjection = lightDirection.y > -minimumDownward;
     let footprint = modelFootprint;
     ground.material = groundMaterial;
+    floorProjected.value = needsFloorProjection ? 1 : 0;
     if (needsFloorProjection) {
       const floorDirection = lightDirection.clone();
       floorDirection.y = 0;
@@ -363,6 +384,11 @@ export function createCharacterShadowController({
   }
 
   function update() {
+    updateGround();
+    receiverStrength.value = ground.visible ? groundMaterial.opacity : 0;
+  }
+
+  function updateGround() {
     groundMaterial.opacity = shadowOpacityForIntensity(light.intensity);
     const changedLight =
       !sameVector(lastLightPosition, light.position) || !sameVector(lastLightTarget, light.target.position);
@@ -383,7 +409,9 @@ export function createCharacterShadowController({
     if (ground.visible && !cameraWithinGroundView()) ground.visible = false;
     if (shadowMapDirty) {
       light.shadow.needsUpdate = true;
-      floorLight.shadow.needsUpdate = true;
+      // Only the floor fallback reads this map, so it is drawn only then (a lawn
+      // shader that can read it must not cost a shadow pass on its own).
+      if (floorProjected.value) floorLight.shadow.needsUpdate = true;
       renderer.shadowMap.needsUpdate = true;
       shadowMapDirty = false;
       shadowUpdateCount += 1;
@@ -406,6 +434,7 @@ export function createCharacterShadowController({
     lastLightTarget = null;
     groundAvailable = false;
     ground.visible = false;
+    receiverStrength.value = 0;
     if (grid) grid.position.y = 0;
     onGroundChange?.(null);
   }
@@ -431,6 +460,10 @@ export function createCharacterShadowController({
       shadowFrustum: ['left', 'right', 'bottom', 'top'].map((side) => light.shadow.camera[side]),
       normalBias: light.shadow.normalBias,
       shade: shade.value.toArray(),
+      receiver: {
+        strength: receiverStrength.value,
+        floorProjected: floorProjected.value === 1,
+      },
     };
   }
 
@@ -448,5 +481,13 @@ export function createCharacterShadowController({
     getDebugState,
     /** Set the floor's remaining light in full shadow (linear RGB, each 0..1). */
     setShade: (rgb) => shade.value.setRGB(...rgb),
+    /**
+     * A node of what the shadow receiver leaves of the light (linear RGB) at the
+     * fragment's world position, for geometry standing on the floor (the lawn):
+     * multiplied into its lit colour, the model's shadow falls on it exactly as
+     * on the floor (same maps, shade and opacity). Such geometry must not also
+     * receive the key's shadow through lighting.
+     */
+    receiverShade: () => mix(vec3(1), shade, receiverLit().oneMinus().mul(receiverStrength)),
   };
 }
