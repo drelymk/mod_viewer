@@ -1819,9 +1819,10 @@ def test_outdoor_water_moves_on_drawn_frames_or_with_ambient_motion(viewer):
         }""", seconds)
         return shot()
 
-    def still(seconds):
-        page.wait_for_timeout(seconds * 1000)
-        return shot()
+    def assert_no_frames():
+        count = page.evaluate('window.modViewer.getRenderCount()')
+        page.wait_for_timeout(300)
+        assert page.evaluate('window.modViewer.getRenderCount()') == count
 
     def change(before, after):
         return sum(abs(a - b) for a, b in zip(before, after)) / len(before)
@@ -1831,9 +1832,7 @@ def test_outdoor_water_moves_on_drawn_frames_or_with_ambient_motion(viewer):
     start = water(0)
     assert change(start, water(1)) > 0.5
     # It never asks for frames of its own.
-    count = page.evaluate('window.modViewer.getRenderCount()')
-    page.wait_for_timeout(300)
-    assert page.evaluate('window.modViewer.getRenderCount()') == count
+    assert_no_frames()
 
     def motion(enabled):
         page.evaluate("async enabled => (await import('./js/scene/scene.js')).setAmbientMotion(enabled)", enabled)
@@ -1846,14 +1845,13 @@ def test_outdoor_water_moves_on_drawn_frames_or_with_ambient_motion(viewer):
     # off or a preset without moving scenery is shown.
     motion(True)
     assert running()
-    before = still(0)
-    assert change(before, still(1)) > 0.5
+    before = shot()
+    page.wait_for_timeout(1000)
+    assert change(before, shot()) > 0.5
     motion(False)
     assert not running()
     page.wait_for_timeout(100)
-    count = page.evaluate('window.modViewer.getRenderCount()')
-    page.wait_for_timeout(300)
-    assert page.evaluate('window.modViewer.getRenderCount()') == count
+    assert_no_frames()
     motion(True)
     page.evaluate("""async () => {
       const s = await import('./js/scene/scene.js');

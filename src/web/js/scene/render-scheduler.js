@@ -6,9 +6,9 @@ let frameId = null;
 let holds = 0;
 let keeps = 0;
 let lastRender = -Infinity;
-// A lease draws a frame only once none has drawn for this long (the wind clock's
-// step), so playback, which already draws at least as often, gets no extra frames.
-// The tolerance absorbs display-timing jitter.
+// A lease draws a frame only once none has drawn for this long, so playback, which
+// already draws at least as often, gets no extra frames. The gap stays within the wind
+// clock's step, so kept scenery moves at full speed. The tolerance absorbs jitter.
 const KEPT_INTERVAL = 1000 / 30 - 2;
 
 function schedule() {
