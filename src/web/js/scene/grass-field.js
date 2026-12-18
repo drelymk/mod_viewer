@@ -436,7 +436,7 @@ class GrassMaterial extends THREE.MeshLambertNodeMaterial {
 
 // The blade centreline point under a breeze: slow waves roll across the lawn and
 // each blade flutters on its own (`data` is the `aBlade` attribute). `lean` is how
-// far the breeze tips the centreline there, downwind per unit of height.
+// far the breeze tips the centreline there (downwind, per unit of height).
 function swayed(data, clock) {
   const point = positionGeometry.toVar();
   const [wx, wz] = WIND.direction;
@@ -448,7 +448,7 @@ function swayed(data, clock) {
   const bend = gust.mul(data.w).mul(data.y.mul(data.y));
   point.x.addAssign(bend.mul(wx));
   point.z.addAssign(bend.mul(wz));
-  return { point, lean: gust.mul(data.y).mul(2) };
+  return { point, lean: vec3(wx, 0, wz).mul(gust.mul(data.y).mul(2)) };
 }
 
 // World size of a pixel at `distance` from the camera.
@@ -497,8 +497,7 @@ function createGrassMaterial({ look, clock, loading, shadow, ground, stand }) {
     // The blade's own face (it stands its own way), square to its swayed centreline.
     const turn = fract(seed.mul(3.71)).mul(2 * Math.PI);
     const face = vec3(cos(turn), 0, sin(turn));
-    const [wx, wz] = WIND.direction;
-    const tangent = normalize(along.add(vec3(wx, 0, wz).mul(lean.mul(along.y))));
+    const tangent = normalize(along.add(lean.mul(along.y)));
     bladeFace.assign(face.sub(tangent.mul(face.dot(tangent))));
     // Seen from under the ground there is no lawn: every blade collapses.
     return point.mul(step(0, viewer.y));
@@ -576,14 +575,13 @@ export function createGrassField({
   });
   const geometry = new THREE.BufferGeometry();
   let stand = null;
-  // Its shaders build after the blades and their `stand` (`prepare` builds both).
   const material = createGrassMaterial({
     look,
     clock,
     loading,
     shadow: receiverShade,
     ground,
-    stand: () => stand,
+    stand: standTexture,
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'viewer-grass';
@@ -642,6 +640,12 @@ export function createGrassField({
     return warming;
   }
 
+  /** The blades' `stand` texture for `lawnTurf` (built with the blades). */
+  function standTexture() {
+    build();
+    return stand;
+  }
+
   /** Build the blades and their shaders without showing them; resolves once they are warm. */
   function prepare() {
     if (disposed) return Promise.resolve();
@@ -677,11 +681,7 @@ export function createGrassField({
     setGround,
     prepare,
     isWarm: () => warm,
-    /** The blades' `stand` texture for `lawnTurf` (built with the blades). */
-    stand: () => {
-      build();
-      return stand;
-    },
+    stand: standTexture,
     setFill: (fill) => {
       look.fill.value = fill;
     },

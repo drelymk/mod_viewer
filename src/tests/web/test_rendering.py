@@ -1545,6 +1545,25 @@ def _tall_box_payload():
     return payload
 
 
+def _open_outdoor_fixture(viewer):
+    # The tall box on the outdoor preset's lawn, once that preset is shown.
+    page = _open_fixture(viewer, _tall_box_payload())
+    page.evaluate("""async () => {
+      const s = await import('./js/scene/scene.js');
+      s.setEnvironmentPreset('outdoor');
+      while (s.getEnvironmentDebugState().preparationInFlight || s.getEnvironmentPreset().id !== 'outdoor')
+        await new Promise(resolve => setTimeout(resolve, 0));
+    }""")
+    return page
+
+
+def _linear_screenshot(page, clip):
+    # The clip's pixels as linear RGB values (flat, channel-interleaved).
+    with Image.open(io.BytesIO(page.screenshot(clip=clip))) as image:
+        data = image.convert('RGB').tobytes()
+    return [((v / 255 + 0.055) / 1.055) ** 2.4 for v in data]
+
+
 def test_directional_shadows_keep_original_shape_with_a_low_angle_floor_fallback(viewer):
     page = _open_fixture(viewer, _tall_box_payload())
     midpoint = page.evaluate("""async () => {
@@ -1587,14 +1606,11 @@ def test_directional_shadows_keep_original_shape_with_a_low_angle_floor_fallback
 
 
 def test_lawn_takes_the_floor_shadow_in_both_projections(viewer):
-    page = _open_fixture(viewer, _tall_box_payload())
+    page = _open_outdoor_fixture(viewer)
     midpoint = page.evaluate("""async () => {
       const {Vector3} = await import('three/webgpu');
       const s = await import('./js/scene/scene.js');
       const midpoint = s.controls.target.y;
-      s.setEnvironmentPreset('outdoor');
-      while (s.getEnvironmentDebugState().preparationInFlight || s.getEnvironmentPreset().id !== 'outdoor')
-        await new Promise(resolve => setTimeout(resolve, 0));
       // Look low across the lawn where the box's shadow falls, so blades fill the view.
       const point = new Vector3(1, 0, 1).applyMatrix4(window.modViewer.activeMeshes[0].matrixWorld);
       s.camera.position.set(point.x + 1.8, point.y + 0.45, point.z + 1.8);
@@ -1610,9 +1626,7 @@ def test_lawn_takes_the_floor_shadow_in_both_projections(viewer):
           window.modViewer.activeMeshes[0].castShadow = casting; s.invalidateCharacterShadowMap();
         }""", casting)
         page.wait_for_function('count => window.modViewer.getRenderCount() > count', arg=previous)
-        with Image.open(io.BytesIO(page.screenshot(clip={'x': x - 12, 'y': y - 12, 'width': 25, 'height': 25}))) as image:
-            data = image.convert('RGB').tobytes()
-        linear = [((v / 255 + 0.055) / 1.055) ** 2.4 for v in data]
+        linear = _linear_screenshot(page, {'x': x - 12, 'y': y - 12, 'width': 25, 'height': 25})
         return [sum(linear[channel::3]) / (len(linear) / 3) for channel in range(3)]
 
     # The blades darken as the floor between them does, by the preset's shade, for
@@ -1745,12 +1759,9 @@ def test_lawn_turf_shades_each_blade_foot_only_at_close_range(module_page):
 
 
 def test_lawn_turf_shows_earth_between_blades_only_near_the_camera(viewer):
-    page = _open_fixture(viewer, _tall_box_payload())
+    page = _open_outdoor_fixture(viewer)
     size = page.evaluate("""async () => {
       const s = await import('./js/scene/scene.js');
-      s.setEnvironmentPreset('outdoor');
-      while (s.getEnvironmentDebugState().preparationInFlight || s.getEnvironmentPreset().id !== 'outdoor')
-        await new Promise(resolve => setTimeout(resolve, 0));
       // Only the turf, without the blades themselves, lit from away from the patch.
       s.scene.getObjectByName('viewer-grass').material.visible = false;
       s.scene.children.find(light => light.isDirectionalLight && light.castShadow).position.set(-2, 3, -2);
@@ -1775,9 +1786,7 @@ def test_lawn_turf_shows_earth_between_blades_only_near_the_camera(viewer):
         xs, ys = zip(*project_mesh_points(page, corners))
         clip = {'x': min(xs), 'y': min(ys), 'width': max(xs) - min(xs), 'height': max(ys) - min(ys)}
         assert clip['width'] >= 8 and clip['height'] >= 8, clip
-        with Image.open(io.BytesIO(page.screenshot(clip=clip))) as image:
-            data = image.convert('RGB').tobytes()
-        linear = [((v / 255 + 0.055) / 1.055) ** 2.4 for v in data]
+        linear = _linear_screenshot(page, clip)
         return sum(linear[0::3]) / sum(linear[1::3])
 
     # Up close the gaps between blades show earth; from afar the same patch is lawn.
@@ -1786,12 +1795,9 @@ def test_lawn_turf_shows_earth_between_blades_only_near_the_camera(viewer):
 
 
 def test_outdoor_water_moves_only_on_drawn_frames(viewer):
-    page = _open_fixture(viewer, _tall_box_payload())
+    page = _open_outdoor_fixture(viewer)
     page.evaluate("""async () => {
       const s = await import('./js/scene/scene.js');
-      s.setEnvironmentPreset('outdoor');
-      while (s.getEnvironmentDebugState().preparationInFlight || s.getEnvironmentPreset().id !== 'outdoor')
-        await new Promise(resolve => setTimeout(resolve, 0));
       // From the beach, out over open water.
       const {groundHeight, modelBounds: {min, max}} = s.getCharacterShadowDebugState();
       const size = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
