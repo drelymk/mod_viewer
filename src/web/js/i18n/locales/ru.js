@@ -60,6 +60,7 @@ export default {
   'rigExtract.phase.install': 'Сохранение файлов рига и анимации…',
   'rigExtract.phase.complete': 'Риг и анимация сохранены.',
   'gameExtract.available': 'Извлечение рига/анимации доступно',
+  'gameExtract.noIndexNeeded': 'Без индекса',
   'gameExtract.unavailable': 'Извлечение рига/анимации для этой игры пока недоступно.',
   'gameExtract.supportFailed':
     'Не удалось проверить доступность извлечения. Откройте диалог заново для повторной попытки.',

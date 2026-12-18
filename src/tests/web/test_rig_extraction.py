@@ -189,6 +189,35 @@ def test_settings_index_prompt_after_selecting_game_and_reused_by_index_button(m
     assert all(result.values()), result
 
 
+def test_settings_game_without_index_reports_extraction_and_omits_index_button(module_page):
+    result = module_page.evaluate('''async () => {
+      const html = await (await fetch('./index.html')).text();
+      document.body.innerHTML = new DOMParser().parseFromString(html,'text/html').body.innerHTML;
+      window.pywebview={api:{
+        get_game_profiles:async()=>({games:[{id:'direct',label:'Direct Game',assetType:'XMI'},{id:'zzz',label:'Zenless Zone Zero',assetType:'ZZMI'}]}),
+        get_game_extraction_support:async()=>({XMI:{extraction:true,index:false},ZZMI:{extraction:false,index:false}}),
+        get_viewer_preferences:async()=>({value:{}}),
+        get_game_folders:async()=>({value:{XMI:'direct-game',ZZMI:'other-game'}}),
+      }};
+      const {initSettingsDialog}=await import('./js/ui/settings.js');
+      initSettingsDialog();
+      await new Promise(r=>setTimeout(r,30));
+      const row=kind=>document.querySelector(`.settings-game-row[data-game-kind="${kind}"]`);
+      const status=kind=>document.querySelector(`.settings-game-index-status[data-game-kind="${kind}"]`).textContent;
+      const {setLocale,t}=await import('./js/i18n/index.js');
+      setLocale('ja');
+      const translated=status('XMI')===t('gameExtract.noIndexNeeded');
+      setLocale('en');
+      return {translated,direct:status('XMI'),directButtonHidden:row('XMI').querySelector('.settings-game-index').hidden,
+        unsupported:status('ZZMI'),unsupportedButtonShown:!row('ZZMI').querySelector('.settings-game-index').hidden};
+    }''')
+    assert result == {
+        'translated': True, 'direct': 'No index',
+        'directButtonHidden': True,
+        'unsupported': 'Rig/animation extraction is not available for this game yet.',
+        'unsupportedButtonShown': True}
+
+
 def test_settings_game_default_animation_dialog_saves_and_cancels(module_page):
     result = module_page.evaluate('''async () => {
       const html = await (await fetch('./index.html')).text();
@@ -218,7 +247,7 @@ def test_settings_game_default_animation_dialog_saves_and_cancels(module_page):
       const visible=id=>getComputedStyle(document.getElementById('game-settings-'+id+'-row')).display!=='none';
       const opened={shown:backdrop.classList.contains('show'),prefilled:input.value,
         rows:['default-animation','key','mappings'].map(visible),
-        tip:document.querySelector('#game-settings-default-animation-row .help-tip').title.includes('priority order'),
+        tip:document.querySelector('#game-settings-default-animation-row .help-tip').dataset.tip.includes('priority order'),
         noHint:!document.querySelector('[data-i18n="gameSettings.defaultAnimationHint"]:not(.help-tip)'),
         title:document.getElementById('game-settings-title').textContent};
       input.value='Run';

@@ -57,6 +57,7 @@ export default {
   'rigExtract.phase.install': '正在保存骨架和动画文件…',
   'rigExtract.phase.complete': '骨架和动画已保存。',
   'gameExtract.available': '可提取骨架/动画',
+  'gameExtract.noIndexNeeded': '无索引',
   'gameExtract.unavailable': '暂不支持此游戏的骨架/动画提取。',
   'gameExtract.supportFailed': '无法检查提取功能是否可用。请重新打开对话框重试。',
   'settings.gameDirectoryFor': '{game} 游戏目录',

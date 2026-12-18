@@ -776,19 +776,20 @@
     <div class="settings-title-row">
       <h4 id="settings-title" data-i18n="settings.title">Settings</h4>
       <button id="settings-close" class="icon-btn" type="button" aria-label="Close" data-i18n-aria-label="common.close"
-              title="Close" data-i18n-title="common.close">
+              data-tip="Close" data-i18n-tip="common.close">
         <svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg>
       </button>
     </div>
-    <div class="settings-appearance">
+    <div class="settings-card settings-slider-card">
       <div class="range-control-row">
-        <label for="panel-opacity" data-i18n="toolbar.panelOpacity">Panel opacity</label>
+        <label class="settings-option-title" for="panel-opacity" data-i18n="toolbar.panelOpacity">Panel opacity</label>
         <output id="panel-opacity-value" class="range-control-value" for="panel-opacity">58%</output>
       </div>
       <input id="panel-opacity" class="range-control-slider" type="range" min="0" max="100" step="1" value="58"
              aria-label="Panel opacity" data-i18n-aria-label="toolbar.panelOpacity"/>
-      <label class="settings-language" for="app-language">
-        <span data-i18n="toolbar.language">Language</span>
+    </div>
+    <label class="settings-card settings-row settings-language" for="app-language">
+      <span class="settings-option-title" data-i18n="toolbar.language">Language</span>
       <select id="app-language" aria-label="Language" data-i18n-aria-label="toolbar.language">
         <option value="en">English</option>
         <option value="zh-CN">简体中文</option>
@@ -797,56 +798,59 @@
         <option value="es">Español</option>
         <option value="ru">Русский</option>
       </select>
-      </label>
-    </div>
-    <label class="settings-option" for="settings-ambient-motion">
+    </label>
+    <label class="settings-card settings-row settings-option" for="settings-ambient-motion">
       <span class="settings-option-copy">
         <span id="settings-ambient-motion-label" class="settings-option-title" data-i18n="settings.ambientMotion">Ambient motion</span>
-        <span id="settings-ambient-motion-description" class="help-tip" tabindex="0" role="img" title="Keep moving scenery such as grass and water in motion when no animation is playing. While such an environment is shown, the viewport redraws every frame." data-i18n-aria-label="settings.ambientMotionDescription" data-i18n-title="settings.ambientMotionDescription">?</span>
+        <span id="settings-ambient-motion-description" class="help-tip" tabindex="0" role="img" data-tip="Keep moving scenery such as grass and water in motion when no animation is playing. While such an environment is shown, the viewport redraws every frame." data-i18n-aria-label="settings.ambientMotionDescription" data-i18n-tip="settings.ambientMotionDescription">?</span>
       </span>
       <input id="settings-ambient-motion" type="checkbox" role="switch" aria-labelledby="settings-ambient-motion-label"
              aria-describedby="settings-ambient-motion-description">
     </label>
-    <label class="settings-option" for="settings-auto-restore">
+    <label class="settings-card settings-row settings-option" for="settings-auto-restore">
       <span class="settings-option-copy">
         <span id="settings-auto-restore-label" class="settings-option-title" data-i18n="settings.autoRestore">Auto restore missing mod parts from assets</span>
-        <span id="settings-auto-restore-description" class="help-tip" tabindex="0" role="img" title="After a mod loads, restore missing original parts from a matching asset in your Asset Library. Restored parts are preview-only." data-i18n-aria-label="settings.autoRestoreDescription" data-i18n-title="settings.autoRestoreDescription">?</span>
+        <span id="settings-auto-restore-description" class="help-tip" tabindex="0" role="img" data-tip="After a mod loads, restore missing original parts from a matching asset in your Asset Library. Restored parts are preview-only." data-i18n-aria-label="settings.autoRestoreDescription" data-i18n-tip="settings.autoRestoreDescription">?</span>
       </span>
       <input id="settings-auto-restore" type="checkbox" role="switch" aria-labelledby="settings-auto-restore-label"
              aria-describedby="settings-auto-restore-description">
     </label>
-    <section class="settings-auto-load" aria-labelledby="settings-auto-load-title" aria-describedby="settings-auto-load-description">
-      <div class="modal-field-label settings-section-title">
+    <section class="settings-card settings-row settings-auto-load" aria-labelledby="settings-auto-load-title" aria-describedby="settings-auto-load-description">
+      <div class="settings-option-copy">
         <h5 id="settings-auto-load-title" class="settings-option-title" data-i18n="settings.autoLoad">Auto load</h5>
-        <span id="settings-auto-load-description" class="help-tip" tabindex="0" role="img" title="After a model finishes loading, expand and load these Weight/Rig sections automatically. Animation also plays the default clip." data-i18n-aria-label="settings.autoLoadDescription" data-i18n-title="settings.autoLoadDescription">?</span>
+        <span id="settings-auto-load-description" class="help-tip" tabindex="0" role="img" data-tip="After a model finishes loading, expand and load these Weight/Rig sections automatically. Animation also plays the default clip." data-i18n-aria-label="settings.autoLoadDescription" data-i18n-tip="settings.autoLoadDescription">?</span>
       </div>
-      <label class="settings-auto-load-option" for="settings-auto-load-weight">
-        <span id="settings-auto-load-weight-label" class="settings-option-title" data-i18n="settings.autoLoadWeight">Weight</span>
-        <input id="settings-auto-load-weight" type="checkbox" role="switch" aria-labelledby="settings-auto-load-weight-label">
-      </label>
-      <label class="settings-auto-load-option" for="settings-auto-load-rig">
-        <span id="settings-auto-load-rig-label" class="settings-option-title" data-i18n="settings.autoLoadRig">Rig</span>
-        <input id="settings-auto-load-rig" type="checkbox" role="switch" aria-labelledby="settings-auto-load-rig-label">
-      </label>
-      <label class="settings-auto-load-option" for="settings-auto-load-animation">
-        <span id="settings-auto-load-animation-label" class="settings-option-title" data-i18n="settings.autoLoadAnimation">Animation</span>
-        <input id="settings-auto-load-animation" type="checkbox" role="switch" aria-labelledby="settings-auto-load-animation-label">
-      </label>
+      <div class="settings-auto-load-options">
+        <label class="settings-auto-load-option" for="settings-auto-load-weight">
+          <span id="settings-auto-load-weight-label" class="settings-option-title" data-i18n="settings.autoLoadWeight">Weight</span>
+          <input id="settings-auto-load-weight" type="checkbox" role="switch" aria-labelledby="settings-auto-load-weight-label">
+        </label>
+        <label class="settings-auto-load-option" for="settings-auto-load-rig">
+          <span id="settings-auto-load-rig-label" class="settings-option-title" data-i18n="settings.autoLoadRig">Rig</span>
+          <input id="settings-auto-load-rig" type="checkbox" role="switch" aria-labelledby="settings-auto-load-rig-label">
+        </label>
+        <label class="settings-auto-load-option" for="settings-auto-load-animation">
+          <span id="settings-auto-load-animation-label" class="settings-option-title" data-i18n="settings.autoLoadAnimation">Animation</span>
+          <input id="settings-auto-load-animation" type="checkbox" role="switch" aria-labelledby="settings-auto-load-animation-label">
+        </label>
+      </div>
     </section>
-    <section class="settings-game-folders" aria-labelledby="settings-game-folders-title" aria-describedby="settings-game-folders-description">
-      <div class="modal-field-label settings-section-title">
+    <section class="settings-card settings-game-folders" aria-labelledby="settings-game-folders-title" aria-describedby="settings-game-folders-description">
+      <div class="settings-option-copy settings-section-title">
         <h5 id="settings-game-folders-title" class="settings-option-title" data-i18n="settings.gameFolders">Game directory</h5>
-        <span id="settings-game-folders-description" class="help-tip" tabindex="0" role="img" title="Saved folders prefill the game folder when extracting." data-i18n-aria-label="settings.gameFoldersHint" data-i18n-title="settings.gameFoldersHint">?</span>
+        <span id="settings-game-folders-description" class="help-tip" tabindex="0" role="img" data-tip="Saved folders prefill the game folder when extracting." data-i18n-aria-label="settings.gameFoldersHint" data-i18n-tip="settings.gameFoldersHint">?</span>
       </div>
       <div class="settings-game-rows"></div>
       <template class="settings-game-row-template">
         <div class="settings-game-row" data-game-kind="">
           <span class="settings-game-name"></span>
           <input class="settings-game-path" type="text" readonly aria-label="" placeholder="Not set">
-          <button class="ui-button settings-game-config" type="button" title="Game settings" aria-label="Game settings" data-i18n-title="settings.gameConfig" data-i18n-aria-label="settings.gameConfig"><svg class="ui-icon" aria-hidden="true"><use href="#icon-settings"></use></svg></button>
-          <button class="ui-button settings-game-index" type="button" hidden data-i18n-title="gameIndex.button" data-i18n-aria-label="gameIndex.button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-rebuild"></use></svg></button>
-          <button class="ui-button settings-game-select" type="button" title="Select folder" aria-label="Select folder" data-i18n-title="settings.selectFolder" data-i18n-aria-label="settings.selectFolder"><svg class="ui-icon" aria-hidden="true"><use href="#icon-library"></use></svg></button>
-          <button class="ui-button settings-game-clear" type="button" title="Clear" aria-label="Clear" data-i18n-title="settings.clearFolder" data-i18n-aria-label="settings.clearFolder" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg></button>
+          <div class="settings-game-actions">
+            <button class="ui-button settings-game-config" type="button" data-tip="Game settings" aria-label="Game settings" data-i18n-tip="settings.gameConfig" data-i18n-aria-label="settings.gameConfig"><svg class="ui-icon" aria-hidden="true"><use href="#icon-settings"></use></svg></button>
+            <button class="ui-button settings-game-index" type="button" hidden data-i18n-tip="gameIndex.button" data-i18n-aria-label="gameIndex.button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-rebuild"></use></svg></button>
+            <button class="ui-button settings-game-select" type="button" data-tip="Select folder" aria-label="Select folder" data-i18n-tip="settings.selectFolder" data-i18n-aria-label="settings.selectFolder"><svg class="ui-icon" aria-hidden="true"><use href="#icon-library"></use></svg></button>
+            <button class="ui-button settings-game-clear" type="button" data-tip="Clear" aria-label="Clear" data-i18n-tip="settings.clearFolder" data-i18n-aria-label="settings.clearFolder" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg></button>
+          </div>
         </div>
         <p class="settings-game-index-status modal-field-hint" data-game-kind="" role="status" hidden></p>
       </template>
@@ -879,7 +883,7 @@
     <label id="game-settings-default-animation-row" class="modal-field" for="game-settings-default-animation" hidden>
       <span class="modal-field-label">
         <span data-i18n="gameSettings.defaultAnimation">Default animation</span>
-        <span class="help-tip" tabindex="0" role="img" title="Animation names separated by ; in priority order, left to right. The first name that exactly matches an animation (case-insensitive) plays first. If none match, or the field is empty, the first animation plays." data-i18n-aria-label="gameSettings.defaultAnimationHint" data-i18n-title="gameSettings.defaultAnimationHint">?</span>
+        <span class="help-tip" tabindex="0" role="img" data-tip="Animation names separated by ; in priority order, left to right. The first name that exactly matches an animation (case-insensitive) plays first. If none match, or the field is empty, the first animation plays." data-i18n-aria-label="gameSettings.defaultAnimationHint" data-i18n-tip="gameSettings.defaultAnimationHint">?</span>
       </span>
       <input id="game-settings-default-animation" type="text" maxlength="500" autocomplete="off" spellcheck="false">
     </label>

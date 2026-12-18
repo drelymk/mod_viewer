@@ -60,6 +60,7 @@ export default {
   'rigExtract.phase.install': '리그와 애니메이션 파일 저장 중…',
   'rigExtract.phase.complete': '리그와 애니메이션을 저장했습니다.',
   'gameExtract.available': '리그/애니메이션 추출 가능',
+  'gameExtract.noIndexNeeded': '색인 없음',
   'gameExtract.unavailable': '이 게임의 리그/애니메이션 추출은 아직 지원하지 않습니다.',
   'gameExtract.supportFailed': '추출 지원 여부를 확인하지 못했습니다. 대화 상자를 다시 열어 재시도하세요.',
   'settings.gameDirectoryFor': '{game} 게임 디렉터리',
