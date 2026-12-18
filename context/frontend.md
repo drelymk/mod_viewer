@@ -142,18 +142,19 @@
   bare of turf it is (`coastGround`'s formula, shared with the floor), the floor's
   colour reaches well up the blade. In full turf only the root takes it: longer
   floor-coloured parts in front of the model merge into a raised slab of ground its
-  feet seem to sink into. Lawn
-  and water share one wind clock (`createWindClock`) that advances only on frames already
-  drawn (one step at most after a pause), so neither schedules frames; Ambient motion's
-  `keepRendering` lease (preset `ambientMotion`) adds 30/s only where no other frame drew.
+  feet seem to sink into. Lawn, water, clouds, Night's stars and neon share one
+  wind clock (`createWindClock`) that advances only on drawn frames (one step at
+  most after a pause), so none schedules frames; Ambient motion's `keepRendering` lease
+  (preset `ambientMotion`) adds 30/s only where no other frame drew. Captures stay still: Night's
+  neon hum is gentle, water shows captured clouds.
   The turf floor matches the blades' colour and starts its haze where they end. The lawn
   is an island: blades and floor (`water.js`) share one shore and beach-width formula
   (JS and TSL forms in `grass-field.js`), so blades thin exactly where the turf gives way
   to sand and none stands in the water. The water samples the preset's own sky capture
   (also in nodes built after it is set; a palette stand-in until it exists), never a
   mirror pass, so it never shows the model; its ripples are one baked, mipmapped slope
-  texture whose lost slope becomes roughness. On the wind clock its ripple layers drift,
-  its wind streaks travel, its glints flash and its beach laps with a foam-edged film.
+  texture whose lost slope becomes roughness. Ripples, streaks, glints and beach foam
+  move on the wind clock.
 - A displayed model's visible parts precompile their main pass concurrently while viewport
   frames are held (`holdRendering`, bounded) and the loading overlay stays up; the load
   itself continues. Its mirror pass is held (`holdReflection`: no draw, no reflected model,

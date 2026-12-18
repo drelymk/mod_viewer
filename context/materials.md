@@ -65,3 +65,8 @@
   get no global inverted-hull outline: their own surface cannot hide the hull's back faces, which paint them black.
 - Gate diagnostic modes by material capability; unsupported modes keep normal
   rendering. Diagnostic-only channels never trigger startup requests.
+- Costly shader terms (background clouds, floor, night sky, mirrored sky) run in a TSL `If` only where
+  their blend weight is nonzero, never computed everywhere and mixed away. three turns off WGSL derivative
+  uniformity, so a derivative (`fwidth`, implicit-LOD sampling) in the branch is undefined where a quad
+  splits: take cheap footprints before the `If`, and put its edge where the skipped term's weight is already
+  about zero (never on a hard edge such as the reflected model).
