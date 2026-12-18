@@ -395,6 +395,8 @@ _MINIMAL = {"schema": 1, "id": "examplegame", "label": "Example Game", "formats"
                  "unknown controls module", id="module-from-another-slot"),
     pytest.param(lambda d: d.update(modules={"load_mod": {"controls": 3}}),
                  "modules.load_mod.controls", id="module-id-not-text"),
+    pytest.param(lambda d: d.update(modules={"load_mod": {"toggle_discovery": "made_up"}}),
+                 "unknown toggle_discovery module", id="unknown-toggle-discovery-module"),
     pytest.param(lambda d: d.update(modules={"load_package_mod": {"package_index": "made_up"}}),
                  "unknown package_index module", id="unknown-package-module"),
     pytest.param(lambda d: d.update(modules={"load_package_mod": {"package_index": "unreal_iostore"}}),
@@ -555,6 +557,19 @@ def test_duplicate_texture_namespace_names_both_formats(tmp_path):
 
     message = str(excinfo.value)
     assert "alpha.json" in message and "beta.json" in message
+
+
+def test_toggle_discovery_slot_defaults_to_static_and_accepts_simulation():
+    from core.games import modules as game_modules
+
+    assert game_modules.LOAD_MOD_SLOTS[0] == "toggle_discovery"
+    assert tuple(game_modules.DEFAULT_MODULES["load_mod"]) == game_modules.LOAD_MOD_SLOTS
+    assert game_modules.parse_modules(None, "examplegame.json")[
+        "load_mod"]["toggle_discovery"] == "static_patterns"
+    selected = game_modules.parse_modules(
+        {"load_mod": {"toggle_discovery": "xxmi_simulation"}}, "examplegame.json")
+    assert selected["load_mod"]["toggle_discovery"] == "xxmi_simulation"
+    assert selected["load_mod"]["mesh_build"] == "buffer_draws"
 
 
 def test_package_mod_pipeline_defaults_to_none_and_nte_declares_its_modules():

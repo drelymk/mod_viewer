@@ -96,6 +96,29 @@
   (any variable name). Otherwise the section is dropped and reported as
   `ambiguous_vertex_streams` (`draw_diagnostics`); never guess a pairing.
 
+## Simulated toggle discovery
+
+- `toggle_discovery: xxmi_simulation` (`core.ini.simulation`) presses each key in
+  a simulated XXMI frame: firing draws (pre, post), `[Present]` pre, the key, then
+  `[Present]` post. Draws fire only for TextureOverrides sharing a hash with the
+  mod's own geometry; a unanimous outer namespaced guard is assumed to hold.
+  XXMI parse rules decide which commands exist (dropped unterminated `if`, ignored
+  stray `endif`, undeclared reads fail to parse, `sscanf` values, last list entry
+  repeats). Draw variables are conditions enclosing a draw/geometry/texture
+  command in firing draws.
+- A toggle is a proven loop of at least two draw-variable tuples; single-preset
+  keys only set fixed values and are dropped; anything undecided (UNKNOWN draw
+  value, hold/toggle type, budget, other INI's state) keeps the static entry; a
+  loop equal to the static entry keeps that (editable) entry. Retain constant
+  reset columns in aligned cycles. Reserved PRESENT bypasses simulation and
+  remains available to its own editor. Pairwise diagnostics start from the
+  state that unlocked a key and do not alter its preview.
+- Speedups must stay exact: section memo on read/write values, slicing to the
+  closure of draw variables and key inputs, frame counters made UNKNOWN, branch
+  joins over the write set, and pruning by dependency reach. Tests disable them
+  and compare outcomes. No disk reads: sections and sibling globals come from
+  the analysis snapshot.
+
 ## Texture bindings and slots
 
 - Texture bindings are per-draw execution-order state: keep the latest applicable

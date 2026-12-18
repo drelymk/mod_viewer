@@ -7,6 +7,9 @@ registers objects with ``register(slot, module_id)``, and the loader asks
 
 Slot contracts (every module of a slot implements the same methods):
 
+- ``toggle_discovery``: ``discover(sections, *, var_prefix=None, source=None,
+  canonical_vars=None, mod_globals=None)`` returns toggles in the
+  ``extract_toggle_keys`` format; it runs inside per-INI analysis.
 - ``mesh_build``: ``build(parsed, context, *, cache, geometry=None,
   geometry_only=False, texture_source=None)`` returns a ``MeshBuildResult``;
   ``semantics(parsed, context, *, active_mesh_keys=None)`` returns the mesh
@@ -21,8 +24,8 @@ Slot contracts (every module of a slot implements the same methods):
   pending_new_sections=None, menu_image_source=None)`` returns
   ``{"toggles": ..., "menu": ...}``.
 
-``mesh_build`` and ``asset_enrichment`` follow the INI-detected game, since
-they run before an Asset type can override it; ``material_profiles`` and
+``toggle_discovery``, ``mesh_build`` and ``asset_enrichment`` follow the
+INI-detected game, since they run before an Asset type can override it; ``material_profiles`` and
 ``controls`` follow the game after that override.
 
 To add a module: list its id in ``core.games.modules.PIPELINES``, implement
@@ -60,6 +63,7 @@ def _import_module_files():
     # stages they wrap without an import cycle. Static imports keep them
     # visible to the frozen-build dependency scan.
     from . import default  # noqa: F401
+    from . import simulated_toggles  # noqa: F401
 
 
 def _ensure_loaded():
@@ -78,10 +82,9 @@ def registered_modules():
     return {slot: frozenset(modules) for slot, modules in _registry.items()}
 
 
-def resolve(game, slot):
-    """Return the module the game's profile selects for a Load Mod slot."""
+def module(slot, module_id):
+    """Return the implementation registered as ``module_id`` for ``slot``."""
     _ensure_loaded()
-    module_id = pipeline_module(game, _PIPELINE, slot)
     try:
         return _registry[slot][module_id]
     except KeyError:
@@ -89,4 +92,9 @@ def resolve(game, slot):
             f"{_PIPELINE} module {slot}:{module_id} is not implemented") from None
 
 
-__all__ = ["register", "registered_modules", "resolve"]
+def resolve(game, slot):
+    """Return the module the game's profile selects for a Load Mod slot."""
+    return module(slot, pipeline_module(game, _PIPELINE, slot))
+
+
+__all__ = ["module", "register", "registered_modules", "resolve"]

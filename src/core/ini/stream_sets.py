@@ -126,7 +126,7 @@ def _stream_sets(section_info, drawing, resources, resolve_vertex_info, source):
         if len(position_files) != 1 or len(texcoord_files) != 1:
             if len(texcoord_files) == 1:
                 variants = _exclusive_choices(position_files)
-            elif len(position_files) == 1:
+            elif len(position_files) == 1 and texcoord_files:
                 variants = _exclusive_choices(texcoord_files)
             if variants is None:
                 if texcoord_files:

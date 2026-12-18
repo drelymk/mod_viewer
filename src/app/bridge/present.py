@@ -9,6 +9,7 @@ from core.editing import present as present_editor
 from core.editing.toggle import ToggleEditError
 
 from app.mods import metadata
+from app.mods.analysis import toggle_discovery_for_documents
 from app.session import edit as edit_session
 
 
@@ -64,9 +65,16 @@ def _batch_run(mod_dir, targets, mutate, metadata_change=None):
         return _unexpected_error()
 
 
-def _eligible(mod_dir):
-    return [entry for entry in _documents(mod_dir)
-            if present_editor.capturable_variables(entry[2])]
+def _discovery(documents):
+    """The toggle discovery the mod's game selects, from all its documents."""
+    return toggle_discovery_for_documents(
+        doc for _ini_rel, _path, doc in documents)
+
+
+def _eligible(documents, toggle_discovery):
+    return [entry for entry in documents
+            if present_editor.capturable_variables(
+                entry[2], toggle_discovery=toggle_discovery)]
 
 
 def _present_docs(mod_dir):
@@ -82,7 +90,9 @@ def _snapshot(snapshots, ini_rel):
 
 
 def add_present(mod_dir, key_combo, back_combo, snapshots):
-    targets = _eligible(mod_dir)
+    documents = _documents(mod_dir)
+    discovery = _discovery(documents)
+    targets = _eligible(documents, discovery)
     if not targets:
         return {"error": "this mod has no INI with key or menu toggles"}
     existing = [entry for entry in targets
@@ -104,10 +114,12 @@ def add_present(mod_dir, key_combo, back_combo, snapshots):
         if doc.section(present_editor.SECTION_NAME) is not None:
             return present_editor.edit_binding(doc, key_combo, back_combo)
         result = present_editor.add(
-            doc, key_combo, back_combo, _snapshot(snapshots, ini_rel))
+            doc, key_combo, back_combo, _snapshot(snapshots, ini_rel),
+            toggle_discovery=discovery)
         for _position in range(1, target_count):
             result = present_editor.capture(
-                doc, _snapshot(snapshots, ini_rel), allow_duplicate=True)
+                doc, _snapshot(snapshots, ini_rel), allow_duplicate=True,
+                toggle_discovery=discovery)
         return result
 
     def clear_names(_results, source):
@@ -171,11 +183,13 @@ def capture_present(mod_dir, snapshots, name, position=None,
         if not targets:
             return {"error": "this mod has no PRESENT key"}
         details = _aligned_details(targets)
+        discovery = _discovery(_documents(mod_dir))
         duplicate_sets = []
         for ini_rel, _info in details:
             doc = next(doc for rel, _path, doc in targets if rel == ini_rel)
             duplicate_sets.append(set(present_editor.duplicate_positions(
-                doc, _snapshot(snapshots, ini_rel), position=position)))
+                doc, _snapshot(snapshots, ini_rel), position=position,
+                toggle_discovery=discovery)))
         duplicates = sorted(set.intersection(*duplicate_sets)) if duplicate_sets else []
         if duplicates and not allow_duplicate:
             return {"warning": "the captured values duplicate another present",
@@ -198,7 +212,7 @@ def capture_present(mod_dir, snapshots, name, position=None,
         mod_dir, targets,
         lambda ini_rel, doc: present_editor.capture(
             doc, _snapshot(snapshots, ini_rel), position=position,
-            allow_duplicate=True),
+            allow_duplicate=True, toggle_discovery=discovery),
         metadata_change=save_name)
 
 
