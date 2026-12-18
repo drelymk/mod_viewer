@@ -88,8 +88,8 @@ def capturable_variables(doc, toggle_discovery=None):
     return found
 
 
-def _snapshot_values(doc, snapshot, variables):
-    allowed = capturable_variables(doc) if variables is None else variables
+def _snapshot_values(doc, snapshot, toggle_discovery=None):
+    allowed = capturable_variables(doc, toggle_discovery=toggle_discovery)
     supplied = {}
     for name, value in (snapshot or {}).items():
         raw = str(name).split("::")[-1].lstrip("$")
@@ -127,13 +127,13 @@ def _existing_condition(doc):
     return ""
 
 
-def add(doc, key_combo, back_combo, snapshot, *, variables=None):
+def add(doc, key_combo, back_combo, snapshot, toggle_discovery=None):
     if doc.section(SECTION_NAME) is not None:
         raise ToggleEditError(f"[{SECTION_NAME}] already exists")
     key_combo = str(key_combo or "").strip()
     if not key_combo:
         raise ToggleEditError("a key binding is required")
-    captured = _snapshot_values(doc, snapshot, variables)
+    captured = _snapshot_values(doc, snapshot, toggle_discovery)
     body = [f"[{SECTION_NAME}]"]
     condition = _existing_condition(doc)
     if condition:
@@ -180,21 +180,13 @@ def edit_binding(doc, key_combo, back_combo):
     return details(doc)
 
 
-def duplicate_positions(doc, snapshot, position=None, *, variables=None):
+def duplicate_positions(doc, snapshot, position=None, toggle_discovery=None):
     current = details(doc)
-    captured = _snapshot_values(doc, snapshot, variables)
-    return _duplicate_positions(current, captured, _capture_position(current, position))
-
-
-def _capture_position(current, position):
+    captured = _snapshot_values(doc, snapshot, toggle_discovery)
     if position is not None:
         position = int(position)
         if position < 0 or position >= current["count"]:
             raise ToggleEditError(f"preset position {position + 1} does not exist")
-    return position
-
-
-def _duplicate_positions(current, captured, position):
     captured_by_low = {name.lower(): value for name, value in captured}
     candidate = {}
     for name, values in current["vars"].items():
@@ -221,17 +213,22 @@ def _duplicate_positions(current, captured, position):
     return duplicates
 
 
-def capture(doc, snapshot, position=None, allow_duplicate=False, *, variables=None):
+def capture(doc, snapshot, position=None, allow_duplicate=False,
+            toggle_discovery=None):
     """Append a preset, or replace one existing position when supplied."""
     current = details(doc)
     if position is None and current["count"] >= MAX_PRESENTS:
         raise ToggleEditError(f"a PRESENT key can contain at most {MAX_PRESENTS} presents")
-    captured = _snapshot_values(doc, snapshot, variables)
-    position = _capture_position(current, position)
     if not allow_duplicate:
-        duplicates = _duplicate_positions(current, captured, position)
+        duplicates = duplicate_positions(
+            doc, snapshot, position=position, toggle_discovery=toggle_discovery)
         if duplicates:
             raise DuplicatePresentError(duplicates)
+    captured = _snapshot_values(doc, snapshot, toggle_discovery)
+    if position is not None:
+        position = int(position)
+        if position < 0 or position >= current["count"]:
+            raise ToggleEditError(f"preset position {position + 1} does not exist")
 
     sec = doc.section(SECTION_NAME)
     existing = current["vars"]

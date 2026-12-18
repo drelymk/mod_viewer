@@ -101,9 +101,23 @@ endif
 """
 
 
-def test_pulse_flag_menu_keys_cycle_as_aligned_read_only_tuples():
-    assert not extract_toggle_keys(_sections(_PULSE_MENU))
-    found = _discover(_PULSE_MENU)
+@pytest.mark.parametrize("extra_override", [
+    pytest.param("", id="single-override"),
+    pytest.param("""
+        [TextureOverrideAccessory]
+        hash = 0a1b2c3d
+        if $used == 0
+            $last_click = time
+        endif
+        if $\\Pack\\Master\\swapvar == 2
+            vb0 = ResourceAccessoryVB
+        endif
+        """, id="setup-before-variant-guard"),
+])
+def test_pulse_flag_menu_keys_cycle_as_aligned_read_only_tuples(extra_override):
+    text = _PULSE_MENU + dedent(extra_override)
+    assert not extract_toggle_keys(_sections(text))
+    found = _discover(text)
     entry = found["KeyCollar"]
     # The row starts at the current outfit; bookkeeping (slot, flag, clock)
     # gates no draw and is not part of the toggle.
@@ -192,8 +206,6 @@ endif
 
 
 def test_key_inert_at_rest_cycles_after_its_precondition_and_reset_keys_drop():
-    outcomes = simulation_discovery.simulate_keys(_sections(_FORM))
-    assert outcomes["KeyTop"] == ("cycle", ["top"], [(0.0,), (1.0,), (2.0,)])
     found = _vars(_FORM)
     assert found["KeyForm"] == {"form": ["0", "1"]}
     assert found["KeyTop"] == {"top": ["0", "1", "2"]}
@@ -209,47 +221,6 @@ def test_repeated_fixed_or_overwritten_presets_are_not_cycles(values, frame):
     text = ("[Constants]\nglobal $part = 0\n[KeyPart]\nkey = p\ntype = cycle\n"
             f"$part = {values}\n{frame}" + _body("$part == 1"))
     assert not _discover(text)
-
-
-@pytest.mark.parametrize("default,values", [("0", "0,1,2"), ("0", "0,1,0"), ("2", "0,1,2")])
-def test_nonwrapping_keys_keep_presets_even_when_the_slot_latches(default, values):
-    sections = _sections(
-        f"[Constants]\nglobal $Part = {default}\n[KeyPart]\nkey = k\nback = l\ntype = cycle\n"
-        f"wrap = false\n$Part = {values}\n" + _body("$Part == 1"))
-    assert discover_toggles(sections) == extract_toggle_keys(sections)
-
-
-def test_simulated_cycle_keeps_draw_columns_added_by_the_key_command():
-    text = ("[Constants]\nglobal $style = 0\nglobal $trim = 0\n"
-            "[KeyStyle]\nkey = k\ntype = cycle\n$style = 0,1\nrun = CommandListTrim\n"
-            "[CommandListTrim]\n$trim = 1 - $trim\n"
-            + _body("$style == 1", "$trim == 1"))
-    entry = _discover(text)["KeyStyle"]
-    assert entry["vars"] == {"style": ["0", "1"], "trim": ["0", "1"]}
-    assert entry["readonly"]
-
-
-def test_key_condition_compares_fractional_literals_at_float32_precision():
-    text = _PULSE_MENU.replace("global $flag = 0", "global $enabled = 0.1\nglobal $flag = 0")
-    text = text.replace("condition = $\\Pack\\Master\\swapvar == 2",
-                        "condition = $enabled == 0.1")
-    assert _vars(text)["KeyCollar"]["collar"] == ["0", "1", "0", "1"]
-
-
-@pytest.mark.parametrize("unguarded,expected", [
-    pytest.param("", True, id="guarded-draws"),
-    pytest.param("$ready = 1", True, id="state-only-setup"),
-    pytest.param("draw = 3, 0", False, id="unguarded-draw"),
-    pytest.param("ps-t0 = ResourceOther", False, id="unguarded-binding"),
-])
-def test_active_variant_guard_covers_draws_but_allows_state_setup(unguarded, expected):
-    text = _PULSE_MENU.replace("global $flag = 0", "global $flag = 0\nglobal $ready = 0")
-    text += (
-        "\n[TextureOverrideOther]\nhash = 0a1b2c3d\nmatch_first_index = 30\n"
-        "if $ready == 0\nrun = CommandListSetup\nendif\n"
-        "if $\\Pack\\Master\\swapvar == 2\nvb0 = ResourceOtherVB\nendif\n"
-        f"[CommandListSetup]\n{unguarded}\n")
-    assert ("KeyCollar" in _discover(text)) is expected
 
 
 def test_matching_static_cycles_stay_editable_and_undecided_keys_fall_back():

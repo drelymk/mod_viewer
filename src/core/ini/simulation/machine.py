@@ -30,7 +30,8 @@ class Abort(Exception):
 
 
 class Machine:
-    def __init__(self, sections, *, draw_sections, draw_types, work_budget):
+    def __init__(self, sections, *, draw_sections, draw_types, assume=None,
+                 work_budget):
         self.declared = declared_variables(sections)
         self.expressions = {}
         self.blocks = {}
@@ -43,6 +44,7 @@ class Machine:
         self.presets = {name: presets(spec) for name, spec in self.keys.items()}
         self.draw_sections = tuple(draw_sections)
         self.draw_types = tuple(draw_types)
+        self.assume = dict(assume or {})
         self.work = 0
         self.work_budget = work_budget
         self.memo = {}
@@ -142,23 +144,6 @@ class Machine:
         if key not in self._reads:
             self._reads[key] = self._gates(self.blocks.get(target, []), phase, seen + (key,))
         return self._reads[key]
-
-    def enclosing_draw_conditions(self, target):
-        """Conditions enclosing the draw effects, or None for unguarded effects."""
-        def has_effect(nodes):
-            return any(self._gates(nodes, phase, ())[0] for phase in ("pre", "post"))
-
-        conditions = []
-        for node in self.blocks[target]:
-            if not has_effect([node]):
-                continue
-            if node["t"] != "if" or not node["ok0"]:
-                return None
-            first, *other = node["br"]
-            if any(has_effect(body) for _cond, body in other):
-                return None
-            conditions.append(first[0])
-        return conditions
 
     def _gates(self, nodes, phase, seen):
         found, reads = False, set()
@@ -406,8 +391,8 @@ class Machine:
 
     # -- frames and keys -----------------------------------------------------
 
-    def initial(self, assumptions):
-        st = dict(assumptions)
+    def initial(self):
+        st = dict(self.assume)
         self.run("constants", st, "pre")
         return st
 

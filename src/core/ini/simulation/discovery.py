@@ -21,7 +21,7 @@ from ..sections import canonical_var_names, line_source
 from ..toggles import _toggle_entry, extract_toggle_keys
 from .machine import Abort, Machine
 from .program import (
-    MISSING, UNKNOWN, f32, format_value, global_initial_values, parse_key)
+    MISSING, UNKNOWN, f32, format_value, global_initial_values, parse_key, sscanf_float)
 
 MAX_PRESSES = 64
 KEY_WORK_BUDGET = 2_000_000
@@ -34,8 +34,7 @@ _GEOMETRY = re.compile(r"(?:vb\d+|ib|this|draw(?:indexed)?|handling|match_first_
 _RUN = re.compile(r"run\s*=\s*(.+?)\s*$", re.I)
 _PHASE = re.compile(r"^(?:pre|post)\s+", re.I)
 _DRAW_TYPE = re.compile(r"draw_type\s*[!=]=\s*(\d+)", re.I)
-_OUTER_GUARD = re.compile(r"\$(\\[\w\\]+)\s*==\s*"
-                          r"([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)", re.I)
+_OUTER_GUARD = re.compile(r"if\s+\$(\\[\w\\]+)\s*==\s*(-?[\d.]+)", re.I)
 
 
 def namespaced_initial_globals(namespace, sections):
@@ -88,35 +87,29 @@ def _draw_types(sections):
     return sorted(kinds) or [2.0]
 
 
-def _active_variant_guard(machine):
-    guards = set()
-    for target in machine.draw_sections:
-        conditions = machine.enclosing_draw_conditions(target)
-        if conditions is None:
-            return {}
-        for cond in conditions:
-            match = _OUTER_GUARD.fullmatch(cond)
-            if not match:
-                return {}
-            value = f32(float(match.group(2)))
-            if value is UNKNOWN:
-                return {}
-            guards.add((match.group(1).casefold(), value))
-            if len(guards) > 1:
-                return {}
-    return dict(guards)
+def _outer_guards(sections):
+    seen = {}
+    for name, lines in sections.items():
+        if not name.casefold().startswith("textureoverride"):
+            continue
+        first = next((str(line).strip() for line in lines
+                      if str(line).strip().casefold().startswith("if ")), "")
+        match = _OUTER_GUARD.fullmatch(first)
+        if match:
+            value = sscanf_float(match.group(2))
+            if value is not None:
+                seen.setdefault(match.group(1).casefold(), set()).add(value)
+    return {var: values.pop() for var, values in seen.items() if len(values) == 1}
 
 
-def _assumptions(machine, mod_globals):
+def _assumptions(sections, mod_globals):
     assume = {}
     for var, text in (mod_globals or {}).items():
-        try:
-            value = f32(float(text))
-        except ValueError:
-            continue
+        parsed = sscanf_float(text)
+        value = UNKNOWN if parsed is None else f32(parsed)
         if value is not UNKNOWN:
-            assume[var.casefold()] = value
-    assume.update(_active_variant_guard(machine))
+            assume[str(var).casefold()] = value
+    assume.update(_outer_guards(sections))
     return assume
 
 
@@ -137,7 +130,7 @@ def _key_cycle(machine, name, start, draw_vars):
     machine.work = 0
     st = dict(start)
     seen, states, volatile_all = {}, [], set()
-    for _ in range(MAX_PRESSES + 1):
+    for _ in range(MAX_PRESSES):
         st, volatile = machine.settle(st, press=name)
         volatile_all |= volatile
         snap = frozenset((var, value) for var, value in st.items()
@@ -185,9 +178,9 @@ def simulate_keys(sections, mod_globals=None):
             and name.casefold() != _RESERVED]
     if not keys:
         return {}
-    draw_sections = _firing_overrides(sections)
-    machine = Machine(sections, draw_sections=draw_sections,
+    machine = Machine(sections, draw_sections=_firing_overrides(sections),
                       draw_types=_draw_types(sections),
+                      assume=_assumptions(sections, mod_globals),
                       work_budget=KEY_WORK_BUDGET)
     draw_vars = set()
     for section in machine.draw_sections:
@@ -198,7 +191,7 @@ def simulate_keys(sections, mod_globals=None):
 
     def cycle_of(name, start):
         nonlocal total_work
-        if total_work >= INI_WORK_BUDGET:
+        if total_work > INI_WORK_BUDGET:
             raise Abort("simulation budget for this INI exhausted")
         try:
             return _key_cycle(machine, name, start, draw_vars)
@@ -207,7 +200,7 @@ def simulate_keys(sections, mod_globals=None):
 
     try:
         machine.slice(draw_vars)
-        base, volatile = machine.settle(machine.initial(_assumptions(machine, mod_globals)))
+        base, volatile = machine.settle(machine.initial())
         if volatile:
             machine.havoc(volatile)
             for var in volatile:
@@ -219,13 +212,8 @@ def simulate_keys(sections, mod_globals=None):
     outcomes = {}
     for name in keys:
         spec = machine.keys[name]
-        presets = machine.presets[name]
         if not spec.key and not spec.back:
             outcomes[name] = ("undecided", "no key binding")
-            continue
-        # A latched slot can hide reachable presets from repeated forward presses.
-        if spec.type == "cycle" and not spec.wrap and len(set(presets)) > 1:
-            outcomes[name] = ("undecided", "non-wrapping preset sequence")
             continue
         if any(var.startswith("\\") for var in machine.key_writes(name)):
             outcomes[name] = ("undecided", "cross-INI write")
@@ -235,6 +223,7 @@ def simulate_keys(sections, mod_globals=None):
         except Abort as error:
             outcomes[name] = ("undecided", str(error))
             continue
+        presets = machine.presets[name]
         if changing is None or (not changing and spec.type == "cycle" and presets
                                 and presets[0].values and not presets[0].run
                                 and all(p == presets[0] for p in presets)):
@@ -251,7 +240,7 @@ def simulate_keys(sections, mod_globals=None):
     def after(other):
         nonlocal total_work
         if other not in pressed:
-            if total_work >= INI_WORK_BUDGET:
+            if total_work > INI_WORK_BUDGET:
                 raise Abort("simulation budget for this INI exhausted")
             machine.work = 0
             try:
@@ -329,7 +318,9 @@ def _static_tuples(entry, var_prefix):
 
 
 def _confirms(static_entry, var_prefix, changing, tuples):
-    """True when the static entry accounts for the simulated tuple."""
+    """True when the simulated loop, seen through the static entry's own
+    variables, is the static loop (derived variables the app already models
+    through aliases and state rules may come along)."""
     known = _static_tuples(static_entry, var_prefix) if static_entry else None
     if known is None:
         return False
@@ -337,10 +328,12 @@ def _confirms(static_entry, var_prefix, changing, tuples):
     # Command-driven cycles can omit bookkeeping that never changes.
     moving = [i for i, var in enumerate(order)
               if len({row[i] for row in static_rows}) > 1 or var in changing]
-    if [order[i] for i in moving] != changing:
+    if not all(order[i] in changing for i in moving):
         return False
+    positions = [changing.index(order[i]) for i in moving]
+    projected = [tuple(row[p] for p in positions) for row in tuples]
     static_moving = [tuple(row[i] for i in moving) for row in static_rows]
-    return _rotations_equal(static_moving, tuples)
+    return _rotations_equal(static_moving, projected)
 
 
 def _simulated_entry(sections, name, changing, tuples, canon, var_prefix, source):

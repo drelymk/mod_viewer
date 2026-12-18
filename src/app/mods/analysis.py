@@ -3,8 +3,8 @@
 import os
 import re
 from collections import Counter
-from functools import partial
 from dataclasses import dataclass, field
+from functools import partial
 
 from core.geometry.semantics import deduplicate_draws
 from core.editing.present import SECTION_NAME as PRESENT_SECTION

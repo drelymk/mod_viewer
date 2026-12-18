@@ -45,7 +45,7 @@ _GLOBAL = re.compile(r"global\s+(?:persist\s+)?\$(\w+)(?:\s*=\s*(.+))?$", re.I)
 _LOCAL_DECL = re.compile(r"(?:(?:pre|post)\s+)?local\s+\$(\w+)", re.I)
 # Commands that draw, select geometry or bind a texture: their enclosing
 # conditions are what makes a variable a draw variable.
-_EFFECT = re.compile(r"(?:draw\w*|ib|vb\d+|this|handling|"
+_EFFECT = re.compile(r"(?:draw\w*|ib|vb\d+|this|handling|match_first_index|"
                      r"override_vertex_count|override_byte_stride|[pv]s-t\d+|"
                      r"resource[\w\\.]*)\s*=", re.I)
 _ELIF = re.compile(r"(?:elif|else\s+if)\s+(.+)$", re.I)
@@ -60,10 +60,7 @@ def f32(value):
     """Round to the float32 3DMigoto stores; non-finite values are unknown."""
     if value is UNKNOWN or not math.isfinite(value):
         return UNKNOWN
-    try:
-        rounded = struct.unpack("f", struct.pack("f", value))[0]
-    except OverflowError:
-        return UNKNOWN
+    rounded = struct.unpack("f", struct.pack("f", value))[0]
     return rounded if math.isfinite(rounded) else UNKNOWN
 
 
@@ -87,7 +84,9 @@ def sscanf_float(text):
 def split_cycle(text):
     """``KeyOverrideCycleParam::next``: entries end at a comma or the end of the
     text, so a trailing comma adds no entry while ``1,,0`` keeps a blank one."""
-    return [part.strip(" ") for part in text.removesuffix(",").split(",")] if text else []
+    if not text:
+        return []
+    return [part.strip(" ") for part in text.removesuffix(",").split(",")]
 
 
 # -- expressions ---------------------------------------------------------------
@@ -98,7 +97,7 @@ def _binary(fn, zero_guard=False):
             a, b = left(st), right(st)
             if a is UNKNOWN or b is UNKNOWN or (zero_guard and b == 0):
                 return UNKNOWN
-            return f32(fn(a, b))
+            return fn(a, b)
         return run
     return op
 
@@ -128,7 +127,7 @@ def _operand(node, reads):
         except ValueError:
             name = "@" + text.casefold()     # ini parameter or runtime word (time, ...)
         else:
-            value = f32(-value if negative else value)
+            value = -value if negative else value
             return lambda st: value
     reads.add(name)
     if negative:
@@ -224,7 +223,6 @@ def parse_block(lines, section):
     root, ifs = [], []
     stack = [root]
     constants = section == "constants"
-    open_index = 0
     for raw in lines:
         command = parse_command_line(str(raw))
         line, phase = command.text, command.phase
@@ -237,8 +235,6 @@ def parse_block(lines, section):
                 line = f"${match.group(1)} = {match.group(2) if match.group(2) is not None else '0'}"
                 low = line.casefold()
         if low.startswith("if ") or low.startswith("if\t"):
-            if not ifs:
-                open_index = len(root)
             node = {"t": "if", "br": [[line[2:].strip(), []]]}
             stack[-1].append(node)
             ifs.append(node)
@@ -287,7 +283,8 @@ def parse_block(lines, section):
             # Draws and bindings change no variable; kept only to find draw gates.
             stack[-1].append({"t": "effect", "phase": phase or "pre"})
     if ifs:
-        del root[open_index:]
+        # With an open branch, the last top-level node is its outermost if.
+        root.pop()
     return root
 
 
