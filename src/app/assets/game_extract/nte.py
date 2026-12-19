@@ -86,6 +86,16 @@ class _PackageView:
     player_roots = nte_assets.PLAYER_ROOTS
 
     @staticmethod
+    def direct(client, plan, character, job):
+        from .nte_direct import preview
+        return preview(client, plan, character, job)
+
+    @staticmethod
+    def direct_current(rig):
+        from .nte_direct_rig import libraries_current
+        return libraries_current(rig)
+
+    @staticmethod
     def signature(source, cancel):
         """What the base archives and the helper are, so a cached build never outlives an update."""
         content = nte_runtime.find_content(source["path"])

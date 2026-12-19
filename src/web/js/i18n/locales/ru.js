@@ -143,7 +143,12 @@ export default {
   'package.warning.no_asset': 'Ни один извлечённый ассет не связан с {character}.',
   'package.warning.ambiguous_link':
     'Несколько извлечённых ассетов подходят для {character}, поэтому ни один не связан.',
+  'package.warning.texture_error': 'Текстура недоступна: {detail}',
+  'package.warning.preview_error': 'Не удалось завершить предпросмотр: {detail}',
+  'package.warning.physics_error': 'Физика недоступна: {detail}',
+  'package.warning.morph_error': 'Морфы недоступны: {detail}',
   'package.warning.rig_error': 'Анимации недоступны для {character}: {detail}',
+  'package.warning.animation_error': 'Анимации недоступны для {character}: {detail}',
   'package.warning.pak_content_ignored': 'В {name} есть и устаревшее содержимое .pak; оно игнорируется.',
   'package.warning.missing_ucas': 'Для {name} нет файла .ucas, контейнер пропущен.',
   'package.warning.container_unreadable': 'Не удалось прочитать {name}: {detail}',

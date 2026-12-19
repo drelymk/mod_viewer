@@ -15,7 +15,8 @@ Slot contracts (every module of a slot implements the same methods):
   characters whose packages the mod replaces and the extracted Asset linked to
   each by evidence.
 - ``model_build``: ``build(plan, character, *, cancel, progress)`` returns a
-  ``BuiltView`` (an app-owned Asset root and index record to display).
+  ``BuiltView`` (an app-owned Asset root and index record) or a ``DirectView``
+  (a session with geometry ready and optional updates still pending).
 
 The default module of every slot is ``none``: the game does not support package
 mods and every method raises ``UnsupportedPackageMod``.
@@ -58,7 +59,7 @@ def _import_module_files():
     # Imported on first use so that implementations may import application
     # stages without an import cycle; static imports keep them visible to the
     # frozen-build dependency scan.
-    from . import extraction_overlay, extraction_source, none, unreal_iostore  # noqa: F401
+    from . import direct_overlay, extraction_overlay, extraction_source, none, unreal_iostore  # noqa: F401
 
 
 def _ensure_loaded():

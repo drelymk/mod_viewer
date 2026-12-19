@@ -47,6 +47,13 @@ import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
 import { findDefaultAnimationId, gameKindFromPayload } from './default-animation.js';
 import { gameProfile } from './game-profiles.js';
 import { announceLoadMessage, hidePackageCharacters, isPackagePayload, showPackageMod } from './package-mod.js';
+import {
+  cancelPackagePreview,
+  clearPackagePreview,
+  preparePackagePreview,
+  displayPackageUpdates,
+  recordPackageFrame,
+} from './package-preview.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -132,6 +139,7 @@ window.addEventListener('mod-viewer-mesh-edit-state', () => {
 });
 
 export function clearScene({ preserveModelOrientation = false } = {}) {
+  clearPackagePreview();
   resetAnimationRuntime();
   clearSelection();
   clearInspector();
@@ -262,9 +270,10 @@ export async function displayMeshPayload(
   const controls = payload.controls || {};
   const state = payload.state || {};
   const meshes = payload.meshes || {};
-  // A package mod is built in the app's private cache and shown through the Asset pipeline, but it stays a
-  // read-only mod source: nothing about it is ever saved, and it has no mod folder state of its own.
+  // Both package builders produce a read-only source with no writable folder state.
   const packageMode = isPackagePayload(payload);
+  const direct = packageMode && payload.metadata.package_mod?.direct;
+  if (direct) preparePackagePreview(payload);
   const assetMode = viewerState.currentSource?.kind === 'asset' || payload.metadata?.source_kind === 'asset';
   const sourceReadOnly = !assetMode && payload.metadata?.source_read_only === true;
   if (!assetMode && viewerState.currentSource?.kind === 'mod') {
@@ -393,7 +402,10 @@ export async function displayMeshPayload(
   syncModelExportAvailability();
   void warmed.then(() => {
     // A newer load owns the overlay.
-    if (viewerState.currentSource === warmingSource) showLoading(false);
+    if (viewerState.currentSource === warmingSource) {
+      showLoading(false);
+      if (packageMode) recordPackageFrame(warmingSource, direct);
+    }
   });
 }
 
@@ -410,10 +422,8 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false, ch
       importing
         ? window.pywebview.api.import_mod(path, disabledIni === true)
         : character
-          ? window.pywebview.api.load_package_mod_character(path, character, disabledIni === true)
-          : disabledIni === undefined
-            ? window.pywebview.api.load_mod(path)
-            : window.pywebview.api.load_mod(path, disabledIni),
+          ? window.pywebview.api.load_package_mod_character(path, character, disabledIni === true, true)
+          : window.pywebview.api.load_mod(path, disabledIni === true, true),
     );
   } catch (error) {
     finishLoadBenchmark({ success: false, error: error?.message || String(error) });
@@ -433,6 +443,7 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false, ch
       entry?.asset_fill !== true && (entry?.skinning_available === true || entry?.rig_attachment_available === true),
   );
   const packageMod = isPackagePayload(data);
+  const direct = packageMod && data.metadata.package_mod?.direct;
   if (skinned && !packageMod && samePath(viewerState.currentModPath, path)) {
     prefetchModelSkinning(viewerState.currentModPath);
   }
@@ -442,6 +453,7 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false, ch
       ...handlers,
     });
   } catch (error) {
+    if (direct) cancelPackagePreview(direct.session);
     clearScene({ preserveModelOrientation: preserveViewerPose });
     clearPendingState();
     showLoading(false);
@@ -468,7 +480,7 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false, ch
   if (packageMod) {
     // Its report is the bridge's warnings; there are no INI diagnostics to compute.
     showPackageMod(data, (selected) => {
-      void loadModAt(path, disabledIni, handlers, false, selected);
+      void runModTransition(() => loadModAt(path, disabledIni, handlers, false, selected));
     });
   } else {
     // Diagnostics are independent of geometry rendering. Start them after the
@@ -485,6 +497,10 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false, ch
   // preference read still belongs to this load, including same-path reloads.
   const assetFillEpoch = viewerState.assetFill.epoch;
   const source = viewerState.currentSource;
+  if (direct) {
+    void displayPackageUpdates(data.metadata.package_mod, source, autoLoadWeightRig);
+    return true;
+  }
   void shouldAutoRestoreMissingAssetParts().then(async (enabled) => {
     if (
       enabled &&
@@ -563,8 +579,11 @@ async function autoLoadWeightRig(source) {
         .catch((error) => console.error('Automatic Weight/Rig loading failed:', error));
     }
     if (auto.animation) {
-      const { animation, stale } = await feature.expandWeightRigSections(['animation']);
-      if (isCurrent() && !stale && animation?.clips?.length && !animation.selected) {
+      const { stale } = await feature.expandWeightRigSections(['animation']);
+      if (!isCurrent() || stale) return;
+      // A manual early open can have cached an empty Animation branch before the catalog arrived.
+      const animation = feature.getRigAnimationState();
+      if (animation.clips?.length && !animation.selected && !feature.hasManualPose()) {
         await feature.selectRigAnimation(findDefaultAnimationId(animation) ?? animation.clips[0].id);
       }
     }

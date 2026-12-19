@@ -163,6 +163,19 @@ class TexturePublication:
         if validate and not source.native_dds and not _validate_texture_source(source):
             return None
 
+        return self._register_source(dedupe_key, source)
+
+    def register_dds_bytes(self, logical_path, data, role="diffuse"):
+        """Register one validated, immutable mip owned by a package preview."""
+        if not isinstance(data, bytes) or not native_dds_info_from_header(
+                data[:148], len(data), MAX_MODEL_DDS_SIZE, source_name=logical_path):
+            return None
+        role = normalize_texture_role(role)
+        source = TextureSource(data=data, logical_path=logical_path, role=role,
+                               suffix=".dds", native_dds=True)
+        return self._register_source((("bytes", logical_path), role), source)
+
+    def _register_source(self, dedupe_key, source):
         with _texture_lock:
             if (_texture_publications.get(self.token) is not self
                     or self._state == "discarded"):

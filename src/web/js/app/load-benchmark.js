@@ -37,6 +37,11 @@ function recordStage(state, name, started) {
   state.stages[name] = Math.max(0, performance.now() - started) / 1000;
 }
 
+// Progressive milestones are measured from open, even after the bridge returns.
+export function markLoadMilestone(name) {
+  if (current && !Object.hasOwn(current.stages, name)) recordStage(current, name, current.started);
+}
+
 export function measureLoadStage(name, operation) {
   const state = current;
   if (!state) return operation();

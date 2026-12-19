@@ -25,15 +25,38 @@ Asset Folder. Profile data is `asset.package_mods.content_root` plus `modules.lo
   come first and the viewer shows one at a time.
 - The helper's `overlay` op (after `key`, before mount) mounts each Python-validated absolute `.utoc` at read order
   1,000,000+: a mod ties with `PatchPaks/*_0_P` by name, so only an explicit top order wins path and import-id lookups.
-- `build_asset` runs on base + mod, then `pipeline.build(always_reuse=True, originals_root=...)` takes the extracted original's
+- With `model_build: extraction_overlay`, `build_asset` runs on base + mod, then
+  `pipeline.build(always_reuse=True, originals_root=...)` takes the extracted original's
   clips and physics even though the mesh sits on its own Skeleton. The pointer carries `by_name`: the mod's rig maps by
   bone name, parent and scale (`named_joints`), whatever the order, with extra sockets and moved rest poses allowed (a clip that
   does not key a moved bone leaves it at the mod's rest); the original's whole core body must still map. Other rigs map only by
   proof (`bone_mapping`), never by bone order. The linked Asset Folder is tried first, then every enabled one of the type (an
   outfit finds its Skeleton
   owner). No original, or a mapping that fails, leaves a static model with a `rig_error` warning.
-- Builds live in a process-lifetime temp folder (`package_view_cache`, four entries, the displayed one pinned). The key covers
+- Converted builds live in a process-lifetime temp folder (`package_view_cache`, four entries, the displayed one pinned). The key covers
   container identity and `.utoc` digest, the original's `Rig.json` and clip manifest, each Asset Folder index stamp, the base
   archive signature and the helper manifest. A new load, Asset load or model clear cancels a running build.
 - The payload is the read-only Asset payload with `source_kind: game_package`; `animations.catalog(original_root=...)` reads
   the original in its registered Asset Folder. Mod variant/toggle systems (post-process AnimBP, variant packages) are ignored.
+
+## Direct preview
+
+- NTE selects `model_build: direct_overlay` by default. The conversion module remains available
+  with the same authorization, index and link slots.
+  One cancellable worker mounts the provider, verifies player meshes under both roots and calls
+  `previewMesh` for a bounded descriptor and binary buffer. Never run UEFormat export, Asset
+  conversion, indexing of a generated Asset, or captured-geometry matching for this path.
+- Resolve section visibility (including masked mip evidence) before publication. Apply winding
+  before first-use remapping. Preserve each rendered vertex's exact native index for weights
+  and sparse morph deltas. Section identity includes package, object, source level of detail and ordinal.
+- Publish the geometry blob once. The UI opts in to cumulative session/revision snapshots for
+  lazy in-memory DDS bindings, skinning and then physics and clips. Synchronous clients wait
+  for the same job. Reject stale updates even for a reload of the same folder and character.
+- Manual posing needs no original. Share a rig only across identical ordered reference skeletons
+  with the same declared Skeleton. Borrow clips through the validated original mapping above and
+  bind only the mod mesh's own morph targets. Keep poses when the catalog arrives.
+- Cache completed scenes separately in memory, bounded by entry count and bytes. A missing
+  optional animation library still allows caching. Recheck missing libraries on each hit
+  because adding a rig need not rewrite the Asset index. Revalidate original dependencies
+  and mint new session tokens and URLs on every hit. No live helper,
+  private staging path or browser publication belongs in a cache entry.

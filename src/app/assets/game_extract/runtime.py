@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 from stat import S_ISREG
 import subprocess
@@ -14,7 +15,7 @@ from .bundle import runtime_directory
 
 EXTRACTION = "wuwa"  # game-folder extraction id; also the persisted report `game`
 PARSER_COMMIT = "cb909733773daea9015a67f6955d6f2ec24d3629"
-VERSION = "direct-13-" + PARSER_COMMIT[:12]
+VERSION = "direct-14-" + PARSER_COMMIT[:12]
 # Helper changes that leave discovery metadata unchanged keep existing game indexes valid.
 INDEX_VERSION = "direct-4-" + PARSER_COMMIT[:12]
 # Every game's packages appear under this virtual prefix, whatever the archive mount root is.
@@ -139,17 +140,24 @@ class Client:
 
     def _check_output_budget(self):
         total = 0
-        for file in self.work.rglob("*"):
-            check_cancelled(self.cancel)
-            try:
-                info = file.stat()
-            except FileNotFoundError:
-                continue  # The helper atomically renames response files while running.
-            if S_ISREG(info.st_mode):
-                size = info.st_size
-                total += size
-                if size > MAX_EXPORT_BYTES or total > MAX_WORK_BYTES:
-                    raise ValueError("Native game exports exceeded the temporary output budget; existing Asset files were preserved.")
+        # Windows directory entries already carry file sizes. Read fresh entries on every poll.
+        pending = [os.fspath(self.work)]
+        while pending:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    check_cancelled(self.cancel)
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(entry.path)
+                            continue
+                        info = entry.stat()
+                    except FileNotFoundError:
+                        continue  # The helper atomically renames response files while running.
+                    if S_ISREG(info.st_mode):
+                        total += info.st_size
+                        if info.st_size > MAX_EXPORT_BYTES or total > MAX_WORK_BYTES:
+                            raise ValueError("Native game exports exceeded the temporary output budget; "
+                                             "existing Asset files were preserved.")
 
     def call(self, operation, *, timeout=600, **arguments):
         check_cancelled(self.cancel)

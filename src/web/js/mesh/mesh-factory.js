@@ -446,6 +446,14 @@ export function refreshMeshTexture(mesh, { render = true } = {}) {
   const normalSource = mesh.material?.userData?.gameMaterial?.normalSource || 'normal_map';
   const texture = (key) => (requestTextures ? getTexture(mesh, key) : null);
   const map = showDiffuse ? texture(mesh.userData.texKey) : null;
+  // Hold alpha-dependent package sections out of the draw until the mask is ready.
+  // Keep mesh.visible intact so lazy requests, visibility and selection still work.
+  if (mesh.userData.pendingAlpha) {
+    const key = mesh.userData.texKey;
+    const waiting = showDiffuse && !map && !failedTextures.has(key) && mesh.userData.manualTexOverride === undefined;
+    mesh.geometry.setDrawRange(0, waiting ? 0 : Infinity);
+    if (map || failedTextures.has(key)) mesh.userData.pendingAlpha = false;
+  }
   const normalMap =
     showNormal && normalSource === 'normal_map' && mesh.userData.normalMapEnabled !== false
       ? texture(mesh.userData.normalMapKey)
@@ -604,6 +612,8 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.baseNormals = data.normal ? new Float32Array(geo.attributes.normal.array) : null;
   mesh.userData.hasAuthoredNormals = !!data.normal;
   mesh.userData.skinningAvailable = data.skinning_available === true;
+  mesh.userData.pendingAlpha =
+    data.texture_pending === true && (data.blend_mode === 'masked' || data.blend_mode === 'translucent');
   // Weightless Asset parts join only when an extracted rig proves their native weights.
   mesh.userData.rigAttachmentAvailable = data.rig_attachment_available === true;
   mesh.userData.shapeTargets = (data.shape_targets || []).map((target) => ({

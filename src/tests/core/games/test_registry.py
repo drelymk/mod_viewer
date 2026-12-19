@@ -647,7 +647,7 @@ def test_package_mod_pipeline_defaults_to_none_and_nte_declares_its_modules():
     nte = game_profile("nte")
     assert dict(nte.modules["load_package_mod"]) == {
         "package_index": "unreal_iostore", "asset_link": "extraction_source",
-        "model_build": "extraction_overlay"}
+        "model_build": "direct_overlay"}
     assert nte.asset.package_mods.content_root == "HT/Content/"
     for profile in game_profiles():
         if profile.id != "nte":

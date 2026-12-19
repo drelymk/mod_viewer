@@ -13,6 +13,9 @@ using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse.Utils;
 using CUE4Parse_Conversion;
+using CUE4Parse_Conversion.Dto;
+using CUE4Parse_Conversion.Writers;
+using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse_Conversion.Options;
 using CUE4Parse_Conversion.Exporters;
 using CUE4Parse.UE4.Assets.Exports.Engine;
@@ -231,6 +234,11 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             overlay = containers.Select(Contract.Container).ToArray();
             return new { ok = true };
         }
+        if (operation == "previewMesh" && layout.Game == "nte")
+        {
+            await Mount();
+            return PreviewMesh(Contract.Package((string?)request["path"]));
+        }
         if (operation is not ("search" or "folders" or "names" or "export" or "batch")) throw new InvalidDataException();
         await Mount();
         if (operation == "names")
@@ -366,6 +374,116 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             token.WriteTo(writer);
         }
         writer.WriteEndArray();
+    }
+
+    // Single-owner session. The client consumes this buffer before issuing another request.
+    private object PreviewMesh(string path)
+    {
+        var package = Load(path);
+        var mesh = Enumerable.Range(0, package.ExportsLazy.Length).Where(i => TopLevel(Resolve(package, i)))
+            .Select(i => package.ExportsLazy[i].Value).OfType<USkeletalMesh>().Single();
+        Contract.Segment(mesh.Name);
+        var resolved = Contract.Package(layout.Virtual(new SkinnedAssetExporter(mesh).PackagePath));
+        if (!resolved.Equals(path, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
+        mesh.PopulateMorphTargetVerticesData();
+        var options = new ExportOptions(exportMaterials: false, exportMorphTargets: true);
+        using var dto = new SkeletalMeshDto(mesh, options.MeshQuality, options.NaniteMeshFormat, true);
+        var level = dto.LODs.First();
+        if (level.Vertices.Length is < 1 or > 250000 || level.Indices.Length is < 3 or > 1500000 ||
+            dto.Bones.Length is < 1 or > 4096 || level.Sections.Length is < 1 or > 4096 ||
+            level.ExtraUvs.Length > 15 || level.Vertices.Length * (level.ExtraUvs.Length + 1) > 1000000)
+            throw new InvalidDataException();
+        using var writer = new BinaryWriter(File.Create(Path.Combine(work, "preview.bin")));
+        void Vector(FVector value)
+        {
+            writer.Write(value.X);
+            writer.Write(value.Y);
+            writer.Write(value.Z);
+        }
+        // Each span starts immediately after the previous one. The descriptor fixes counts and strides.
+        foreach (var vertex in level.Vertices)
+        {
+            Vector(vertex.Position);
+            var normal = (FVector)vertex.Normal;
+            var magnitude = MathF.Sqrt(normal | normal);
+            Vector(magnitude == 0 ? normal : normal / magnitude);
+            writer.Write(vertex.Uv.U);
+            writer.Write(vertex.Uv.V);
+        }
+        foreach (var channel in level.ExtraUvs)
+        {
+            if (channel.Length != level.Vertices.Length) throw new InvalidDataException();
+            foreach (var uv in channel)
+            {
+                writer.Write(uv.U);
+                writer.Write(uv.V);
+            }
+        }
+        foreach (var index in level.Indices) writer.Write(index);
+        foreach (var section in level.Sections)
+        {
+            writer.Write((int)section.FirstIndex);
+            writer.Write(checked((int)section.NumFaces * 3));
+        }
+        for (int i = 0; i < dto.Bones.Length; i++)
+            if (dto.Bones[i].ParentIndex < -1 || dto.Bones[i].ParentIndex >= i) throw new InvalidDataException();
+        var scales = dto.Bones.GetParentScales();
+        for (int i = 0; i < dto.Bones.Length; i++)
+        {
+            var bone = dto.Bones[i];
+            writer.Write(bone.ParentIndex);
+            Vector(bone.Transform.Translation * scales[i]);
+            var q = bone.Transform.Rotation;
+            writer.Write(q.X);
+            writer.Write(q.Y);
+            writer.Write(q.Z);
+            writer.Write(q.W);
+            Vector(bone.Transform.Scale3D);
+        }
+        int influences = 0;
+        for (int i = 0; i < level.Vertices.Length; i++)
+        {
+            var weights = level.Vertices[i].Influences;
+            if (weights.Length > 8) throw new InvalidDataException();
+            foreach (var weight in weights)
+            {
+                writer.Write(weight.Bone);
+                writer.Write(i);
+                writer.Write(weight.Weight);
+                influences++;
+            }
+        }
+        var morphs = new List<object>();
+        foreach (var reference in dto.MorphTargets ?? [])
+        {
+            var morph = reference.Load<UMorphTarget>();
+            if (morph?.MorphLODModels is null || level.SourceLodIndex >= morph.MorphLODModels.Length) continue;
+            var deltas = morph.MorphLODModels[level.SourceLodIndex].Vertices;
+            if (deltas.Length == 0) continue;
+            if (morphs.Count >= 256 || deltas.Length > level.Vertices.Length ||
+                writer.BaseStream.Position + 28L * deltas.Length > 64 * 1024 * 1024) throw new InvalidDataException();
+            morphs.Add(new { name = morph.Name, count = deltas.Length });
+            foreach (var delta in deltas)
+            {
+                Vector(delta.PositionDelta);
+                Vector(delta.TangentZDelta);
+                writer.Write(delta.SourceIdx);
+            }
+        }
+        return new
+        {
+            version = 1,
+            name = mesh.Name,
+            package = resolved,
+            level = level.SourceLodIndex,
+            vertices = level.Vertices.Length,
+            channels = level.ExtraUvs.Length + 1,
+            indices = level.Indices.Length,
+            sections = level.Sections.Length,
+            bones = dto.Bones.Select(b => b.Name).ToArray(),
+            influences,
+            morphs
+        };
     }
 
     private async Task<string[]> Export(string kind, string path, string destination)

@@ -218,7 +218,62 @@ class AssetPreview:
             publication.discard()
             raise
 
-    def get_skinning_preview(self, token):
+    def install_direct_rig(self, generation, rig_data):
+        """Bind session-neutral native skin rows to this preview only, including late catalogs."""
+        with self._preview_lock:
+            if generation != self._preview_generation:
+                raise ValueError("The package preview is no longer active.")
+            if not rig_data["parts"]:
+                return None, []
+            session = self._weight_session
+            if not session or "direct" not in session:
+                session = dict(token=uuid.uuid4().hex, generation=generation, urls=self._weight_geometry_urls)
+                self._weight_session = session
+            session["direct"] = rig_data
+            return session["token"], list(rig_data["parts"])
+
+    def _direct_skinning(self, session, is_current, metadata_only):
+        from app.bridge.mod_preview import ModPreview
+
+        direct = session["direct"]
+        meshes, rigs, pieces, offset = {}, {}, [], 0
+        for key, part in direct["parts"].items():
+            if not is_current():
+                raise ValueError("The package preview is no longer active.")
+            entry = {}
+            if not metadata_only:
+                entry, data = ModPreview._skin_entry(part["decoded"], part["source"], offset)
+                pieces.append(data)
+                offset += len(data)
+            entry.update(game_rig_id=part["rig_id"], game_bone_map=part["bone_map"])
+            if "morph" in part:
+                entry["game_morph_binding"] = part["morph"]
+            meshes[key] = entry
+        for identifier, rig in direct["rigs"].items():
+            catalog = self._animations.direct_catalog(
+                rig, is_current, direct["libraries"].get(identifier),
+                direct["physics"].get(identifier, {}), direct["morphs"].get(identifier), direct["asset_type"])
+            rigs[identifier] = dict(id=identifier, version=rig["version"], bones=rig["bones"],
+                                    humanoid_controls=rig["humanoid_controls"], animation_source="asset", **catalog)
+        if metadata_only:
+            if not is_current():
+                raise ValueError("The package preview is no longer active.")
+            return {"status": "ok", "meshes": meshes, "game_rigs": rigs}
+        return self._publish_skinning(session, is_current, meshes, rigs, pieces)
+
+    def _publish_skinning(self, session, is_current, meshes, rigs, pieces):
+        if not pieces:
+            return {"status": "ok", "meshes": {}, "saved_bones": [], "game_rigs": {}}
+        blob = b"".join(pieces)
+        with self._preview_lock:
+            if not is_current():
+                raise ValueError("The preview is no longer active.")
+            url = server.publish_geometry(blob, replace=False)
+            session["urls"].add(url)
+        return {"status": "ok", "format_version": 1, "meshes": meshes, "game_rigs": rigs,
+                "saved_bones": [], "data": {"url": url, "length": len(blob)}}
+
+    def get_skinning_preview(self, token, *, metadata_only=False):
         from app.bridge.mod_preview import ModPreview
 
         try:
@@ -235,6 +290,8 @@ class AssetPreview:
                 if fill is not None:
                     return self._asset_fill_sessions.get(session["folder_key"]) is fill
                 return self._weight_session is session and self._preview_generation == session["generation"]
+            if "direct" in session:
+                return self._direct_skinning(session, is_current, metadata_only)
             meshes, rigs, cache, dumps, pieces, offset = {}, {}, {}, {}, [], 0
             for part in session["parts"]:
                 manifest = part.skinning or part.attachment
@@ -276,15 +333,7 @@ class AssetPreview:
                 meshes[session["mesh_prefix"] + part.key] = entry
                 pieces.append(data)
                 offset += len(data)
-            if not pieces:
-                return {"status": "ok", "meshes": {}, "saved_bones": [], "game_rigs": {}}
-            with self._preview_lock:
-                if not is_current():
-                    raise ValueError("The Asset preview is no longer active.")
-                url = server.publish_geometry(b"".join(pieces), replace=False)
-                session["urls"].add(url)
-            return {"status": "ok", "format_version": 1, "meshes": meshes, "game_rigs": rigs,
-                    "saved_bones": [], "data": {"url": url, "length": offset}}
+            return self._publish_skinning(session, is_current, meshes, rigs, pieces)
         except (OSError, ValueError, TypeError, KeyError) as error:
             return {"status": "error", "error": str(error), "meshes": {}}
 

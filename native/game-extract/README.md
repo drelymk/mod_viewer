@@ -11,6 +11,17 @@ NTE uses the same protocol with a different launch form:
 on the command line. NTE packages appear under the virtual `Client/Content/` namespace, and
 texture exports read the `base` tier.
 
+NTE's `previewMesh` accepts only a virtual package path. It selects one top-level skeletal
+mesh and writes one private `preview.bin` before returning the version 1 JSON descriptor.
+The client consumes the buffer before another command. All spans are consecutive and
+little-endian, with counts from the descriptor. Each vertex has position, unit normal and
+first UV (eight floats), followed after all vertices by extra UV channels (two floats per
+vertex), uint32 indices, section pairs (first index and count), bones (int32 parent and
+ten floats for translation, quaternion and scale), influences (uint16 skeleton index,
+uint32 vertex and float weight) and morphs (six delta floats and uint32 vertex per row).
+The descriptor supplies bone and morph names. Section material and skeleton references
+are still resolved through package property metadata. Explicit mesh exports keep UEFormat.
+
 For NTE only, JSON export tolerates a sub-object the pinned parser cannot read (notify objects with
 instanced-struct arrays): it is written as a row with `"Unreadable": true` and no properties, so one
 unsupported notify no longer fails the whole montage. The package's own asset must still read.

@@ -120,6 +120,18 @@ class Client(runtime.Client):
                                  "the installed game version, and that the installation is complete.") from error
             raise
 
+    def preview_mesh(self, package):
+        """Consume the helper's single-use buffer before the next command."""
+        from . import native, nte_preview_mesh
+
+        output = self.work / "preview.bin"
+        result = self.call("previewMesh", path=package)
+        try:
+            data = native.read_limited(output, native.MAX_MESH_BYTES, "Preview mesh")
+            return nte_preview_mesh.decode(package, result, data)
+        finally:
+            output.unlink(missing_ok=True)
+
     def texture(self, package, destination):
         """One Texture2D's stored top mip from the main archives: (file, description)."""
         result = self.call("export", kind="texture", path=package, outDir=str(destination), tier="base")

@@ -33,6 +33,7 @@ def test_main_hands_off_or_falls_back_to_a_new_window(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(viewer_app.webview, "start", lambda: events.append("loop"))
     monkeypatch.setattr(viewer_app, "ModViewerAPI", lambda **k: type("Api", (), {
+        "_shutdown": staticmethod(lambda: events.append("shutdown")),
         "_receive_launch_request": staticmethod(lambda request: None)})())
     monkeypatch.setattr(
         viewer_app.instance,
@@ -44,7 +45,7 @@ def test_main_hands_off_or_falls_back_to_a_new_window(monkeypatch, tmp_path):
     )
 
     assert viewer_app.main([mod]) == 0
-    assert events == ["window", "loop", "host-closed"]
+    assert events == ["window", "loop", "shutdown", "host-closed"]
 
     events.clear()
     assert viewer_app.main([mod, "--reuse-window", "--disabled-ini"]) == 0
@@ -52,6 +53,7 @@ def test_main_hands_off_or_falls_back_to_a_new_window(monkeypatch, tmp_path):
         ("forward", mod, True),
         "window",
         "loop",
+        "shutdown",
         "host-closed",
     ]
 
