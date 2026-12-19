@@ -12,6 +12,19 @@
     "index_dialect": "gimi",
     "texture_api": "gimi",
     "extraction": "gi",
+    "extraction_materials": {
+      "blend_source": "_SrcBlendMode",
+      "blend_destination": "_DstBlendMode",
+      "opacity_scalar": "_MainAlpha"
+    },
+    "notes": "Character renderer materials store blend factors in the mode properties and scale blended alpha by _MainAlpha.",
+    "extraction_paths": {
+      "block_dirs": [
+        "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks",
+        "GenshinImpact_Data/Persistent/AssetBundles/blocks"
+      ],
+      "unsupported_data": "YuanShen_Data"
+    },
     "capture": "gimi",
     "face_alignment": true,
     "weightless_attachment": true

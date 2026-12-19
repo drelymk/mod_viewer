@@ -90,7 +90,7 @@ class _PackageView:
         """What the base archives and the helper are, so a cached build never outlives an update."""
         content = nte_runtime.find_content(source["path"])
         archives = []
-        for folder in ("Paks", "PatchPaks"):
+        for folder in nte_runtime.PATHS["archive_dirs"]:
             directory = content / folder
             if directory.is_dir():
                 for file in sorted(directory.iterdir()):

@@ -10,6 +10,23 @@
     "settings_fields": ["default_animation"],
     "layout": "component_metadata",
     "extraction": "wuwa",
+    "extraction_materials": {
+      "opacity_scalar": "OpacityIntensity",
+      "diffuse_parameter": "MainTex",
+      "translucent_switch": "UseTranslucent",
+      "translucent_mask_parameter": "TypeMask"
+    },
+    "notes": "Body folders bound the unindexed geometry search under the role root. Character materials use MainTex for base color and the UseTranslucent switch selects the TypeMask red channel when present.",
+    "extraction_paths": {
+      "paks_candidates": [
+        "Client/Content/Paks",
+        "Content/Paks"
+      ],
+      "character_root": "Aki/Character",
+      "body_folders": ["FemaleM", "FemaleMS", "FemaleS", "FemaleXL", "MaleM", "MaleMS", "MaleS", "MaleXL"],
+      "role_root": "Aki/Character/Role",
+      "companion_root": "Aki/Character/Prop/RoleProp"
+    },
     "capture": "wwmi",
     "rig_rest_positions": true
   },

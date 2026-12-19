@@ -11,13 +11,14 @@ from typing import Callable, Optional
 
 from app.assets.animation_conversion import (ReferencePoseMismatch, convert_clip, convert_partial_clip, inverse_order, merge_reference_layer,
                                              partial_skeleton, reference_layer_timing, reference_pose_bones)
+from core.games.registry import extraction_profile
 from app.assets import animation_keys, opacity as opacity_sidecar
 from app.assets.animations import read_clip
 from app.assets.rig import validate_rig
 from . import component_textures, montage_sequences, shared_layers, skin_reuse
 from .materials import MaterialReader, blend_mode, mesh_sections, section_material
 from .native import capture, float_noise_bound, make_rig, match_components, read_mesh, read_limited
-from .runtime import ExtractionCancelled, check_cancelled, list_packages
+from .runtime import EXTRACTION, ExtractionCancelled, check_cancelled, list_packages, package_root
 from .morphs import export_morphs, sample_curves
 
 
@@ -621,8 +622,9 @@ def reusable_clip_key(entries, existing, package, name, hashes):
     return None
 
 
-ROLE_ROOT = "Client/Content/Aki/Character/Role"
-BODY_FOLDERS = ("FemaleM", "FemaleMS", "FemaleS", "FemaleXL", "MaleM", "MaleMS", "MaleS", "MaleXL")
+ROLE_ROOT = package_root(EXTRACTION, "role_root")
+CHARACTER_ROOT = package_root(EXTRACTION, "character_root")
+BODY_FOLDERS = extraction_profile(EXTRACTION).asset.extraction_paths["body_folders"]
 
 
 @dataclass(frozen=True)
@@ -838,7 +840,7 @@ def adopt_companions(client, captured, primary, primary_package, proven, charact
     try:
         # The shape index covers only some character folders. It must never hide
         # accessories elsewhere or a second matching mesh that makes proof ambiguous.
-        names = list(dict.fromkeys(client.search(character, "SkeletalMesh", "Client/Content/Aki/Character")))
+        names = list(dict.fromkeys(client.search(character, "SkeletalMesh", CHARACTER_ROOT)))
     except ExtractionCancelled:
         raise
     except ValueError:

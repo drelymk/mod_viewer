@@ -1,11 +1,12 @@
 """WuWa's Unreal package layout and stage hooks for the shared pipeline."""
 
+from core.games.registry import extraction_profile
 from . import pipeline, runtime
 
 
 def _character_root(mesh_package):
     parts = mesh_package.split("/")
-    role = parts.index("Role")
+    role = parts.index(pipeline.ROLE_ROOT.rsplit("/", 1)[-1])
     return "/".join(parts[:role + 3])
 
 
@@ -18,5 +19,4 @@ def _extract_props(*, client, root, record, captured, palettes, mesh_package, me
 
 LAYOUT = pipeline.Layout(game=runtime.EXTRACTION, search_root=pipeline.ROLE_ROOT, character_root=_character_root,
                          animation_root=None, extract_props=_extract_props, shared_layers=True, structural_fallback=True,
-                         opacity_scalar="OpacityIntensity", diffuse_parameter="MainTex",
-                         translucent_switch="UseTranslucent", translucent_mask_parameter="TypeMask")
+                         **extraction_profile(runtime.EXTRACTION).asset.extraction_materials)

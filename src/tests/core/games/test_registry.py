@@ -301,6 +301,13 @@ def test_new_profile_works_without_code(tmp_path):
 _MINIMAL = {"schema": 1, "id": "examplegame", "label": "Example Game", "formats": []}
 
 
+def _extraction_fields(backend):
+    spec = extraction_profile(backend).asset
+    return dict(extraction=backend, extraction_paths=dict(spec.extraction_paths),
+                extraction_materials=dict(spec.extraction_materials))
+
+
+
 @pytest.mark.parametrize("mutate, fragment", [
     pytest.param(lambda d: d.update(bogus=1), "bogus", id="unknown-top-level-key"),
     pytest.param(lambda d: d.update(schema=2), "schema", id="schema-not-one"),
@@ -342,6 +349,8 @@ _MINIMAL = {"schema": 1, "id": "examplegame", "label": "Example Game", "formats"
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
                                            "clip_label_pattern": "("}),
                  "asset.clip_label_pattern", id="invalid-clip-label-pattern"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata", "extraction": "zzz"}),
+                 "asset.extraction_paths", id="missing-extraction-paths"),
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
                                            "extraction": "unknown"}),
                  "asset.extraction", id="unknown-extraction-backend"),
@@ -402,7 +411,7 @@ _MINIMAL = {"schema": 1, "id": "examplegame", "label": "Example Game", "formats"
     pytest.param(lambda d: d.update(modules={"load_package_mod": {"package_index": "unreal_iostore"}}),
                  "modules.load_package_mod", id="package-module-without-package-mods"),
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
-                                           "extraction": "nte",
+                                           **_extraction_fields("nte"),
                                            "package_mods": {"content_root": "AB/Content/"}}),
                  "modules.load_package_mod", id="package-mods-without-package-module"),
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
@@ -436,6 +445,59 @@ def test_invalid_profiles_are_rejected(tmp_path, mutate, fragment):
     assert fragment in message
 
 
+@pytest.mark.parametrize("backend, changes", [
+    (None, {}),
+    ("wuwa", {"unknown": "Directory"}),
+    ("wuwa", {"body_folders": ["Nested/Body"]}),
+    ("wuwa", {"body_folders": ["Body", "body"]}),
+    ("wuwa", {"role_root": "Client/Content/Role"}),
+    ("wuwa", {"role_root": ["Role"]}),
+    ("wuwa", {"paks_candidates": []}),
+    ("wuwa", {"paks_candidates": ["Root", "root"]}),
+    ("nte", {"archive_dirs": ["PatchPaks", "Paks"]}),
+    ("nte", {"player_roots": "Player"}),
+    ("gi", {"block_dirs": ["Base"]}),
+    ("zzz", {"unsupported_data": "Other"}),
+    *(("wuwa", {"paks_candidates": [value]}) for value in (
+        None, 3, "", ".", "..", "../root", "a/../b", "/a", "a//b", "a/", "a/./b", "C:/a",
+        "C:a", "a/b:c", r"a\b", r"\\server\share", "a/NUL", "a. ", "a\n",
+    )),
+])
+def test_extraction_paths_are_backend_specific_and_relative(tmp_path, backend, changes):
+    paths = dict(extraction_profile(backend or "wuwa").asset.extraction_paths)
+    asset = {"type": "XMI", "layout": "component_metadata", "extraction_paths": {**paths, **changes}}
+    if backend:
+        asset["extraction"] = backend
+    (tmp_path / "examplegame.json").write_text(json.dumps(dict(_MINIMAL, asset=asset)), encoding="utf-8")
+    with pytest.raises(GameProfileError, match=r"examplegame.json.*asset.extraction_paths"):
+        load_profiles(tmp_path)
+
+
+@pytest.mark.parametrize("backend, changes", [
+    (None, {}),
+    ("gi", None),
+    ("gi", {"blend_source": None}),
+    ("gi", {"blend_destination": "_SrcBlendMode"}),
+    ("zzz", {"opacity_scalar": "Unexpected"}),
+    ("zzz", {"depth_write": 1}),
+    ("nte", {"diffuse_parameter": "Bad/Name"}),
+    ("nte", {"opacity_scalar": ""}),
+    ("wuwa", {"translucent_switch": "1Switch"}),
+    ("wuwa", {"translucent_mask_parameter": ["Mask"]}),
+])
+def test_extraction_materials_require_the_adapters_parameter_names(tmp_path, backend, changes):
+    asset = {"type": "XMI", "layout": "component_metadata"}
+    if backend:
+        asset.update(_extraction_fields(backend))
+    if changes is None:
+        del asset["extraction_materials"]
+    else:
+        asset.setdefault("extraction_materials", {}).update(changes)
+    (tmp_path / "examplegame.json").write_text(json.dumps(dict(_MINIMAL, asset=asset)), encoding="utf-8")
+    with pytest.raises(GameProfileError, match=r"examplegame.json.*asset.extraction_materials"):
+        load_profiles(tmp_path)
+
+
 @pytest.mark.parametrize("assets, fragment", [
     ([{"type": "GIMI"}, {"type": "GIMI"}], "duplicate asset type"),
     ([{"type": "GIMI", "extraction": "gi"}, {"type": "ZZMI", "extraction": "gi"}],
@@ -443,6 +505,8 @@ def test_invalid_profiles_are_rejected(tmp_path, mutate, fragment):
 ])
 def test_duplicate_asset_values_name_both_files(tmp_path, assets, fragment):
     for stem, asset in zip(("alpha", "beta"), assets):
+        if "extraction" in asset:
+            asset = dict(asset, **_extraction_fields(asset["extraction"]))
         data = {"schema": 1, "id": stem, "label": stem.title(), "formats": [],
                 "asset": {"layout": "component_metadata", **asset}}
         (tmp_path / f"{stem}.json").write_text(json.dumps(data), encoding="utf-8")

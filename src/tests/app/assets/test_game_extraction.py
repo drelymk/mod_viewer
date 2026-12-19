@@ -215,7 +215,9 @@ def test_mesh_name_is_tried_first_then_captured_geometry(tmp_path):
     result, _ = pipeline.build(client, str(root), record, tmp_path / "output", "Unrelated Name", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert result["bones"] == 2 and result["unmatched_components"] == 0
     assert queries[0] == ("Unrelated Name", pipeline.ROLE_ROOT)
-    assert {under.rsplit("/", 1)[-1] for query, under in queries if not query} >= {"FemaleMS", "MaleMS"}
+    bodies = [under.rsplit("/", 1)[-1] for query, under in queries
+              if not query and under.rpartition("/")[0] == pipeline.ROLE_ROOT]
+    assert bodies == ["FemaleM", "FemaleMS", "FemaleS", "FemaleXL", "MaleM", "MaleMS", "MaleS", "MaleXL"]
     queries.clear()
     client.search = lambda query, kind, under: (queries.append(query) if kind != "AnimMontage" else None) or original(query, kind, under)
     pipeline.build(client, str(root), record, tmp_path / "named", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)

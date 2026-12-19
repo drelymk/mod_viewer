@@ -7,11 +7,13 @@ component is reported instead of recorded. The renderer and extra-pass rules are
 (:mod:`unity_opacity`); a Zero/SrcColor pass is the skipped shadow pass.
 """
 
-from . import materials, unity_index, unity_opacity
+from . import gi_runtime, materials, unity_index, unity_opacity
 
 # UnityEngine.Rendering.BlendMode values.
 ZERO, ONE, SRC_COLOR, SRC_ALPHA, ONE_MINUS_SRC_ALPHA = 0.0, 1.0, 3.0, 5.0, 10.0
-OPACITY_SCALAR = "_MainAlpha"
+SRC = gi_runtime.MATERIALS["blend_source"]
+DST = gi_runtime.MATERIALS["blend_destination"]
+OPACITY_SCALAR = gi_runtime.MATERIALS["opacity_scalar"]
 # The reader copies a material's fields must agree on.
 COMPARE = ("textures", "floats")
 
@@ -19,7 +21,7 @@ COMPARE = ("textures", "floats")
 def material_facts(floats):
     """``(blend mode, opacity, depth write)`` of a material's float properties; raises ValueError for blend
     factors not modeled. A skipped shadow pass is ``("shadow", None, False)``. Depth writes are not read."""
-    blend = floats.get("_SrcBlendMode"), floats.get("_DstBlendMode")
+    blend = floats.get(SRC), floats.get(DST)
     if blend == (ZERO, SRC_COLOR):
         return "shadow", None, False
     if blend == (ONE, ZERO):

@@ -26,7 +26,8 @@ PLAYER_ROOT = LAYOUT.search_root
 # Character folders live under either root (many outfits ship in the second); a folder name is the character id.
 PLAYER_ROOTS = (PLAYER_ROOT, *LAYOUT.extra_search_roots)
 MAX_PALETTE = 256
-OPACITY_SCALAR = "Opacity"
+OPACITY_SCALAR = nte_runtime.MATERIALS["opacity_scalar"]
+DIFFUSE_PARAMETER = nte_runtime.MATERIALS["diffuse_parameter"]
 SYNTHETIC_HASH_NOTE = "Object hashes are synthetic (SHA-256 of the game package path), not 3DMigoto hashes."
 STRIDE = 68
 # (semantic, index, format, byte offset) of the stride-68 vertex layout the WWMI component reader expects.
@@ -194,7 +195,7 @@ def _sections(state, package, mesh, folder):
             state.skipped.append(dict(mesh=package, material=None, reason="The mesh section's material slot is empty."))
             continue
         facts = state.reader.facts(material)
-        base = facts["params"].get("BaseColor")
+        base = facts["params"].get(DIFFUSE_PARAMETER)
         reason, texture = None, None
         try:
             if facts["blend"] == MASKED_BLEND and base:

@@ -10,6 +10,7 @@ Rules every game backend follows. Per-game proof lives in
 - Extraction is an explicit action on an indexed Asset, kept off ordinary load and
   index paths. Native game-picker grants are opaque tokens independent of
   Mod/Asset folder access, carry the game kind and never cross games.
+- Try profile install candidates in order, then the selected directory itself for Unreal. Keep Unity block prefixes and NTE base/patch directory order in sync with the pinned native readers. Search roots only select candidates. Archive rules and object proofs stay in the adapters.
 - Pin and verify the native runtime and run it with argument arrays and hidden
   consoles. Helpers are built from pinned parser revisions with locked build
   dependencies and verified runtime file hashes; never download executable code,

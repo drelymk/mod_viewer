@@ -84,20 +84,32 @@ def ensure_runtime(cancel, bundle=None):
     return executable
 
 
-def find_paks(game_folder):
+def package_root(backend, key):
+    return VIRTUAL_PREFIX + extraction_profile(backend).asset.extraction_paths[key]
+
+
+def install_candidates(game_folder, paths):
+    """Try profile descendants in order, then the directly selected directory."""
     requested = Path(game_folder).absolute()
     root = requested.resolve()
     if requested != root:
         raise ValueError("The selected game folder changed. Choose it again through the native picker.")
-    candidates = [root / "Client" / "Content" / "Paks", root / "Content" / "Paks", root]
-    for candidate in candidates:
+    for path in (*paths, "."):
+        candidate = root / path
         if candidate.is_dir() and candidate.resolve().is_relative_to(root):
-            archives = [p for p in candidate.iterdir() if p.suffix.lower() in (".pak", ".utoc") and p.is_file()]
-            if any(not p.resolve().is_relative_to(root) for p in archives):
-                raise ValueError("Game archives must remain inside the selected game folder.")
-            if archives:
-                return candidate
-    raise ValueError(f"Choose the {extraction_profile(EXTRACTION).label} game folder containing Client/Content/Paks, or the Paks folder itself.")
+            yield root, candidate
+
+
+def find_paks(game_folder):
+    profile = extraction_profile(EXTRACTION)
+    paths = profile.asset.extraction_paths["paks_candidates"]
+    for root, candidate in install_candidates(game_folder, paths):
+        archives = [p for p in candidate.iterdir() if p.suffix.lower() in (".pak", ".utoc") and p.is_file()]
+        if any(not p.resolve().is_relative_to(root) for p in archives):
+            raise ValueError("Game archives must remain inside the selected game folder.")
+        if archives:
+            return candidate
+    raise ValueError(f"Choose the {profile.label} game folder containing {paths[0]}, or the Paks folder itself.")
 
 
 class Client:

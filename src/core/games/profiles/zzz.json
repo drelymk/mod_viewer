@@ -15,6 +15,18 @@
     "rig_rest_positions": true,
     "clip_label_pattern": ".*?_Ani_(.+)",
     "extraction": "zzz",
+    "extraction_materials": {
+      "blend_source": "_SrcBlend",
+      "blend_destination": "_DstBlend",
+      "depth_write": "_ZWrite"
+    },
+    "notes": "Character renderer materials expose blend factors and depth writes. Translucent parts use diffuse alpha without a scalar.",
+    "extraction_paths": {
+      "block_dirs": [
+        "ZenlessZoneZero_Data/StreamingAssets/Blocks",
+        "ZenlessZoneZero_Data/Persistent/Blocks"
+      ]
+    },
     "capture": "zzz"
   },
   "view": {"upright_rotation": true},

@@ -15,10 +15,10 @@ from app.assets import folders as asset_folders
 from app.settings import config, paths
 from core.games.registry import extraction_profile
 from . import pipeline, shared_library
-from .runtime import EXTRACTION, INDEX_VERSION, check_cancelled, find_paks, list_packages
+from .runtime import EXTRACTION, INDEX_VERSION, check_cancelled, find_paks, list_packages, package_root
 
 FORMAT = 2
-SCAN_ROOTS = (pipeline.ROLE_ROOT, "Client/Content/Aki/Character/Prop/RoleProp")
+SCAN_ROOTS = (pipeline.ROLE_ROOT, package_root(EXTRACTION, "companion_root"))
 MAX_BYTES = 64 * 1024 * 1024
 BATCH_SIZE = 250
 

@@ -14,6 +14,9 @@ from . import runtime
 
 
 EXTRACTION = "nte"
+_ASSET = extraction_profile(EXTRACTION).asset
+PATHS = _ASSET.extraction_paths
+MATERIALS = _ASSET.extraction_materials
 MAX_MAPPINGS_BYTES = 128 * 1024 * 1024
 # Unreal mappings files start with this little-endian magic.
 MAPPINGS_MAGIC = b"\xc4\x30"
@@ -29,20 +32,21 @@ def _has_archives(folder):
 
 
 def find_content(game_folder):
-    """The installation's ``HT/Content`` folder from the install root or any folder down to it."""
-    requested = Path(game_folder).absolute()
-    root = requested.resolve()
-    if requested != root:
-        raise ValueError("The selected game folder changed. Choose it again through the native picker.")
-    for candidate in (root / "Client" / "WindowsNoEditor" / "HT" / "Content", root / "WindowsNoEditor" / "HT" / "Content",
-                      root / "HT" / "Content", root):
-        paks = candidate / "Paks"
-        if _has_archives(paks) and candidate.resolve().is_relative_to(root):
-            archives = [p for folder in (paks, candidate / "PatchPaks") if folder.is_dir() for p in folder.iterdir()]
-            if any(not p.resolve().is_relative_to(root) for p in archives):
+    """Resolve the content directory from the selected installation or a supported descendant."""
+    paths = PATHS["content_candidates"]
+    base, patch = PATHS["archive_dirs"]
+    for root, candidate in runtime.install_candidates(game_folder, paths):
+        paks = candidate / base
+        if not paks.resolve().is_relative_to(root):
+            raise ValueError("Game archives must remain inside the selected game folder.")
+        if not _has_archives(paks):
+            continue
+        for folder in (paks, candidate / patch):
+            if folder.is_dir() and (not folder.resolve().is_relative_to(root)
+                                    or any(not p.resolve().is_relative_to(root) for p in folder.iterdir())):
                 raise ValueError("Game archives must remain inside the selected game folder.")
-            return candidate
-    raise ValueError(f"Choose the {_label()} installation folder (the one containing Client/WindowsNoEditor/HT/Content/Paks).")
+        return candidate
+    raise ValueError(f"Choose the {_label()} installation folder (the one containing {paths[0]}/{base}).")
 
 
 def validate_key(key):
