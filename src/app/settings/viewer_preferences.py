@@ -9,7 +9,7 @@ AUTO_LOAD_KEYS = ("autoLoadWeight", "autoLoadRig", "autoLoadAnimation")
 BOOLEAN_KEYS = {
     "wireframe", "outlines", "bloom", "toonShading", "grid",
     "smoothShading", "navigationGizmo", "autoRestoreMissingAssetParts", "panelAutoHide",
-    "ambientMotion",
+    "ambientMotion", "environmentLight",
     LEGACY_AUTO_LOAD_KEY, *AUTO_LOAD_KEYS,
 }
 CHOICES = {
@@ -67,6 +67,14 @@ def save_preferences(changes, config_file=None):
     preferences = _validated_preferences(value.get(PREFERENCES_KEY, {}))
     preferences.update(changes)
     if changes:
+        if "keyLightIntensity" in preferences and "environmentLight" in preferences:
+            environment_light = preferences.pop("environmentLight")
+            ordered = {}
+            for key, setting in preferences.items():
+                ordered[key] = setting
+                if key == "keyLightIntensity":
+                    ordered["environmentLight"] = environment_light
+            preferences = ordered
         value[PREFERENCES_KEY] = preferences
         config.write_config(value, config_file)
     return preferences

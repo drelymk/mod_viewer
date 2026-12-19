@@ -261,6 +261,47 @@ def test_confirmed_switch_discards_only_the_previous_pending_session(viewer):
     assert page.evaluate('window.modViewer.getCurrentSource().path') == 'fixture-02'
 
 
+def test_clear_mod_confirms_pending_edits_and_restores_empty_view(viewer):
+    page = viewer({'fixture-01': model_payload(), 'fixture-02': model_payload(2)},
+                  pending={'fixture-01': True})
+    clear = page.get_by_role('button', name='Clear mod')
+    checkbox = page.get_by_role('checkbox', name='Open disabled mod')
+    assert clear.is_disabled()
+    checkbox.check()
+    open_model(page, 'fixture-01')
+    wait_loaded(page)
+
+    clear.click()
+    page.locator('#dialog-backdrop.show').wait_for()
+    page.locator('#dialog-cancel').click()
+    page.wait_for_function('!document.getElementById("clear-mod-btn").disabled')
+    assert bridge_calls(page, 'discard') == []
+    assert page.evaluate('window.modViewer.getCurrentSource().path') == 'fixture-01'
+    assert checkbox.is_checked()
+
+    clear.click()
+    page.locator('#dialog-backdrop.show').wait_for()
+    page.locator('#dialog-ok').click()
+    page.locator('#empty-actions').wait_for()
+    assert page.locator('#hint').is_visible()
+    assert page.locator('#mod-path').inner_text() == 'No mod loaded'
+    assert page.evaluate('window.modViewer.activeMeshes.length') == 0
+    assert page.evaluate('window.modViewer.getCurrentSource()') is None
+    assert page.locator('#pending-indicator').is_hidden()
+    for control in ('#ini-view-btn', '#health-btn', '#export-btn', '#export-menu-btn', '#clear-mod-btn'):
+        assert page.locator(control).is_disabled()
+    assert not checkbox.is_checked()
+    assert bridge_calls(page, 'discard') == [['fixture-01']]
+    assert bridge_calls(page, 'export') == []
+
+    open_model(page, 'fixture-02')
+    wait_loaded(page, 2)
+    clear.click()
+    page.locator('#empty-actions').wait_for()
+    assert page.locator('#dialog-backdrop').is_hidden()
+    assert bridge_calls(page, 'discard') == [['fixture-01']]
+
+
 def test_in_flight_load_blocks_competing_transitions(viewer):
     page = viewer({'fixture-01': model_payload(), 'fixture-02': model_payload(2)})
     page.evaluate('window.__bridge.blocked.load = true')

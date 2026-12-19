@@ -40,6 +40,7 @@ import { alertDialog } from './ui/dialogs.js';
 import { LANGUAGE_CHANGED, t } from './i18n/index.js';
 import { getOutlineState as getMeshOutlineState, setOutlineSuppressedByDebug } from './scene/outline-renderer.js';
 import {
+  clearCurrentSource,
   displayMeshPayload as displayMeshPayloadFlow,
   exportChanges as exportChangesFlow,
   openMod as openModFlow,
@@ -348,6 +349,7 @@ rendererReady.then(async (ready) => {
   }
 
   $('open-btn').addEventListener('click', openMod);
+  $('clear-mod-btn').addEventListener('click', clearCurrentSource);
   $('open-menu-btn').disabled = false;
   $('export-btn').addEventListener('click', exportChanges);
   $('asset-fill-btn').addEventListener('click', (event) => {
@@ -365,6 +367,7 @@ rendererReady.then(async (ready) => {
     'mod-viewer-mod-loaded',
     'mod-viewer-asset-load-started',
     'mod-viewer-asset-loaded',
+    'mod-viewer-source-cleared',
     'mod-viewer-mesh-state-changed',
   ]) {
     window.addEventListener(eventName, syncBloomControl);
@@ -411,6 +414,10 @@ rendererReady.then(async (ready) => {
     onRegistryChanged: updateEmptyFolderAction,
   });
   const assetFolderPanel = initAssetFolderPanel({ switchAsset, getCurrentSource: () => viewerState.currentSource });
+  window.addEventListener('mod-viewer-source-cleared', () => {
+    modFolderPanel.setActivePath(null);
+    assetFolderPanel.setActivePath(null);
+  });
   $('empty-open-btn').disabled = false;
   emptyFolderAction.disabled = false;
   $('empty-open-btn').addEventListener('click', openMod);

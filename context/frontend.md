@@ -142,11 +142,11 @@
   bare of turf it is (`coastGround`'s formula, shared with the floor), the floor's
   colour reaches well up the blade. In full turf only the root takes it: longer
   floor-coloured parts in front of the model merge into a raised slab of ground its
-  feet seem to sink into. Lawn, water, clouds, Night's stars and neon share one
-  wind clock (`createWindClock`) that advances only on drawn frames (one step at
-  most after a pause), so none schedules frames; Ambient motion's `keepRendering` lease
-  (preset `ambientMotion`) adds 30/s only where no other frame drew. Captures stay still: Night's
-  neon hum is gentle, water shows captured clouds.
+  feet seem to sink into. Flowers share the lawn mesh and stem sway. Turf and
+  blades share cloud shade. All scenery shares `createWindClock`, advancing only
+  on drawn frames (one step at most after a pause). Ambient motion's `keepRendering`
+  lease adds 30/s only where no other frame drew. Captures stay still, including
+  clouds and ridges reflected in water.
   The turf floor matches the blades' colour and starts its haze where they end. The lawn
   is an island: blades and floor (`water.js`) share one shore and beach-width formula
   (JS and TSL forms in `grass-field.js`), so blades thin exactly where the turf gives way
@@ -161,11 +161,12 @@
   never a stale one) until it is warmed after that first frame.
   Warm-ups that run while frames draw (Asset Fill, props) stay serial, so builds never pack
   between two frames.
-- The movable key light's default (set at each model fit from the home camera) sits in front of the model,
-  above the top of the frame and left of the view axis by the same amount, at a 45 degree elevation
-  (a standing model's shadow is as long as it is tall, thrown 45 degrees back to the right), so its handle starts hidden; it
-  lights every preset from the same place at the same brightness, and presets only turn its hue toward their own light
-  (luminance kept). Tests that need a specific light place it explicitly.
+- Model fit puts the manual key above the home frame, equally forward and left at 45°
+  elevation. Presets tint it at constant luminance. Environment light hides the handle
+  and fixes the key at 100%, using the manual position in Default and Studio, the
+  window in Indoor, the sun in Outdoor and Sunset, and the moon in Night. It follows
+  the shown preset. Disabling it restores manual position and intensity. Save its
+  checkbox as `viewerPreferences.environmentLight`, after `keyLightIntensity` when present.
 - Floor, grid and shadow receiver share one ground frame locked from the visible
   rest-pose base (never padded animation bounds) at fit/load, re-anchored only by
   quarter turns or Reset View. The camera near plane never clips the visible
@@ -197,9 +198,9 @@
   auto-hide from edge strips, the header pairs with the environment tabs and the footer with the toolbar
   (touching one shows both; they hide once neither is held), the dock handles vanish, and `--toolbar-height`/
   `--footer-height` drop to 0 while `--toolbar-size`/`--footer-size` keep the bars' size.
-- Runtime UI text goes through the locale catalog with placeholder-compatible
-  translations and English fallback. Language is app config, never mod state; never
-  localize resource, mesh, section or metadata identities.
+- Localize UI text through the catalog with compatible placeholders and English
+  fallback. Language is app config. Keep resource, mesh, section and metadata IDs intact.
+- Clear restores the empty viewer after confirming unsaved edits. App config persists.
 - Reset/Turn/Tilt stay in the viewport toolbar. Apply auto-upright, game/base facing
   and manual rotation in that order, late-adopted meshes included. Reset keeps the
   base transform; removed meshes leave the baseline. Direct Assets use the backend's

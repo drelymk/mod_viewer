@@ -6,6 +6,7 @@ import {
   setAmbientMotion,
   setAmbientOcclusionStrength,
   setBloomEnabled,
+  setEnvironmentLight,
   setKeyLightIntensity,
   toggleGrid,
   toggleTrackballGizmo,
@@ -63,6 +64,10 @@ export function initViewerPreferences({ applyEnvironmentPreset, syncToolControls
         syncToolControls();
       } else if (name === 'keyLightIntensity') {
         setKeyLightIntensity(value);
+        syncToolControls();
+      } else if (name === 'environmentLight') {
+        if (typeof value !== 'boolean') return;
+        setEnvironmentLight(value);
         syncToolControls();
       } else if (name === 'glossy') {
         setGlossyLevel(value, activeMeshes);

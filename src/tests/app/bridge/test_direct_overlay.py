@@ -10,6 +10,7 @@ from app.bridge.asset_preview import AssetPreview
 from app.bridge.package_mod_preview import PackageModPreview
 from app.mods.package_modules import direct_overlay, extraction_source
 from app.runtime import server
+from app.settings import game_folders
 from tests.app.assets.test_nte_assets import CHARACTER, MESH, FakeClient, _mesh, _rows
 from tests.support.package_mods import package_profile, write_container
 from .test_package_mod_preview import _Access
@@ -23,7 +24,7 @@ def package(tmp_path, monkeypatch):
     write_container(folder, "bundle", ["HT/Content/Characters/Player/synthetic_char/synthetic_skin.uasset",
                                        "HT/Content/Characters/Player/shared/material.uasset"])
     monkeypatch.setattr(extraction_source.asset_folders, "load_registry", lambda: [])
-    monkeypatch.setattr(direct_overlay.game_folders, "load_game_source",
+    monkeypatch.setattr(game_folders, "load_game_source",
                         lambda _: dict(path=str(tmp_path), mappings=str(mapping), key="fixture"))
     monkeypatch.setattr(nte.package_view, "signature", lambda *_: {})
     monkeypatch.setattr(nte_layout, "LAYOUT", replace(nte_layout.LAYOUT, physics_bones=lambda *args: None))

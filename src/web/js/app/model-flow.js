@@ -16,10 +16,16 @@ import {
   updateAssetFillButton,
 } from './asset-fill.js';
 import { getAutoLoadSections, shouldAutoRestoreMissingAssetParts } from '../ui/settings.js';
-import { fitTo, isRendererAvailable, setBloomSuppressedByDebug, warmModelShaders } from '../scene/scene.js';
+import {
+  fitTo,
+  isRendererAvailable,
+  resetEmptyViewport,
+  setBloomSuppressedByDebug,
+  warmModelShaders,
+} from '../scene/scene.js';
 import { requestRender } from '../scene/render-scheduler.js';
 import { setRightDockEnabled } from '../panels/right-dock.js';
-import { clearSelection } from '../scene/selection.js';
+import { clearSelection, resetMeshEditState } from '../scene/selection.js';
 import { clearInspector } from '../panels/inspector-panel.js';
 import { activeMeshes, refreshAll, removeMesh, reset, setStateRules } from '../mesh/visibility.js';
 import { activateMeshTextures, setTextures, waitForModelTextures } from '../mesh/mesh-factory.js';
@@ -130,7 +136,7 @@ export async function refreshPendingState(path = viewerState.currentModPath, gua
         ? t('errors.exportBlocked', { detail: t('model.exportCompressedDetail') })
         : blocked
           ? t('errors.exportBlocked', { detail: t('model.unwiredToggleDetail') })
-          : '';
+          : t('toolbar.export');
   window.dispatchEvent(new CustomEvent('mod-viewer-pending-state-changed'));
 }
 
@@ -171,7 +177,7 @@ export function clearScene({ preserveModelOrientation = false } = {}) {
 function clearPendingState() {
   $('pending-indicator').classList.remove('show');
   $('export-btn').disabled = true;
-  $('export-btn').title = '';
+  $('export-btn').title = t('toolbar.export');
   syncModelExportAvailability();
 }
 
@@ -611,7 +617,7 @@ async function performModSwitch(path, handlers = {}, importing = false) {
   return await loadModAt(path, disabledIni, handlers, importing);
 }
 
-async function confirmLeaveCurrentModIfDirty() {
+async function confirmLeaveCurrentModIfDirty(message = 'confirm.unsavedAsset') {
   if (viewerState.currentSource?.kind === 'asset') {
     return !assetTextureExportState().pending || (await confirmDialog(t('confirm.unsavedAssetTextures')));
   }
@@ -619,10 +625,51 @@ async function confirmLeaveCurrentModIfDirty() {
   if (!hasUnappliedMeshChanges() && !(await window.pywebview.api.has_pending_changes(viewerState.currentModPath))) {
     return true;
   }
-  const proceed = await confirmDialog(t('confirm.unsavedAsset'));
+  const proceed = await confirmDialog(t(message));
   if (!proceed) return false;
-  await window.pywebview.api.discard_changes(viewerState.currentModPath);
+  const result = await window.pywebview.api.discard_changes(viewerState.currentModPath);
+  if (result?.error) throw new Error(result.error);
   return true;
+}
+
+export async function clearCurrentSource() {
+  if ($('clear-mod-btn').disabled) return false;
+  return await runModTransition(async () => {
+    try {
+      if (!(await confirmLeaveCurrentModIfDirty('confirm.unsavedClear'))) return false;
+      viewerState.currentModPath = null;
+      viewerState.currentSource = null;
+      viewerState.displayedModPath = null;
+      viewerState.displayedSource = null;
+      viewerState.gameKind = null;
+      viewerState.assetFill.epoch += 1;
+      viewerState.semanticRefreshEpoch += 1;
+      clearModelSkinningPrefetch();
+      setWeightRigAssetContext(null);
+      setPendingRigMetadata(null);
+      setPendingHumanoidRigMetadata(null);
+      resetMeshEditState();
+      clearScene();
+      resetEmptyViewport();
+      initializeAssetTextureExport();
+      hidePackageCharacters();
+      setSourceUi(null);
+      clearPendingState();
+      setHealthLoader(null);
+      setHealthReport(null, null);
+      setIniEditorContext(null, null);
+      syncSourceLabelLanguage();
+      $('open-disabled-mod').checked = false;
+      $('hint').style.display = '';
+      $('empty-actions').style.display = '';
+      showLoading(false);
+      window.dispatchEvent(new CustomEvent('mod-viewer-source-cleared'));
+      return true;
+    } catch (error) {
+      await alertDialog(t('errors.unexpected', { detail: error.message || String(error) }));
+      return false;
+    }
+  });
 }
 
 export async function switchAsset(path, entry = {}, handlers = {}) {
@@ -730,10 +777,13 @@ async function removeModIni(source, handlers) {
 }
 
 export async function exportChanges() {
+  if (viewerState.modEditsExporting || viewerState.modTransitionInFlight) return;
   if (viewerState.currentSource?.kind === 'asset') return exportAssetTextures();
   if (!viewerState.currentModPath) return;
   const button = $('export-btn');
   button.disabled = true;
+  viewerState.modEditsExporting = true;
+  syncModelExportAvailability();
   try {
     const result = await window.pywebview.api.export_changes(viewerState.currentModPath);
     if (result.error) {
@@ -768,6 +818,9 @@ export async function exportChanges() {
   } catch (error) {
     await alertDialog(t('errors.export', { detail: error }));
     await refreshPendingState();
+  } finally {
+    viewerState.modEditsExporting = false;
+    syncModelExportAvailability();
   }
 }
 

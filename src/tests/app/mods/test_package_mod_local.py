@@ -21,12 +21,6 @@ class _Access:
         return path
 
 
-class _Preview(AssetPreview):
-    def load_built_asset(self, asset_type, root, record, *, original_root=None):
-        assert os.path.isdir(root)
-        return super().load_built_asset(asset_type, root, record, original_root=original_root)
-
-
 @pytest.mark.skipif(not FOLDER or not os.path.isdir(FOLDER), reason="no package mod folder configured")
 @pytest.mark.parametrize("builder", ["extraction_overlay", "direct_overlay"])
 def test_a_real_package_mod_builds_and_reports_its_characters(tmp_path, builder):
@@ -35,7 +29,7 @@ def test_a_real_package_mod_builds_and_reports_its_characters(tmp_path, builder)
         pytest.skip("no game folder configured")
 
     access = _Access()
-    preview = PackageModPreview(access, _Preview(access))
+    preview = PackageModPreview(access, AssetPreview(access))
     with package_profile(tmp_path / "profiles", builder):
         try:
             for iteration in ("initial", "repeat"):

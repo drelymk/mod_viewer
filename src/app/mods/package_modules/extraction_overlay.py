@@ -43,10 +43,14 @@ def _stat(path):
     return [path.name, info.st_size, info.st_mtime_ns]
 
 
-def _originals(plan, character):
-    """Asset Folder roots to look for the original's clips in: the linked Asset's first."""
-    linked = [character.asset.root] if character.asset else []
-    return [*linked, *(root for root in plan.roots if root not in linked)]
+def _overlay_source(plan):
+    source = game_folders.load_game_source(plan.asset_type)
+    if not all(source.get(name) for name in ("path", "mappings", "key")):
+        raise ValueError("Set the game folder, mappings file and AES key in Settings > Game directory first.")
+    containers = [container.toc for container in plan.package_set.containers if container.enabled]
+    if not containers:
+        raise ValueError("No enabled package containers to show.")
+    return source, containers
 
 
 def _inputs(plan, character, source, view, cancel):
@@ -63,7 +67,7 @@ def _inputs(plan, character, source, view, cancel):
                     "clips": _file_digest_or_none(folder / "Animation" / "manifest.json")}
     # Extracting or removing an Asset rewrites its Asset Folder's index, which changes which originals exist.
     roots = []
-    for root in _originals(plan, character):
+    for root in plan.original_roots(character):
         try:
             roots.append([root, *_stat(Path(asset_index.index_path(plan.asset_type, root)))[1:]])
         except OSError:
@@ -79,13 +83,7 @@ class ExtractionOverlayBuild:
         view = getattr(backend, "package_view", None)
         if view is None:
             raise UnsupportedPackageMod("Package mods are not supported for this game.")
-        source = game_folders.load_game_source(plan.asset_type)
-        if not all(source.get(name) for name in ("path", "mappings", "key")):
-            raise ValueError(
-                "Set the game folder, mappings file and AES key in Settings > Game directory first.")
-        containers = [container.toc for container in plan.package_set.containers if container.enabled]
-        if not containers:
-            raise ValueError("No enabled package containers to show.")
+        source, containers = _overlay_source(plan)
         key = cache_key(_inputs(plan, character, source, view, cancel))
         entry = CACHE.get(key)
         if entry is None:
@@ -116,7 +114,7 @@ class ExtractionOverlayBuild:
             client = view.open_client(source, containers, work, cancel)
             try:
                 warnings, original_root = view.build(
-                    client, character.id, stage / ASSETS, _originals(plan, character), cancel, progress)
+                    client, character.id, stage / ASSETS, plan.original_roots(character), cancel, progress)
             finally:
                 client.close()
             (stage / BUILD_FILE).write_text(

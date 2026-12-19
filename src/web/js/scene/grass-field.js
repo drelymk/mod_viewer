@@ -135,6 +135,15 @@ const BLADE_LIGHT = freeze({
 
 /** The breeze's heading on the ground (x, z); the water's wind streaks share it. */
 export const WIND_DIRECTION = freeze([0.8, 0.6]);
+// Broad cloud shadows travel with the breeze, sampled in the same ground
+// coordinates on the blades and between them. No extra shadow map.
+export function cloudShade(point, clock) {
+  const x = point.x.sub(clock.mul(WIND_DIRECTION[0] * 0.075));
+  const z = point.y.sub(clock.mul(WIND_DIRECTION[1] * 0.075));
+  const bank = sin(x.mul(4).add(z.mul(3))).add(sin(z.mul(6).sub(x.mul(2))).mul(0.55));
+  return smoothstep(0.15, 1.4, bank).mul(-0.22).add(1);
+}
+
 const WIND = freeze({ direction: WIND_DIRECTION, waves: 9, speed: 1.6, flutter: 4.3, sway: 0.18 });
 
 /**
@@ -251,17 +260,19 @@ function patchiness(x, z) {
 /**
  * The blades as ribbons of two segments: centreline points in `position`,
  * `aBlade` = [signed half width, height fraction, blade random, blade height]
- * and the centreline tangent in `aTangent`, and where they stand (`stand`, see
+ * (negative random marks a flower head), the centreline tangent in `aTangent`, and where they stand (`stand`, see
  * STAND). Seeded, so every lawn is the same.
  */
 function buildGrassBlades() {
   const random = mulberry32(0x9e3779b9);
   const steps = Math.ceil(ISLAND_REACH / GRASS.cell);
-  const capacity = (2 * steps) ** 2 * GRASS.blades[1] * 5;
+  // At most one ten-point flower fan per clump, sharing its stem's tip.
+  const cells = (2 * steps) ** 2;
+  const capacity = cells * (GRASS.blades[1] * 5 + 10);
   const position = new Float32Array(capacity * 3);
   const blade = new Float32Array(capacity * 4);
   const tangent = new Float32Array(capacity * 3);
-  const index = new Uint32Array((capacity / 5) * 9);
+  const index = new Uint32Array(cells * (GRASS.blades[1] * 9 + 30));
   const stand = new Float32Array(STAND.size ** 2);
   let vertices = 0;
   let indices = 0;
@@ -290,7 +301,9 @@ function buildGrassBlades() {
         if (thin >= keep) continue;
         const bx = cx + Math.cos(angle) * distance;
         const bz = cz + Math.sin(angle) * distance;
-        const height = tall * lerp(0.45, 1, random() ** 0.8);
+        const bladeHeight = tall * lerp(0.45, 1, random() ** 0.8);
+        const flower = k === 0 && keep > 0.9 && radius > 0.32 && patch > 0.46 && thin < 0.15;
+        const height = flower ? Math.min(tall * 1.25, GRASS.height[1]) : bladeHeight;
         // Blades splay out of their clump, each its own way.
         const heading = angle + lerp(-1, 1, random());
         const dx = Math.cos(heading);
@@ -329,6 +342,27 @@ function buildGrassBlades() {
           indices,
         );
         indices += 9;
+        if (flower) {
+          const ring = vertices;
+          for (let p = 0; p < 10; p++) {
+            const theta = heading + (p * Math.PI) / 5;
+            const reach = p % 2 ? 0.003 : 0.008;
+            push(
+              bx + dx * lean + Math.cos(theta) * reach,
+              height + reach * 0.35,
+              bz + dz * lean + Math.sin(theta) * reach,
+              0,
+              1,
+              -seed,
+              height,
+              0,
+              1,
+              0,
+            );
+            index.set([first + 4, ring + p, ring + ((p + 1) % 10)], indices);
+            indices += 3;
+          }
+        }
       }
     }
   }
@@ -443,7 +477,7 @@ function swayed(data, clock) {
   const wave = sin(point.x.mul(wx).add(point.z.mul(wz)).mul(WIND.waves).sub(clock.mul(WIND.speed)))
     .mul(0.5)
     .add(0.5);
-  const flutter = sin(clock.mul(WIND.flutter).add(data.z.mul(40))).mul(0.25);
+  const flutter = sin(clock.mul(WIND.flutter).add(abs(data.z).mul(40))).mul(0.25);
   const gust = wave.mul(0.75).add(flutter).add(0.25).mul(WIND.sway);
   const bend = gust.mul(data.w).mul(data.y.mul(data.y));
   point.x.addAssign(bend.mul(wx));
@@ -457,7 +491,7 @@ const pixelAt = (distance) => distance.mul(2).div(cameraProjectionMatrix.element
 function createGrassMaterial({ look, clock, loading, shadow, ground, stand }) {
   const data = attribute('aBlade', 'vec4');
   const rise = data.y;
-  const seed = data.z;
+  const seed = abs(data.z);
   const bladeNormal = varyingProperty('vec3', 'vGrassNormal');
   const bladeFace = varyingProperty('vec3', 'vGrassFace');
   const bladeDetail = varyingProperty('float', 'vGrassDetail');
@@ -510,7 +544,10 @@ function createGrassMaterial({ look, clock, loading, shadow, ground, stand }) {
       const green = mix(look.root, look.tip, rise.pow(0.8));
       const straw = look.straw.mul(rise.mul(0.4).add(0.7));
       const dry = step(fract(seed.mul(31.3)), look.dry);
-      return loadingFade(mix(green, straw, dry).mul(fract(seed.mul(5.77)).mul(0.35).add(0.82)), loading);
+      const blade = mix(green, straw, dry).mul(fract(seed.mul(5.77)).mul(0.35).add(0.82));
+      const petals = mix(vec3(1.8, 0.91, 0.12), vec3(1.6, 1.5, 1.24), step(0.48, seed));
+      const tint = mix(petals, blade, step(0, data.z));
+      return loadingFade(tint.mul(cloudShade(positionGeometry.xz, clock)), loading);
     })(),
   );
   const material = new GrassMaterial({ side: THREE.DoubleSide });

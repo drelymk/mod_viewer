@@ -10,6 +10,7 @@ export const viewerState = {
 
   semanticRefreshEpoch: 0,
   modTransitionInFlight: false,
+  modEditsExporting: false,
 
   rightDockEnabled: false,
 

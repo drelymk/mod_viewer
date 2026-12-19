@@ -68,6 +68,7 @@ export default {
   'asset.removeSection': '削除',
   'toolbar.exportAssetTextures': 'アセットの変更を保存',
   'confirm.unsavedAssetTextures': 'このアセットには未保存の変更があります。変更を破棄して続行しますか？',
+  'confirm.unsavedClear': 'このMODには未エクスポートの変更があります。変更を破棄してMODを閉じますか？',
   'settings.title': '設定',
   'settings.ambientMotion': '環境モーション',
   'settings.ambientMotionDescription':
@@ -157,6 +158,7 @@ export default {
   'toolbar.edited': '編集済み',
   'toolbar.openMod': 'MODを開く',
   'toolbar.openDisabledMod': '無効なMODを開く',
+  'toolbar.clearMod': 'MODを閉じる',
   'toolbar.groupDisplay': '表示',
   'toolbar.groupLighting': '照明',
   'toolbar.chooseModSource': 'MODのソースを選択',
@@ -281,6 +283,7 @@ export default {
   'render.diffuseNormal': 'DiffuseとNormalMap',
   'render.diffuseOnly': 'Diffuseのみ',
   'render.noTextures': 'テクスチャなし',
+  'render.environmentLight': '環境ライト',
   'render.keyLight': 'キーライト',
   'render.keyLightOff': 'キーライト：オフ',
   'animation.playback': 'アニメーション再生',

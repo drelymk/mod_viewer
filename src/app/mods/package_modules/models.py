@@ -48,6 +48,11 @@ class LinkPlan:
     roots: tuple = ()  # enabled registered Asset Folder roots of the game: where extracted originals may live
     auto_select: bool = False
 
+    def original_roots(self, character):
+        """Try the linked Asset Folder before the other registered roots."""
+        linked = [character.asset.root] if character.asset else []
+        return [*linked, *(root for root in self.roots if root not in linked)]
+
 
 @dataclasses.dataclass(frozen=True)
 class BuiltView:

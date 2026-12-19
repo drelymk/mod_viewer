@@ -23,6 +23,7 @@ def test_viewer_preferences_explicit_lifecycle_preserves_other_config(tmp_path):
         "environment": "sunset", "wireframe": True, "outlines": True,
         "ambientOcclusion": 0.4, "bloom": True, "glossy": 73,
         "toonShading": True, "grid": False, "smoothShading": False,
+        "environmentLight": True,
         "textureMode": "diffuse", "keyLightIntensity": 0.75,
         "navigationGizmo": False, "autoRestoreMissingAssetParts": True,
         "panelAutoHide": True, "ambientMotion": True, "panelOpacity": 0, "language": "es",
@@ -35,12 +36,14 @@ def test_viewer_preferences_explicit_lifecycle_preserves_other_config(tmp_path):
     assert json.loads(filename.read_text(encoding="utf-8")) == {
         **original, "viewerPreferences": settings,
     }
+    stored_keys = list(json.loads(filename.read_text(encoding="utf-8"))["viewerPreferences"])
+    assert stored_keys[stored_keys.index("keyLightIntensity") + 1] == "environmentLight"
 
     defaults = {
         "environment": "default", "wireframe": False, "outlines": False,
         "ambientOcclusion": 0, "bloom": False, "glossy": 0,
         "toonShading": False, "grid": True, "smoothShading": True,
-        "textureMode": "all", "keyLightIntensity": 1,
+        "textureMode": "all", "keyLightIntensity": 1, "environmentLight": False,
         "navigationGizmo": True, "autoRestoreMissingAssetParts": False,
         "panelAutoHide": False, "ambientMotion": False, "panelOpacity": 58, "language": "en",
         "autoLoadWeight": False, "autoLoadRig": False, "autoLoadAnimation": False,
@@ -115,6 +118,7 @@ def test_legacy_auto_load_weight_rig_migrates_to_split_preferences(tmp_path):
     {"ambientOcclusion": 1.1}, {"keyLightIntensity": 1.6},
     {"keyLightIntensity": float("nan")}, {"keyLightIntensity": float("inf")},
     {"keyLightIntensity": 10 ** 1000},
+    {"environmentLight": 1}, {"environmentLight": "true"},
     {"glossy": -1}, {"glossy": 101}, {"glossy": float("nan")},
     {"leftDockWidth": 269}, {"leftDockWidth": 691}, {"leftDockWidth": 300.5},
     {"rightDockWidth": True}, {"rightDockWidth": "316"}, {"rightDockWidth": 259},

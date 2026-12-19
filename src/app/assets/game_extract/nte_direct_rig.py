@@ -121,13 +121,15 @@ def libraries_current(data):
     """Recheck external metadata on a cache hit. Clip contents are checked again on lazy read."""
     try:
         # Adding a rig to an existing indexed Asset need not change the folder index.
+        indexed = {}
         for identifier, roots in data.get("missing_libraries", {}).items():
             rig = data["rigs"][identifier]
             skeleton = rig["skeleton"]
             for root in roots:
-                assets = skin_reuse.indexed_assets(root, nte_runtime.EXTRACTION)
+                if root not in indexed:
+                    indexed[root] = skin_reuse.indexed_assets(root, nte_runtime.EXTRACTION)
                 try:
-                    skin_reuse.find_original(root, assets, skeleton, rig, skeleton, by_name=True)
+                    skin_reuse.find_original(root, indexed[root], skeleton, rig, skeleton, by_name=True)
                 except ValueError:
                     continue
                 return False
