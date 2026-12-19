@@ -1,0 +1,157 @@
+"""Asset Folder specifications, dialog fields and capabilities for game profiles."""
+
+import dataclasses
+import re
+from typing import Mapping
+
+from .extraction import ASSET_EXTRACTION_BACKENDS, parse_extraction_materials, parse_extraction_paths
+from .formats import _ID_RE, _check_notes, _fail, _object, _required
+
+
+# Asset layouts are code (indexing, loading, enrichment); a profile names one of
+# these families and may reuse an existing family for its own Asset type.
+ASSET_LAYOUTS = frozenset({"hash_components", "component_metadata"})
+# Frame-dump capture classifier families (app/assets/extractor/profiles modules);
+# ids also appear in persisted `inferred_<family>_pass_format_bindings` role confidences.
+ASSET_CAPTURE_FAMILIES = frozenset({"gimi", "zzz", "wwmi"})
+ASSET_INDEX_DIALECTS = frozenset({"gimi", "zzmi"})
+_ASSET_TYPE_RE = re.compile(r"[A-Z][A-Z0-9_]*")
+# Capabilities that only the hash-component family implements.
+_HASH_ONLY_CAPABILITIES = (
+    "face_alignment", "weightless_attachment", "merged_skeleton_layout")
+ASSET_CAPABILITIES = _HASH_ONLY_CAPABILITIES + ("rig_rest_positions",)
+# Dialog fields a profile opts into; the frontend shows only the fields a profile lists,
+# so a field added later never changes an existing profile.
+ASSET_ADD_FIELDS = frozenset({"dump_folder", "character"})
+ASSET_FOLDER_FIELDS = frozenset({"game_folder", "aes_key", "mappings"})
+GAME_SETTINGS_FIELDS = frozenset({"default_animation", "aes_key", "mappings"})
+_ASSET_KEYS = frozenset({
+    "type", "layout", "index_dialect", "texture_api", "clip_label_pattern",
+    "extraction", "extraction_paths", "extraction_materials",
+    "capture", "add_fields", "folder_fields", "settings_fields", "package_mods", "notes",
+    *ASSET_CAPABILITIES})
+_PACKAGE_MOD_KEYS = frozenset({"content_root", "notes"})
+_CONTENT_ROOT_RE = re.compile(r"[A-Za-z0-9_]+/Content/")
+
+
+@dataclasses.dataclass(frozen=True)
+class PackageModSpec:
+    """How a game's archive-container mods name their packages."""
+
+    content_root: str  # container path prefix of the game's own packages, e.g. "XX/Content/"
+
+
+@dataclasses.dataclass(frozen=True)
+class AssetSpec:
+    """Validated Asset Folder layout that a game profile declares."""
+
+    type: str  # persisted Asset Folder type id
+    layout: str  # one of ASSET_LAYOUTS
+    index_dialect: str | None  # "gimi" | "zzmi" for hash_components, else None
+    texture_api: str | None
+    face_alignment: bool = False
+    weightless_attachment: bool = False
+    merged_skeleton_layout: bool = False
+    rig_rest_positions: bool = False
+    clip_label_pattern: re.Pattern | None = None  # full match of a stored clip name; group 1 is its listed label
+    extraction: str | None = None
+    extraction_paths: Mapping[str, str | tuple[str, ...]] | None = None
+    extraction_materials: Mapping[str, str] | None = None
+    capture: str | None = None
+    add_fields: tuple = ()  # Add/Update Asset dialog fields (ASSET_ADD_FIELDS)
+    folder_fields: tuple = ()  # Add Asset Folder dialog fields (ASSET_FOLDER_FIELDS)
+    settings_fields: tuple = ()  # Game settings dialog fields (GAME_SETTINGS_FIELDS)
+    package_mods: PackageModSpec | None = None  # archive-container mods (optional)
+
+
+def _parse_package_mods(value, source, layout, extraction):
+    """Validate the optional ``asset.package_mods`` object; None when absent."""
+    if value is None:
+        return None
+    path = "asset.package_mods"
+    if extraction is None or layout != "component_metadata":
+        _fail(source, path, "requires asset.extraction and the component_metadata layout")
+    mods = _object(value, source, path, _PACKAGE_MOD_KEYS)
+    _check_notes(mods.get("notes"), source, f"{path}.notes")
+    root = _required(mods, source, "content_root")
+    if not isinstance(root, str) or not _CONTENT_ROOT_RE.fullmatch(root):
+        _fail(source, f"{path}.content_root", "must match ^[A-Za-z0-9_]+/Content/$")
+    return PackageModSpec(content_root=root)
+
+
+def parse_asset(value, source):
+    """Validate the optional ``asset`` object and return an ``AssetSpec`` or None."""
+    if value is None:
+        return None
+    asset = _object(value, source, "asset", _ASSET_KEYS)
+    _check_notes(asset.get("notes"), source, "asset.notes")
+
+    asset_type = _required(asset, source, "type")
+    if not isinstance(asset_type, str) or not _ASSET_TYPE_RE.fullmatch(asset_type):
+        _fail(source, "asset.type", "must match ^[A-Z][A-Z0-9_]*$")
+
+    layout = _required(asset, source, "layout")
+    if not isinstance(layout, str) or layout not in ASSET_LAYOUTS:
+        _fail(source, "asset.layout", f"must be one of {sorted(ASSET_LAYOUTS)}")
+
+    index_dialect = asset.get("index_dialect")
+    if layout == "hash_components":
+        if not isinstance(index_dialect, str) or index_dialect not in ASSET_INDEX_DIALECTS:
+            _fail(source, "asset.index_dialect",
+                  f"required for hash_components; must be one of {sorted(ASSET_INDEX_DIALECTS)}")
+    elif "index_dialect" in asset:
+        _fail(source, "asset.index_dialect", "only allowed with hash_components")
+
+    texture_api = asset.get("texture_api")
+    if texture_api is not None and (
+            not isinstance(texture_api, str) or not _ID_RE.fullmatch(texture_api)):
+        _fail(source, "asset.texture_api", "must be a texture API name")
+
+    values = {}
+    for name in ASSET_CAPABILITIES:
+        if name not in asset:
+            continue
+        if not isinstance(asset[name], bool):
+            _fail(source, f"asset.{name}", "must be a boolean")
+        if name in _HASH_ONLY_CAPABILITIES and layout != "hash_components":
+            _fail(source, f"asset.{name}", "only allowed with hash_components")
+        values[name] = asset[name]
+
+    label_pattern = asset.get("clip_label_pattern")
+    if label_pattern is not None:
+        try:
+            label_pattern = re.compile(label_pattern) if isinstance(label_pattern, str) else None
+        except re.error:
+            label_pattern = None
+        if label_pattern is None or label_pattern.groups != 1:
+            _fail(source, "asset.clip_label_pattern", "must be null or a regular expression with exactly one group")
+
+    for name, allowed in (("extraction", ASSET_EXTRACTION_BACKENDS), ("capture", ASSET_CAPTURE_FAMILIES)):
+        if name in asset and (not isinstance(asset[name], str) or asset[name] not in allowed):
+            _fail(source, f"asset.{name}", f"must be one of {sorted(allowed)}")
+
+    fields = {}
+    for name, allowed in (("add_fields", ASSET_ADD_FIELDS), ("folder_fields", ASSET_FOLDER_FIELDS),
+                          ("settings_fields", GAME_SETTINGS_FIELDS)):
+        listed = asset.get(name, [])
+        if (not isinstance(listed, list) or not all(isinstance(item, str) and item in allowed for item in listed)
+                or len(set(listed)) != len(listed)):
+            _fail(source, f"asset.{name}", f"must be a list of distinct values from {sorted(allowed)}")
+        fields[name] = tuple(listed)
+
+    package_mods = _parse_package_mods(asset.get("package_mods"), source, layout, asset.get("extraction"))
+
+    return AssetSpec(
+        type=asset_type,
+        layout=layout,
+        index_dialect=index_dialect,
+        texture_api=texture_api,
+        clip_label_pattern=label_pattern,
+        extraction=asset.get("extraction"),
+        extraction_paths=parse_extraction_paths(asset, source),
+        extraction_materials=parse_extraction_materials(asset, source),
+        capture=asset.get("capture"),
+        package_mods=package_mods,
+        **fields,
+        **values,
+    )

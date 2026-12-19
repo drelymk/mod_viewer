@@ -32,11 +32,11 @@ from app.assets.loader.component_metadata import _metadata_paths
 from app.assets.texture_rows import canonical_rows, row_role
 from . import unity_dds
 from .native import read_limited, read_mesh
-from .pipeline import document, package_name, rest_worlds
+from .pipeline import CHARACTER_ROOT as CHARACTER_FOLDER, document, package_name, rest_worlds
 from .runtime import ExtractionCancelled, check_cancelled
 
 MODEL_CONFIG = "Client/Content/Aki/Data/Entity/CDT_ModelConfig"
-CHARACTER_ROOT = "Client/Content/Aki/Character/"
+CHARACTER_ROOT = CHARACTER_FOLDER + "/"
 # Viewer texture roles extraction can prove byte-exactly from captured textures.
 CAPTURED_ROLES = frozenset({"diffuse", "light_map", "material_map"})
 TIERS = ("HD", "UHD")

@@ -11,6 +11,29 @@
     "settings_fields": ["default_animation", "aes_key", "mappings"],
     "layout": "component_metadata",
     "extraction": "nte",
+    "extraction_materials": {
+      "opacity_scalar": "Opacity",
+      "diffuse_parameter": "BaseColor"
+    },
+    "notes": "Character and prop materials use BaseColor for the diffuse texture. Character sections read the instance Opacity scalar.",
+    "extraction_paths": {
+      "content_candidates": [
+        "Client/WindowsNoEditor/HT/Content",
+        "WindowsNoEditor/HT/Content",
+        "HT/Content"
+      ],
+      "archive_dirs": [
+        "Paks",
+        "PatchPaks"
+      ],
+      "player_roots": [
+        "Characters/Player",
+        "Maps_4N/Characters/Player"
+      ],
+      "physics_root": "Characters/AnimInterface/Physics",
+      "weapon_root": "Blueprints/Weapon/Player",
+      "blueprint_root": "Blueprints/Character/Player"
+    },
     "rig_rest_positions": true,
     "clip_label_pattern": "char_[^_]+_(.+)",
     "package_mods": {

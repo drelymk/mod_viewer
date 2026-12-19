@@ -83,6 +83,12 @@ def _is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _required(data, source, key):
+    if key not in data:
+        _fail(source, key, "is required")
+    return data[key]
+
+
 def _object(value, source, path, allowed):
     if not isinstance(value, dict):
         _fail(source, path, "must be an object")
