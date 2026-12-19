@@ -14,7 +14,7 @@
 - INI and index-buffer edits share the staged session and reload through its text
   and byte overrides. INIs are written only at Export: each dirty document once,
   with a timestamped `.BAK` excluded from discovery; failures stay pending. A
-  confirmed mod switch or restart discards the session (no standalone Discard).
+  confirmed mod switch, confirmed Clear, or restart discards the session.
   Viewer metadata and confirmed texture saves are separate writes.
 - Stage dependent INI and IB changes atomically. Export revalidates the IB source
   hash, writes a collision-safe sibling backup, verifies an equal-length temporary

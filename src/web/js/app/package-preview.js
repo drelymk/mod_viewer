@@ -79,7 +79,7 @@ function applyTextures(status) {
       data.defaultTexKey = key;
       data.assetEntry.tex_key = key;
       applyTextureVariant(mesh, { render: false });
-    } else if ((status.textures_complete || status.done) && !key && data.pendingAlpha) {
+    } else if (status.textures_complete && !key && data.pendingAlpha) {
       data.pendingAlpha = false;
       mesh.geometry.setDrawRange(0, Infinity);
     } else continue;
@@ -111,25 +111,26 @@ async function measureTextures(current) {
 
 export async function displayPackageUpdates(info, source, autoLoad) {
   let status = info.direct;
-  const current = () => source === viewerState.currentSource && session === status.session;
-  if (status.textures_complete || status.done) void measureTextures(current);
+  const id = status.session;
+  const current = () => source === viewerState.currentSource && session === id;
+  if (status.textures_complete) void measureTextures(current);
   if (status.rig_session) markLoadMilestone('package_rig_ready');
   try {
     while (current() && !status.done) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       if (!current()) return;
-      const next = await window.pywebview.api.get_package_preview(session, status.revision);
+      const next = await window.pywebview.api.get_package_preview(id, status.revision);
       if (!current()) return;
       if (next.error) throw new Error(next.error);
       if (next.unchanged) continue;
-      if (next.session !== session || next.revision <= status.revision) return;
+      if (next.session !== id || next.revision <= status.revision) return;
       applyTextures(next);
-      if (!status.textures_complete && (next.textures_complete || next.done)) void measureTextures(current);
+      if (!status.textures_complete && next.textures_complete) void measureTextures(current);
       updatePackageWarnings(info, next.warnings);
       if (next.rig_session && !status.rig_session) {
         installRig(next);
         markLoadMilestone('package_rig_ready');
-      } else if (next.rig_session && next.rig_complete && !status.rig_complete) {
+      } else if (next.rig_session && next.done) {
         await refreshPackageRig(next.rig_session);
         if (!current()) return;
       }
@@ -137,14 +138,14 @@ export async function displayPackageUpdates(info, source, autoLoad) {
     }
     if (!current()) return;
     setRigPending(false);
-    if (status.rig_complete && status.rig_session) {
+    if (status.rig_session) {
       markLoadMilestone('package_rig_complete');
       void autoLoad(source);
     }
   } catch (error) {
     if (!current()) return;
     setRigPending(false);
-    applyTextures({ ...status, done: true });
+    applyTextures({ ...status, textures_complete: true });
     updatePackageWarnings(info, [...status.warnings, { code: 'preview_error', message: error.message }]);
   }
 }

@@ -184,9 +184,9 @@ class _State:
         return entry
 
 
-def _sections(state, package, mesh, folder, *, metadata=None):
+def _sections(state, package, mesh, metadata):
     """The mesh's drawn sections as (first, count, material package, BaseColor package, blend mode, opacity), recording skips."""
-    sections, slots = mesh_sections(metadata if metadata is not None else state.rows(package, folder / "meta"))
+    sections, slots = mesh_sections(metadata)
     kept = []
     for first, count in mesh["sections"]:
         material = section_material(sections, slots, first)
@@ -216,7 +216,7 @@ def _write_object(state, package, payload):
     vb0 = hashlib.sha256(package.encode("utf-8")).hexdigest()[:8]
     folder = state.work / vb0
     mesh = read_mesh(state.client.export("mesh", package, folder / "mesh")[0], normals=True)
-    kept = _sections(state, package, mesh, folder)
+    kept = _sections(state, package, mesh, state.rows(package, folder / "meta"))
     if not kept:
         return None
     parts = []

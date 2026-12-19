@@ -5,6 +5,7 @@ import * as THREE from 'three/webgpu';
 import {
   Fn,
   If,
+  atan,
   cameraPosition,
   clamp,
   color,
@@ -42,7 +43,7 @@ import {
 } from 'three/tsl';
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { DEFAULT_SHADOW_SHADE } from './character-shadow-controller.js';
-import { WIND_DIRECTION, createGrassField, lawnTurf } from './grass-field.js';
+import { WIND_DIRECTION, cloudShade, createGrassField, lawnTurf } from './grass-field.js';
 import { createWindClock, loadingFade, resolved } from './procedural.js';
 import { coastGround, coastSurface, createRippleTexture, createSkyProbe } from './water.js';
 
@@ -138,7 +139,7 @@ const atmosphereAccent = (atmosphere) => ({
  * - lights: baseline intensities until the IBL capture is ready (or if it fails).
  * - ibl: environment intensity and the lighter fill used once IBL is active.
  * - floor: in model-size units, so tiny and huge mods share one composition.
- *   `surface` picks the procedural material (polished tile, varnished wood
+ *   `surface` picks the procedural material (matte sweep, varnished wood
  *   boards or turf); `color` replaces the palette's floor colour for it alone,
  *   `glow` lights it looking into the sun and its haze starts `clear` of the
  *   model. With `water`, the floor is the grass field's island: grass gives out
@@ -177,13 +178,11 @@ const PRESET_DEFINITIONS = deepFreeze({
     ibl: { intensity: 0.85, ambient: 0.1, hemisphere: 0.23 },
     backdrop: { spill: 0.22, daylight: 0 },
     floor: {
-      surface: 'tile',
-      base: 0.42,
-      pool: 0.75,
-      poolRadius: 0.9,
-      gloss: 0.3,
-      puddles: 0,
-      haze: 2.6,
+      surface: 'sweep',
+      base: 0.48,
+      pool: 1.12,
+      poolRadius: 0.72,
+      haze: 1.65,
     },
     capture: {
       room: { color: 0xa6a6a6, size: [18, 12, 18], y: 1 },
@@ -234,9 +233,7 @@ const PRESET_DEFINITIONS = deepFreeze({
       base: 0.5,
       pool: 0.55,
       poolRadius: 1.0,
-      gloss: 0.18,
-      puddles: 0.12,
-      patch: 0.9,
+      gloss: 0.23,
       haze: 3.2,
     },
     capture: {
@@ -303,7 +300,7 @@ const PRESET_DEFINITIONS = deepFreeze({
       bounce: 0.26,
     },
     accent: atmosphereAccent(SUNSET_ATMOSPHERE),
-    rim: { color: 0xffad6b, strength: 2.6 },
+    rim: { color: 0xffa456, strength: 2.95 },
     key: SUNSET_ATMOSPHERE.sunColor,
     shadow: { sun: 0.8 },
     lights: { ambient: 0.24, hemisphere: 0.44 },
@@ -321,7 +318,7 @@ const PRESET_DEFINITIONS = deepFreeze({
       water: { sand: 0xa88b6a, soil: 0x8a7350, shallow: 0x55585a, deep: 0x1f2438, glitter: 1 },
     },
     // Drier, golden grass that the low sun behind the model shines through.
-    grass: { root: 0x6c6030, tip: 0xbba05a, straw: 0xcfae6a, dry: 0.35, transmit: 2.4 },
+    grass: { root: 0x594125, tip: 0xc49048, straw: 0xe0ac66, dry: 0.35, transmit: 2.65 },
   },
   // Moonlit night: a dark violet backdrop, a cool backlight and neon panels in
   // the reflection capture, so glossy and emissive parts have something to
@@ -461,7 +458,8 @@ const unitArray = (array) => new THREE.Vector3().fromArray(array).normalize().to
 
 // Default's rim comes from behind, above and opposite the front-left key.
 const DEFAULT_RIM = deepFreeze({ color: 0xbcd2ff, strength: 2, direction: unitArray([3, 4, -5]) });
-const DEFAULT_BACKDROP = freeze({ center: 0x1c232d, edge: 0x090c10 });
+const INDOOR_WINDOW_CENTER = [-0.51, 0.18];
+const DEFAULT_BACKDROP = freeze({ center: 0x364458, edge: 0x090c10 });
 // Default has no procedural floor, so a faded planar mirror of the model
 // grounds it. Fade distances are in model diagonals from the model's base:
 // reflections of a tall model's upper body land well in front of it.
@@ -555,17 +553,28 @@ function createMirrorFloor(floor) {
     // A held pass reflects nothing: its last output may still show a previous model.
     const covered = step(reflectedDepth.x, MIRROR_EMPTY_DEPTH).mul(released);
     const weight = strength.mul(visible).mul(fade).mul(grazing);
-    if (!sky) return mix(backdrop, reflection.rgb, weight.mul(covered));
-    // The model's reflection occludes the sky's: stars and moon must not show
-    // through its translucent mirror weight. The reflected sky is drawn only where the
-    // mirror shows (never above the horizon or past its fade, where its weight is zero),
-    // not gated on the model's reflection: that edge is hard, and a derivative read
-    // across it would mark it.
-    const ground = vec3(backdrop).toVar();
-    If(weight.greaterThan(0), () => {
-      ground.assign(
-        mix(ground, sky(vec3(direction.x, direction.y.negate(), direction.z)), weight.mul(covered.oneMinus())),
+    if (!sky) {
+      // A short pool anchors the feet. Let the reflection recede into it
+      // sooner than Night's sky, particularly for grazing camera angles.
+      const pool = exp(point.dot(point).mul(-2.8));
+      const lit = backdrop.add(
+        color(0x263446)
+          .mul(pool)
+          .mul(visible)
+          .mul(strength.mul(1 / MIRROR.strength)),
       );
+      return mix(lit, reflection.rgb, weight.mul(covered).mul(pool.mul(0.8).add(0.2)));
+    }
+    // Fold the ray at the horizon so the sky and its reflection share one
+    // shader evaluation. Keep derivatives continuous across the model's
+    // silhouette by applying the reflected depth mask only afterwards.
+    const ground = vec3(backdrop).toVar();
+    const above = step(0, direction.y);
+    If(above.add(weight).greaterThan(0), () => {
+      const shown = sky(vec3(direction.x, direction.y.abs(), direction.z)).toVar();
+      const moonlight = shown.mul(vec3(0.12, 0.22, 0.35)).mul(smoothstep(0.16, 0.8, shown.b));
+      const reflected = mix(ground, shown.add(moonlight), weight.mul(covered.oneMinus()));
+      ground.assign(mix(reflected, shown, above));
     });
     return mix(ground, reflection.rgb, weight.mul(covered));
   }
@@ -645,8 +654,8 @@ function createMirrorFloor(floor) {
 function createDefaultBackdrop(mirror, loading) {
   return Fn(() => {
     const aspect = screenSize.x.div(max(screenSize.y, 1));
-    const offset = screenUV.sub(vec2(0.5, 0.45)).mul(vec2(aspect, 1));
-    const falloff = smoothstep(0.05, 0.95, length(offset));
+    const offset = screenUV.sub(vec2(0.5, 0.41)).mul(vec2(aspect, 1.22));
+    const falloff = exp(offset.dot(offset).mul(-5.5)).oneMinus();
     const vignette = mix(color(DEFAULT_BACKDROP.center), color(DEFAULT_BACKDROP.edge), falloff);
     return finishBackdrop(mirror.compose(vignette, normalWorldGeometry.normalize()), loading);
   })();
@@ -658,6 +667,7 @@ export const ENVIRONMENT_PRESETS = deepFreeze({
     id: 'default',
     rim: DEFAULT_RIM,
     keyColor: [1, 1, 1],
+    keyDirection: null,
     shadowShade: Array(3).fill(DEFAULT_SHADOW_SHADE),
     ambientMotion: false,
   },
@@ -673,6 +683,11 @@ export const ENVIRONMENT_PRESETS = deepFreeze({
           rim: { ...definition.rim, direction: unitArray(definition.rim.direction ?? lightDirection) },
           lightColors: deriveLightColors(definition.palette),
           lightDirection,
+          keyDirection:
+            id === 'indoor'
+              ? unitArray([...INDOOR_WINDOW_CENTER, -1])
+              : (definition.atmosphere?.sunDirection ??
+                (definition.backdrop?.night ? unitArray(definition.backdrop.night.moonDirection) : null)),
           keyColor: deriveKeyColor(definition.key),
           shadowShade: deriveShadowShade(definition.palette, definition.key, definition.shadow.sun),
           // Scenery that moves on the shared wind clock (lawn, water, the night sky). A
@@ -746,11 +761,9 @@ function starLayer(direction, cells, chance, brightness, time) {
   const p = direction.mul(cells);
   const cell = cellOf(p);
   const pick = mx_cell_noise_float(cell).toVar();
-  const jitter = vec3(
-    mx_cell_noise_float(cell.add(17.1)),
-    mx_cell_noise_float(cell.add(31.7)),
-    mx_cell_noise_float(cell.add(47.3)),
-  );
+  // Reuse the cell sample in both sky and mirror. Even the sparsest
+  // layer accepts only a narrow range of pick, so wrap each axis often.
+  const jitter = fract(vec3(1741, 3911, 6827).mul(pick));
   const center = normalize(cell.add(jitter.mul(0.6).add(0.2))).mul(cells);
   const tint = mix(color(0xffd6a8), color(0xc4d4ff), fract(pick.mul(37)));
   const shine = fract(pick.mul(113)).pow(3).mul(0.85).add(0.15);
@@ -905,6 +918,114 @@ function nightClouds(under, direction, chord, moon, time) {
   return shown;
 }
 
+// Periodic in azimuth so the ranges meet behind the camera. All three
+// presets share the same coast, with a gap beneath the setting sun.
+function ridges(angle) {
+  const peaks = sin(angle.mul(7).add(1.1))
+    .mul(0.033)
+    .add(sin(angle.mul(17)).mul(0.015))
+    .add(sin(angle.mul(39).add(1)).mul(0.008))
+    .add(sin(angle.mul(87)).mul(0.003));
+  const valley = smoothstep(0.975, 1, cos(angle.add(0.35)));
+  const crags = sin(angle.mul(53).add(sin(angle.mul(29))))
+    .abs()
+    .mul(0.009)
+    .add(sin(angle.mul(173)).abs().mul(0.004));
+  const far = peaks.add(0.093).sub(crags).mul(valley.mul(-0.72).add(1));
+  const near = sin(angle.mul(11).sub(0.6))
+    .mul(0.023)
+    .add(sin(angle.mul(31)).mul(0.009))
+    .add(sin(angle.mul(67)).mul(0.004))
+    .add(0.037)
+    .sub(crags.mul(0.52));
+  return { far, near };
+}
+
+// Only the horizon band needs terrain. Its lower fringe dissolves into
+// sea haze, including in the sky capture sampled by the waves.
+function coastline(direction, sky, sunset) {
+  const y = direction.y;
+  const result = vec3(sky).toVar();
+  If(y.abs().lessThan(0.16), () => {
+    const angle = atan(direction.x, direction.z.negate());
+    const { far, near } = ridges(angle);
+    const distant = color(sunset ? 0x80465c : 0x5479a5);
+    const shore = color(sunset ? 0x3d2e46 : 0x274e66);
+    const haze = smoothstep(-0.018, 0.058, y)
+      .mul(0.6)
+      .add(0.4)
+      .mul(smoothstep(-0.04, 0, y));
+    const hills = mix(sky, distant, smoothstep(-0.004, 0.004, far.sub(y)).mul(0.64));
+    const land = mix(hills, shore, smoothstep(-0.002, 0.002, near.sub(y)).mul(0.82));
+    result.assign(mix(sky, land, haze));
+  });
+  return result;
+}
+
+function bayMist(y) {
+  return color(0x354271)
+    .mul(exp(y.abs().mul(-37)))
+    .mul(smoothstep(-0.15, -0.05, y));
+}
+
+// A broken line of lights across the bay. Integer column counts close the
+// panorama. The same rays in the mirror see the same lights and drifting sparks.
+function nightBay(direction, sky, time) {
+  const y = direction.y;
+  const pixel = max(length(fwidth(direction)), 0.0005);
+  const result = vec3(sky).toVar();
+  If(y.abs().lessThan(0.16), () => {
+    const angle = atan(direction.x, direction.z.negate());
+    const { far, near } = ridges(angle);
+    const mountains = smoothstep(-0.004, 0.004, far.sub(y)).mul(smoothstep(-0.02, 0.035, y));
+    const land = mix(sky, color(0x11152b), mountains.mul(0.65));
+    const u = angle.div(2 * Math.PI).add(0.5);
+    const column = u.mul(384);
+    const seed = mx_cell_noise_float(vec2(cellOf(column), 7)).toVar();
+    const roof = near.mul(0.44).add(seed.mul(seed).mul(0.03));
+    const town = smoothstep(pixel.negate(), pixel, roof.sub(y)).mul(smoothstep(-0.006, 0.006, y));
+    const skyline = mix(land, color(0x080e20), town.mul(0.78));
+    const grid = vec2(column.mul(3), y.mul(190));
+    const bulb = mx_cell_noise_float(cellOf(grid)).toVar();
+    const windows = smoothstep(0, 0.34, length(fract(grid).sub(0.5)))
+      .oneMinus()
+      .mul(step(0.82, bulb))
+      .mul(town)
+      .mul(resolved(pixel, 0.007));
+    const lamps = mix(color(0xffbf71), color(0x8cdfff), step(0.62, seed));
+    const bay = skyline.add(lamps.mul(windows)).add(bayMist(y));
+
+    const lane = u.mul(80);
+    const phase = mx_cell_noise_float(vec2(cellOf(lane), 3)).mul(31);
+    const beat = time.mul(1.4).add(phase);
+    const drift = vec2(sin(beat.mul(0.51)).mul(0.022), sin(beat.mul(0.74)).mul(0.012));
+    const offset = vec2(
+      fract(lane)
+        .sub(0.5)
+        .mul((2 * Math.PI) / 80),
+      y.sub(fract(phase).mul(0.1)),
+    ).sub(drift);
+    const distance = length(offset);
+    const glow = exp(distance.mul(-190))
+      .mul(0.26)
+      .add(smoothstep(0, max(pixel, 0.0025), distance).oneMinus());
+    // Keep the pulses above the neon and fade unresolved sparks rather
+    // than letting a subpixel light flare over the whole skyline.
+    const pulse = smoothstep(0.4, 1, sin(beat))
+      .mul(smoothstep(0.035, 0.06, y))
+      .mul(resolved(pixel, 0.012));
+    result.assign(
+      bay.add(
+        color(0xffed83)
+          .mul(glow)
+          .mul(pulse)
+          .mul(smoothstep(0.016, 0.009, distance)),
+      ),
+    );
+  });
+  return result;
+}
+
 // Night sky: twinkling stars thickening along a faint galactic band, a moon with
 // an ice halo and drifting clouds round it, and shooting stars, moving with
 // `time`, over `behind` (the room backdrop). The home view looks level toward -z
@@ -962,12 +1083,54 @@ function nightAbove(direction, { stars, moon, moonDirection }, time, behind) {
   return nightClouds(behind.add(sky), direction, chord, moon, time);
 }
 
+// Three bays with a horizontal transom, in coordinates shared by the
+// blurred opening, its varnish reflection and the pool of light on the oak.
+function windowPanes(uv, blur) {
+  const p = uv.abs();
+  const border = max(p.x, p.y).sub(1);
+  const bars = min(p.x.sub(1 / 3).abs(), uv.y.abs()).sub(0.035);
+  return smoothstep(blur.negate(), blur, max(border, bars.negate())).oneMinus();
+}
+
+function indoorWall(direction, wall) {
+  // Project onto a distant wall. Fade out before the ray runs parallel.
+  const front = direction.z.negate();
+  const uv = direction.xy
+    .div(max(front, 0.2))
+    .sub(vec2(...INDOOR_WINDOW_CENTER))
+    .div(vec2(0.34, 0.28));
+  const visible = smoothstep(0.25, 0.55, front);
+  const spill = exp(uv.dot(uv).mul(-0.48)).mul(visible);
+  const sky = mix(color(0xffebca), color(0xbadfff), smoothstep(-0.5, 0.9, uv.y));
+  const wash = wall.mul(0.76).add(color(0xffdbac).mul(spill.mul(0.32)));
+  const windowLight = mix(wash, sky, windowPanes(uv, float(0.075)).mul(visible).mul(0.84));
+  // Sparse out-of-focus dust suspended in the window light.
+  const cells = uv.mul(12);
+  const seed = mx_cell_noise_float(cellOf(cells)).toVar();
+  const center = fract(vec2(seed.mul(23), seed.mul(47)))
+    .mul(0.7)
+    .add(0.15);
+  const mote = smoothstep(0, 0.12, length(fract(cells).sub(center))).oneMinus();
+  const dust = mote.mul(step(0.93, seed)).mul(resolved(length(fwidth(cells)), 0.36));
+  return windowLight.add(spill.mul(dust).mul(0.18));
+}
+
+// The curved paper picks up a broad softbox off centre and a cooler edge.
+function studioWall(direction, wall) {
+  const key = max(0, direction.dot(vec3(-0.27, 0.18, -0.946))).pow(12);
+  const edge = max(0, direction.dot(vec3(0.76, 0.24, -0.604))).pow(10);
+  return wall
+    .mul(0.48)
+    .add(color(0xfff6ec).mul(key.mul(0.39)))
+    .add(color(0xc5dcff).mul(edge.mul(0.18)));
+}
+
 // Room backdrops are pure functions of direction so the floor can reuse them
-// for mirrored reflections. Both halves meet at the horizon colour. A night sky
-// moves with `clock` (the shared wind clock).
+// for mirrored reflections. A night sky moves with the shared wind clock.
 export function createRoomBackdrop(
-  { palette, lightDirection, backdrop: { spill, daylight, glows = [], night = null } },
+  { id, palette, lightDirection, backdrop: { spill, daylight, glows = [], night = null } },
   clock,
+  floorOnly = false,
 ) {
   const light = vec3(...lightDirection);
   return Fn(([direction]) => {
@@ -985,8 +1148,11 @@ export function createRoomBackdrop(
     const backdrop = mix(lower, skyGradient(direction, palette, lightDirection), step(0, direction.y))
       .mul(keySpill)
       .add(daylightWash);
+    if (id === 'indoor') return indoorWall(direction, backdrop);
+    if (id === 'studio') return studioWall(direction, backdrop);
     const lit = glows.reduce((total, glow, seed) => total.add(horizonGlow(direction, glow, clock, seed)), backdrop);
-    return night ? nightSky(direction, night, clock, lit) : lit;
+    if (floorOnly) return lit.add(bayMist(direction.y));
+    return night ? nightBay(direction, nightSky(direction, night, clock, lit), clock) : lit;
   });
 }
 
@@ -1006,44 +1172,6 @@ export function createRoomBackdrop(
 function seamCoverage(d, half, period, footprint) {
   const sharp = clamp(footprint.mul(0.5).add(half).sub(d).div(footprint), 0, 1);
   return mix(sharp, (2 * half) / period, smoothstep(period * 0.1, period * 0.4, footprint));
-}
-
-const TILE = freeze({ size: 0.27, grout: 0.0016, bevel: 0.004 });
-
-// Large-format polished porcelain with soft stone clouding and thin grout.
-function tileSurface({ point, footprint }) {
-  const grid = point.div(TILE.size);
-  const cell = cellOf(grid);
-  const within = fract(grid);
-  const id = mx_cell_noise_float(cell).toVar();
-  const id2 = mx_cell_noise_float(cell.add(vec2(57, 13))).toVar();
-  const edge = min(min(within.x, within.x.oneMinus()), min(within.y, within.y.oneMinus())).mul(TILE.size);
-  const grout = seamCoverage(edge, TILE.grout, TILE.size, footprint).toVar();
-  const seed = id.mul(13);
-  const clouding = mx_noise_float(vec3(point.mul(4), seed)).mul(0.05);
-  // Soft, low-contrast veining; sharp veins read as cracks at viewer scale.
-  const veins = smoothstep(0, 0.2, mx_fractal_noise_float(vec3(point.mul(5), seed), 3, 2, 0.5).abs())
-    .oneMinus()
-    .mul(resolved(footprint, 0.03));
-  const speckle = mx_cell_noise_float(point.mul(700)).sub(0.5).mul(0.08).mul(resolved(footprint, 0.0015));
-  // Rounded tile edges catch less light just before the grout.
-  const bevel = smoothstep(TILE.grout, TILE.grout + TILE.bevel, edge)
-    .mul(0.1)
-    .add(0.9);
-  const tone = mix(0.95, 1.06, id)
-    .mul(clouding.add(1))
-    .mul(veins.mul(-0.05).add(1))
-    .add(speckle)
-    .mul(mix(1, bevel, resolved(footprint, TILE.bevel * 2)));
-  const smudges = mx_noise_float(vec3(point.mul(3), 9))
-    .mul(0.25)
-    .add(0.95);
-  return {
-    albedo: mix(vec3(tone), vec3(0.56, 0.56, 0.58), grout),
-    gloss: mix(0.85, 1.15, id2).mul(smudges).mul(grout.oneMinus()),
-    // Lippage: each tile sits a hair off level, breaking reflections per tile.
-    slope: vec2(id.sub(0.5), id2.sub(0.5)).mul(0.012).mul(grout.oneMinus()),
-  };
 }
 
 const PLANK = freeze({ width: 0.065, length: 0.6, gap: 0.0009, rings: 5 });
@@ -1124,7 +1252,6 @@ function turfSurface({ point, footprint }) {
 }
 
 const FLOOR_SURFACES = freeze({
-  tile: tileSurface,
   wood: woodSurface,
   turf: turfSurface,
 });
@@ -1162,9 +1289,9 @@ const sunGlow = (direction, lightDirection, sun) => sun.mul(max(direction.dot(li
  * `createLawnGround`), and how `bare` of turf it is there (0 in full turf). The
  * blades blend their roots into it where it is bare.
  */
-function lawnGround({ point, footprint, distance, direction, stand, ground }) {
+function lawnGround({ point, footprint, distance, direction, stand, ground, clock }) {
   const radius = length(point);
-  const lit = floorLight(radius, ground).toVar();
+  const lit = floorLight(radius, ground).mul(cloudShade(point, clock)).toVar();
   const turf = ground.color
     .mul(turfSurface({ point, footprint }).albedo)
     .mul(lit)
@@ -1228,7 +1355,9 @@ function compositeFloor({
   const footprint = max(max(span.x, span.y), 1e-6).toVar();
   // A lawn's haze starts where its blades end (`clear`), which carry none.
   const distance = look.clear ? max(radius.sub(look.clear), 0) : radius;
-  const haze = max(exp(distance.div(look.haze).negate()).oneMinus(), smoothstep(-0.03, 0, direction.y));
+  const sweep = look.surface === 'sweep';
+  const fade = sweep ? smoothstep(0.55, look.haze, radius) : exp(distance.div(look.haze).negate()).oneMinus();
+  const haze = max(fade, smoothstep(-0.03, 0, direction.y));
   // The floor's share of the pixel: zero from the horizon up, where it is not shaded
   // at all. Its weight is still about zero along that edge, where a derivative in
   // the branch may read a neighbour that skipped.
@@ -1240,22 +1369,12 @@ function compositeFloor({
   return composite;
 
   function floorSurface() {
-    let wet = float(0);
-    let gloss = float(look.gloss);
-    if (look.puddles) {
-      // Large-scale noise picks out mirror-like patches; their edges widen with
-      // screen-space derivatives so distant patches stay filtered.
-      const patches = mx_fractal_noise_float(vec3(point.div(look.patch), 0), 4, 2, 0.5)
-        .mul(0.5)
-        .add(0.5)
-        .toVar();
-      const edge = max(fwidth(patches), 0.02);
-      wet = smoothstep(edge.negate().add(0.6), edge.add(0.66), patches).toVar();
+    if (sweep) {
+      const offset = point.add(vec2(0.16, 0.04)).mul(vec2(0.86, 1.25));
+      return color(palette.floor).mul(floorLight(length(offset), look));
     }
     const material = FLOOR_SURFACES[look.surface]({ point, footprint });
-    // Standing water fills relief and seams, leaving a flat mirror.
-    const slope = material.slope.mul(wet.oneMinus()).toVar();
-    gloss = clamp(gloss.mul(material.gloss).add(wet.mul(look.puddles ?? 0)), 0, 1);
+    const slope = material.slope.toVar();
 
     // Lambert response of the tilted surface relative to the flat floor.
     const [lx, ly, lz] = lightDirection;
@@ -1268,11 +1387,20 @@ function compositeFloor({
       0.7,
       1.3,
     );
-    const lit = floorLight(radius, look);
+    const pool = floorLight(radius, look);
+    const lit = coast ? pool.mul(cloudShade(point, coast.clock)) : pool;
     let diffuse = color(look.color ?? palette.floor)
       .mul(material.albedo)
       .mul(lit)
       .mul(relief);
+    if (look.surface === 'wood') {
+      // Project the window obliquely along the daylight axis. Widen the
+      // penumbra with the pixel and lose the bars before they alias.
+      const axis = vec2(lx, lz).normalize();
+      const uv = vec2(point.dot(vec2(axis.y, axis.x.negate())), point.dot(axis).add(0.12)).div(vec2(0.78, 1.12));
+      const panes = windowPanes(uv, footprint.mul(2).add(0.035)).mul(resolved(footprint, 0.08));
+      diffuse = diffuse.mul(vec3(0.76).add(color(0xffe3ba).mul(panes.mul(1.25))));
+    }
     if (look.glow) {
       diffuse = diffuse.mul(sunGlow(direction, vec3(...lightDirection), color(palette.sun).mul(look.glow)));
     }
@@ -1282,7 +1410,8 @@ function compositeFloor({
 
     // A matte floor has nothing to reflect.
     let surface = diffuse;
-    if (look.gloss || look.puddles) {
+    if (look.gloss) {
+      const gloss = clamp(material.gloss.mul(look.gloss), 0, 1);
       const fresnel = down.oneMinus().pow(5).mul(0.96).add(0.04);
       // Mirror about the tilted normal, to first order in the slope.
       const bend = down.mul(2);
@@ -1313,6 +1442,7 @@ function createPresetBackground(preset, floor, mirror, { ripples, wind, stand },
   const { palette, lightDirection, floor: look } = preset;
   const sky = preset.atmosphere ? createAtmosphereNode(preset.atmosphere, wind) : null;
   const room = sky ? null : createRoomBackdrop(preset, wind);
+  const mirrorBase = preset.mirror ? createRoomBackdrop(preset, wind, true) : null;
   // Water reflects the preset's sky capture once it exists.
   const probe = look?.water ? createSkyProbe(palette) : null;
   // The scattering sky depends on vertex-stage varyings and cannot be sampled
@@ -1320,7 +1450,7 @@ function createPresetBackground(preset, floor, mirror, { ripples, wind, stand },
   const reflection = (mirrored) => (room ? room(mirrored) : skyGradient(mirrored, palette, lightDirection));
   const display = Fn(() => {
     const direction = normalWorldGeometry.normalize();
-    const backdrop = sky ? sky.display.rgb : room(direction);
+    const backdrop = sky ? sky.display.rgb : (mirrorBase ?? room)(direction);
     const composite = preset.mirror
       ? mirror.compose(backdrop, direction, room)
       : compositeFloor({
@@ -1359,7 +1489,8 @@ function softSun(direction, atmosphere) {
   // Whiter toward the core, the sun's own colour out in the halo.
   const tint = mix(color(atmosphere.sunColor), vec3(1, 0.93, 0.82), exp(angle.mul(-70)).mul(0.55));
   const aboveHorizon = smoothstep(-0.004, 0.006, direction.y);
-  return tint.mul(core.add(halo)).mul(aboveHorizon);
+  const glare = atmosphere === SUNSET_ATMOSPHERE ? exp(angle.mul(-9)).mul(0.045) : float(0);
+  return tint.mul(core.add(halo).add(glare)).mul(aboveHorizon);
 }
 
 // Clouds fade out toward the horizon and are gone below this view-ray height.
@@ -1384,6 +1515,7 @@ const CLOUDS = freeze({
 });
 
 function createAtmosphereNode(atmosphere, clock) {
+  const sunset = atmosphere === SUNSET_ATMOSPHERE;
   const direction = normalWorldGeometry.normalize();
   const sky = new SkyMesh();
   for (const [name, value] of Object.entries(atmosphere.sky)) sky[name].value = value;
@@ -1416,9 +1548,11 @@ function createAtmosphereNode(atmosphere, clock) {
     const field = mx_fractal_noise_float(layer(uv, CLOUDS.field, 0), 3, 2, 0.5)
       .mul(0.5)
       .add(0.5);
-    const puffs = mx_worley_noise_float(layer(uv, CLOUDS.puffs, 11))
-      .oneMinus()
-      .sub(0.5);
+    // Warp a 2D cellular field over time. This bounds the neighbour search
+    // to nine cells for both the visible cloud and its self-shadow.
+    const p = layer(uv, CLOUDS.puffs, 11);
+    const curl = sin(p.yx.mul(0.85).add(p.z)).mul(0.32);
+    const puffs = float(0.37).sub(mx_worley_noise_float(p.xy.add(curl)));
     return field.mul(CLOUDS.field.weight).add(puffs.mul(CLOUDS.puffs.weight)).sub(threshold);
   });
   // Clouds over `skyColor` at cloud-layer point `uv`, `footprint` its pixel size there.
@@ -1452,7 +1586,7 @@ function createAtmosphereNode(atmosphere, clock) {
       .pow(12)
       .mul(exp(thickness.mul(-1.5)))
       .mul(1.2);
-    const silver = color(atmosphere.sunColor).mul(forward);
+    const silver = sunset ? color(0xff9849).mul(forward.mul(2.2)) : color(atmosphere.sunColor).mul(forward);
     // Ambient sky light, bluish grey and darkest in thick undersides.
     const ambient = mix(skyColor, color(0x8e9ab0), 0.45).mul(exp(thickness.mul(-0.6)).mul(0.5).add(0.3));
     // Distant clouds take on the sky colour like the atmosphere around them.
@@ -1481,7 +1615,8 @@ function createAtmosphereNode(atmosphere, clock) {
       If(direction.y.greaterThan(CLOUD_FLOOR), () => {
         cloudedSky.assign(cloudLayer(uv, footprint, skyColor));
       });
-      return vec4(mix(color(atmosphere.groundColor), cloudedSky, smoothstep(-0.35, 0.02, direction.y)), 1);
+      const horizon = coastline(direction, cloudedSky, sunset);
+      return vec4(mix(color(atmosphere.groundColor), horizon, smoothstep(-0.35, 0.02, direction.y)), 1);
     })();
   // SkyMesh supplies its existing scattering nodes; its unused mesh resources
   // never enter the viewer scene. The renderer owns the background geometry.
@@ -1589,9 +1724,8 @@ const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
 /**
  * Create the synchronously constructible environment controller.
  *
- * Environment presets define baseline scene lighting. The movable key light
- * in scene.js remains an independent user-controlled inspection light layered
- * on top of these presets.
+ * Environment presets define baseline scene lighting and the direction of the
+ * shared key when Environment light is enabled.
  *
  * A selected preset is prepared off the frame path (its sky capture, then its
  * backdrop's and lawn's shaders) while the shown one stays; then it swaps in at
@@ -1678,7 +1812,7 @@ export function createEnvironmentController({
     loading,
     clock: wind,
     receiverShade,
-    ground: (at) => lawnGround({ ...at, ground: lawn.ground }),
+    ground: (at) => lawnGround({ ...at, ground: lawn.ground, clock: wind }),
     precompile,
     onVisualChange,
   });

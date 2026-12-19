@@ -124,7 +124,7 @@ const ambientLight = new THREE.AmbientLight(0xffffff, 0.55);
 const hemisphereLight = new THREE.HemisphereLight(0xffffff, 0x30343f, 0.35);
 scene.add(ambientLight, hemisphereLight);
 
-// The movable key light remains independent from environment-owned lighting.
+// Manual and environment lighting share the directional key and its shadow.
 const keyLight = new THREE.DirectionalLight(0xffffff, 1);
 keyLight.position.set(5, 10, 7);
 scene.add(keyLight, keyLight.target);
@@ -203,11 +203,12 @@ const keyLightController = createKeyLightController({
   onChange: requestRender,
 });
 
-// The preset's rim, key tint and floor shadow; the key's position and brightness stay the viewer's.
+// Update the key alongside the shown backdrop and floor shadow.
 function applyEnvironmentLook() {
   const preset = environmentController.getPreset();
   setViewerRimLook(preset.rim);
   keyLight.color.setRGB(...preset.keyColor);
+  if (isEnvironmentLightEnabled()) setEnvironmentLight(true);
   characterShadowController.setShade(preset.shadowShade);
 }
 applyEnvironmentLook();
@@ -343,6 +344,14 @@ export function getKeyLightIntensity() {
   return keyLightController.getIntensity();
 }
 
+export function isEnvironmentLightEnabled() {
+  return keyLightController.isEnvironmentLightEnabled();
+}
+
+export function setEnvironmentLight(enabled) {
+  keyLightController.setEnvironmentLight(enabled, getEnvironmentPreset().keyDirection);
+}
+
 export function frameView(meshes = [], direction = null, targetYOffset = 0) {
   cameraFrame.frameView(meshes, direction, targetYOffset);
   resetOutlineProjectionReference(camera, controls.target);
@@ -466,6 +475,12 @@ export function forgetModelMeshes(meshes = []) {
 
 export function resetModelOrientation(options) {
   cameraFrame.resetModelOrientation(options);
+}
+
+export function resetEmptyViewport() {
+  cameraFrame.resetEmptyView();
+  resetOutlineProjectionReference(camera, controls.target);
+  requestRender();
 }
 
 export function resetCharacterShadows() {

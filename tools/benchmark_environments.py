@@ -64,6 +64,7 @@ SETUP = """async () => {
 }"""
 
 BRIDGE = """window.pywebview = {api: {
+  get_game_profiles: async () => ({games:[]}),
   get_viewer_preferences: async () => ({value:{}}),
   get_mod_folders: async () => ({folders:[]}), get_asset_folders: async () => ({folders:[]}),
   consume_startup_request: async () => null,

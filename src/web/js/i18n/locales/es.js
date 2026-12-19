@@ -69,6 +69,7 @@ export default {
   'asset.removeSection': 'Quitar',
   'toolbar.exportAssetTextures': 'Guardar cambios del recurso',
   'confirm.unsavedAssetTextures': 'Este recurso tiene cambios sin guardar. ¿Descartarlos y continuar?',
+  'confirm.unsavedClear': 'Este mod tiene cambios sin exportar. ¿Descartarlos y cerrar el mod?',
   'settings.title': 'Ajustes',
   'settings.ambientMotion': 'Movimiento ambiental',
   'settings.ambientMotionDescription':
@@ -160,6 +161,7 @@ export default {
   'toolbar.edited': 'Editado',
   'toolbar.openMod': 'Abrir MOD',
   'toolbar.openDisabledMod': 'Abrir MOD deshabilitado',
+  'toolbar.clearMod': 'Cerrar mod',
   'toolbar.groupDisplay': 'Visualización',
   'toolbar.groupLighting': 'Iluminación',
   'toolbar.chooseModSource': 'Elegir origen del MOD',
@@ -284,6 +286,7 @@ export default {
   'render.diffuseNormal': 'Diffuse y NormalMap',
   'render.diffuseOnly': 'Solo Diffuse',
   'render.noTextures': 'Sin texturas',
+  'render.environmentLight': 'Luz del entorno',
   'render.keyLight': 'Luz principal',
   'render.keyLightOff': 'Luz principal: desactivada',
   'animation.playback': 'Reproducción de animación',

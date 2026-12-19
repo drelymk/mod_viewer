@@ -12,7 +12,7 @@ const MIN_SIZE = 0.001;
 const SHADOW_REFERENCE_INTENSITY = 1.0;
 // What is left of the floor's light in the full shadow of a full-intensity key,
 // until an environment sets its own (setShade).
-export const DEFAULT_SHADOW_SHADE = 0.68;
+export const DEFAULT_SHADOW_SHADE = 0.55;
 const FRUSTUM_STEPS = 32;
 
 function finiteBox(box) {

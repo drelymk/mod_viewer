@@ -1,5 +1,9 @@
 """Selection reaches the Inspector without changing staged source state."""
 
+import math
+
+import pytest
+
 from .payloads import append_stream, controlled_payload, model_payload, textured_payload
 from .support import bridge_calls, open_model, project_mesh_points, wait_loaded, widen_for_viewport_clicks
 
@@ -190,6 +194,64 @@ def test_key_light_drag_restores_controls_after_capture_loss_and_release(viewer)
             page.wait_for_function('window.__lightDrag.controls.enabled')
         page.mouse.up()
         assert page.evaluate('window.__lightDrag.controls.enabled') == enabled
+
+
+def test_environment_light_follows_shown_preset_and_restores_manual_light(viewer):
+    page = viewer({'fixture-01': model_payload()})
+    open_model(page, 'fixture-01')
+    wait_loaded(page)
+    page.evaluate("""async () => {
+      const viewer = await import('./js/scene/scene.js');
+      const light = viewer.scene.children.find(object => object.isDirectionalLight && object.castShadow);
+      const handle = viewer.scene.children.find(object => object.isSprite && object.renderOrder === 1000);
+      light.position.copy(viewer.controls.target).addScalar(0.5);
+      window.readKey = () => ({
+        intensity: light.intensity,
+        position: light.position.toArray(),
+        direction: light.position.clone().sub(light.target.position).normalize().toArray(),
+        handleVisible: handle.visible,
+      });
+      window.currentPreset = viewer.getEnvironmentPreset;
+    }""")
+    button = page.locator('#light-btn')
+    slider = page.locator('#light-slider')
+    checkbox = page.get_by_role('checkbox', name='Environment light')
+    button.click()
+    slider.fill('40')
+    manual = page.evaluate('readKey()')
+    assert manual['handleVisible']
+    checkbox.check()
+    assert checkbox.is_checked()
+    assert slider.is_disabled()
+    assert slider.input_value() == '100'
+    assert page.locator('#light-value').inner_text() == '100%'
+    assert page.evaluate('readKey()') == {**manual, 'intensity': 1.5, 'handleVisible': False}
+    button.click()
+
+    for preset, direction in (
+        ('studio', None),
+        ('indoor', '[-0.51, 0.18, -1]'),
+        ('outdoor', 'currentPreset().atmosphere.sunDirection'),
+        ('sunset', 'currentPreset().atmosphere.sunDirection'),
+        ('night', 'currentPreset().backdrop.night.moonDirection'),
+        ('default', None),
+    ):
+        page.locator(f'#environment-tab-{preset}').click()
+        page.wait_for_function('id => currentPreset().id === id', arg=preset, timeout=30000)
+        shown = page.evaluate('readKey()')
+        assert shown['intensity'] == 1.5
+        assert not shown['handleVisible']
+        if direction is None:
+            assert shown['position'] == manual['position']
+        else:
+            vector = page.evaluate(direction)
+            assert shown['direction'] == pytest.approx([axis / math.hypot(*vector) for axis in vector])
+
+    button.click()
+    checkbox.uncheck()
+    assert slider.is_enabled()
+    assert slider.input_value() == '40'
+    assert page.evaluate('readKey()') == manual
 
 
 def test_selection_and_panel_navigation_preserve_loaded_geometry(viewer):
@@ -1406,8 +1468,8 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
         'environment': 'sunset', 'wireframe': True, 'outlines': True,
         'ambientOcclusion': 0.4, 'bloom': True, 'glossy': 50,
         'toonShading': True, 'grid': False, 'smoothShading': False,
-        'textureMode': 'diffuse', 'keyLightIntensity': 0.75,
-        'navigationGizmo': False,
+        'textureMode': 'diffuse', 'environmentLight': True,
+        'keyLightIntensity': 0.75, 'navigationGizmo': False,
     }
     page = viewer({'fixture-01': model_payload()}, preferences=settings)
     page.wait_for_function('window.modViewer.getEnvironmentPreset().id === "sunset"')
@@ -1419,7 +1481,9 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
     for control in ['grid', 'shading', 'trackball']:
         assert page.locator(f'#{control}-btn').get_attribute('aria-pressed') == 'false'
     assert page.locator('#ao-slider').input_value() == '40'
-    assert page.locator('#light-slider').input_value() == '50'
+    assert page.locator('#light-slider').input_value() == '100'
+    assert page.locator('#light-slider').is_disabled()
+    assert page.locator('#environment-light').is_checked()
     assert page.locator('#glossy-slider').input_value() == '50'
     assert 'diffuse-only' in page.locator('#texture-btn').get_attribute('class')
     assert page.locator('#bloom-btn').is_disabled()
@@ -1450,6 +1514,11 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
     page.locator('#environment-tab-default').click()
     page.locator('#texture-btn').click()
     page.locator('#texture-popover button').first.click()
+    page.locator('#light-btn').click()
+    page.locator('#environment-light').uncheck()
+    assert page.locator('#light-slider').is_enabled()
+    assert page.locator('#light-slider').input_value() == '50'
+    page.locator('#light-btn').click()
     page.evaluate("""() => {
       for(const id of ['ao-slider','light-slider','glossy-slider']) {
         const slider=document.getElementById(id); slider.value='0';
@@ -1458,14 +1527,14 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
       }
     }""")
     page.wait_for_function("""() => Object.keys(Object.assign({}, ...window.__bridge.calls
-      .filter(call => call.name === 'preferencesSave').map(call => call.args[0]))).length === 12""")
+      .filter(call => call.name === 'preferencesSave').map(call => call.args[0]))).length === 13""")
     patches = bridge_calls(page, 'preferencesSave')
     saved = {name: value for args in patches for name, value in args[0].items()}
     expected = {
         'environment': 'default', 'wireframe': False, 'outlines': False,
         'ambientOcclusion': 0, 'bloom': False, 'glossy': 0,
         'toonShading': False, 'grid': True, 'smoothShading': True,
-        'textureMode': 'all', 'keyLightIntensity': 0, 'navigationGizmo': True,
+        'textureMode': 'all', 'keyLightIntensity': 0, 'environmentLight': False, 'navigationGizmo': True,
     }
     assert saved == expected
     page.locator('#camera-flip-btn').click()
@@ -1482,6 +1551,8 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
     assert page.locator('#wire-btn').get_attribute('aria-pressed') == 'false'
     assert page.locator('#ao-slider').input_value() == '0'
     assert page.locator('#light-slider').input_value() == '0'
+    assert page.locator('#light-slider').is_enabled()
+    assert not page.locator('#environment-light').is_checked()
     assert page.locator('#glossy-slider').input_value() == '0'
     assert bridge_calls(page, 'preferencesSave') == []
     assert bridge_calls(page, 'load') == []
@@ -1521,12 +1592,19 @@ def test_toolbar_groups_environment_tabs_and_weight_rig_sections(viewer):
     assert page.locator('#ao-popover').is_hidden()
 
     label = page.locator('.open-disabled-toggle')
-    assert label.is_visible() and 'Open disabled mod' in label.inner_text()
-    checkbox = page.locator('#open-disabled-mod')
+    assert label.is_visible()
+    checkbox = page.get_by_role('checkbox', name='Open disabled mod')
+    clear = page.get_by_role('button', name='Clear mod')
+    assert clear.evaluate('button => button.nextElementSibling.id') == 'open-mod-control'
+    assert clear.bounding_box()['x'] < page.locator('#open-btn').bounding_box()['x']
+    assert page.locator('#export-control').bounding_box()['x'] < label.bounding_box()['x']
+    assert page.locator('#mod-path').bounding_box()['width'] == 210
+    assert page.locator('#toolbar button:visible').evaluate_all(
+        'buttons => buttons.every(button => button.querySelector("svg") && button.getAttribute("aria-label"))')
     before = checkbox.is_checked()
-    label.locator('span').click()
+    label.click()
     assert checkbox.is_checked() != before
-    label.locator('span').click()
+    label.click()
     assert checkbox.is_checked() == before
 
     if page.locator('#weight-rig-panel').is_hidden():

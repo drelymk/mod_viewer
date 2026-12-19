@@ -67,6 +67,7 @@ export default {
   'asset.removeSection': '제거',
   'toolbar.exportAssetTextures': '에셋 변경 사항 저장',
   'confirm.unsavedAssetTextures': '이 에셋에 저장하지 않은 변경 사항이 있습니다. 변경 사항을 버리고 계속할까요?',
+  'confirm.unsavedClear': '이 모드에 내보내지 않은 변경 사항이 있습니다. 변경 사항을 버리고 모드를 닫을까요?',
   'settings.title': '설정',
   'settings.ambientMotion': '환경 움직임',
   'settings.ambientMotionDescription':
@@ -156,6 +157,7 @@ export default {
   'toolbar.edited': '편집됨',
   'toolbar.openMod': 'MOD 열기',
   'toolbar.openDisabledMod': '비활성화된 MOD 열기',
+  'toolbar.clearMod': '모드 닫기',
   'toolbar.groupDisplay': '표시',
   'toolbar.groupLighting': '조명',
   'toolbar.chooseModSource': 'MOD 소스 선택',
@@ -280,6 +282,7 @@ export default {
   'render.diffuseNormal': 'Diffuse 및 NormalMap',
   'render.diffuseOnly': 'Diffuse만',
   'render.noTextures': '텍스처 없음',
+  'render.environmentLight': '환경 조명',
   'render.keyLight': '키 라이트',
   'render.keyLightOff': '키 라이트: 꺼짐',
   'animation.playback': '애니메이션 재생',

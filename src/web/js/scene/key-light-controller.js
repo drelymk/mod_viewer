@@ -60,6 +60,9 @@ export function createKeyLightController({ scene, camera, renderer, controls, li
 
   let drag = null;
   let pointerInside = false;
+  let environmentEnabled = false;
+  let environmentDirection = null;
+  const manualPosition = light.position.clone();
   let intensity = Number.isFinite(light.intensity)
     ? Math.min(KEY_LIGHT_MAX_INTENSITY, Math.max(0, light.intensity))
     : DEFAULT_KEY_LIGHT_INTENSITY;
@@ -180,11 +183,26 @@ export function createKeyLightController({ scene, camera, renderer, controls, li
     const next = Number.isNaN(number) ? 0 : Math.min(KEY_LIGHT_MAX_INTENSITY, Math.max(0, number));
     if (next === intensity) return false;
     intensity = next;
-    light.intensity = intensity;
-    handle.visible = intensity > 0;
+    if (!environmentEnabled) {
+      light.intensity = intensity;
+      handle.visible = intensity > 0;
+    }
     updateCursor();
     onChange?.();
     return true;
+  }
+
+  function setEnvironmentLight(enabled, direction) {
+    if (enabled && !environmentEnabled) manualPosition.copy(light.position);
+    if (!enabled && environmentEnabled) light.position.copy(manualPosition);
+    environmentEnabled = enabled;
+    environmentDirection = direction;
+    light.intensity = enabled ? KEY_LIGHT_MAX_INTENSITY : intensity;
+    handle.visible = !enabled && intensity > 0;
+    if (enabled && drag) finishDrag(drag);
+    update();
+    updateCursor();
+    onChange?.();
   }
 
   // The home view starts with the light slightly in front of the model (toward
@@ -199,19 +217,34 @@ export function createKeyLightController({ scene, camera, renderer, controls, li
     const depth = distance - front;
     const height = depth * HOME_LIGHT_HEIGHT_TANGENT;
     camera.updateMatrixWorld();
-    light.position.set(-front, height, -depth).applyMatrix4(camera.matrixWorld);
-    handle.position.copy(light.position);
+    const position = environmentEnabled ? manualPosition : light.position;
+    position.set(-front, height, -depth).applyMatrix4(camera.matrixWorld);
+    update();
     onChange?.();
   }
 
   function update() {
     light.target.position.copy(controls.target);
+    const distance = camera.position.distanceTo(controls.target);
+    if (environmentEnabled && environmentDirection) {
+      const reach = Math.max(manualPosition.distanceTo(controls.target), 0.0001);
+      light.position.fromArray(environmentDirection).multiplyScalar(reach).add(controls.target);
+    } else if (environmentEnabled) {
+      light.position.copy(manualPosition);
+    }
     handle.position.copy(light.position);
     const normalized = THREE.MathUtils.clamp(intensity / KEY_LIGHT_MAX_INTENSITY, 0, 1);
     const sizeMultiplier = 0.75 + normalized * 1.25;
-    const size = Math.max(camera.position.distanceTo(controls.target) * 0.035 * sizeMultiplier, 0.0001);
+    const size = Math.max(distance * 0.035 * sizeMultiplier, 0.0001);
     handle.scale.set(size, size, 1);
   }
 
-  return { setIntensity, getIntensity: () => intensity, rebase, update };
+  return {
+    setIntensity,
+    getIntensity: () => intensity,
+    setEnvironmentLight,
+    isEnvironmentLightEnabled: () => environmentEnabled,
+    rebase,
+    update,
+  };
 }

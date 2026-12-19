@@ -79,7 +79,7 @@ def _geometry(state, plan, packages):
         mesh = state.client.preview_mesh(package)
         folder = state.work / str(number)
         metadata = state.rows(package, folder / "meta")
-        kept = nte_assets._sections(state, package, mesh, folder, metadata=metadata)
+        kept = nte_assets._sections(state, package, mesh, metadata)
         ordinals = {first: i for i, (first, _) in enumerate(mesh["sections"])}
         parts = []
         for first, count, material, base, blend, opacity in kept:
@@ -126,7 +126,4 @@ def preview(client, plan, character, job):
     state.textures.clear()
     job.textures_complete()
     from . import nte_direct_rig
-    roots = list(plan.roots)
-    if chosen.asset:
-        roots = [chosen.asset.root, *(root for root in roots if root != chosen.asset.root)]
-    job.rig(nte_direct_rig.build(client, meshes, roots, job.cancel, on_manual=job.rig))
+    job.rig(nte_direct_rig.build(client, meshes, plan.original_roots(chosen), job.cancel, on_manual=job.rig))

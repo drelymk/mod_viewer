@@ -11,10 +11,9 @@ import traceback
 from app.assets.game_extract import backends
 from app.assets.game_extract.runtime import ExtractionCancelled, check_cancelled
 from app.mods.package_view_cache import LIMIT, cache_key
-from app.settings import game_folders
 
 from . import UnsupportedPackageMod, register
-from .extraction_overlay import _inputs, _stat
+from .extraction_overlay import _inputs, _overlay_source, _stat
 from .models import CharacterPlan, DirectView
 
 
@@ -164,12 +163,7 @@ class DirectOverlayBuild:
         view = getattr(backends.require_backend(plan.asset_type), "package_view", None)
         if not hasattr(view, "direct"):
             raise UnsupportedPackageMod("Direct package previews are not supported for this game.")
-        source = game_folders.load_game_source(plan.asset_type)
-        if not all(source.get(name) for name in ("path", "mappings", "key")):
-            raise ValueError("Set the game folder, mappings file and AES key in Settings > Game directory first.")
-        containers = [c.toc for c in plan.package_set.containers if c.enabled]
-        if not containers:
-            raise ValueError("No enabled package containers to show.")
+        source, containers = _overlay_source(plan)
         key = cache_key(dict(_inputs(plan, character, source, view, cancel), adapter=1,
                              mappings=_stat(Path(source["mappings"])), game_path=source["path"],
                              paths=[str(path) for path in containers], auto=plan.auto_select))

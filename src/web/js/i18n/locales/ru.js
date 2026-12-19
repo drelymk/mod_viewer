@@ -68,6 +68,7 @@ export default {
   'asset.removeSection': 'Удалить',
   'toolbar.exportAssetTextures': 'Сохранить изменения ассета',
   'confirm.unsavedAssetTextures': 'Есть несохранённые изменения ассета. Отменить их и продолжить?',
+  'confirm.unsavedClear': 'В моде есть неэкспортированные изменения. Отменить их и закрыть мод?',
   'settings.title': 'Настройки',
   'settings.ambientMotion': 'Движение окружения',
   'settings.ambientMotionDescription':
@@ -158,6 +159,7 @@ export default {
   'toolbar.edited': 'Изменён',
   'toolbar.openMod': 'Открыть MOD',
   'toolbar.openDisabledMod': 'Открыть отключённый MOD',
+  'toolbar.clearMod': 'Закрыть мод',
   'toolbar.groupDisplay': 'Отображение',
   'toolbar.groupLighting': 'Освещение',
   'toolbar.chooseModSource': 'Выбрать источник MOD',
@@ -282,6 +284,7 @@ export default {
   'render.diffuseNormal': 'Diffuse и NormalMap',
   'render.diffuseOnly': 'Только Diffuse',
   'render.noTextures': 'Без текстур',
+  'render.environmentLight': 'Свет окружения',
   'render.keyLight': 'Ключевой свет',
   'render.keyLightOff': 'Ключевой свет: выключен',
   'animation.playback': 'Воспроизведение анимации',

@@ -9,7 +9,7 @@ AUTO_LOAD_KEYS = ("autoLoadWeight", "autoLoadRig", "autoLoadAnimation")
 BOOLEAN_KEYS = {
     "wireframe", "outlines", "bloom", "toonShading", "grid",
     "smoothShading", "navigationGizmo", "autoRestoreMissingAssetParts", "panelAutoHide",
-    "ambientMotion",
+    "ambientMotion", "environmentLight",
     LEGACY_AUTO_LOAD_KEY, *AUTO_LOAD_KEYS,
 }
 CHOICES = {
