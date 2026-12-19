@@ -184,7 +184,7 @@ function clearPendingState() {
 function setSourceUi(kind) {
   const asset = kind === 'asset';
   document.body.classList.toggle('asset-preview-mode', asset);
-  if (asset) {
+  if (kind !== 'mod') {
     setHealthLoader(null);
     setHealthReport(null, null);
     setIniEditorContext(null, null);
@@ -655,9 +655,6 @@ export async function clearCurrentSource() {
       hidePackageCharacters();
       setSourceUi(null);
       clearPendingState();
-      setHealthLoader(null);
-      setHealthReport(null, null);
-      setIniEditorContext(null, null);
       syncSourceLabelLanguage();
       $('open-disabled-mod').checked = false;
       $('hint').style.display = '';

@@ -36,8 +36,6 @@ def test_viewer_preferences_explicit_lifecycle_preserves_other_config(tmp_path):
     assert json.loads(filename.read_text(encoding="utf-8")) == {
         **original, "viewerPreferences": settings,
     }
-    stored_keys = list(json.loads(filename.read_text(encoding="utf-8"))["viewerPreferences"])
-    assert stored_keys[stored_keys.index("keyLightIntensity") + 1] == "environmentLight"
 
     defaults = {
         "environment": "default", "wireframe": False, "outlines": False,

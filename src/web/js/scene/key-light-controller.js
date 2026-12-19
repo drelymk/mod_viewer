@@ -226,12 +226,11 @@ export function createKeyLightController({ scene, camera, renderer, controls, li
   function update() {
     light.target.position.copy(controls.target);
     const distance = camera.position.distanceTo(controls.target);
-    if (environmentEnabled) {
+    if (environmentEnabled && environmentDirection) {
+      const reach = Math.max(manualPosition.distanceTo(controls.target), 0.0001);
+      light.position.fromArray(environmentDirection).multiplyScalar(reach).add(controls.target);
+    } else if (environmentEnabled) {
       light.position.copy(manualPosition);
-      if (environmentDirection) {
-        const reach = Math.max(manualPosition.distanceTo(controls.target), 0.0001);
-        light.position.fromArray(environmentDirection).multiplyScalar(reach).add(controls.target);
-      }
     }
     handle.position.copy(light.position);
     const normalized = THREE.MathUtils.clamp(intensity / KEY_LIGHT_MAX_INTENSITY, 0, 1);

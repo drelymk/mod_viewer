@@ -1468,8 +1468,8 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
         'environment': 'sunset', 'wireframe': True, 'outlines': True,
         'ambientOcclusion': 0.4, 'bloom': True, 'glossy': 50,
         'toonShading': True, 'grid': False, 'smoothShading': False,
-        'textureMode': 'diffuse', 'keyLightIntensity': 0.75,
-        'environmentLight': True, 'navigationGizmo': False,
+        'textureMode': 'diffuse', 'environmentLight': True,
+        'keyLightIntensity': 0.75, 'navigationGizmo': False,
     }
     page = viewer({'fixture-01': model_payload()}, preferences=settings)
     page.wait_for_function('window.modViewer.getEnvironmentPreset().id === "sunset"')

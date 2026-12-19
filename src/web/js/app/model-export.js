@@ -18,10 +18,11 @@ export function syncModelExportAvailability() {
   $('clear-mod-btn').disabled = busy || viewerState.modTransitionInFlight || !viewerState.currentSource;
   const exportButton = $('export-btn');
   exportButton.dataset.i18nAriaLabel = assetMode ? 'toolbar.exportAssetTextures' : 'toolbar.export';
-  exportButton.setAttribute('aria-label', t(exportButton.dataset.i18nAriaLabel));
+  const label = t(exportButton.dataset.i18nAriaLabel);
+  exportButton.setAttribute('aria-label', label);
   if (assetMode) {
     exportButton.disabled = !assetState.available || busy;
-    exportButton.title = t('toolbar.exportAssetTextures');
+    exportButton.title = label;
     $('pending-indicator').classList.toggle('show', !!assetState.pending);
     $('pending-indicator').setAttribute('aria-hidden', String(!assetState.pending));
   }

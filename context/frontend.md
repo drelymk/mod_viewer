@@ -166,7 +166,7 @@
   and fixes the key at 100%, using the manual position in Default and Studio, the
   window in Indoor, the sun in Outdoor and Sunset, and the moon in Night. It follows
   the shown preset. Disabling it restores manual position and intensity. Save its
-  checkbox as `viewerPreferences.environmentLight`, after `keyLightIntensity` when present.
+  checkbox as `viewerPreferences.environmentLight`.
 - Floor, grid and shadow receiver share one ground frame locked from the visible
   rest-pose base (never padded animation bounds) at fit/load, re-anchored only by
   quarter turns or Reset View. The camera near plane never clips the visible

@@ -221,9 +221,9 @@ export function initToolPopovers(onChange = () => {}) {
     positionPopover(texturePopover, textureButton);
   }
 
-  const updateKeyLightControl = (value) => {
+  const updateKeyLightControl = () => {
     const enabled = isEnvironmentLightEnabled();
-    const level = enabled ? 100 : normalizeKeyLightLevel(value);
+    const level = enabled ? 100 : intensityToKeyLightLevel(getKeyLightIntensity());
     if (lightSlider) {
       lightSlider.value = String(level);
       lightSlider.disabled = enabled;
@@ -249,7 +249,7 @@ export function initToolPopovers(onChange = () => {}) {
   const applyKeyLightLevel = (value) => {
     const level = normalizeKeyLightLevel(value);
     setKeyLightIntensity((level / 100) * KEY_LIGHT_MAX_INTENSITY);
-    return updateKeyLightControl(intensityToKeyLightLevel(getKeyLightIntensity()));
+    return updateKeyLightControl();
   };
 
   function toggleLightPopover() {
@@ -257,7 +257,7 @@ export function initToolPopovers(onChange = () => {}) {
     const wasOpen = !lightPopover.hidden;
     closeAll();
     if (wasOpen) return;
-    updateKeyLightControl(intensityToKeyLightLevel(getKeyLightIntensity()));
+    updateKeyLightControl();
     lightPopover.hidden = false;
     lightButton?.setAttribute('aria-expanded', 'true');
     activeToolPopover = { popover: lightPopover, button: lightButton };
@@ -299,13 +299,14 @@ export function initToolPopovers(onChange = () => {}) {
   lightButton?.setAttribute('aria-expanded', 'false');
   aoButton?.setAttribute('aria-expanded', 'false');
   glossyButton?.setAttribute('aria-expanded', 'false');
-  updateGlossyControl();
-  updateAmbientOcclusionControl(strengthToAmbientOcclusionLevel(getAmbientOcclusionStrength()));
-  updateKeyLightControl(intensityToKeyLightLevel(getKeyLightIntensity()));
-  window.addEventListener(LANGUAGE_CHANGED, () => {
+  const syncToolControls = () => {
     updateGlossyControl();
     updateAmbientOcclusionControl(strengthToAmbientOcclusionLevel(getAmbientOcclusionStrength()));
-    updateKeyLightControl(intensityToKeyLightLevel(getKeyLightIntensity()));
+    updateKeyLightControl();
+  };
+  syncToolControls();
+  window.addEventListener(LANGUAGE_CHANGED, () => {
+    syncToolControls();
     if (texturePopover && !texturePopover.hidden) {
       closeAll();
       renderTextureOptions();
@@ -319,7 +320,7 @@ export function initToolPopovers(onChange = () => {}) {
   lightButton?.addEventListener('click', toggleLightPopover);
   environmentLight?.addEventListener('change', () => {
     setEnvironmentLight(environmentLight.checked);
-    updateKeyLightControl(intensityToKeyLightLevel(getKeyLightIntensity()));
+    updateKeyLightControl();
     onChange('environmentLight', environmentLight.checked);
   });
   aoButton?.addEventListener('click', toggleAmbientOcclusionPopover);
@@ -369,11 +370,7 @@ export function initToolPopovers(onChange = () => {}) {
     }
   });
 
-  return () => {
-    updateGlossyControl();
-    updateAmbientOcclusionControl(strengthToAmbientOcclusionLevel(getAmbientOcclusionStrength()));
-    updateKeyLightControl(intensityToKeyLightLevel(getKeyLightIntensity()));
-  };
+  return syncToolControls;
 }
 
 export function initToolbarOverflow() {
