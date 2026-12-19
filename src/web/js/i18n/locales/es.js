@@ -144,7 +144,12 @@ export default {
   'package.warning.no_asset': 'Ningún Asset extraído está vinculado a {character}.',
   'package.warning.ambiguous_link':
     'Varios Assets extraídos coinciden con {character}, por lo que no se vinculó ninguno.',
+  'package.warning.texture_error': 'Textura no disponible: {detail}',
+  'package.warning.preview_error': 'No se pudo completar la vista previa: {detail}',
+  'package.warning.physics_error': 'Física no disponible: {detail}',
+  'package.warning.morph_error': 'Formas de destino no disponibles: {detail}',
   'package.warning.rig_error': 'Las animaciones no están disponibles para {character}: {detail}',
+  'package.warning.animation_error': 'Las animaciones no están disponibles para {character}: {detail}',
   'package.warning.pak_content_ignored': '{name} también tiene contenido .pak heredado, que se ignora.',
   'package.warning.missing_ucas': '{name} no tiene un archivo .ucas correspondiente y se omitió.',
   'package.warning.container_unreadable': 'No se pudo leer {name}: {detail}',

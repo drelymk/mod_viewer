@@ -56,7 +56,7 @@
     "load_package_mod": {
       "package_index": "unreal_iostore",
       "asset_link": "extraction_source",
-      "model_build": "extraction_overlay"
+      "model_build": "direct_overlay"
     }
   },
   "texture": {

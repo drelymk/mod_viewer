@@ -43,7 +43,7 @@ PIPELINES = MappingProxyType({
     "load_package_mod": MappingProxyType({
         "package_index": frozenset({"none", "unreal_iostore"}),
         "asset_link": frozenset({"none", "extraction_source"}),
-        "model_build": frozenset({"none", "extraction_overlay"}),
+        "model_build": frozenset({"none", "extraction_overlay", "direct_overlay"}),
     }),
 })
 

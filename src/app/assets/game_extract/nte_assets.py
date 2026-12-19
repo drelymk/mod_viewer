@@ -184,9 +184,9 @@ class _State:
         return entry
 
 
-def _sections(state, package, mesh, folder):
+def _sections(state, package, mesh, folder, *, metadata=None):
     """The mesh's drawn sections as (first, count, material package, BaseColor package, blend mode, opacity), recording skips."""
-    sections, slots = mesh_sections(state.rows(package, folder / "meta"))
+    sections, slots = mesh_sections(metadata if metadata is not None else state.rows(package, folder / "meta"))
     kept = []
     for first, count in mesh["sections"]:
         material = section_material(sections, slots, first)

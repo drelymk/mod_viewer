@@ -71,7 +71,11 @@ export function showPackageMod(payload, onSelect) {
     select.onchange = () => onSelect(select.value);
     select.hidden = false;
   }
-  const issues = packageIssues(info);
+  updatePackageWarnings(info, info.warnings);
+}
+
+export function updatePackageWarnings(info, warnings) {
+  const issues = packageIssues({ ...info, warnings });
   setHealthLoader(null);
   setHealthReport({
     summary: { issues: issues.length, errors: 0, warnings: issues.length },

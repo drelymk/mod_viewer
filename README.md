@@ -7,7 +7,9 @@ animations, inspect textures and weights, pose the model, and stage INI or mesh
 edits that are written only when you click `Export`.
 
 Supports ZZMI, GIMI and WWMI mods, with conservative support for SRMI. NTE
-characters can be built as Assets straight from the game files.
+package mods open directly as read-only previews. Textures and rig controls
+load in the background. Compatible extracted originals supply animation clips.
+You can also build NTE characters as Assets straight from the game files.
 
 ![3DMigoto Mod Viewer](https://github.com/drelymk/mod_viewer/blob/main/media/3DMigoto%20Mod%20Viewer.gif)
 

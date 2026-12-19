@@ -76,9 +76,12 @@ def main(argv=None):
         min_size=(900, 600),
     )
     api._window = window
-    webview.start()
-    if stop_hosting is not None:
-        stop_hosting()
+    try:
+        webview.start()
+    finally:
+        api._shutdown()
+        if stop_hosting is not None:
+            stop_hosting()
     return 0
 
 

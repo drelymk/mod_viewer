@@ -46,6 +46,7 @@ class LinkPlan:
     package_set: PackageSet
     characters: tuple  # CharacterPlan, mesh replacements first
     roots: tuple = ()  # enabled registered Asset Folder roots of the game: where extracted originals may live
+    auto_select: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -57,3 +58,12 @@ class BuiltView:
     record: dict
     original_root: str | None
     warnings: tuple
+
+
+@dataclasses.dataclass(frozen=True)
+class DirectView:
+    """The mounted provider proved these characters and produced an initial scene."""
+
+    character: CharacterPlan
+    characters: tuple
+    job: object

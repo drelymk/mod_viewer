@@ -1,8 +1,9 @@
+import struct
 import threading
 
 import pytest
 
-from app.assets.game_extract import nte_runtime, runtime
+from app.assets.game_extract import nte_preview_mesh, nte_runtime, runtime
 
 KEY = "0x" + "ab" * 32
 MAGIC = b"\xc4\x30"
@@ -146,3 +147,68 @@ def test_overlay_is_capped(tmp_path):
     assert nte_runtime.validate_overlay([toc] * nte_runtime.MAX_OVERLAY_CONTAINERS) == (str(toc),) * nte_runtime.MAX_OVERLAY_CONTAINERS
     with pytest.raises(ValueError, match="at most"):
         nte_runtime.validate_overlay([toc] * (nte_runtime.MAX_OVERLAY_CONTAINERS + 1))
+
+
+def _preview():
+    descriptor = dict(version=1, name="Surface", package="Client/Content/Surface", level=2,
+                      vertices=3, channels=2, indices=3, sections=1, bones=["Root", "Joint"],
+                      influences=3, morphs=[dict(name="Shape", count=1)])
+    data = bytearray()
+    for x, y in ((0, 0), (1, 0), (0, 1)):
+        data.extend(struct.pack("<8f", x, y, 0, 0, 0, 1, x, y))
+    data.extend(struct.pack("<6f3I2i", 1, 1, 0, 1, 1, 0, 0, 1, 2, 0, 3))
+    for parent in (-1, 0):
+        data.extend(struct.pack("<i10f", parent, 1, 2, 3, 0, 0, 0, 1, 1, 1, 1))
+    for index in range(3):
+        data.extend(struct.pack("<HIf", 1, index, 1))
+    data.extend(struct.pack("<6fI", 1, 0, 0, 0, 0, 0, 2))
+    return descriptor, data
+
+
+def test_preview_mesh_reads_one_owned_buffer_and_releases_it_on_error(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch, [])
+    client.work.mkdir()
+    output = client.work / "preview.bin"
+    descriptor, data = _preview()
+
+    def reply(operation, **args):
+        assert operation == "previewMesh" and args == {"path": descriptor["package"]}
+        output.write_bytes(data)
+        return descriptor
+
+    monkeypatch.setattr(client, "call", reply)
+    mesh = client.preview_mesh(descriptor["package"])
+    assert not output.exists()
+    assert mesh["level"] == 2 and mesh["sections"] == [(0, 3)] and mesh["indices"] == [0, 1, 2]
+    assert mesh["positions"][1] == (1, 0, 0) and mesh["normals"][2] == (0, 0, 1)
+    assert mesh["uv"][0][0] == (0, 0) and mesh["uv"][1][0] == (1, 1)
+    assert mesh["bones"][1] == dict(name="Joint", parent=0, translation=[1, 2, 3],
+                                    rotation=[0, 0, 0, 1], scale=[1, 1, 1])
+    assert mesh["weights"] == [[(1, 255)]] * 3
+    assert mesh["morphs"] == {"Shape": [(1, 0, 0, 0, 0, 0, 2)]}
+    data.pop()
+    with pytest.raises(ValueError, match="Invalid native preview mesh"):
+        client.preview_mesh(descriptor["package"])
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("change", [
+    {"version": True}, {"version": 2}, {"vertices": 250001}, {"channels": 0},
+    {"package": "Client/Content/Other"}, {"morphs": []}, {"influences": 25},
+])
+def test_preview_mesh_rejects_invalid_descriptor_or_trailing_data(change):
+    descriptor, data = _preview()
+    with pytest.raises(ValueError, match="Invalid native preview mesh"):
+        nte_preview_mesh.decode(descriptor["package"], descriptor | change, data)
+
+
+@pytest.mark.parametrize("offset,fmt,value", [
+    (0, "f", float("nan")), (96, "f", float("inf")), (120, "I", 3),
+    (132, "i", 1), (136, "i", 2), (184, "i", 1), (228, "H", 2),
+    (230, "I", 3), (234, "f", -1), (-28, "f", float("nan")), (-4, "I", 3),
+])
+def test_preview_mesh_rejects_corrupt_span(offset, fmt, value):
+    descriptor, data = _preview()
+    struct.pack_into("<" + fmt, data, offset, value)
+    with pytest.raises(ValueError, match="Invalid native preview mesh"):
+        nte_preview_mesh.decode(descriptor["package"], descriptor, data)

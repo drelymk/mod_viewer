@@ -2,16 +2,18 @@
 
 The module chain is chosen by the game profile (``core.games.registry.package_mod_profiles``) and
 reached only through ``app.mods.package_modules.resolve``; this class orchestrates it, never names a
-game. Nothing is written to the mod folder, the game folder or any Asset Folder: the model is built
-in the app's private cache and shown through the read-only Asset preview.
+game. Both the in-memory preview and private Asset conversion leave the mod, game and Asset folders unchanged.
 """
 
+from dataclasses import replace
 import os
 import threading
 import traceback
 
 from app.assets.game_extract.runtime import ExtractionCancelled, check_cancelled
+from app.bridge.direct_preview import DirectPreview
 from app.mods import package_modules
+from app.mods.package_modules.models import DirectView
 from app.mods.package_view_cache import CACHE
 from core.games.registry import package_mod_profiles
 from core.mod_source import DirectoryModSource, is_archive_path
@@ -24,20 +26,46 @@ class PackageModPreview:
         self._announce = announce  # called when a build from the game archives begins
         self._lock = threading.Lock()
         self._cancel = None
+        self._direct = None
+        self._converted = False
 
-    def clear_loaded_model(self):
+    def clear_loaded_model(self, session=None):
         """Stop a build in progress and release the cached model on display."""
         with self._lock:
-            cancel, self._cancel = self._cancel, None
-        if cancel is not None:
-            cancel.set()
-        CACHE.unpin()
+            if session is not None and (not self._direct or self._direct.session != session):
+                return False
+            self._clear()
+            return True
+
+    def _clear(self):
+        if self._cancel is not None:
+            self._cancel.set()
+            self._cancel = None
+        if self._direct:
+            self._direct.close()
+            self._direct = None
+            self._asset_preview.clear_preview()
+        if self._converted:
+            CACHE.unpin()
+            self._converted = False
+
+    def status(self, session, revision):
+        with self._lock:
+            if not self._direct or self._direct.session != session:
+                return {"error": "The package preview is no longer active."}
+            try:
+                return self._direct.status(revision)
+            except (ValueError, OSError):
+                return {"error": "Could not update the package preview."}
 
     def _begin(self):
         cancel = threading.Event()
         with self._lock:
+            self._clear()
+            generation = self._asset_preview.clear_preview()
+            self._asset_preview.clear_fill()
             self._cancel = cancel
-        return cancel
+        return cancel, generation
 
     def detect(self, folder_path):
         """``(source, profile)`` when the folder is a package mod of exactly one game, else None.
@@ -56,21 +84,19 @@ class PackageModPreview:
                              + ", ".join(profile.label for profile in accepting) + ".")
         return (source, accepting[0]) if accepting else None
 
-    def load_if_package(self, folder_path, disabled_ini=False, character=None):
+    def load_if_package(self, folder_path, disabled_ini=False, character=None, *, progressive=False):
         """The viewer payload for a package mod folder, or None when it is an ordinary mod folder."""
         found = self.detect(folder_path)
-        return None if found is None else self._load(*found, disabled_ini=disabled_ini, character=character)
+        return None if found is None else self._load(
+            *found, disabled_ini=disabled_ini, character=character, progressive=progressive)
 
-    def load_character(self, folder_path, character, disabled_ini=False):
+    def load_character(self, folder_path, character, disabled_ini=False, *, progressive=False):
         """Show another character of an open package mod."""
-        payload = self.load_if_package(folder_path, disabled_ini, character)
+        payload = self.load_if_package(folder_path, disabled_ini, character, progressive=progressive)
         return {"error": "This folder is not a package mod."} if payload is None else payload
 
-    def _load(self, source, profile, *, disabled_ini, character):
-        self._asset_preview.clear_preview()
-        self._asset_preview.clear_fill()
-        self.clear_loaded_model()
-        cancel = self._begin()
+    def _load(self, source, profile, *, disabled_ini, character, progressive):
+        cancel, generation = self._begin()
         if self._announce is not None:
             self._announce()
 
@@ -87,23 +113,48 @@ class PackageModPreview:
                 if character is not None else plan.characters[0]
             if chosen is None:
                 raise ValueError("Choose a character from this mod.")
-            built = package_modules.resolve(profile.id, "model_build").build(
-                plan, chosen, cancel=cancel, progress=progress)
+            builder = package_modules.resolve(profile.id, "model_build")
+            built = builder.build(replace(plan, auto_select=character is None), chosen,
+                                  cancel=cancel, progress=progress)
             check_cancelled(cancel)
-            payload = self._asset_preview.load_built_asset(
-                built.asset_type, built.root, built.record, original_root=built.original_root)
+            direct = None
+            characters = plan.characters
+            if isinstance(built, DirectView):
+                chosen, characters = built.character, built.characters
+                if not progressive:
+                    while not built.job.finished.wait(.05):
+                        check_cancelled(cancel)
+                with self._lock:
+                    check_cancelled(cancel)
+                    preview = DirectPreview(self._asset_preview, generation, built.job,
+                                            [*package_set.warnings, *chosen.warnings])
+                    try:
+                        payload, direct = preview.publish(plan)
+                    except Exception:
+                        preview.close()
+                        self._asset_preview.clear_preview()
+                        raise
+                    self._direct = preview
+                warnings = direct["warnings"]
+            else:
+                with self._lock:
+                    check_cancelled(cancel)
+                    self._converted = True
+                payload = self._asset_preview.load_built_asset(
+                    built.asset_type, built.root, built.record, original_root=built.original_root)
+                warnings = [*package_set.warnings, *chosen.warnings, *built.warnings]
             if payload.get("error"):
                 return payload
-            warnings = [*package_set.warnings, *chosen.warnings, *built.warnings]
             payload["metadata"]["package_mod"] = {
                 "profile": profile.id,
                 "character": chosen.id,
                 "characters": [
                     {"id": item.id, "replaced_mesh": item.replaced_mesh,
                      "linked_asset": item.asset.path if item.asset else None}
-                    for item in plan.characters],
+                    for item in characters],
                 "containers": [{"name": item.name, "enabled": item.enabled} for item in package_set.containers],
                 "warnings": warnings,
+                **({"direct": direct} if direct else {}),
             }
             return payload
         except ExtractionCancelled:

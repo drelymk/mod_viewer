@@ -1,6 +1,22 @@
 """Synthetic IoStore table-of-contents files for package-mod tests (neutral names)."""
 
+from contextlib import contextmanager
+import json
+import shutil
 import struct
+
+from core.games.registry import PROFILE_DIRECTORY, use_profile_directory
+
+
+@contextmanager
+def package_profile(directory, builder):
+    """Exercise the shipped package profile with just the requested model builder changed."""
+    shutil.copytree(PROFILE_DIRECTORY, directory, dirs_exist_ok=True)
+    profile = json.loads((PROFILE_DIRECTORY / "nte.json").read_text(encoding="utf-8"))
+    profile["modules"]["load_package_mod"]["model_build"] = builder
+    (directory / "nte.json").write_text(json.dumps(profile), encoding="utf-8")
+    with use_profile_directory(directory):
+        yield
 
 _MAGIC = b"-==--==--==--==-"
 NO_ENTRY = 0xFFFFFFFF

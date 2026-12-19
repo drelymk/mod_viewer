@@ -269,7 +269,7 @@ def test_selection_and_panel_navigation_preserve_loaded_geometry(viewer):
     assert page.locator('.draw-item.selected').count() == 3
     assert page.locator('#controls-panel').is_visible()
 
-    page.locator('.group-name').first.click()
+    page.locator('.group-hdr .group-name').first.click()
     assert status.inner_text() == 'component-00'
     assert page.locator('.draw-item.selected').count() == 0
     assert page.locator('#controls-panel').is_visible()
@@ -283,7 +283,7 @@ def test_selection_and_panel_navigation_preserve_loaded_geometry(viewer):
     rows.nth(0).click()
     assert status.inner_text() == 'component-00 > mesh-00'
     assert page.locator('#inspector-content').is_visible()
-    page.locator('#inspector-tab').click()
+    page.locator('#controls-tab').click()
     assert page.locator('#inspector-panel').is_hidden()
     rows.nth(1).click(modifiers=['Control'])
     # A different hit prevents the preceding single-click from consuming this double-click.
@@ -361,7 +361,7 @@ def test_selection_and_panel_navigation_preserve_loaded_geometry(viewer):
     assert rows.nth(0).locator('.mesh-name').inner_text() == 'mesh-renamed'
     assert len(bridge_calls(page, 'names')) == 1
 
-    page.locator('.group-name').first.click()
+    page.locator('.group-hdr .group-name').first.click()
     view = page.evaluate('window.__view()')
     page.keyboard.press('f')
     assert page.evaluate('window.__view()') == view
@@ -373,7 +373,7 @@ def test_selection_and_panel_navigation_preserve_loaded_geometry(viewer):
     assert page.evaluate('window.__view()') == view
     assert page.evaluate('window.modViewer.activeMeshes.every((mesh, i) => mesh === window.__originalMeshes[i])')
     assert bridge_calls(page, 'export') == []
-    assert bridge_calls(page, 'load') == [['fixture-01', False]]
+    assert bridge_calls(page, 'load') == [['fixture-01', False, True]]
 
 
 def test_shift_click_ranges_follow_expanded_rows_and_preserve_selection_contract(viewer):

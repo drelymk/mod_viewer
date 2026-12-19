@@ -24,6 +24,11 @@ export function setWeightRigAssetContext(context) {
   coreModule?.setWeightRigAssetContext(pendingAssetRigContext);
 }
 
+// A lazy first open already sees the complete catalog. Only an early manual open needs enrichment.
+export function refreshPackageRig(token) {
+  return coreModule?.refreshPackageRig(token);
+}
+
 export function setPendingRigMetadata(metadata) {
   pendingRigMetadata = metadata;
   coreModule?.weightRigApi.setRigMetadata(metadata);
