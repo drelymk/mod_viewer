@@ -418,8 +418,6 @@ body:has(#right-dock.ui-visible) #view-gizmo {
 #grid-btn.off { background: var(--panel-fill-control); }
 #shading-btn { background: var(--panel-fill-accent); }
 #shading-btn.off { background: var(--panel-fill-control); }
-#toon-btn { background: var(--panel-fill-accent); }
-#toon-btn.off { background: var(--panel-fill-control); }
 #texture-btn { background: var(--panel-fill-accent); }
 #texture-btn.diffuse-normal, #texture-btn.diffuse-only { background: var(--panel-fill-warning-button); }
 #texture-btn.off { background: var(--panel-fill-control); }
@@ -427,11 +425,11 @@ body:has(#right-dock.ui-visible) #view-gizmo {
 #trackball-btn { background: var(--panel-fill-accent); }
 #trackball-btn.off { background: var(--panel-fill-control); }
 .tool-btn.active,
-#grid-btn:not(.off), #shading-btn:not(.off), #toon-btn:not(.off),
+#grid-btn:not(.off), #shading-btn:not(.off),
 #texture-btn:not(.off), #trackball-btn:not(.off) {
   background: var(--state-selected); border-color: var(--accent-soft); color: var(--accent-soft);
 }
-#texture-btn.diffuse-normal, #texture-btn.diffuse-only, #ao-btn.partial,
+#texture-btn.diffuse-normal, #texture-btn.diffuse-only,
 #light-btn.partial, #glossy-btn.partial {
   background: var(--state-warning-tint); border-color: var(--warning); color: #f2cc72;
 }
@@ -1199,7 +1197,16 @@ button:focus-visible, input:focus-visible, select:focus-visible,
   display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 11px; cursor: pointer;
 }
 .range-control-check input { margin: 0; accent-color: var(--accent); cursor: inherit; }
+.range-popover .range-control-slider + .range-control-row { margin-top: 10px; }
 .ui-popover.range-popover { width: 190px; padding: 12px; }
+#lighting-popover {
+  width: min(288px, calc(100vw - 16px)); max-height: calc(100vh - 16px);
+  overflow-y: auto; padding: 15px;
+}
+.lighting-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.lighting-heading h3 { font-size: 14px; margin: 0; }
+#lighting-reset { font-size: 12px; padding: 4px 8px; }
+#lighting-controls .range-control-row { margin-bottom: 4px; font-size: 12px; }
 
 #right-dock {
   display: none; width: var(--right-dock-size); max-width: min(var(--right-dock-size), calc(50vw - 24px));

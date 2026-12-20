@@ -5,7 +5,6 @@ import {
   controls,
   renderer,
   scene,
-  getAmbientOcclusionStrength,
   getBloomEnabled,
   getEnvironmentPreset,
   getRenderCount,
@@ -14,7 +13,6 @@ import {
   resetView,
   rotateModelHorizontalQuarterTurn,
   rotateModelQuarterTurn,
-  setAmbientOcclusionStrength,
   setBloomAvailable,
   setBloomEnabled,
   setBloomSuppressedByDebug,
@@ -442,7 +440,6 @@ rendererReady.then(async (ready) => {
       profileId: mesh?.userData.materialProfileId,
       profile: mesh?.userData.materialProfile,
       materialIdDecoder: game?.profile?.material_id_decoder || null,
-      directShadowModel: game?.profile?.direct_shadow_model || null,
       directSpecularModel: game?.profile?.direct_specular_model || null,
       hasMaterialId: !!game?.hasMaterialId,
       hasSpecularArea: !!game?.hasSpecularArea,
@@ -491,12 +488,6 @@ rendererReady.then(async (ready) => {
     activeMeshes,
     setEnvironmentPreset: applyEnvironmentPreset,
     getEnvironmentPreset,
-    getAmbientOcclusionStrength,
-    setAmbientOcclusionStrength: (value) => {
-      const changed = setAmbientOcclusionStrength(value);
-      syncToolControls();
-      return changed;
-    },
     getBloomEnabled,
     setBloomEnabled: (value) => {
       const changed = setBloomEnabled(value);

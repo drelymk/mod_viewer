@@ -6,13 +6,14 @@ import {
   restoreGameMaterialViewerState,
 } from './material-profile.js';
 import { releaseMeshMaterial } from './material-sharing.js';
-import { setMeshTextureState } from './mesh-factory.js';
+import { setMeshTextureState, syncMaterialFeatures } from './mesh-factory.js';
 import { initializeMeshRenderModes } from '../scene/render-modes.js';
 import { requestRender } from '../scene/render-scheduler.js';
 import { syncLoosePartMaterial } from './loose-parts.js';
 import { syncBlendLayers } from './blend-layers.js';
 
 const MATERIAL_METADATA_FIELDS = [
+  ['materialEvidence', 'material_features'],
   ['materialKind', 'material_kind'],
   ['materialKindReliable', 'material_kind_reliable'],
   ['materialKindReason', 'material_kind_reason'],
@@ -28,7 +29,7 @@ export function updateMeshMaterialMetadata(mesh, metadata, profile) {
     let next;
     if (target === 'materialKindReliable') {
       next = value === true;
-    } else if (target === 'materialKindOverride') {
+    } else if (target === 'materialKindOverride' || target === 'materialEvidence') {
       next = value || null;
     } else if (target === 'materialProfileId') {
       next = value || 'none';
@@ -43,6 +44,7 @@ export function updateMeshMaterialMetadata(mesh, metadata, profile) {
   if (Object.hasOwn(metadata, 'material_profile_id')) {
     mesh.userData.materialProfile = profile;
   }
+  syncMaterialFeatures(mesh);
   return changed;
 }
 
@@ -53,6 +55,7 @@ export function replaceMeshMaterial(mesh, profile, metadata = {}, { render = tru
   const previousMetadata = Object.fromEntries(
     MATERIAL_METADATA_FIELDS.map(([target]) => [target, mesh.userData[target]]).concat([
       ['materialProfile', mesh.userData.materialProfile],
+      ['materialFeatures', mesh.userData.materialFeatures],
     ]),
   );
   const textureStateFields = [
@@ -65,9 +68,14 @@ export function replaceMeshMaterial(mesh, profile, metadata = {}, { render = tru
     'opacityMapKey',
   ];
   const previousTextureState = Object.fromEntries(textureStateFields.map((field) => [field, mesh.userData[field]]));
+  const evidence = Object.hasOwn(metadata, 'material_features')
+    ? metadata.material_features
+    : mesh.userData.materialEvidence;
   const nextMaterial = createGameMaterial(profile, mesh.userData.fallbackColor ?? 0xcccccc, {
     hasUv: !!mesh.geometry?.attributes?.uv,
     blend: mesh.userData.blend,
+    iris: evidence?.iris,
+    faceSdf: evidence?.features?.includes('face_sdf'),
   });
   try {
     mesh.material = nextMaterial;

@@ -78,7 +78,6 @@
       ],
       "fields": {
         "shadow_mask": "light_map.g",
-        "direct_shadow_model": "classified_shadow",
         "emission_source": "emission_map_rgb"
       },
       "notes": [

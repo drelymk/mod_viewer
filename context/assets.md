@@ -116,3 +116,19 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
   leave native Eyes untouched, use no character offsets. Selective loads may read
   alignment dependencies without emitting them. Eye-surface refinement may use a
   bounded spatial index but must equal exhaustive search.
+
+## Optional native material evidence
+
+GIMI game extraction stages `Materials.json` alongside the other transactional outputs. See
+`game_extract/gi_materials.py` and `material_evidence.py`. Require the proven avatar and
+component, agreement across matching mesh sections and routed renderers, and the same
+unique primary pass selection as opacity. Keep native property names, switches, texture
+fingerprints and unresolved slots, source identities, capture hashes and geometry evidence.
+Successful extraction with no usable records replaces old evidence with an empty table.
+The file is optional, bounded, versioned and contains no file authority. Missing or invalid
+evidence leaves the existing preview available. No capture-only inference from names.
+Asset Fill may retain a proven primary texture under a replacement key only when its
+registered DDS top mip matches the cached original format, dimensions and content.
+For proven replacement faces and irises, auxiliary textures must already be registered under
+the matched Asset metadata directory and match the native fingerprints. The mod's
+active primary bindings must independently pass the usual proof.

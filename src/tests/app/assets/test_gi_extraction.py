@@ -1093,6 +1093,12 @@ def test_gi_component_blend_comes_from_the_materials_every_renderer_draws_it_wit
     output = tmp_path / "output"
     report, _ = gi_pipeline.build(client, root, record, output, None, lambda *_: None, threading.Event(),
                                   unity_index.IndexRows(rows, {}))
+    evidence = json.loads((output / "Materials.json").read_text())
+    assert len(evidence["components"]) == report["material_components"] == len(entries)
+    if entries:
+        component = evidence["components"][0]
+        assert len(component["sources"]) == len(renderers)
+        assert evidence["materials"][component["material"]]["name"] == "Material01"
     written = output / "Opacity.json"
     recorded = [{key: value for key, value in row.items() if key not in ("index_offset", "index_count")}
                 for rows_ in (json.loads(written.read_text())["objects"].values() if written.exists() else [])

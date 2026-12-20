@@ -64,8 +64,6 @@ def has_vendored_three():
         os.path.join("addons", "controls", "ArcballControls.js"),
         os.path.join("addons", "controls", "TransformControls.js"),
         os.path.join("addons", "objects", "SkyMesh.js"),
-        os.path.join("addons", "tsl", "display", "SSAONode.js"),
-        os.path.join("addons", "tsl", "display", "depthAwareBlur.js"),
         os.path.join("addons", "tsl", "display", "BloomNode.js"),
         "LICENSE",
     )

@@ -7,6 +7,7 @@ import { buildSurfaceInfluenceGraphParallel } from './surface-graph-pool.js';
 import { buildSelectedWeightMask } from './weight-selection.js';
 import { EMPTY_ACTIVE_VERTICES } from './weight-runtime.js';
 import { createWorkBudget } from './cooperative-scheduler.js';
+import { updateFaceFrame } from '../mesh/face-frame.js';
 import { resumeAnimatedMesh } from '../mesh/animation-runtime.js';
 import { syncLoosePartMaterial } from '../mesh/loose-parts.js';
 import { animationGpuStale, createAnimationSkinningGpu } from './animation-skinning-gpu.js';
@@ -162,6 +163,7 @@ export function createSkinningRuntime({ states, knownMeshes, stateFor, requestRe
     const finalRotations = physicsActive ? composedRotations : state.poseRotations;
     const previousVertices = state.combinedActiveVertices || EMPTY_ACTIVE_VERTICES;
     const activeVertices = combinedActiveVerticesForState(state);
+    updateFaceFrame(mesh, state, activeVertices.length ? finalTransforms : null);
     if (animationGpuStale(state)) {
       // The rebuilt session starts once its pipeline compiles; until then the mesh keeps
       // the pose it last showed instead of dropping back to stale rest buffers.
@@ -535,6 +537,7 @@ export function createSkinningRuntime({ states, knownMeshes, stateFor, requestRe
     const shapedPositions = positions || new Float32Array(position.array);
     const normal = mesh.geometry.attributes.normal;
     const shapedNormals = normals || (normal ? new Float32Array(normal.array) : null);
+    updateFaceFrame(mesh);
     state.poseTransforms = null;
     state.poseRotations = new Map();
     state.poseActiveVertices = null;
@@ -560,6 +563,7 @@ export function createSkinningRuntime({ states, knownMeshes, stateFor, requestRe
     const state = states.get(mesh);
     if (!state) return;
     state.animationGpu?.dispose();
+    updateFaceFrame(mesh);
     state.disposed = true;
     mesh.userData.animationSuspended = false;
     if (state.debugMaterial) state.debugMaterial.dispose();

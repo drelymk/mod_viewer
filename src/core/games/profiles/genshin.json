@@ -74,19 +74,11 @@
         "metalness_scale": 0.08,
         "specular_scale": 1.0,
         "specular_influence": 0.15,
-        "toon_specular_shininess": 10.0,
-        "toon_specular_threshold_bias": 1.015,
-        "toon_specular_softness": 0.0,
-        "toon_specular_metal_cutoff": 0.9,
-        "shadow_threshold": 0.5,
-        "shadow_softness": 0.04,
-        "shadow_level": 0.35,
-        "shadow_influence": 0.45,
-        "direct_shadow_model": "toon_shadow_mask"
+        "hair_shadow_threshold": 0.6
       },
       "notes": [
-        "LightMap G is the validated first toon-shadow input; A classifies the authored material region and B gates the toon highlight area, all read from the same intact packed texture.",
-        "R is the first-pass specular response and a bounded metalness (classification data on some face materials); B controls the highlight threshold and is not an intensity map."
+        "LightMap G shapes verified hair shadows, B controls strand highlight width and A classifies the authored material region.",
+        "R drives specular response and bounded metalness."
       ]
     }
   ]

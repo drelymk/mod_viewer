@@ -118,14 +118,6 @@ ASSET_FILES = {
         "url": f"https://cdn.jsdelivr.net/npm/three@{THREE_VERSION}/examples/jsm/objects/SkyMesh.js",
         "sha256": "453215002329fa8a84920045898fcb7c274795992eb6fba43576f41cfacd8585",
     },
-    "addons/tsl/display/SSAONode.js": {
-        "url": f"https://cdn.jsdelivr.net/npm/three@{THREE_VERSION}/examples/jsm/tsl/display/SSAONode.js",
-        "sha256": "50221225f9f337028e1a2b951962e44dc9a6fbf435f86fb4361d79cc0ca8717a",
-    },
-    "addons/tsl/display/depthAwareBlur.js": {
-        "url": f"https://cdn.jsdelivr.net/npm/three@{THREE_VERSION}/examples/jsm/tsl/display/depthAwareBlur.js",
-        "sha256": "63adcf205b903ca202a0a2c3b0ed4d230ddac1e761b580e76e23ab3ed18cf80e",
-    },
     "addons/tsl/display/BloomNode.js": {
         "url": f"https://cdn.jsdelivr.net/npm/three@{THREE_VERSION}/examples/jsm/tsl/display/BloomNode.js",
         "sha256": "f28a279656a37cf44bc09e45fd2de5df93a17cffad77f6da0a5bcd979cfd6525",

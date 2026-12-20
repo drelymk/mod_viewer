@@ -8,6 +8,7 @@ from core.materials.profiles import material_profile_for
 from core.geometry.identity import (
     DrawOccurrence, MeshIdentity, make_geometry_match, normalize_identity_source,
 )
+from app.assets import material_evidence
 from app.assets.textures import asset_root_id, asset_texture_key
 
 
@@ -93,15 +94,15 @@ class AssetLoadResult:
 
     @classmethod
     def from_parts(cls, asset_type, root, record, parts, *, geometry,
-                   warnings=()):
+                   warnings=(), texture_source=None):
         payload = _build_asset_payload(
             asset_type, root, record, parts, geometry=geometry,
-            warnings=warnings, asset_fill=False)
+            texture_source=texture_source, warnings=warnings, asset_fill=False)
         return cls(payload, tuple(parts))
 
 
 def _build_asset_payload(asset_type, root, record, parts, *, geometry,
-                         warnings=(), asset_fill=False):
+                         warnings=(), asset_fill=False, texture_source=None, resolver=None):
     game = game_for_asset_type(asset_type)
     if game is None:
         raise KeyError(asset_type)
@@ -111,6 +112,7 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
     # The Asset type id doubles as its texture API id (gimi, zzmi, wwmi).
     profile = material_profile_for(game, asset_type.lower())
     profiles = {profile.id: profile.to_metadata()}
+    resolver = (resolver or material_evidence.Resolver()) if asset_type == "GIMI" else None
     meshes = {}
     textures = {}
     pools = {}
@@ -217,6 +219,12 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
                 pools[pool_id].append(item)
                 seen.add(key)
             entry["texture_pool_id"] = pool_id
+        if resolver:
+            resolver.asset(root, part, entry, geometry, textures, texture_source)
+            if entry["material_kind_reliable"]:
+                selected = material_profile_for(game, asset_type.lower(), material_kind=entry["material_kind"])
+                profiles.setdefault(selected.id, selected.to_metadata())
+                entry["material_profile_id"] = selected.id
         meshes[mesh_key] = entry
 
     asset_metadata = {
@@ -251,11 +259,11 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
 
 
 def build_asset_fill_payload(asset_type, root, record, parts, *, geometry,
-                             warnings=()):
+                             warnings=(), texture_source=None, resolver=None):
     """Build only the mesh data needed to append missing Asset parts."""
     return _build_asset_payload(
         asset_type, root, record, parts, geometry=geometry,
-        warnings=warnings, asset_fill=True)
+        texture_source=texture_source, warnings=warnings, asset_fill=True, resolver=resolver)
 
 
 def part_filter_matches(part_filter, geometry_hash, first, count, ordinal=None):

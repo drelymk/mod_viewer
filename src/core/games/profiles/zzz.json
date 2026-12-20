@@ -68,15 +68,10 @@
         ],
         "material_id": "material_map.r",
         "metalness": "light_map.g",
-        "specular": "material_map.b",
-        "shadow_threshold": 0.5,
-        "shadow_softness": 0.04,
-        "shadow_level": 0.35,
-        "shadow_influence": 0.45,
-        "direct_shadow_model": "toon_ndotl"
+        "specular": "material_map.b"
       },
       "notes": [
-        "ZZZ toon diffuse uses N.L only. LightMap.G is the validated metallic input and must not be reused as a shadow mask without new evidence."
+        "LightMap.G is the validated metallic input and must not be reused as a shadow mask without new evidence."
       ]
     }
   ]
