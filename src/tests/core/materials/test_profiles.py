@@ -1,10 +1,7 @@
 """Packed material interpretation regressions."""
 
-import pytest
-
 from core.materials.game_profile import GameDetection
-from core.materials.profiles import (ChannelRef, MaterialInterpretation,
-                                    material_profile_for)
+from core.materials.profiles import ChannelRef, material_profile_for
 
 
 def test_zzz_uses_light_map_g_for_metalness_and_material_map_b_for_specular():
@@ -16,14 +13,12 @@ def test_zzz_uses_light_map_g_for_metalness_and_material_map_b_for_specular():
     assert profile.material_id == ChannelRef("material_map", "r")
     assert profile.shadow_mask is None
     assert profile.emission_source is None
-    assert profile.direct_shadow_model == "toon_ndotl"
     metadata = profile.to_metadata()
-    assert metadata["direct_shadow_model"] == "toon_ndotl"
     assert metadata["normal_source"] == "normal_map"
     assert metadata["normal_xy"] == ["r", "g"]
 
 
-def test_genshin_uses_light_map_r_response_and_g_toon_shadow():
+def test_genshin_uses_light_map_r_response_and_g_hair_shadow():
     profile = material_profile_for("genshin", "gimi")
 
     assert profile.id == "genshin:gimi"
@@ -34,24 +29,10 @@ def test_genshin_uses_light_map_r_response_and_g_toon_shadow():
     assert profile.metalness == ChannelRef("light_map", "r")
     assert profile.specular == ChannelRef("light_map", "r")
     assert profile.specular_area == ChannelRef("light_map", "b")
-    assert profile.direct_shadow_model == "toon_shadow_mask"
+    assert profile.hair_shadow_threshold == 0.6
     metadata = profile.to_metadata()
-    assert metadata["direct_shadow_model"] == "toon_shadow_mask"
     assert metadata["normal_source"] == "normal_map"
     assert metadata["normal_xy"] == ["r", "g"]
-
-
-def test_material_profile_accepts_known_toon_models_and_rejects_unknown():
-    for model in ("toon_ndotl", "toon_shadow_mask", "classified_shadow"):
-        profile = MaterialInterpretation(
-            id="test", game="test", texture_api="test",
-            direct_shadow_model=model)
-        assert profile.direct_shadow_model == model
-
-    with pytest.raises(ValueError, match="Unknown direct shadow model"):
-        MaterialInterpretation(
-            id="test", game="test", texture_api="test",
-            direct_shadow_model="random_unknown_model")
 
 
 def test_material_profile_kind_falls_back_to_stable_base_profile():
@@ -84,7 +65,6 @@ def test_wuwa_keeps_normal_data_available_for_raw_or_unknown_api():
         assert profile.normal_data_b == ChannelRef("normal_data", "b")
         assert profile.normal_data_a == ChannelRef("normal_data", "a")
         assert profile.shadow_mask is None
-        assert profile.direct_shadow_model is None
         assert profile.metalness is None
         assert profile.specular is None
 
@@ -93,11 +73,8 @@ def test_wuwa_rabbitfx_alone_enables_validated_shadow_semantics():
     profile = material_profile_for("wuwa", "rabbitfx")
 
     assert profile.shadow_mask == ChannelRef("light_map", "g")
-    assert profile.direct_shadow_model == "classified_shadow"
     assert profile.emission_source == "emission_map_rgb"
     assert profile.to_metadata()["emission_source"] == "emission_map_rgb"
-    metadata = profile.to_metadata()
-    assert metadata["direct_shadow_model"] == "classified_shadow"
 
 
 def test_wuwa_rabbitfx_body_is_the_only_first_specialized_profile():

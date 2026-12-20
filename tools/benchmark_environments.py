@@ -53,7 +53,7 @@ SETUP = """async () => {
     new T.MeshStandardNodeMaterial({map:strands,alphaTest:0.5,side:T.DoubleSide,roughness:0.8}));
   hair.position.set(1.725,0.65,0.4); meshes.push(hair);
   for(const mesh of meshes) {
-    mesh.layers.enable(1); mesh.castShadow = true; mesh.receiveShadow = true; s.scene.add(mesh);
+    mesh.castShadow = true; mesh.receiveShadow = true; s.scene.add(mesh);
   }
   window.environmentMeshes = meshes;
   s.fitTo(meshes); s.setBloomAvailable(true); s.toggleGrid();
@@ -172,13 +172,10 @@ def capture(
                 evaluate(page, "s.setKeyLightIntensity(arg); await frame();", intensity)
                 page.screenshot(path=str(output / f"{preset}-key-{intensity}.png"))
             data["environment"] = evaluate(page, "return s.getEnvironmentDebugState();")
-            for mode in (
-                ["direct"] if capture_only else ["direct", "ao", "bloom", "ao-bloom"]
-            ):
+            for mode in ["direct"] if capture_only else ["direct", "bloom"]:
                 evaluate(
                     page,
                     """
-                  s.setAmbientOcclusionStrength(arg.includes('ao')?0.5:0);
                   s.setBloomEnabled(arg.includes('bloom')); await frame();
                 """,
                     mode,
@@ -186,7 +183,7 @@ def capture(
                 page.screenshot(path=str(output / f"{preset}-{mode}.png"))
             evaluate(
                 page,
-                "s.setAmbientOcclusionStrength(0); s.setBloomEnabled(false); await frame();",
+                "s.setBloomEnabled(false); await frame();",
             )
             before = evaluate(
                 page,

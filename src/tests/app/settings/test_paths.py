@@ -27,11 +27,10 @@ def test_config_path_is_next_to_executable_when_frozen(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("missing", [
     "addons/exporters/GLTFExporter.js",
-    "addons/tsl/display/SSAONode.js",
-    "addons/tsl/display/depthAwareBlur.js",
+    "addons/tsl/display/BloomNode.js",
     "LICENSE",
 ])
-def test_vendored_three_rejects_incomplete_ao_dependencies(monkeypatch, tmp_path, missing):
+def test_vendored_three_rejects_incomplete_dependencies(monkeypatch, tmp_path, missing):
     monkeypatch.setattr(paths, "vendor_dir", lambda: str(tmp_path))
     for name in build.ASSET_FILES:
         target = tmp_path / name

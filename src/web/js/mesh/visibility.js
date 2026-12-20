@@ -10,12 +10,7 @@ import {
   setControlValue,
 } from '../editing/control-state.js';
 import { activeMeshes, refreshMeshes, resetMeshes, resetMeshVisibility } from './mesh-state.js';
-import {
-  toggleSmoothShadingMode,
-  toggleTextureDisplayMode,
-  toggleToonShadingMode,
-  toggleWireframeMode,
-} from '../scene/render-modes.js';
+import { toggleSmoothShadingMode, toggleTextureDisplayMode, toggleWireframeMode } from '../scene/render-modes.js';
 import { clearViewSyncs, syncView, syncViews } from '../scene/view-sync.js';
 import { wakeAnimationRuntime } from './animation-runtime.js';
 
@@ -82,10 +77,6 @@ export function toggleWireframe() {
 
 export function toggleSmoothShading() {
   toggleSmoothShadingMode(activeMeshes);
-}
-
-export function toggleToonShading() {
-  toggleToonShadingMode(activeMeshes);
 }
 
 export function toggleTextures() {

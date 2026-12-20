@@ -20,7 +20,7 @@ def load_asset(asset_type, root, record, *, geometry, texture_source=None,
         part_filter=part_filter)
     result = AssetLoadResult.from_parts(
         asset_type, root, record, adapted.parts, geometry=geometry,
-        warnings=adapted.warnings)
+        warnings=adapted.warnings, texture_source=texture_source)
     _LOGGER.info(
         "Asset type: %s; Asset: %s; Mesh parts: %d; Textures resolved: %d; "
         "Load time: %.3fs",

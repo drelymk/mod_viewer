@@ -10,7 +10,7 @@ import webview
 from core.geometry.mesh_builder import GeometryBlob
 from core.realpath_cache import with_realpath_scope
 
-from app.assets import folders as asset_folders
+from app.assets import folders as asset_folders, material_evidence
 from app.assets import index as asset_index
 from app.assets import loader as asset_loader
 from app.assets import paths as asset_paths
@@ -489,11 +489,13 @@ class AssetPreview:
                     plan.asset_type, plan.root, plan.asset,
                     texture_source=publication.register,
                     part_filter=set(plan.missing_parts))
+                resolver = material_evidence.Resolver()
                 payload = build_asset_fill_payload(
                     plan.asset_type, plan.root, plan.asset, loaded.parts,
-                    geometry=geometry, warnings=loaded.warnings)
+                    geometry=geometry, warnings=loaded.warnings, texture_source=publication.register,
+                    resolver=resolver)
                 self._bind_fill_texture_rules(
-                    payload, loaded.parts, plan, context, publication)
+                    payload, loaded.parts, plan, context, publication, resolver)
                 server.publish_payload_geometry(
                     payload, geometry, replace=False)
                 publication.commit(replace=False)
@@ -524,7 +526,7 @@ class AssetPreview:
                     "error": "Could not load missing Asset parts. See the application log for details."}
 
     @staticmethod
-    def _bind_fill_texture_rules(payload, parts, plan, context, publication):
+    def _bind_fill_texture_rules(payload, parts, plan, context, publication, resolver):
         """Apply the mod's texture rules for original components to restored parts."""
         # Reuse the rules the mod load analysed at this revision.
         rules = edit_session.cached_texture_rules(
@@ -542,10 +544,12 @@ class AssetPreview:
         registry = TextureRegistry(
             context.mod_dir, profile, texture_source=publication.register,
             source=context.source)
+        by_key = {part.key: part for part in parts}
         for key, draw in draws.items():
             entry = payload["meshes"].get(f"asset-fill::{key}")
             if entry is not None:
                 apply_draw_texture_bindings(entry, draw, registry=registry)
+                resolver.rebind_fill(entry, by_key[key], registry)
         payload["textures"].update(registry.sources)
 
     def remove_missing_asset_parts(self, folder_path, fill_id=None):

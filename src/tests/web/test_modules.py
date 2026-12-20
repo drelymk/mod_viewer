@@ -536,6 +536,80 @@ def test_payload_meshes_consume_identity_for_mod_and_asset_choices(module_page):
         ], 'rejected': True, 'built': 2}
 
 
+def test_face_frame_tracks_palette_and_resets_without_reading_geometry(module_page):
+    module_page.evaluate("""async () => {
+      const T = await import('three/webgpu');
+      const {updateFaceFrame,headLightDirection} = await import('./js/mesh/face-frame.js');
+      const {faceSdfKey} = await import('./js/mesh/material-sharing.js');
+      const {createGameMaterial,disposeGameMaterial} = await import('./js/mesh/material-profile.js');
+      const {attachBlendLayers,detachBlendLayers} = await import('./js/mesh/blend-layers.js');
+      const mesh = new T.Object3D();
+      const material = createGameMaterial(null,0xffffff,{blend:{effectsMask:true}});
+      mesh.material = material;
+      attachBlendLayers(mesh);
+      const layer = mesh.userData.blendLayers.layer;
+      const proof = {features:['face_sdf'],textures:{_FaceSdfMap:'light_map::01.dds'}};
+      Object.assign(mesh.userData,{materialProfile:{texture_api:"gimi"},materialKind:'face',materialEvidence:proof,materialFeatures:proof});
+      const key = new T.Vector3(0,0,1);
+      function check(x,z) {
+        for (const object of [mesh, layer]) {
+          if (headLightDirection(object,key).distanceTo(new T.Vector3(x,0,z)) > 1e-5) throw Error('head direction');
+        }
+      }
+      check(0,1);
+      const state = {baselinePositions:new Float32Array([-1,0,0,1,0,0,0,-1,0,0,1,0]),
+        indices:new Uint32Array(4), weights:new Float32Array(4).fill(1), influenceCount:1};
+      updateFaceFrame(mesh,state,new Map([[0,new T.Matrix4().makeRotationY(Math.PI/2)]]));
+      check(-1,0);
+      mesh.rotation.y=-Math.PI/2; mesh.updateMatrixWorld();
+      check(0,1);
+      updateFaceFrame(mesh);
+      check(1,0);
+      if (faceSdfKey(mesh)!==proof.textures._FaceSdfMap) throw Error('missing key');
+      mesh.userData.materialKindOverride='hair';
+      if (faceSdfKey(mesh)) throw Error('incompatible override');
+      mesh.userData.materialKindOverride=null;
+      mesh.userData.materialFeatures=null;
+      if (faceSdfKey(mesh)) throw Error('stale proof');
+      const {irisKeys} = await import('./js/mesh/iris.js');
+      const textures = {_EyeMaskWithMatcap:'light_map::02.dds',_BaseMatcapTex:'diffuse::03.dds',
+        _ParallaxLayer1Tex:'diffuse::04.dds',_ParallaxLayer2Tex:'diffuse::05.dds'};
+      const iris = {layers:[{slot:'_ParallaxLayer2Tex'}]};
+      const eye = {textures,features:['layered_iris'],iris};
+      Object.assign(mesh.userData,{materialKind:'eye',materialFeatures:eye,materialEvidence:eye});
+      updateFaceFrame(mesh,state,new Map([[0,new T.Matrix4().makeRotationY(Math.PI/2)]]));
+      check(0,1);
+      if (Object.keys(irisKeys(mesh)).length!==3 || irisKeys(mesh)._ParallaxLayer1Tex)
+        throw Error('unused layer');
+      mesh.userData.materialKindOverride='face';
+      if (irisKeys(mesh)) throw Error('incompatible eye override');
+      mesh.userData.materialKindOverride=null;
+      textures._EyeMaskWithMatcap='diffuse::02.dds';
+      if (irisKeys(mesh)) throw Error('nonlinear mask');
+      textures._EyeMaskWithMatcap='light_map::02.dds';
+      detachBlendLayers(mesh);
+      disposeGameMaterial(material); material.dispose();
+      const {packedFeatures} = await import('./js/mesh/material-sharing.js');
+      eye.features.push('normal_b_id');
+      textures._BumpMap='normal_map::07.dds';
+      mesh.userData.materialKindOverride='eye';
+      if (!packedFeatures(mesh)?.normalKey) throw Error('matching eye override lost material ID');
+      mesh.userData.materialKindOverride=null;
+      const packed = {features:['hair_map','normal_b_id','light_map_ao'],
+        textures:{_LightMapTex:'light_map::06.dds',_BumpMap:'normal_map::07.dds'}};
+      Object.assign(mesh.userData,{materialKind:'hair',materialFeatures:packed});
+      if (!packedFeatures(mesh)?.hair) throw Error('missing hair lighting');
+      mesh.userData.materialKindOverride='face';
+      if (packedFeatures(mesh)) throw Error('conflicting override');
+      mesh.userData.materialKindOverride=null;
+      delete packed.textures._LightMapTex;
+      const remaining = packedFeatures(mesh);
+      if (remaining.ao || remaining.hair || !remaining.normalKey) throw Error('dependent ID');
+      mesh.userData.materialProfile={texture_api:'zzmi'};
+      if (packedFeatures(mesh)) throw Error('wrong texture API');
+    }""")
+
+
 def test_equal_mesh_inputs_share_one_material_and_split_or_rejoin_on_change(module_page):
     # Render modes reach the renderer's scene; material replacement only needs a no-op here.
     module_page.route('**/js/scene/render-modes.js', lambda route: route.fulfill(
@@ -566,14 +640,20 @@ def test_equal_mesh_inputs_share_one_material_and_split_or_rejoin_on_change(modu
         return mesh;
       };
       const [a, b, c] = [make(), make(), make()];
+      const evidence = {features:['hair_map'], bindings:{tex_key:base.diffuse,light_map_key:base.light_map}};
+      a.userData.materialEvidence = evidence;
+      refreshMeshTexture(a,{render:false});
+      if (a.userData.materialFeatures !== evidence || b.userData.materialFeatures) throw Error('shared evidence');
       const shared = track(a.material);
       const built = {oneMaterial: b.material === shared && c.material === shared, duplicatesDisposed: disposed.size};
       setMeshTextureState(a, alternate, {render: false});
+      if (a.userData.materialFeatures) throw Error('stale material features');
       const variant = track(a.material);
       setMeshTextureState(b, alternate, {render: false});
       const variantGroup = {split: variant !== shared && c.material === shared, joined: b.material === variant};
       setMeshTextureState(a, base, {render: false});
       setMeshTextureState(b, base, {render: false});
+      if (a.userData.materialFeatures !== evidence) throw Error('missing restored features');
       const rejoined = a.material === shared && b.material === shared && !disposed.has(variant);
       setMeshColorAdjustment(c, {brightness: 0.5}, {render: false});
       const adjusted = track(c.material);
@@ -1568,10 +1648,10 @@ def test_panel_opacity_preserves_functional_feedback_and_fades_only_surfaces(mod
       const toolStates = [
         ['wire-btn','active',''], ['outline-btn','active',''],
         ['bloom-btn','active',''], ['grid-btn','','off'],
-        ['shading-btn','','off'], ['toon-btn','','off'],
+        ['shading-btn','','off'],
         ['texture-btn','','off'], ['texture-btn','diffuse-normal','off'],
-        ['texture-btn','diffuse-only','off'], ['ao-btn','active',''],
-        ['ao-btn','partial',''], ['glossy-btn','active','off'],
+        ['texture-btn','diffuse-only','off'], ['lighting-btn','active',''],
+        ['glossy-btn','active','off'],
         ['glossy-btn','partial','off'], ['light-btn','active','off'],
         ['light-btn','partial','off'], ['trackball-btn','active','off'],
       ];
@@ -2148,7 +2228,6 @@ export function invalidateCharacterShadowVisibility() {}
 export function forgetModelMeshes() {}
 export function resetCharacterShadows() {}
 export function resetModelOrientation() {}
-export function setAmbientOcclusionSuppressedByWireframe() {}
 export function setBloomSuppressedByWireframe() {}
 """))
 
