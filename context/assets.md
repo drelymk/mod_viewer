@@ -60,9 +60,6 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
   roles with no marker row are explicit clears. Legacy role-first rows remain
   readable and are converted when their range is edited. Legacy hash Assets
   keep unresolved slot identities and can still resolve hash-only references.
-- The offline slot migration refreshes `Rig.json` and `Materials.json` metadata
-  checksums only when they match the proven original bytes. Recovery replays the
-  migration against the backup before refreshing a checksum for a migrated file.
 - Only manual diffuse overrides and manually edited roles on independent
   texture-run owners are edits; inherited rendered changes, unavailable textures
   and rendered nulls never author metadata. Preserve unassigned images, geometry,

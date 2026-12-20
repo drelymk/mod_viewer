@@ -99,18 +99,8 @@
 ## Simulated toggle discovery
 
 - `toggle_discovery: xxmi_simulation` (`core.ini.simulation`) presses each key in
-  a simulated XXMI frame: firing draws (pre, post), sample the clock, `[Present]`
-  pre, input callbacks, transition update, queued key post, then `[Present]`
-  post. A supplied frame sample matches XXMI's steady-clock microseconds and
-  separate transition milliseconds. Frame number increments before Present post.
-  Offline discovery uses a fixed interval and relative timestamps. Absolute
-  uptime and frame number require a supplied sample.
-  Linear and cosine activation and release transitions advance through intermediate
-  frames. Smart cycles and override saves read pending targets. The last overlapping
-  hold or toggle restores the original per-variable value. Hold release runs key
-  post before restoration takes effect. Back-only cycles step backward and no-wrap
-  cycles do not reactivate the terminal preset.
-  Draws fire only for TextureOverrides sharing a hash with the
+  a simulated XXMI frame: firing draws (pre, post), `[Present]` pre, the key, then
+  `[Present]` post. Draws fire only for TextureOverrides sharing a hash with the
   mod's own geometry. The first condition in each override can supply a
   namespaced variant value when the recognized guards agree.
   XXMI parse rules decide which commands exist (dropped unterminated `if`, ignored
@@ -118,11 +108,9 @@
   repeats). Draw variables are conditions enclosing a draw/geometry/texture
   command in firing draws.
 - A toggle is a proven loop of at least two draw-variable tuples; single-preset
-  keys that only set fixed values are dropped. Discovery evaluates a full press
-  and release after input delays and settles transitions within a frame budget.
-  A temporary hold alone produces no persistent cycle. Anything undecided
-  (UNKNOWN draw value, budget, other INI's state) keeps the static entry. A
-  loop equal to the static entry keeps that editable entry. Retain constant
+  keys only set fixed values and are dropped; anything undecided (UNKNOWN draw
+  value, hold/toggle type, budget, other INI's state) keeps the static entry; a
+  loop equal to the static entry keeps that (editable) entry. Retain constant
   reset columns in aligned cycles. Reserved PRESENT bypasses simulation and
   remains available to its own editor.
 - Speedups must stay exact: section memo on read/write values, slicing to the

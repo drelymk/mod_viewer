@@ -39,17 +39,6 @@ class WwmiBlendRemap:
 
 
 @dataclass(frozen=True, slots=True)
-class WwmiForwardPalette:
-    """Compact Blend bytes interpreted through one verified skeleton remap row."""
-
-    file: str
-    row: int
-    stride: int
-    count: int
-    width: int
-
-
-@dataclass(frozen=True, slots=True)
 class SkinningSource:
     """One resolved Blend stream using one of the experiment layouts."""
 
@@ -70,8 +59,6 @@ class SkinningSource:
     native_palette_hashes: tuple[str, ...] = ()
     # Native position-buffer hashes of the same stream, a corroborating GIMI identity when the Blend hash is unknown.
     native_position_hashes: tuple[str, ...] = ()
-    forward_palette: WwmiForwardPalette | None = None
-    require_merged_layout: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -374,17 +361,6 @@ def decode_skinning(source, raw_data, used_vertices, vertex_vg_data=None, *,
             raise ValueError("Invalid VertexVG remap descriptor.")
         vertex_vg_data = bytes(vertex_vg_data or b"")
     remap = source.blend_remap
-    palette = source.forward_palette
-    compact_palette = None
-    if palette:
-        data = forward_map_data or b""
-        if (palette.width not in (2, 4) or not 1 <= palette.count <= 256
-                or not 0 <= palette.row < 1024 or palette.stride not in (256, 512, 1024)
-                or len(data) < (palette.row * palette.stride + palette.count) * palette.width):
-            raise SkinningPreviewError("invalid_blend_remap", "The WWMI forward palette is truncated.")
-        compact_palette = struct.unpack_from(
-            f"<{palette.count}{'H' if palette.width == 2 else 'I'}", data,
-            palette.row * palette.stride * palette.width)
     checked_ids = set()
     if remap:
         # The remapper dispatches custom_vertex_count threads; reads past the
@@ -407,7 +383,7 @@ def decode_skinning(source, raw_data, used_vertices, vertex_vg_data=None, *,
             if len(data) < (remap.remap_id + 1) * remap.bone_count * width or len(data) % width:
                 raise SkinningPreviewError("invalid_blend_remap", "The WWMI blend-remap table is truncated.")
     count = len(used_vertices)
-    if not source.vertex_vg_file and not palette and count >= _MIN_BATCH_VERTICES:
+    if not source.vertex_vg_file and count >= _MIN_BATCH_VERTICES:
         # Import only when a stream is large enough to benefit from arrays.
         from .skinning_batch import decode_skinning_batch
         batch = decode_skinning_batch(source, raw_data, used_vertices)
@@ -498,10 +474,6 @@ def decode_skinning(source, raw_data, used_vertices, vertex_vg_data=None, *,
             zero_weight += 1
         for influence, (raw_bone, weight) in enumerate(
                 zip(decoded_indices, values)):
-            if compact_palette is not None and weight > 0:
-                if raw_bone >= len(compact_palette):
-                    raise SkinningPreviewError("invalid_blend_remap", "A WWMI compact ID exceeds its palette.")
-                raw_bone = compact_palette[raw_bone]
             if remap and weight > 0:
                 shared = int(remapped_indices[influence])
                 if shared not in checked_ids:
@@ -585,14 +557,11 @@ def _decoded_skinning(source, count, index_bytes, weight_bytes, bone_ids,
 
 def read_blend_remap_tables(source, resolve, exists, buffers):
     """Read verified proxy tables only through the caller's resource sandbox."""
-    tables = ()
-    if source.blend_remap:
-        tables = (("reverse_map_data", source.blend_remap.reverse_file),
-                  ("forward_map_data", source.blend_remap.forward_file))
-    elif source.forward_palette:
-        tables = (("forward_map_data", source.forward_palette.file),)
+    if not source.blend_remap:
+        return {}
     result = {}
-    for key, file in tables:
+    for key, file in (("reverse_map_data", source.blend_remap.reverse_file),
+                      ("forward_map_data", source.blend_remap.forward_file)):
         path = resolve(file)
         if not path or not exists(path):
             raise SkinningPreviewError("invalid_blend_remap", "A WWMI blend-remap table is unavailable.")

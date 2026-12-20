@@ -116,24 +116,25 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   from legacy offset-decoded sources. Translate saved legacy Weight IDs once, only
   for exact loaded verified sources, without writing metadata on load; presets keep
   unambiguous legacy aliases.
-- Stock remaps preserve weights and verify positive-influence IDs against
-  forward/reverse R16/R32 tables (512 default or 512/1024, 4/8 influences). Blend
-  and VertexVG counts match; `custom_vertex_count` covers each remapped vertex.
-  Other draws may use the native tail. Read tables lazily through ModSource and
-  BufferStore; invalid/truncated maps fail Weight. R8 projections can address
-  a shared Asset palette of up to 1024 joints.
-- Local WWMI requires exact Asset layout, register and dispatch proofs. Reject
-  conflicting calls/writes. Derive 512/1024 strides and identity/skipped rows
-  from HLSL. R8 uses forward rows; generated Blend adds reverse and VertexVG.
-  Direct gathers pair both CBs with one 256-entry map per draw, even in post
-  helpers. Match position/Blend branches. Omit procedural matrix adjustments.
-- Palette-neutral exporter variations keep the stock proof. Unconditional proxy
-  triples precede the shared binder, optionally after unconditional pixel setup.
-  Pixel saves/restores use empty placeholders only with pixel-only consumers;
-  helper draws inherit proofs only from proven overrides. Project pixel commands
-  out of matching and retain them for resource/remap validation. Keep variable,
-  geometry and compute commands. Blend stays file-backed. Extra writes to vb4,
-  `vs-cb3/4` or protected resources, and extra merger/binder runs, reject.
+- Stock remap adapters use full R16 VertexVG IDs with unchanged weights, verifying
+  forward/reverse maps on positive influences; 512 default or explicit 512/1024
+  maps, 4/8 influences, R16/R32 tables. Blend and VertexVG hold equal vertex counts;
+  `custom_vertex_count` may overstate but must cover every vertex the remapped draw
+  uses; an unremapped tail may serve other draws natively. Tables read lazily
+  through ModSource/BufferStore; invalid or truncated maps fail Weight.
+  Shared Asset palettes may reach 1024 entries when a verified proxy
+  projects each drawn palette to R8.
+- Exporter variants that cannot change bone-ID mapping keep the proof (mesh scale,
+  CB copies with/without `ref`, spacing, dotted names, pixel/flag state, ignored
+  bare words, merge-only components, null proxies, unused remaps, neutral command
+  lists). A component's proxy triple may follow unconditional pixel setup but must
+  be unconditional and precede the shared binder. Pixel-slot save/restore helpers
+  may use empty placeholders only when every consumer is pixel-only, never touching
+  protected rig resources; their draws inherit the proof only when called from the
+  proven override. Pixel-only commands are projected out of template matching but
+  kept for protected-resource and remap validation; never project variable writes,
+  geometry or compute. Blend stays file-backed; any other writer of vb4, `vs-cb3/4`
+  or protected resources, or another merger/binder run, rejects.
 - ZZMI merged palette: a root override's closure runs one skin list whose exact
   reference kernel reads a file-backed 32-byte Blend and 40-byte position stream
   against one merge list's output and binds the result as `vb0`. The merge kernel

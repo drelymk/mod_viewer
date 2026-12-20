@@ -60,9 +60,6 @@ class AuthoredDrawCall:
     # Missing slot = no authored state in this execution path; None = an
     # explicit `vbN = null`; a string = the resource bound at this draw.
     vertex_resources: dict[int, str | None] = field(default_factory=dict)
-    # WWMI reference tracking: absent, unresolved, or the resolved slot value.
-    weight_vertex_binding: tuple[str | None, ...] | None = None
-    weight_pose_bindings: dict[str, str] = field(default_factory=dict)
     auxiliary_maps: dict = field(default_factory=dict)
     texture_provenance: dict = field(default_factory=dict)
     geometry_match: GeometryMatch | None = None

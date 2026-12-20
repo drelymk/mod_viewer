@@ -57,10 +57,6 @@
   snapshots; an unproven IB stays unresolved. A Blend the guard cannot prove
   follows the guards that bound the draw's rendered Position, then IB, never the
   binder's last-listed alternative.
-- Resolve WWMI Blend slot references at the draw. Mutable named references,
-  explicit nulls and slot saves/restores follow command-list and branch order.
-  Assume null between overrides only when cleanup preserves that state. An
-  unresolved slot does not fall back to a file discovered through that alias.
 - Bridge mesh routes (`load_mod`, `import_mod`, `get_mesh_semantics`,
   `get_semantic_state`) send each texture-variant condition once in
   `condition_table`; the UI expands it at the bridge boundary and treats the
