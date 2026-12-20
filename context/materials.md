@@ -86,7 +86,6 @@ Invalidate on rebinding and restore evidence with mesh state on rollback.
 unavailable inputs. A feature may exist without a broad kind. Explicit kind overrides retain
 precedence and cannot supply missing inputs. Renderers must use live `userData.materialFeatures`,
 check all required maps, and include any shader-affecting inputs in sharing keys before use.
-See [rendering plan](../docs/material-rendering-plan.md).
 
 Verified GIMI faces sample the red and alpha bands of `_FaceSdfMap` through a separate
 linear `light_map` registration and a distinct placeholder. Never prime the ordinary light
