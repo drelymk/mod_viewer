@@ -21,7 +21,8 @@ from ..sections import canonical_var_names, line_source
 from ..toggles import _toggle_entry, extract_toggle_keys
 from .machine import Abort, Machine
 from .program import (
-    MISSING, UNKNOWN, f32, format_value, global_initial_values, parse_key, sscanf_float)
+    MISSING, UNKNOWN, Timestamp, f32, format_value, global_initial_values, parse_key,
+    sscanf_float, state_value)
 
 MAX_PRESSES = 64
 KEY_WORK_BUDGET = 2_000_000
@@ -117,7 +118,7 @@ def _assumptions(sections, mod_globals):
 
 def _moved(before, after):
     return {var for var in set(before) | set(after)
-            if before.get(var, MISSING) != after.get(var, MISSING)}
+            if state_value(before.get(var, MISSING)) != state_value(after.get(var, MISSING))}
 
 
 def _key_cycle(machine, name, start, draw_vars):
@@ -130,10 +131,15 @@ def _key_cycle(machine, name, start, draw_vars):
     machine.work = 0
     st = dict(start)
     seen, states, volatile_all = {}, [], set()
+    down, up = ("down", "up") if spec.key else ("back", "back_up")
     for _ in range(MAX_PRESSES):
-        st, volatile = machine.settle(st, press=name)
+        st, volatile = machine.settle(st, buttons=((name, down),))
+        st, released = machine.settle(st, buttons=((name, up),))
+        volatile |= released
+        if any(isinstance(st[var], Timestamp) for var in volatile):
+            raise Abort("a timestamp still ages between presses")
         volatile_all |= volatile
-        snap = frozenset((var, value) for var, value in st.items()
+        snap = frozenset((var, state_value(value)) for var, value in st.items()
                          if var not in volatile_all)
         if snap in seen:
             cycle = states[seen[snap]:]
@@ -142,27 +148,29 @@ def _key_cycle(machine, name, start, draw_vars):
         states.append(dict(st))
     else:
         raise Abort(f"no repeat within {MAX_PRESSES} presses")
+    moved_from_start = _moved(cycle[0], start)
     changing = sorted(var for var in draw_vars
-                      if len({s.get(var, UNKNOWN) for s in cycle}) > 1
-                      or cycle[0].get(var, UNKNOWN) != start.get(var, UNKNOWN))
+                      if len({state_value(s.get(var, UNKNOWN)) for s in cycle}) > 1
+                      or var in moved_from_start)
     if not changing:
         return [], []
-    if any(s.get(var, UNKNOWN) is UNKNOWN for s in cycle for var in changing):
+    if any(not isinstance(s.get(var), (int, float)) for s in cycle for var in changing):
         raise Abort("draw variables become unknown")
     if volatile_all & set(changing):
         raise Abort("draw variables change every frame")
-    if len({tuple(s[var] for var in changing) for s in cycle}) < 2:
+    if len({tuple(state_value(s[var]) for var in changing) for s in cycle}) < 2:
         return None, None                      # one-state loop: sets fixed values
     # A cycle can also reset other columns to their defaults on every press.
     # They remain part of its tuple even when they never move from rest.
     if spec.type == "cycle":
         changing = sorted(set(changing) | {
             var for var in spec.vars if var in draw_vars
-            and all(s.get(var, UNKNOWN) is not UNKNOWN for s in cycle)})
+            and all(isinstance(s.get(var), (int, float)) for s in cycle)})
     tuples = [tuple(s[var] for var in changing) for s in cycle]
-    here = tuple(start.get(var) for var in changing)
-    if here in tuples:
-        index = tuples.index(here)
+    here = tuple(state_value(start.get(var)) for var in changing)
+    states = [tuple(map(state_value, row)) for row in tuples]
+    if here in states:
+        index = states.index(here)
         tuples = tuples[index:] + tuples[:index]
     return changing, tuples
 
@@ -202,7 +210,7 @@ def simulate_keys(sections, mod_globals=None):
         machine.slice(draw_vars)
         base, volatile = machine.settle(machine.initial())
         if volatile:
-            machine.havoc(volatile)
+            machine.havoc({var for var in volatile if not isinstance(base[var], Timestamp)})
             for var in volatile:
                 base[var] = UNKNOWN
             base, _still = machine.settle(base)
@@ -212,7 +220,7 @@ def simulate_keys(sections, mod_globals=None):
     outcomes = {}
     for name in keys:
         spec = machine.keys[name]
-        if not spec.key and not spec.back:
+        if not spec.key and (spec.type != "cycle" or not spec.back):
             outcomes[name] = ("undecided", "no key binding")
             continue
         if any(var.startswith("\\") for var in machine.key_writes(name)):
@@ -244,7 +252,8 @@ def simulate_keys(sections, mod_globals=None):
                 raise Abort("simulation budget for this INI exhausted")
             machine.work = 0
             try:
-                st, _volatile = machine.settle(dict(base), press=other)
+                button = "down" if machine.keys[other].key else "back"
+                st, _volatile = machine.settle(dict(base), buttons=((other, button),))
                 pressed[other] = (st, _moved(base, st))
             finally:
                 total_work += machine.work
@@ -261,7 +270,7 @@ def simulate_keys(sections, mod_globals=None):
             p.values and not p.run and not p.condition for p in presets)
         uncertain = False
         for other, spec in machine.keys.items():
-            if other == name or spec.type not in ("cycle", "activate") \
+            if other == name or spec.type not in ("cycle", "activate", "hold", "toggle") \
                     or other.casefold() == _RESERVED:
                 continue
             try:
@@ -290,6 +299,8 @@ def _rotations_equal(left, right):
         return False
     if not left:
         return True
+    left = [tuple(map(state_value, row)) for row in left]
+    right = [tuple(map(state_value, row)) for row in right]
     return any(left[i:] + left[:i] == right for i in range(len(left)))
 
 
@@ -327,7 +338,7 @@ def _confirms(static_entry, var_prefix, changing, tuples):
     order, static_rows = known
     # Command-driven cycles can omit bookkeeping that never changes.
     moving = [i for i, var in enumerate(order)
-              if len({row[i] for row in static_rows}) > 1 or var in changing]
+              if len({state_value(row[i]) for row in static_rows}) > 1 or var in changing]
     if not all(order[i] in changing for i in moving):
         return False
     positions = [changing.index(order[i]) for i in moving]

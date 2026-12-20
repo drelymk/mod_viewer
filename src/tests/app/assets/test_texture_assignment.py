@@ -186,24 +186,45 @@ def test_labelled_slots_are_proven_only_between_gapless_named_neighbours(labels,
     assert _labelled_slots(row) == expected
 
 
-def test_only_metadata_proves_the_diffuse_slot():
+@pytest.mark.parametrize("asset_type, component_metadata", [
+    ("GIMI", False),
+    ("ZZMI", False),
+    ("WWMI", True),
+    ("NTE", True),
+])
+@pytest.mark.parametrize("label, role_marker, expected", [
+    ("TextureSlot03", ["Diffuse"], "replacement.dds"),
+    ("TextureSlot03", [], None),
+    ("TextureSlot03Variant001", ["Diffuse"], None),
+    ("TextureExtra01", ["Diffuse"], None),
+    ("Diffuse", [], None),
+])
+def test_only_metadata_proves_the_diffuse_slot(asset_type, component_metadata, label, role_marker, expected):
     from core.geometry.draw_call import SlotTextureBinding
-    from app.assets.enrichment import _apply_slot_hashes
+    from app.assets.enrichment import _apply_slot_hashes, _texture_records
 
-    # Another component's file name must not matter: the binding is authored.
-    bindings = [SlotTextureBinding(0, "ResourceNormal", "Components-3 t=normal.dds"),
-                SlotTextureBinding(3, "ResourceColor", "Components-3 t=color.dds")]
+    entry = {
+        "component_name": "Component01",
+        "texture_hashes": [[[label, ".dds", "aaaaaaaa", None, *role_marker]]],
+    }
+    if component_metadata:
+        entry["index_offset"] = 12
+        raw = {"format": "mod-viewer", "vb0_hash": "11111111", "components": [entry]}
+    else:
+        entry.update(ib="11111111", object_indexes=[12], object_classifications=["A"])
+        raw = [entry]
 
-    def resolve(slot):
-        draw = DrawCall(slot_textures=list(bindings))
-        draw.asset_binding = SimpleNamespace(component_ordinal=4)
-        evidence = [TextureSemanticEvidence("diffuse", "aaaaaaaa", slot=slot)]
-        _apply_slot_hashes(draw, evidence)
-        return draw.texture_default("diffuse")
+    binding = AssetComponentBinding(
+        status="exact", range_status="exact", asset_type=asset_type,
+        geometry_hash="11111111", first_index=12,
+    )
+    draw = DrawCall(slot_textures=[
+        SlotTextureBinding(0, "ResourceAux", "auxiliary.dds"),
+        SlotTextureBinding(3, "ResourceBase", "replacement.dds"),
+    ])
 
-    assert resolve(3) == "Components-3 t=color.dds"
-    # Without Metadata proof no slot is assigned.
-    assert resolve(None) is None
+    _apply_slot_hashes(draw, _texture_records(binding, raw))
+    assert draw.texture_default("diffuse") == expected
 
 
 def test_filter_slots_resolve_onto_metadata_slots_by_runtime_dhash_replay(tmp_path):

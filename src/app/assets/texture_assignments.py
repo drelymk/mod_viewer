@@ -3,12 +3,13 @@
 import json
 import os
 import tempfile
+from collections import Counter
 
 from . import index as asset_index
 from . import paths as asset_paths
 from core.games.registry import is_component_metadata
-from .metadata import entries, texture_role, ROLE_LABELS, authored_roles
-from .texture_rows import (canonical_rows, is_extra, next_extra_label, role_label, row_role,
+from .metadata import entries, texture_role, authored_roles
+from .texture_rows import (canonical_rows, is_extra, next_extra_label, row_role,
                            row_slot, set_role)
 from core.textures import TEXTURE_ROLES
 
@@ -68,12 +69,23 @@ def _store_authored(entry, part, authored):
     entry["texture_assignment_roles"] = {**ranges, str(part.texture_range): sorted(authored)}
 
 
-def _rewrite_component_metadata(part, entry, assignments, root, record):
+def _rewrite(part, entry, assignments, root, record):
     """Move role markers between slot rows; slot labels and row order never change."""
     rows = _row(entry, part.texture_range)
-    current = canonical_rows(rows[part.texture_range])
     metadata_dir = os.path.dirname(_path(root, record, part.metadata_path))
     directory = asset_paths.safe_asset_dir(root, record["path"])
+    component_metadata = is_component_metadata(part.asset_type)
+    original = rows[part.texture_range]
+    if not component_metadata:
+        # A legacy hash-only role can name the exact file the loader resolved.
+        role_counts = Counter(map(row_role, original))
+        original = [
+            [*item, os.path.relpath(part.textures[role].path, metadata_dir).replace(os.sep, "/")]
+            if isinstance(item, list) and len(item) == 3 and item[2]
+            and (role := texture_role(item[0])) in part.textures and role_counts[role] == 1 else item
+            for item in original
+        ]
+    current = canonical_rows(original, component_metadata=component_metadata)
 
     def location(item):
         if len(item) < 4 or not isinstance(item[3], str):
@@ -83,8 +95,9 @@ def _rewrite_component_metadata(part, entry, assignments, root, record):
 
     authored = set(authored_roles(entry, part.texture_range))
     for role, relative in assignments.items():
-        key = texture_role(role_label(role))
-        authored.add(key)
+        if component_metadata and role == "normal_data":
+            role = "normal_map"
+        authored.add(role)
         target = None
         if relative is not None:
             path = asset_paths.safe_asset_path(directory, relative)
@@ -92,8 +105,8 @@ def _rewrite_component_metadata(part, entry, assignments, root, record):
                 raise ValueError("An assigned Asset texture is no longer available.")
             held = [item for item in current if location(item) == os.path.normcase(path)]
             captured = [item for item in held if row_slot(item) is not None]
-            extras = [item for item in held if is_extra(item) and row_role(item) in (None, key)]
-            if len(captured) == 1 and row_role(captured[0]) in (None, key):
+            extras = [item for item in held if is_extra(item) and row_role(item) in (None, role)]
+            if len(captured) == 1 and row_role(captured[0]) in (None, role):
                 target = captured[0]
             elif extras:
                 target = extras[0]
@@ -104,67 +117,11 @@ def _rewrite_component_metadata(part, entry, assignments, root, record):
                           os.path.relpath(path, metadata_dir).replace(os.sep, "/")]
                 current.append(target)
         set_role(current, target, role)
-    # An extra row exists only to carry a chosen role.
-    rows[part.texture_range] = [item for item in current if not is_extra(item) or len(item) > 4]
-    _store_authored(entry, part, authored)
-
-
-def _rewrite(part, entry, assignments, root, record):
-    if is_component_metadata(part.asset_type):
-        return _rewrite_component_metadata(part, entry, assignments, root, record)
-    rows = _row(entry, part.texture_range)
-    original = rows[part.texture_range]
-    metadata_dir = os.path.dirname(_path(root, record, part.metadata_path))
-    directory = asset_paths.safe_asset_dir(root, record["path"])
-    hashes_by_file, legacy_hashes = {}, {}
-    for item in original:
-        if not isinstance(item, list) or len(item) < 3:
-            continue
-        role = texture_role(item[0])
-        native_hash = asset_index.normalize_geometry_hash(item[2])
-        if len(item) == 3 and role and native_hash:
-            legacy_hashes.setdefault(role, set()).add(native_hash)
-        if len(item) > 3 and isinstance(item[3], str) and native_hash:
-            path = asset_paths.safe_asset_path(root, os.path.relpath(os.path.join(metadata_dir, item[3]), root))
-            if path:
-                hashes_by_file.setdefault(os.path.normcase(path), set()).add(native_hash)
-    # A legacy hash belongs only to the source file the loader actually resolved.
-    for role, hashes in legacy_hashes.items():
-        source = part.textures.get(role)
-        if source and len(hashes) == 1:
-            hashes_by_file.setdefault(os.path.normcase(source.path), set()).update(hashes)
-    selected = []
-    authored = set(authored_roles(entry, part.texture_range))
-    for role, relative in assignments.items():
-        label = ROLE_LABELS[role]
-        authored.add(texture_role(label))
-        if relative is None:
-            # Explicit clears prevent legacy filename fallback without claiming a hash.
-            selected.append([label, "", "", None])
-            continue
-        path = asset_paths.safe_asset_path(directory, relative)
-        if not path:
-            raise ValueError("An assigned Asset texture is no longer available.")
-        candidates = hashes_by_file.get(os.path.normcase(path), set())
-        native_hash = next(iter(candidates)) if len(candidates) == 1 else ""
-        selected.append([label, os.path.splitext(path)[1], native_hash,
-                         os.path.relpath(path, metadata_dir).replace(os.sep, "/")])
-    # Retain unedited records exactly; only edited roles lose their old labels.
-    for item in original:
-        if not isinstance(item, list) or len(item) < 3:
-            selected.append(item)
-            continue
-        candidate = list(item)
-        role = texture_role(candidate[0])
-        if role in assignments:
-            if not candidate[2] and (len(candidate) < 4 or not candidate[3]):
-                continue
-            if len(candidate) == 3 and part.textures.get(role):
-                candidate.append(os.path.relpath(part.textures[role].path, metadata_dir).replace(os.sep, "/"))
-            candidate[0] = "TextureCandidate"
-        if candidate not in selected:
-            selected.append(candidate)
-    rows[part.texture_range] = selected
+    # Hash Assets can have legacy textures whose original slots were never recorded.
+    rows[part.texture_range] = [
+        item for item in current
+        if not is_extra(item) or row_role(item) or (not component_metadata and item[2])
+    ]
     _store_authored(entry, part, authored)
 
 

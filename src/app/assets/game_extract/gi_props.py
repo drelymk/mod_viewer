@@ -87,7 +87,7 @@ def admission(client, routed, cancel, hidden):
 
 def captured_payloads(root, record):
     """``payloads(asset, part)`` for GIMI: digests of a captured part's resolved role textures."""
-    roles = set(unity_prop_textures.CAPTURED_ROLES.values())
+    roles = unity_prop_textures.CAPTURED_ROLES
     files = None
 
     def payloads(_asset, captured):

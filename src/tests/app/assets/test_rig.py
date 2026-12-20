@@ -161,6 +161,8 @@ def test_stock_merged_palette_admits_changed_weights_with_full_reference_proof(t
     first = resolve()
     assert first["bone_map"] == {"0": 1, "1": 0, "2": 1}
     assert first["id"] == resolve(digest="e" * 64)["id"] == identity
+    local_source = replace(source, bone_id_namespace="wwmi_merged", require_merged_layout=True)
+    assert resolve(current_source=local_source)["bone_map"] == first["bone_map"]
     shared_source = replace(source, bone_id_offset=2, bone_id_namespace="wwmi_merged")
     other_binding = replace(binding, component_ordinal=1, first_index=18, index_count=3)
     shared = resolve_game_rig(other_binding, shared_source, (0, 1, 2),
@@ -187,6 +189,7 @@ def test_stock_merged_palette_admits_changed_weights_with_full_reference_proof(t
     # a merged or remapped one the Asset's merged palette.
     own = {"0": 1, "1": 0}
     for unproven in ((), layout[1:], (layout[0], layout[0]), ((*layout[0][:4], 3), layout[1])):
+        assert resolve(unproven, local_source) is None
         assert resolve(unproven)["bone_map"] == own
         assert resolve(unproven)["unmapped_bone_ids"] == [2]
         assert resolve_game_rig(other_binding, shared_source, (0, 1, 2), {os.path.normcase(binding.root)}, {},

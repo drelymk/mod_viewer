@@ -563,7 +563,8 @@ def resolve_game_rig(binding, source, bone_ids, enabled_roots, cache, *,
             named = [c for c in rig["components"] if source.bone_id_domain == wwmi_component_domain(
                 c["geometry_hash"], c["first_index"], c["index_count"])]
             bone_map = named[0]["bone_map"] if len(named) == 1 else palette["bone_map"]
-        elif len(profiles) == 1 and not source.blend_remap and not source.vertex_vg_file:
+        elif (len(profiles) == 1 and not source.blend_remap and not source.vertex_vg_file
+              and not source.require_merged_layout):
             bone_map = profiles[0]["bone_map"]
         else:
             family = [item for item in rig.get("wwmi_merged_palette", [])
@@ -579,9 +580,13 @@ def resolve_game_rig(binding, source, bone_ids, enabled_roots, cache, *,
                           and any(p["component_ordinal"] == binding.component_ordinal
                                   and p["vg_offset"] == source.bone_id_offset
                                   and entry(p) in declared for p in family))
+            if source.require_merged_layout and not proven:
+                return None
             # A merged or remapped source indexes the Asset's merged palette whether or not
             # the INI's layout was proven; any other source indexes its component's own palette.
             merged = _merged_family_bone_map(rig, family) if family and (proven or merged_source) else None
+            if source.require_merged_layout and merged is None:
+                return None
             bone_map = merged if merged is not None else palette["bone_map"]
         offset = 0 if merged_source else source.bone_id_offset
         mapping, unmapped = _game_bone_mapping(bone_map, bone_ids, offset)

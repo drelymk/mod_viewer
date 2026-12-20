@@ -33,6 +33,7 @@ from .texture_roles import (
 )
 from .sections import canonical_var_names, line_source
 from .skeleton_programs import TEXTURE_SNAPSHOT_BUILTINS
+from .weight_bindings import OTHER_ENTRY_SECTIONS, WeightBindingProgram
 
 
 _RUN_SKIP_PREFIXES = (
@@ -463,7 +464,7 @@ def _animation_binding_snapshots(authored, history, vertex_histories, candidates
 def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                              animation_vars=None, qualified_vars=None, *,
                              resources=None, condition_aliases=None,
-                             canonical_vars=None):
+                             canonical_vars=None, _unknown_weight_defaults=frozenset()):
     """Scan TextureOverride and CommandList execution state into snapshots."""
     toggle_vars = (gating_vars if gating_vars is not None else
                    gating_var_names(sections))
@@ -478,6 +479,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
     commands = {name: tuple(command for raw in lines
                             if (command := parse_command_line(raw)).text)
                 for name, lines in sections.items()}
+    weight_program = WeightBindingProgram.from_commands(commands, _unknown_weight_defaults)
     alias_map = (condition_aliases if condition_aliases is not None
                  else build_bool_alias_map(sections))
     draw_constants = immutable_draw_constants(sections)
@@ -673,6 +675,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 info["_cur_blend_opacity"] = opacity
         scan_commands(info, cond_stack, visiting, section_name, phase,
                       execution_path, values)
+        if info["_weight_bindings"] and phase == "pre":
+            info["_weight_bindings"].record_pose_bind(section_name)
         info["_cur_blend_opacity"] = outer_opacity
         values.leave_scope(scope)
 
@@ -719,6 +723,10 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             diffuse_history=_effective_role_assignments(
                 info.get("_diffuse_history") or []),
             vertex_resources=dict(info["_cur_vertex_resources"]),
+            weight_vertex_binding=(
+                info["_weight_bindings"].snapshot() if info["_weight_bindings"] else None),
+            weight_pose_bindings=(
+                info["_weight_bindings"].pose_snapshot() if info["_weight_bindings"] else {}),
             auxiliary_maps=aux_snapshot(info),
             texture_provenance=texture_provenance_snapshot(info),
             geometry_match=_guarded_geometry_match(
@@ -740,6 +748,15 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
         )
         ib_phase, ib_scope = info.get("_cur_ib_scope") or (None, None)
         scope = _branch_scope(cond_stack)
+        pose = info.get("_direct_pose")
+        if pose and pose[0] == phase and scope[:len(pose[1])] == pose[1] and pose[3]:
+            authored.weight_pose_bindings.update({"vs-cb4": pose[2], "vs-cb3": pose[3]})
+            # Only use the joined direct VB4 when the same explicit switch
+            # selected the position stream. Never recover an unresolved alias.
+            switch = info.get("_direct_blend_switch")
+            if switch and switch[:2] == pose[:2]:
+                authored.weight_pose_bindings["direct-vb4"] = switch[2]
+                authored.weight_pose_bindings["alternate-vb4"] = switch[3]
         info["auto_draws" if automatic else "draws"].extend(_index_draws_at_join(
             authored, info["index_binding_history"], visibility_vars,
             info["vertex_binding_history"], public_animation_vars,
@@ -768,6 +785,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             if info["src"] is None:
                 info["src"] = line_source(raw)
             low = line.lower()
+            weights = info["_weight_bindings"]
             match_elif = re.match(r"(?:else\s+if|elif)\s+(.*)$", line, re.I)
             if match_elif:
                 if cond_stack:
@@ -780,6 +798,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     frame["branches"].append(line)
                     frame["guard"] = match_elif.group(1)
                     _stream_out_branch(info, frame, False)
+                    if weights:
+                        weights.next_branch(frame, match_elif.group(1))
                     values.next_branch(frame, match_elif.group(1).strip())
                 continue
             if low.startswith("if "):
@@ -790,6 +810,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                          "branches": [line], "guard": line[3:],
                          "ib_rebound": "_cur_ib" in info}
                 values.open(frame, cond_stack, line[3:].strip())
+                if weights:
+                    weights.open(frame, line[3:])
                 _stream_out_enter(info, frame)
                 cond_stack.append(frame)
                 continue
@@ -800,12 +822,16 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     frame["branches"].append(line)
                     frame["guard"] = ""
                     _stream_out_branch(info, frame, True)
+                    if weights:
+                        weights.next_branch(frame, None)
                     values.next_branch(frame)
                 continue
             if low == "endif":
                 if cond_stack:
                     closed = cond_stack.pop()
                     _stream_out_close(info, closed)
+                    if weights:
+                        weights.close(closed)
                     values.close(closed)
                 continue
             # A branch proven dead by values this path already assigned never
@@ -813,6 +839,21 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             if not values.active(cond_stack):
                 continue
             values.assign(line)
+            if weights:
+                weights.assign(line)
+            if low.startswith(("vs-cb4", "vs-cb3")):
+                cb = re.fullmatch(r"vs-cb([34])\s*=\s*(?:ref\s+)?(resource[\w.\\-]+)", low)
+                scope = _branch_scope(cond_stack)
+                pose = info.get("_direct_pose")
+                if not cb:
+                    info.pop("_direct_pose", None)
+                elif cb[1] == "4":
+                    info["_direct_pose"] = (phase, scope, cb[2], None)
+                elif (pose and not pose[3] and pose[0] == phase
+                      and (scope == pose[1] or scope[:-1] == pose[1])):
+                    info["_direct_pose"] = (*pose[:3], cb[2])
+                else:
+                    info.pop("_direct_pose", None)
             if re.match(r"draw\s*=", line, re.I):
                 _stream_out_draw(info, line, cond_stack)
             note_helper_assignment(info["_helper_args"], line)
@@ -964,6 +1005,20 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                                 "scope": _branch_scope(cond_stack)})
                 if slot <= 2 and value and not info[f"vb{slot}"]:
                     info[f"vb{slot}"] = value
+                if slot in (0, 4):
+                    scope = _branch_scope(cond_stack)
+                    if slot == 0:
+                        info.pop("_direct_blend_switch", None)
+                        info["_position_scope"] = (phase, scope)
+                    else:
+                        info.pop("_direct_blend_switch", None)
+                        previous = info.get("_direct_blend")
+                        if (previous and previous[0] == phase and scope and previous[1] == scope[:-1]
+                                and previous[2] and value and info.get("_position_scope") == (phase, scope)
+                                and cond_stack[-1]["traceable"] and len(cond_stack[-1]["branches"]) == 1
+                                and normalize_dnf(cond_stack[-1]["cur"], tracked_vars)):
+                            info["_direct_blend_switch"] = (*previous, value.casefold())
+                        info["_direct_blend"] = (phase, scope, value.casefold() if value else None)
                 info["_cur_vertex_resources"][slot] = value
             match = re.match(r"ib\s*=\s*(?:ref\s+)?(\S+)", line, re.I)
             if match:
@@ -1054,8 +1109,12 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                         info["_texture_checks_unknown"] = True
 
     scanned = _ScannedSections(texture_override_index=texture_override_index)
+    persistent_weight_aliases = set()
     for name, lines in sections.items():
         name_low = name.lower()
+        if weight_program and weight_program.empty and name_low.startswith(OTHER_ENTRY_SECTIONS):
+            persistent_weight_aliases.update(weight_program.empty & weight_program.writes_in(
+                _reachable_execution_sections(sections, name, section_lookup)))
         if not (name_low.startswith("textureoverride")
                 or name_low.startswith("commandlist")):
             continue
@@ -1071,6 +1130,9 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             "_diffuse_chain_key": None, "_diffuse_history": [],
             "_aux_maps": {}, "_texture_provenance": {},
             "_cur_vertex_resources": {},
+            "_weight_bindings": (weight_program.session(
+                _reachable_execution_sections(sections, name, section_lookup),
+                entry=name_low.startswith("textureoverride")) if weight_program else None),
             "_slot_texture_history": {},
             "_filter_texture_history": [],
             "referenced_textures": {},
@@ -1109,10 +1171,16 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
         info.pop("_cur_ib", None)
         info.pop("_cur_blend_opacity", None)
         info.pop("_cur_ib_scope", None)
+        for key in ("_direct_pose", "_direct_blend", "_direct_blend_switch", "_position_scope"):
+            info.pop(key, None)
         info.pop("_join_cache", None)
         info.pop("_so_total", None)
         info.pop("_so_pending", None)
         info.pop("_path_values", None)
+        weights = info.pop("_weight_bindings")
+        if weights and name_low.startswith("textureoverride"):
+            persistent_weight_aliases.update(alias for alias in weight_program.empty
+                                             if weights.state[alias] is not None)
         info["diffuse_variants_at_end"] = _effective_role_assignments(
             info.get("_cur_diffuse_variants") or [])
         info["diffuse_history_at_end"] = _effective_role_assignments(
@@ -1131,6 +1199,16 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 "_diffuse_history", "_aux_maps", "_texture_provenance"):
             info.pop(key, None)
         scanned[name] = info
+    if persistent_weight_aliases:
+        # Empty placeholders stay empty across draws only if each entry point
+        # preserves that invariant. Re-scan with runtime state for leaked aliases.
+        unknown = _unknown_weight_defaults | persistent_weight_aliases
+        if _unknown_weight_defaults:
+            unknown |= weight_program.empty
+        return _scan_sections_for_draws(
+            sections, var_prefix, gating_vars, animation_vars, qualified_vars,
+            resources=resources, condition_aliases=alias_map, canonical_vars=canon,
+            _unknown_weight_defaults=unknown)
     # Only a supported check reached from an authored draw scope establishes
     # explicit execution. Unused helpers cannot disable implicit-only mods.
     explicit_checks = any(

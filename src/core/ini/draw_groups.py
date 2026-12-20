@@ -10,7 +10,7 @@ from ..geometry.buffers import DEFAULT_UV_OFFSET, POSITION_STRIDE, _res_get
 from ..geometry.draw_call import AuthoredDrawCall, DrawCall
 from ..geometry.identity import DrawOccurrence
 from ..geometry.skinning import (resolve_skinning_source, normalize_skinning_source_file, SkinningSource,
-                                 WwmiBlendRemap, wwmi_component_domain)
+                                 WwmiBlendRemap, WwmiForwardPalette, wwmi_component_domain)
 from ..mod_source import DirectoryModSource
 from .draw_resources import (
     _collect_resource_copy_sources, _extract_hash, _ib_index_size,
@@ -23,6 +23,7 @@ from .draw_scan import _buffer_resource_at_draw, _scan_sections_for_draws
 from .effects_mask import mask_bindings_at_draw
 from .sections import ResourceTable, first_source
 from .skeleton_programs import native_component_palettes, merged_skeleton_layouts
+from .skeleton_programs_local import local_skeleton_palettes
 from .concat_palette import concat_palettes
 from .pool_skin import pool_skin_outputs
 from .stream_sets import stream_set_lookup
@@ -53,6 +54,52 @@ def _shader_reader(sections, source):
         data = _read_resource_bytes(path, source) if size is not None and size <= 1024 * 1024 else None
         return data.decode("utf-8", errors="ignore") if data else None
     return read
+
+
+def _local_palette_source(proof, binding, pose_bindings, source, resolve, resources):
+    if not binding or not source or source.encoding not in ("wwmi_u8_4", "wwmi_u8_8"):
+        return None
+    bound = binding[0]
+    if not bound or bound in proof.written_resources:
+        return None
+    forward = proof.forward
+    if proof.binder:
+        selected = pose_bindings.get(proof.binder)
+        if not selected or selected not in (proof.base, proof.proxy):
+            return None
+        if selected == proof.base:
+            forward = None
+    domain = hashlib.sha256(json.dumps(proof.layout).encode()).hexdigest()
+    if not forward:
+        if not _res_get(resources, bound).get("filename"):
+            return None
+        return replace(source, bone_id_namespace="wwmi_merged", bone_id_domain=domain,
+                       vertex_vg_file=None, require_merged_layout=True)
+    info = resolve(forward)
+    width = re.fullmatch(r"(?:DXGI_FORMAT_)?R(16|32)_UINT", str(info.get("format", "")).upper())
+    if not width or not info.get("filename"):
+        return None
+    file, width = info["filename"], int(width[1]) // 8
+    if bound != proof.proxy or not proof.generated:
+        if not _res_get(resources, bound).get("filename"):
+            return None
+        return replace(source, bone_id_namespace="wwmi_merged", bone_id_domain=domain,
+                       vertex_vg_file=None, require_merged_layout=True,
+                       forward_palette=WwmiForwardPalette(file, proof.row, proof.stride, proof.count, width))
+    row, base, reverse, vertex, influences, count, stride = proof.generated
+    reverse_info, vertex_info = resolve(reverse), resolve(vertex)
+    reverse_width = re.fullmatch(r"(?:DXGI_FORMAT_)?R(16|32)_UINT", str(reverse_info.get("format", "")).upper())
+    if (row != proof.row or stride != proof.stride or influences != source.influence_count or not vertex_info.get("filename")
+            or str(vertex_info.get("format", "")).upper().removeprefix("DXGI_FORMAT_") != "R16_UINT"
+            or not reverse_width or not reverse_info.get("filename")
+            or normalize_skinning_source_file(resolve(base).get("filename")) !=
+            normalize_skinning_source_file(source.file)):
+        return None
+    return replace(source, bone_id_namespace="wwmi_vertex_vg", bone_id_domain=domain,
+                   require_merged_layout=True,
+                   vertex_vg_file=vertex_info["filename"], vertex_vg_stride=2 * influences,
+                   blend_remap=WwmiBlendRemap(reverse_info["filename"], file, row, stride,
+                                             proof.count, count, int(reverse_width[1]) // 8, width))
 
 
 def _lookup_component_value(mapping, component):
@@ -335,6 +382,8 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
         resource_source=resource_source, pool_vertices=pool_vertices)
     resource_source = resource_source or DirectoryModSource(".")
     resolve_vertex_info = resolved_buffers["resolve_vertex_info"]
+    local_palettes = (local_skeleton_palettes(sections, _shader_reader(sections, resource_source))
+                      if "merged_skeleton_program" in handlers and not merged_layouts else {})
     history_hashes, history_position_blends = (
         binding_history_palette_sources(sections, resources, section_info, resolve_vertex_info)
         if "binding_history_palette" in handlers else ({}, {}))
@@ -731,6 +780,24 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                 for slot, resource in vertex_resources.items()
                 if resource
             }
+            # The root override decides which game component (and so which
+            # native palette) is bound; nested helpers inherit it unchanged.
+            native_path = tuple(getattr(authored.occurrence, "path", ()) or ())
+            root_section = str(native_path[0][0] if native_path else section_name).casefold()
+            weight_binding = authored.weight_vertex_binding
+            pose = authored.weight_pose_bindings
+            gather = local_palettes.get((root_section, pose.get("vs-cb4"), pose.get("vs-cb3")))
+            if gather and (direct := direct_skinning_resources.get(4)):
+                choices = (pose.get("direct-vb4"), pose.get("alternate-vb4"))
+                if weight_binding is None or (
+                        weight_binding == () and direct.casefold() in choices
+                        and all(key and key not in gather.written_resources
+                                and _res_get(resources, key).get("filename") for key in choices)):
+                    weight_binding = (direct.casefold(),)
+            if weight_binding is not None:
+                direct_skinning_resources.pop(4, None)
+                if weight_binding and weight_binding[0]:
+                    direct_skinning_resources[4] = weight_binding[0]
             remap_resources = dict(global_compute_resources)
             remap_resources.update(authored.skinning_remap_resources)
             skinning_resolution = {
@@ -746,10 +813,14 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                 bone_id_offset=authored.skinning_bone_offset,
                 remap_resources=remap_resources,
                 unformatted_blend=unformatted_blend)
+            if weight_binding == () and skinning_source is None:
+                skinning_error = "ambiguous_skinning_source"
             if skinning_source is not None:
                 skinning_resolution["resolution_source"] = "direct"
             if skinning_source is None and skinning_error is None:
                 occupied_slots = set(vertex_resources)
+                if weight_binding is not None:
+                    occupied_slots.add(4)
                 blend_conditions = _paired_binding_conditions(
                     authored.binding_conditions,
                     _assignment_guard(histories.get("position") or histories.get("blend", []),
@@ -774,10 +845,6 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                 if skinning_source is not None:
                     skinning_resolution["resolution_source"] = \
                         "legacy_component"
-            # The root override decides which game component (and so which
-            # native palette) is bound; nested helpers inherit it unchanged.
-            native_path = tuple(getattr(authored.occurrence, "path", ()) or ())
-            root_section = str(native_path[0][0] if native_path else section_name).casefold()
             concat_proof = concat_proofs.get(root_section)
             if concat_proof and normalize_skinning_source_file(draw.position_file) == concat_proof.position_file:
                 # The draw renders the merged kernel's output, so its Blend IDs
@@ -862,6 +929,14 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                 if proof_error:
                     draw.skinning_source = None
                     draw.skinning_error = proof_error
+            elif local := gather or local_palettes.get(root_section):
+                verified = _local_palette_source(
+                    local, weight_binding, authored.weight_pose_bindings,
+                    draw.skinning_source, resolve_vertex_info, resources)
+                if verified:
+                    draw.skinning_source = verified
+                    draw.skinning_merged_layout = local.layout
+                    skinning_resolution["resolution_source"] = "verified_local_palette"
             native_component = native_components.get(root_section)
             skin = draw.skinning_source
             if (native_component and skin is not None and skinning_resolution["resolution_source"] == "direct"

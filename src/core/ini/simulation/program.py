@@ -34,12 +34,22 @@ class _Unknown:
 
 UNKNOWN = _Unknown()
 MISSING = object()
+_NEGATIVE_ZERO = object()
+
+
+@dataclass(frozen=True, slots=True)
+class Timestamp:
+    """Seconds relative to the latest Present clock sample."""
+
+    offset: float
+
 
 _ASSIGN = re.compile(r"(?:local\s+)?\$([\w\\]+)\s*=\s*(.+)$", re.I)
 _LOCAL = re.compile(r"local\s+\$(\w+)\s*$", re.I)
 _RUN = re.compile(r"run\s*=\s*(.+?)\s*$", re.I)
 _STORE = re.compile(r"store\s*=\s*\$([\w\\]+)", re.I)
-_PARAM = re.compile(r"([xyzw]\d*)\s*=\s*(.+)$", re.I)
+_PARAM_NAME = r"[xyzw]\d*"
+_PARAM = re.compile(rf"({_PARAM_NAME})\s*=\s*(.+)$", re.I)
 _CONST = re.compile(r"(?:global\s+)?(?:persist\s+)?\$(\w+)(?:\s*=\s*(.+))?$", re.I)
 _GLOBAL = re.compile(r"global\s+(?:persist\s+)?\$(\w+)(?:\s*=\s*(.+))?$", re.I)
 _LOCAL_DECL = re.compile(r"(?:(?:pre|post)\s+)?local\s+\$(\w+)", re.I)
@@ -50,7 +60,7 @@ _EFFECT = re.compile(r"(?:draw\w*|ib|vb\d+|this|handling|match_first_index|"
                      r"resource[\w\\.]*)\s*=", re.I)
 _ELIF = re.compile(r"(?:elif|else\s+if)\s+(.+)$", re.I)
 _SSCANF = re.compile(r"\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)")
-_FALSE_WORDS = ("0", "false", "no")
+_FALSE_WORDS = ("0", "false", "no", "off")
 
 COMMAND_ROOTS = ("commandlist", "customshader", "textureoverride", "shaderoverride",
                  "shaderregex", "present", "constants")
@@ -58,14 +68,21 @@ COMMAND_ROOTS = ("commandlist", "customshader", "textureoverride", "shaderoverri
 
 def f32(value):
     """Round to the float32 3DMigoto stores; non-finite values are unknown."""
+    if isinstance(value, Timestamp):
+        return value
     if value is UNKNOWN or not math.isfinite(value):
         return UNKNOWN
-    rounded = struct.unpack("f", struct.pack("f", value))[0]
+    try:
+        rounded = struct.unpack("f", struct.pack("f", value))[0]
+    except OverflowError:
+        return UNKNOWN
     return rounded if math.isfinite(rounded) else UNKNOWN
 
 
 def format_value(value):
     """Shortest text that reads back as the same float32."""
+    if state_value(value) is _NEGATIVE_ZERO:
+        return "-0"
     if float(value).is_integer():
         return str(int(value))
     for digits in range(1, 10):
@@ -73,6 +90,13 @@ def format_value(value):
         if f32(float(text)) == value:
             return text
     return repr(value)
+
+
+def state_value(value):
+    """Preserve the signed zero that XXMI's strict comparisons can observe."""
+    if isinstance(value, float) and value == 0 and math.copysign(1.0, value) < 0:
+        return _NEGATIVE_ZERO
+    return value
 
 
 def sscanf_float(text):
@@ -91,27 +115,58 @@ def split_cycle(text):
 
 # -- expressions ---------------------------------------------------------------
 
-def _binary(fn, zero_guard=False):
-    def op(left, right):
+def truth(value):
+    if value is UNKNOWN or isinstance(value, Timestamp):
+        return UNKNOWN
+    return value != 0
+
+
+def _clock_binary(op, fn, left, right):
+    """Evaluate operations independent of the unknown absolute game uptime."""
+    left_time = isinstance(left, Timestamp)
+    right_time = isinstance(right, Timestamp)
+    if left_time and right_time:
+        if op in ("-", "==", "!=", "<", ">", "<=", ">="):
+            return f32(fn(left.offset, right.offset))
+    elif op == "+" or (op == "-" and left_time):
+        a = left.offset if left_time else left
+        b = right.offset if right_time else right
+        offset = f32(fn(a, b))
+        if offset is not UNKNOWN:
+            return Timestamp(offset)
+    return UNKNOWN
+
+
+def _binary(operator, fn):
+    def evaluate(left, right):
         def run(st):
             a, b = left(st), right(st)
-            if a is UNKNOWN or b is UNKNOWN or (zero_guard and b == 0):
+            if a is UNKNOWN or b is UNKNOWN:
                 return UNKNOWN
-            return fn(a, b)
+            if isinstance(a, Timestamp) or isinstance(b, Timestamp):
+                return _clock_binary(operator, fn, a, b)
+            if operator in ("/", "//", "%") and b == 0:
+                return UNKNOWN
+            return f32(fn(a, b))
         return run
-    return op
+    return evaluate
 
 
 _OPS = {
-    "==": _binary(lambda a, b: float(a == b)), "===": _binary(lambda a, b: float(a == b)),
-    "!=": _binary(lambda a, b: float(a != b)), "!==": _binary(lambda a, b: float(a != b)),
-    "<": _binary(lambda a, b: float(a < b)), ">": _binary(lambda a, b: float(a > b)),
-    "<=": _binary(lambda a, b: float(a <= b)), ">=": _binary(lambda a, b: float(a >= b)),
-    "+": _binary(lambda a, b: a + b), "-": _binary(lambda a, b: a - b),
-    "*": _binary(lambda a, b: a * b),
-    "/": _binary(lambda a, b: a / b, True),
-    "//": _binary(lambda a, b: float(math.floor(a / b)), True),
-    "%": _binary(math.fmod, True),
+    "==": lambda a, b: a == b,
+    "===": lambda a, b: struct.pack("f", a) == struct.pack("f", b),
+    "!=": lambda a, b: a != b,
+    "!==": lambda a, b: struct.pack("f", a) != struct.pack("f", b),
+    "<": lambda a, b: a < b,
+    ">": lambda a, b: a > b,
+    "<=": lambda a, b: a <= b,
+    ">=": lambda a, b: a >= b,
+    "+": lambda a, b: a + b,
+    "-": lambda a, b: a - b,
+    "*": lambda a, b: a * b,
+    "/": lambda a, b: a / b,
+    "//": lambda a, b: math.floor(a / b),
+    "%": math.fmod,
 }
 
 
@@ -128,10 +183,12 @@ def _operand(node, reads):
             name = "@" + text.casefold()     # ini parameter or runtime word (time, ...)
         else:
             value = -value if negative else value
-            return lambda st: value
+            rounded = f32(value)
+            return lambda st: rounded
     reads.add(name)
     if negative:
-        return lambda st: (UNKNOWN if (v := st.get(name, UNKNOWN)) is UNKNOWN else -v)
+        return lambda st: (UNKNOWN if (v := st.get(name, UNKNOWN)) is UNKNOWN
+                           or isinstance(v, Timestamp) else -v)
     return lambda st: st.get(name, UNKNOWN)
 
 
@@ -142,7 +199,7 @@ def _compile(node, reads):
         return _operand(node, reads)
     if isinstance(node, C.Not):
         inner = _compile(node.operand, reads)
-        return lambda st: (UNKNOWN if (v := inner(st)) is UNKNOWN else float(v == 0))
+        return lambda st: (UNKNOWN if (v := truth(inner(st))) is UNKNOWN else float(not v))
     if isinstance(node, (C.And, C.Or)):
         parts = [_compile(part, reads) for part in node.parts]
         decisive = (lambda v: v == 0) if isinstance(node, C.And) else (lambda v: v != 0)
@@ -151,14 +208,14 @@ def _compile(node, reads):
         def junction(st):
             unknown = False
             for part in parts:
-                v = part(st)
+                v = truth(part(st))
                 if v is UNKNOWN:
                     unknown = True
                 elif decisive(v):
                     return result
             return UNKNOWN if unknown else 1.0 - result
         return junction
-    return _OPS[node.op](_compile(node.left, reads), _compile(node.right, reads))
+    return _binary(node.op, _OPS[node.op])(_compile(node.left, reads), _compile(node.right, reads))
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,6 +357,9 @@ class KeySpec:
     spelling: dict = field(default_factory=dict)  # casefolded var -> authored name
     condition: str = ""
     run: str = ""
+    timing: dict = field(default_factory=dict)
+    delay_ms: int = 0
+    release_delay_ms: int = 0
     wrap: bool = True
     smart: bool = True
 
@@ -323,12 +383,18 @@ def parse_key(section, lines):
             spec.type = value.casefold()
         elif low in ("condition", "run"):
             setattr(spec, low, value)
+        elif low in ("transition", "release_transition", "transition_type", "release_transition_type"):
+            spec.timing[low] = value
+        elif low in ("delay", "release_delay"):
+            setattr(spec, low + "_ms", _duration_ms(value, False, ()))
         elif low in ("wrap", "smart"):
             setattr(spec, low, value.casefold() not in _FALSE_WORDS)
         elif lhs.startswith("$"):
             name = lhs[1:].strip()
             spec.vars[name.casefold()] = value
             spec.spelling[name.casefold()] = name
+        elif re.fullmatch(_PARAM_NAME, low):
+            spec.vars["@" + low] = value
     return spec
 
 
@@ -337,12 +403,42 @@ class Preset:
     values: tuple         # ((var, float32 value), ...) for entries that parse
     condition: str
     run: str
+    transition_ms: int
+    release_ms: int
+    transition_type: str
+    release_type: str
 
 
-def presets(spec):
+def _activate_value(text, declared):
+    """XXMI's non-cycle parser needs a whole literal or a static expression."""
+    try:
+        return f32(float(text))
+    except ValueError:
+        expression = compile_expression(text, declared)
+        if expression.valid and not expression.reads:
+            return expression.evaluate({})
+    return UNKNOWN
+
+
+def _duration_ms(text, cycle, declared):
+    if not cycle:
+        value = _activate_value(text, declared)
+        return 0 if value is UNKNOWN else max(-2**31, min(2**31 - 1, int(value)))
+    # The native cycle list reads the leading integer with sscanf("%i").
+    match = re.match(r"\s*([+-]?)(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)", text)
+    if not match:
+        return 0
+    sign, digits = match.groups()
+    value = int(digits, 0 if digits.lower().startswith("0x") else 8 if digits.startswith("0") else 10)
+    return -value if sign == "-" else value
+
+
+def presets(spec, declared):
     """One preset per cycle position (``activate`` and others have one)."""
-    lists = {var: split_cycle(text) for var, text in spec.vars.items()}
+    lists = {var: split_cycle(text) for var, text in spec.vars.items()
+             if var.startswith(("\\", "@")) or var in declared}
     conditions, runs = split_cycle(spec.condition), split_cycle(spec.run)
+    timing = {name: split_cycle(text) for name, text in spec.timing.items()}
 
     def pick(seq, index):
         return seq[min(index, len(seq) - 1)] if seq else ""
@@ -350,17 +446,27 @@ def presets(spec):
     if spec.type != "cycle":
         count, first_only = 1, True
     else:
-        count = max([len(v) for v in lists.values()] + [len(conditions), len(runs), 0])
+        count = max(len(seq) for seq in (*lists.values(), *timing.values(), conditions, runs))
         first_only = False
     out = []
     for index in range(count):
         values = []
         for var, entries in lists.items():
-            parsed = sscanf_float(pick(entries, index))
-            value = UNKNOWN if parsed is None else f32(parsed)
-            if value is not UNKNOWN:
+            if first_only:
+                value = _activate_value(spec.vars[var], declared)
+            else:
+                parsed = sscanf_float(pick(entries, index))
+                value = UNKNOWN if parsed is None else f32(parsed)
+            if value is not UNKNOWN and value != 3.4028234663852886e38:  # FLT_MAX sentinel
                 values.append((var, value))
+        def setting(name):
+            return spec.timing.get(name, "") if first_only else pick(timing.get(name, ()), index)
+
         out.append(Preset(tuple(values),
                           spec.condition if first_only else pick(conditions, index),
-                          spec.run if first_only else pick(runs, index)))
+                          spec.run if first_only else pick(runs, index),
+                          _duration_ms(setting("transition"), not first_only, declared),
+                          _duration_ms(setting("release_transition"), not first_only, declared),
+                          setting("transition_type").casefold(),
+                          setting("release_transition_type").casefold()))
     return out

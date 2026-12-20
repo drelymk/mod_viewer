@@ -57,6 +57,10 @@
   snapshots; an unproven IB stays unresolved. A Blend the guard cannot prove
   follows the guards that bound the draw's rendered Position, then IB, never the
   binder's last-listed alternative.
+- Resolve WWMI Blend slot references at the draw. Mutable named references,
+  explicit nulls and slot saves/restores follow command-list and branch order.
+  Assume null between overrides only when cleanup preserves that state. An
+  unresolved slot does not fall back to a file discovered through that alias.
 - Bridge mesh routes (`load_mod`, `import_mod`, `get_mesh_semantics`,
   `get_semantic_state`) send each texture-variant condition once in
   `condition_table`; the UI expands it at the bridge boundary and treats the
@@ -115,10 +119,10 @@
   carrying that row's hash; no qualifying row leaves the binding unresolved.
   Captured Assets keep only mip 0, so hashes are close, not exact; never widen
   the runtime limit to accept a near miss.
-- The slot-proven WWMI diffuse is the primary-pass row (`TextureSlotNN`) carrying
-  the Diffuse role in the Asset Metadata row; its slot is the row's permanent label.
-  Variant and extra rows never prove a slot. TextureUsage mixes every pass and
-  never decides a slot; it stays diagnostics and candidate hashes.
+- For every Asset format, a primary-pass row (`TextureSlotNN`) carrying the
+  Diffuse role proves the slot when the exact draw's metadata gives one unique
+  diffuse slot. Variant and extra rows never prove a slot. TextureUsage mixes
+  every pass and stays diagnostics and candidate hashes.
 - Filename associations give choices, never roles. Selection (semantic, slot,
   conditional) runs once per draw in authored order, keeping no-mod-diffuse Asset
   eligibility and game-specific normal transport. Asset defaults pick unique files

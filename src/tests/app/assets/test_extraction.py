@@ -107,6 +107,12 @@ def test_zzz_primary_material_and_face_outline_survive_export(tmp_path, kind, ov
     package = extract(analysis, Selection("Asset_001"))
     assert len(package.meshes) == (1 if overlap else 2)
     report = export(package, tmp_path / "exports")
+    folder = Path(report.output) / primary.streams["position"]["hash"]
+    document = json.loads((folder / "hash.json").read_text())
+    rows = document["components"][0]["texture_hashes"][0]
+    expected_roles = {f"TextureSlot{t['slot']:02d}": t["role"] for t in primary.parts[0].textures
+                      if t["role"] in {"Diffuse", "NormalMap", "LightMap", "MaterialMap"}}
+    assert {row[0]: row[4] for row in rows if len(row) == 5} == expected_roles
     root = str(Path(report.output).parent)
     loaded = loader.load_asset_parts("ZZMI", root, index.build_index("ZZMI", root)["assets"][0])
     part = next(p for p in loaded.parts if p.component_name == primary.name)
@@ -286,6 +292,8 @@ def test_draw_texture_candidates_use_verified_bindings_without_inventing_roles(t
     rows = document["components"][0]["texture_hashes"][0]
     assert len(rows) == report.texture_files == 27
     assert {item[2] for item in rows} == {t["hash"] for t in candidates}
+    assert {(item[0], item[2]) for item in rows} == {(t["role"], t["hash"]) for t in candidates}
+    assert all(len(item) == 4 for item in rows)
     details = json.loads(Path(report.report_path).read_text())
     recorded = details["analysis"]["components"][0]["parts"][0]["textures"]
     assert {(t["draw"], t["slot"], t["hash"]) for t in recorded} == expected
@@ -1057,8 +1065,8 @@ def _facial_package(dump, morph_status="reversed_recognized"):
             mesh.component.parts[-1].first += mesh.component.parts[0].count
             mesh.indices.append(list(mesh.indices[0]))
         for part in mesh.component.parts:
-            part.textures = [dict(images[0], role="NormalMap"),
-                             dict(images[1 if number == 1 else 2], role="Diffuse")]
+            part.textures = [dict(images[0], slot=0, role="NormalMap"),
+                             dict(images[1 if number == 1 else 2], slot=1, role="Diffuse")]
             if number > 1:
                 part.textures.append(dict(images[3], role="TextureSlot04", auxiliary=True,
                                           role_confidence="unsupported_face_normal_encoding"))
@@ -1186,7 +1194,7 @@ def test_compact_texture_sharing_preserves_role_and_native_hash_identity(library
     shared = dict(package.meshes[0].component.parts[0].textures[0])
     for mesh in package.meshes[1:]:
         for part in mesh.component.parts:
-            part.textures[1] = dict(shared, role="Diffuse")
+            part.textures[1] = dict(shared, slot=1, role="Diffuse")
     alias = dump / "normal-alias.png"
     alias.write_bytes((dump / shared["file"]).read_bytes())
     package.meshes[2].component.parts[0].textures[0] = dict(
@@ -1207,7 +1215,8 @@ def test_compact_texture_sharing_preserves_role_and_native_hash_identity(library
     for file in asset.rglob("hash.json"):
         for component in json.loads(file.read_text(encoding="utf-8"))["components"]:
             for group in component["texture_hashes"]:
-                for _role, _ext, geometry_hash, filename in group:
+                for slot, _ext, geometry_hash, filename, role in group:
+                    assert (slot, role) in (("TextureSlot00", "NormalMap"), ("TextureSlot01", "Diffuse"))
                     assert geometry_hash in filename
                     assert (file.parent / filename).is_file()
 
@@ -1315,7 +1324,7 @@ def test_exported_payload_collisions_preserve_geometry_and_unknown_candidates(li
             assert all((metadata_file.parent / filename).is_file() for filename in component["ib_files"])
             for textures in component["texture_hashes"]:
                 for texture in textures:
-                    assert len(texture) == 4
+                    assert len(texture) == (4 if texture[0] == "TextureSlot09" else 5)
                     assert (metadata_file.parent / texture[3]).is_file()
 
 

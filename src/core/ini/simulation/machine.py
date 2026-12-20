@@ -3,8 +3,10 @@
 Frame order follows 3DMigoto/XXMI's present loop: the character's draw
 overrides (pre, then post), ``[Present]`` pre, key events (a key's ``run``
 target pre at the press, its post with the queued key post lists), then
-``[Present]`` post. Values are float32; anything the INI cannot decide on
-its own (time, cursor, shader identity) is UNKNOWN. An undecided condition
+``[Present]`` post. Present samples the clock after the draws and advances
+scheduled transitions between input callbacks and queued post lists. Values
+are float32. Offline discovery uses relative timestamps; absolute uptime and
+frame number are available with a supplied frame sample. An undecided condition
 runs every branch it could take and keeps only the values they agree on.
 
 Speed comes from exact reductions only:
@@ -17,12 +19,15 @@ Speed comes from exact reductions only:
   UNKNOWN (``havoc``), so the state settles and the memo can hit.
 """
 
+from . import runtime
 from .program import (
-    COMMAND_ROOTS, MISSING, UNKNOWN, compile_expression, declared_variables, f32,
-    parse_block, parse_key, presets)
+    COMMAND_ROOTS, MISSING, UNKNOWN, Timestamp, compile_expression, declared_variables,
+    f32, parse_block, parse_key, presets, state_value, truth)
 
 MAX_DEPTH = 32
 MAX_SETTLE = 16
+MAX_PENDING_FRAMES = 2048
+FRAME_SECONDS = 0.016
 
 
 class Abort(Exception):
@@ -41,7 +46,7 @@ class Machine:
                 self.blocks[low] = parse_block(lines, low)
         self.keys = {name: parse_key(name, lines) for name, lines in sections.items()
                      if name.casefold().startswith("key")}
-        self.presets = {name: presets(spec) for name, spec in self.keys.items()}
+        self.presets = {name: presets(spec, self.declared) for name, spec in self.keys.items()}
         self.draw_sections = tuple(draw_sections)
         self.draw_types = tuple(draw_types)
         self.assume = dict(assume or {})
@@ -56,6 +61,12 @@ class Machine:
         self._deps = None
         for body in self.blocks.values():
             self._prepare(body)
+        for plist in self.presets.values():
+            for preset in plist:
+                if preset.condition:
+                    self.expression(preset.condition)
+        self.uses_clock = any(expr.reads & {"@time", "@frame_time"}
+                              for expr in self.expressions.values())
 
     # -- compile -------------------------------------------------------------
 
@@ -293,7 +304,7 @@ class Machine:
         if not writes:
             return
         get = st.get
-        key = (target, phase, tuple([get(var, MISSING) for var in inputs]))
+        key = (target, phase, tuple(state_value(get(var, MISSING)) for var in inputs))
         hit = self.memo.get(key)
         if hit is None:
             self.exec(body, st, phase, depth)
@@ -323,7 +334,7 @@ class Machine:
                         self.exec(body, st, phase, depth)
                         break
                     compiled = n["cc"][index]
-                    value = compiled.evaluate(st) if compiled.evaluate else UNKNOWN
+                    value = truth(compiled.evaluate(st)) if compiled.evaluate else UNKNOWN
                     if value is UNKNOWN:
                         self.fork_join(n, index, st, phase, depth)
                         break
@@ -353,7 +364,7 @@ class Machine:
                 skip_possible = False
                 break
             compiled = node["cc"][offset]
-            value = compiled.evaluate(st) if compiled.valid else 1.0
+            value = truth(compiled.evaluate(st)) if compiled.valid else True
             if value is UNKNOWN or value != 0:
                 candidates.append(body)
                 if value is not UNKNOWN:
@@ -385,87 +396,168 @@ class Machine:
             if first is UNKNOWN:
                 same = all(value is UNKNOWN or value is MISSING for value in values)
             else:
-                same = all(value is not UNKNOWN and value is not MISSING and value == first
-                           for value in values)
+                same = all(state_value(value) == state_value(first) for value in values)
             st[var] = first if same else UNKNOWN
 
     # -- frames and keys -----------------------------------------------------
 
-    def initial(self):
+    def initial(self, *, launch_us=None):
         st = dict(self.assume)
+        if launch_us is not None:
+            st.update({"#launch_us": launch_us, "#present_us": 0, "#frame_number": 0,
+                       "@time": 0.0, "@frame_time": 0.0, "@frame_number": 0.0})
+        elif self.uses_clock:
+            st.update({"@time": Timestamp(0.0), "@frame_time": 0.0})
         self.run("constants", st, "pre")
         return st
 
-    def activate(self, preset, st, pending):
+    def allowed(self, preset, st):
         if preset.condition:
             compiled = self.expression(preset.condition)
             if compiled.valid:   # an invalid key condition leaves the key unconditional
-                allowed = compiled.evaluate(st)
+                allowed = truth(compiled.evaluate(st))
                 if allowed is UNKNOWN:
                     raise Abort(f"key condition undecidable: {preset.condition}")
-                if not allowed:
-                    return
-        for var, value in preset.values:
-            st[var] = value
+                return allowed
+        return True
+
+    def activate(self, name, preset, st, pending, age_ms, *, restore=False):
+        if restore:
+            runtime.save_values(st, name, preset.values)
+        runtime.schedule(st, preset.values, preset.transition_ms, preset.transition_type, age_ms)
         if preset.run:
             target = preset.run.casefold()
             self.run(target, st, "pre")
-            pending.append(target)
+            if not restore:
+                pending.append(target)
 
-    def press(self, name, st):
+    def deactivate(self, name, preset, st, age_ms):
+        if runtime.is_active(st, name):
+            saved = runtime.restore_values(st, name)
+            runtime.schedule(st, saved, preset.release_ms, preset.release_type, age_ms)
+            if preset.run:
+                self.run(preset.run.casefold(), st, "post")
+
+    def dispatch(self, name, event, st, pending, age_ms):
         spec = self.keys[name]
         plist = self.presets[name]
-        pending = []
+        if event == "up":
+            if spec.type == "hold":
+                self.deactivate(name, plist[0], st, age_ms)
+            return
         if spec.type == "cycle":
             if not plist:
                 return
             current = int(st.get(spec.slot, -1))
+            step = -1 if event == "back" else 1
             if spec.smart:
                 def matches(preset):
-                    return all(st.get(var, UNKNOWN) is not UNKNOWN and st.get(var) == value
-                               for var, value in preset.values)
+                    uncertain = False
+                    for var, value in preset.values:
+                        actual = runtime.target_value(st, var)
+                        if actual is UNKNOWN or isinstance(actual, Timestamp):
+                            uncertain = True
+                        elif actual != value:
+                            return False
+                    if uncertain:
+                        raise Abort("smart preset resync depends on an unknown value")
+                    return True
+
                 if not (0 <= current < len(plist) and matches(plist[current])):
                     for index, preset in enumerate(plist):
                         if index != current and matches(preset):
                             current = index
                             break
             if current == -1:
-                current = 0
+                current = 0 if step == 1 else len(plist) - 1
             elif spec.wrap:
-                current = (current + 1) % len(plist)
+                current = (current + step) % len(plist)
+            elif 0 <= current + step < len(plist):
+                current += step
             else:
-                current = min(current + 1, len(plist) - 1)
+                return
             st[spec.slot] = float(current)
-            self.activate(plist[current], st, pending)
-        elif spec.type == "activate":
-            self.activate(plist[0], st, pending)
-        else:
+            if self.allowed(plist[current], st):
+                self.activate(name, plist[current], st, pending, age_ms)
+            return
+        if spec.type not in ("activate", "hold", "toggle"):
             raise Abort(f"type = {spec.type} is not simulated")
-        for target in pending:
-            self.run(target, st, "post")
+        preset = plist[0]
+        if not self.allowed(preset, st):
+            return
+        active = runtime.is_active(st, name)
+        if spec.type == "toggle" and active:
+            self.deactivate(name, preset, st, age_ms)
+        else:
+            restores = spec.type == "toggle" or (spec.type == "hold" and not active)
+            self.activate(name, preset, st, pending, age_ms, restore=restores)
 
-    def frame(self, st, press=None):
+    def frame(self, st, press=None, *, events=(), buttons=(), frame_seconds=FRAME_SECONDS,
+              sample: runtime.FrameSample | None = None):
+        """Execute one frame with direct callbacks or sampled button edges."""
+        if (sample is not None) != ("#launch_us" in st):
+            raise ValueError("concrete clock replay needs a launch timestamp and one sample per frame")
         for kind in self.draw_types:
             st["@draw_type"] = kind
             for section in self.draw_sections:
                 self.run(section, st, "pre")
                 self.run(section, st, "post")
         st.pop("@draw_type", None)
+        if sample is not None:
+            st["@time"] = f32(f32(sample.present_us - st["#launch_us"]) / 1_000_000.0)
+            st["@frame_time"] = f32(f32(sample.present_us - st["#present_us"]) / 1_000_000.0)
+            st["#present_us"] = sample.present_us
+            elapsed_ms = sample.update_ms - st.get("#update_ms", sample.input_ms)
+            input_elapsed_ms = sample.input_ms - st.get("#input_ms", sample.input_ms)
+            age_at_update = sample.update_ms - sample.input_ms
+            st["#update_ms"] = sample.update_ms
+            st["#input_ms"] = sample.input_ms
+        else:
+            elapsed_ms = round(frame_seconds * 1000)
+            input_elapsed_ms = elapsed_ms
+            age_at_update = 0
+        if sample is None and self.uses_clock:
+            runtime.rebase_timestamps(st, frame_seconds)
+            st["@time"] = Timestamp(0.0)
+            st["@frame_time"] = f32(frame_seconds)
         self.run("present", st, "pre")
+        pending = []
         if press:
-            self.press(press, st)
+            event = "down" if self.keys[press].key else "back"
+            events = (*events, (press, event))
+        callbacks, delayed = runtime.poll_buttons(st, self.keys, buttons, input_elapsed_ms)
+        for name, event in (*events, *callbacks):
+            self.dispatch(name, event, st, pending, age_at_update - elapsed_ms)
+        transitioning = runtime.update_transitions(st, elapsed_ms)
+        for target in pending:
+            self.run(target, st, "post")
+        if sample is not None:
+            st["#frame_number"] = (st["#frame_number"] + 1) & 0xFFFFFFFF
+            st["@frame_number"] = f32(st["#frame_number"])
         self.run("present", st, "post")
+        return transitioning or delayed
 
-    def settle(self, st, press=None):
+    def settle(self, st, *, buttons=()):
         """Run frames until the state stops changing; return it and the
         variables still changing every frame (clocks and counters)."""
-        self.frame(st, press)
-        history = [dict(st)]
+        pending = self.frame(st, buttons=buttons)
+        frames = 0
+        while pending:
+            frames += 1
+            if frames > MAX_PENDING_FRAMES:
+                raise Abort("delayed input or transition did not settle within the frame budget")
+            # A transition can keep changing even when section memoization hits.
+            self.work += 1
+            if self.work > self.work_budget:
+                raise Abort("work budget exhausted")
+            pending = self.frame(st)
+        history = [{var: state_value(value) for var, value in st.items()}]
         for _ in range(MAX_SETTLE):
             self.frame(st)
-            if st == history[-1]:
+            snapshot = {var: state_value(value) for var, value in st.items()}
+            if snapshot == history[-1]:
                 return st, set()
-            history.append(dict(st))
+            history.append(snapshot)
         volatile = {var for var in st
                     if any(h.get(var) != history[-1].get(var) for h in history[-4:])}
         return st, volatile
