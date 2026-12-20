@@ -471,6 +471,7 @@ export function createCharacterShadowController({
     setMeshes,
     adoptMeshes,
     forgetMeshes,
+    getVisibleMeshes: () => meshes.filter((mesh) => mesh.visible),
     reanchorGround,
     setGroundAnchor,
     invalidateGeometry,

@@ -233,7 +233,13 @@ class Resolver:
             self.metadata[file_key] = digest
         return match if self.metadata[file_key] == match[0]["metadata_sha256"] else None
 
-    def resolve(self, entry, match, blob, files, *, source=None, replacement=False):
+    def _image(self, path, source):
+        if path and path not in self.images:
+            self.images[path] = _fingerprint(path, source)
+        return self.images.get(path)
+
+    def resolve(self, entry, match, blob, files, *, source=None, auxiliary=None):
+        replacement = auxiliary is not None
         if not match or not entry.get("uv") or entry.get("animation_geometry"):
             return
         row, facts = match
@@ -252,34 +258,30 @@ class Resolver:
             return
         if current != row["triangles"] and (not replacement or not _triangles(current) <= _triangles(row["triangles"])):
             return
-        by_digest = {}
-        for key, path in files.items():
-            if not path:
-                continue
-            if path not in self.images:
-                self.images[path] = _fingerprint(path, source)
-            digest = self.images[path]
-            if digest:
-                by_digest.setdefault(digest, []).append(key)
-        maps = {}
-        for name, image in facts["textures"].items():
-            if not image:
-                continue
-            keys = by_digest.get((image["width"], image["height"], image["format"], image["sha256"]), [])
-            expected = next((entry.get(field) for field, prop in _ROLES if prop == name), None)
-            if expected in keys:
-                maps[name] = expected
-            elif len(keys) == 1:
-                maps[name] = keys[0]
-        bindings = {}
+        # Reject changed primaries before reading any optional candidates.
+        expected = {name: (image["width"], image["height"], image["format"], image["sha256"])
+                    for name, image in facts["textures"].items() if image}
+        bindings, maps = {}, {}
         for field, name in _ROLES:
             active = entry.get(field)
             if active:
-                if active != maps.get(name):
+                required = expected.pop(name, None)
+                if not required or self._image(files.get(active), source) != required:
                     return
                 bindings[field] = active
-            elif name == "_MainTex" or (replacement and facts["textures"].get(name)):
+                maps[name] = active
+            elif name == "_MainTex" or (replacement and name in expected):
                 return
+        if expected:
+            by_digest = {}
+            for key, path in (auxiliary if replacement else files).items():
+                digest = self._image(path, source)
+                if digest:
+                    by_digest.setdefault(digest, []).append(key)
+            for name, digest in expected.items():
+                keys = by_digest.get(digest, [])
+                if len(keys) == 1:
+                    maps[name] = keys[0]
         kind, features = classify(facts["floats"], maps, facts["textures"])
         if not features:
             return
@@ -308,9 +310,8 @@ class Resolver:
             original = originals.get(old)
             if not original or not path or new not in registry.sources:
                 break
-            if path not in self.images:
-                self.images[path] = _fingerprint(path, registry.source)
-            if not self.images[path] or self.images[path] != self.images.get(original):
+            digest = self._image(path, registry.source)
+            if not digest or digest != self.images.get(original):
                 break
             proof["bindings"][field] = new
             proof["textures"][name] = new
@@ -325,10 +326,7 @@ class Resolver:
             proof = entry.get("material_features")
             if proof:
                 features = proof["features"]
-                if "face_sdf" in features:
-                    _register_linear_map(proof, root, files, textures, texture_source, "_FaceSdfMap")
-                if proof.get("iris"):
-                    _register_linear_map(proof, root, files, textures, texture_source, "_EyeMaskWithMatcap")
+                _register_face_maps(proof, root, files, textures, texture_source)
                 if "hair_map" in features or "light_map_ao" in features:
                     _register_linear_map(proof, root, files, textures, texture_source, "_LightMapTex")
                 if "normal_b_id" in features:
@@ -362,7 +360,14 @@ def _register_linear_map(proof, root, files, textures, texture_source, prop, rol
         proof["unavailable"].append(prop)
 
 
-def _iris_candidates(built, binding):
+def _register_face_maps(proof, root, files, textures, texture_source):
+    if "face_sdf" in proof["features"]:
+        _register_linear_map(proof, root, files, textures, texture_source, "_FaceSdfMap")
+    if proof.get("iris"):
+        _register_linear_map(proof, root, files, textures, texture_source, "_EyeMaskWithMatcap")
+
+
+def _face_candidates(built, binding):
     # The auxiliary maps must already belong to the registered Asset object.
     # The resolver still requires each native fingerprint and the active mod paint.
     metadata = paths.safe_asset_path(binding.root, binding.metadata)
@@ -390,17 +395,13 @@ def replacements(built, context, texture_source=None):
             continue
         files = {entry[field]: built.material_files.get(entry[field]) for field, _ in _ROLES
                  if entry.get(field)}
-        auxiliary = _iris_candidates(built, binding) if _iris_layers(match[1]["floats"]) else {}
-        files.update(auxiliary)
-        resolver.resolve(entry, match, built.geometry, files, source=context.source, replacement=True)
+        floats = match[1]["floats"]
+        auxiliary = _face_candidates(built, binding) if floats.get("_UseFaceSDF") == 1 or _iris_layers(floats) else {}
+        resolver.resolve(entry, match, built.geometry, files, source=context.source, auxiliary=auxiliary)
         proof = entry.get("material_features")
-        if proof and proof.get("iris"):
-            slots = ["_EyeMaskWithMatcap", "_BaseMatcapTex", *(layer["slot"] for layer in proof["iris"]["layers"])]
-            if all(proof["textures"][slot] in auxiliary for slot in slots):
-                _register_linear_map(proof, binding.root, auxiliary, built.textures, texture_source, "_EyeMaskWithMatcap")
-            else:
-                proof.pop("iris")
         if proof:
+            if auxiliary:
+                _register_face_maps(proof, binding.root, auxiliary, built.textures, texture_source)
             proofs[label] = (entry["identity"]["key"], binding.to_dict(), proof,
                              entry.get("material_kind_evidence"))
     return proofs

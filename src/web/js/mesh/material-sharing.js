@@ -72,6 +72,7 @@ export function packedFeatures(mesh) {
   if (
     materialKindOverride &&
     !(hair && materialKindOverride === 'hair') &&
+    !(has('layered_iris') && materialKindOverride === 'eye') &&
     !(has('face_sdf') && materialKindOverride === 'face') &&
     !((has('shell') || has('crystal')) && materialKindOverride === 'special')
   )

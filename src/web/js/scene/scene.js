@@ -449,7 +449,6 @@ export function translateModel(meshes = [], delta, options = {}) {
 export function adoptModelMeshes(meshes = []) {
   const adopted = cameraFrame.adoptModelMeshes(meshes);
   characterShadowController.adoptMeshes(meshes);
-  viewportRenderPipeline.adoptMeshes(meshes);
   requestRender();
   return adopted;
 }
@@ -460,14 +459,12 @@ export function fitTo(meshes, options) {
     resetOutlineProjectionReference(camera, controls.target);
   }
   characterShadowController.setMeshes(meshes);
-  viewportRenderPipeline.setMeshes(meshes);
   requestRender();
 }
 
 export function forgetModelMeshes(meshes = []) {
   cameraFrame.forgetModelMeshes(meshes);
   characterShadowController.forgetMeshes(meshes);
-  viewportRenderPipeline.forgetMeshes(meshes);
   requestRender();
 }
 
@@ -483,7 +480,7 @@ export function resetEmptyViewport() {
 
 export function resetCharacterShadows() {
   characterShadowController.reset();
-  viewportRenderPipeline.reset();
+  viewportRenderPipeline.setBloomAvailable(false);
 }
 
 /** Seat the shared floor on an applied clip's ground; null restores the rest base. */
@@ -626,7 +623,7 @@ function compileReflections(meshes) {
 // Entering a mirror backdrop: build the shown model's mirror-pass shaders, which a
 // model shown under another backdrop has not; null when there is no model.
 function warmMirrorPass() {
-  const meshes = viewportRenderPipeline.getMeshes().filter((mesh) => mesh.visible);
+  const meshes = characterShadowController.getVisibleMeshes();
   return meshes.length && isRendererAvailable() ? compileReflections(meshes) : null;
 }
 

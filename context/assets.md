@@ -129,6 +129,6 @@ The file is optional, bounded, versioned and contains no file authority. Missing
 evidence leaves the existing preview available. No capture-only inference from names.
 Asset Fill may retain a proven primary texture under a replacement key only when its
 registered DDS top mip matches the cached original format, dimensions and content.
-For a proven replacement iris, auxiliary textures must already be registered under
+For proven replacement faces and irises, auxiliary textures must already be registered under
 the matched Asset metadata directory and match the native fingerprints. The mod's
 active primary bindings must independently pass the usual proof.

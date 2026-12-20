@@ -173,6 +173,24 @@ def test_native_features_survive_matching_asset_fill_and_replacement_only(tmp_pa
     key = proof["textures"]["_FaceSdfMap"]
     assert key == make_texture(str(tmp_path), str(auxiliary), "light_map").key
     assert {candidate.key, key} <= direct["textures"].keys() & restored["textures"].keys()
+
+    def replacement_proof(candidates, registered):
+        data = dict(identity={"key": "draw01"}, pos=entry["pos"], uv=entry["uv"], idx=entry["idx"],
+                    tex_key=entry["tex_key"], light_map_key=entry["light_map_key"])
+        built = SimpleNamespace(meshes={"part": data}, material_bindings={"part": binding}, geometry=blob,
+                                textures={t.key: t.uri for t in registered},
+                                material_files={**inputs, **{t.key: t.path for t in candidates}})
+        current = evidence.replacements(built, SimpleNamespace(source=None))
+        data["asset_binding"] = binding.to_dict()
+        evidence.refresh({"part": data}, current)
+        return data.get("material_features")
+
+    assert replacement_proof([candidate], []) is None
+    assert replacement_proof([candidate], [candidate]) == dict(proof, origin="replacement")
+    outside = asset / auxiliary.name
+    outside.write_bytes(auxiliary.read_bytes())
+    unrelated = make_texture(str(tmp_path), str(outside), None)
+    assert replacement_proof([unrelated], [unrelated]) is None
     slots.pop()
     native["floats"] = {"_SrcBlendMode": 1, "_DstBlendMode": 0, "_BaseMatcapBlendMode": 0,
                         "_BaseMatcapSize": 1.2, "_BaseMatcapIntensity": 0.4,
@@ -198,22 +216,11 @@ def test_native_features_survive_matching_asset_fill_and_replacement_only(tmp_pa
     restored = build_asset_fill_payload(*eye_args, geometry=GeometryBlob())
     assert restored["meshes"]["asset-fill::part"]["material_features"] == proof
 
-    def replace_eyes(registered):
-        data = dict(identity={"key": "draw01"}, pos=entry["pos"], uv=entry["uv"], idx=entry["idx"],
-                    tex_key=entry["tex_key"], light_map_key=entry["light_map_key"])
-        built = SimpleNamespace(meshes={"part": data}, material_bindings={"part": binding}, geometry=blob,
-                                textures={t.key: t.uri for t in registered},
-                                material_files={**inputs, **{t.key: t.path for t in candidates}})
-        current = evidence.replacements(built, SimpleNamespace(source=None))
-        data["asset_binding"] = binding.to_dict()
-        evidence.refresh({"part": data}, current)
-        return data.get("material_features")
-
-    assert replace_eyes(candidates) == dict(proof, origin="replacement")
-    assert replace_eyes(candidates[:-1]) is None
+    assert replacement_proof(candidates, candidates) == dict(proof, origin="replacement")
+    assert replacement_proof(candidates, candidates[:-1]) is None
     native["floats"]["_ParallaxLayer2ParallaxScale"] = 10
     gi_materials.extract(SimpleNamespace(read=read), [], chosen, [component], routes, asset, threading.Event())
-    assert "iris" not in replace_eyes(candidates)
+    assert "iris" not in replacement_proof(candidates, candidates)
     doc["components"] *= 2
     sidecar.write_text(json.dumps(doc))
     assert not resolve(binding, subset)

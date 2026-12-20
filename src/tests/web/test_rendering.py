@@ -589,7 +589,6 @@ def test_emission_bloom_render_graph_lifecycle(module_page):
       const meshes = [plate,contact,emission,transparent];
       scene.add(...meshes,helper);
       const pipeline = createViewportRenderPipeline({renderer,scene,camera});
-      pipeline.setMeshes(meshes);
       const capture = async () => {
         await new Promise(requestAnimationFrame); pipeline.render();
         await renderer.backend.device.queue.onSubmittedWorkDone();
@@ -608,7 +607,7 @@ def test_emission_bloom_render_graph_lifecycle(module_page):
         pipeline.setBloomSuppressedByDebug(false);
         const repeated = await capture();
         const stableMemory = renderer.info.memory.textures === memory;
-        pipeline.reset();
+        pipeline.setBloomAvailable(false);
         const restored = await capture();
         return {direct,bloom,wire,debug,repeated,restored,stableMemory,errors,webgpu:renderer.backend.isWebGPUBackend===true};
       } finally {

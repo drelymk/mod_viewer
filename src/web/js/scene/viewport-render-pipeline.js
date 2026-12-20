@@ -26,7 +26,6 @@ export function createViewportRenderPipeline({ renderer, scene, camera }) {
   bloomPass.setResolutionScale(BLOOM_RESOLUTION_SCALE);
   renderPipeline.outputNode = bloomScenePass.getTextureNode('output').add(bloomPass);
 
-  let meshes = [];
   let bloomEnabled = false;
   let bloomAvailable = false;
   let bloomSuppressedByWireframe = false;
@@ -37,23 +36,6 @@ export function createViewportRenderPipeline({ renderer, scene, camera }) {
   const shouldRenderBloom = () =>
     bloomEnabled && bloomAvailable && !bloomSuppressedByWireframe && !bloomSuppressedByDebug;
   const renderMode = () => (shouldRenderBloom() ? 'bloom' : 'direct');
-  function setMeshes(nextMeshes = []) {
-    meshes = [...new Set(nextMeshes.filter(Boolean))];
-  }
-  function adoptMeshes(nextMeshes = []) {
-    const known = new Set(meshes);
-    const added = nextMeshes.filter((mesh) => mesh && !known.has(mesh));
-    if (added.length) meshes.push(...added);
-    return added;
-  }
-  function forgetMeshes(nextMeshes = []) {
-    const removed = new Set(nextMeshes);
-    meshes = meshes.filter((mesh) => !removed.has(mesh));
-  }
-  function reset() {
-    meshes = [];
-    bloomAvailable = false;
-  }
   function setBloomEnabled(value) {
     const next = value === true;
     const changed = next !== bloomEnabled;
@@ -122,11 +104,6 @@ export function createViewportRenderPipeline({ renderer, scene, camera }) {
   }
   return {
     render,
-    setMeshes,
-    adoptMeshes,
-    forgetMeshes,
-    getMeshes: () => [...meshes],
-    reset,
     getBloomEnabled: () => bloomEnabled,
     setBloomEnabled,
     setBloomAvailable,

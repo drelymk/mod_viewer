@@ -586,9 +586,15 @@ def test_face_frame_tracks_palette_and_resets_without_reading_geometry(module_pa
       mesh.userData.materialKindOverride=null;
       textures._EyeMaskWithMatcap='diffuse::02.dds';
       if (irisKeys(mesh)) throw Error('nonlinear mask');
+      textures._EyeMaskWithMatcap='light_map::02.dds';
       detachBlendLayers(mesh);
       disposeGameMaterial(material); material.dispose();
       const {packedFeatures} = await import('./js/mesh/material-sharing.js');
+      eye.features.push('normal_b_id');
+      textures._BumpMap='normal_map::07.dds';
+      mesh.userData.materialKindOverride='eye';
+      if (!packedFeatures(mesh)?.normalKey) throw Error('matching eye override lost material ID');
+      mesh.userData.materialKindOverride=null;
       const packed = {features:['hair_map','normal_b_id','light_map_ao'],
         textures:{_LightMapTex:'light_map::06.dds',_BumpMap:'normal_map::07.dds'}};
       Object.assign(mesh.userData,{materialKind:'hair',materialFeatures:packed});
