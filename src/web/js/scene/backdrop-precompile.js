@@ -9,7 +9,7 @@
 // shown; the staging scene keeps it cached for later visits. Sky captures compile
 // the same way for PMREMGenerator.fromScene()'s attachments, so a capture only draws.
 //
-// These cover the viewer's direct main pass (AO and bloom render through their
+// These cover the viewer's direct main pass (bloom renders through its
 // own targets), as model precompiles do.
 
 import * as THREE from 'three/webgpu';

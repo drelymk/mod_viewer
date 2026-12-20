@@ -1,10 +1,11 @@
 // Persist viewer controls without serializing model or camera orientation.
 
-import { activeMeshes, toggleSmoothShading, toggleToonShading, toggleWireframe } from '../mesh/visibility.js';
+import { lightingControls, setCharacterLighting } from '../mesh/character-lighting.js';
+import { requestRender } from '../scene/render-scheduler.js';
+import { activeMeshes, toggleSmoothShading, toggleWireframe } from '../mesh/visibility.js';
 import {
   getBloomEnabled,
   setAmbientMotion,
-  setAmbientOcclusionStrength,
   setBloomEnabled,
   setEnvironmentLight,
   setKeyLightIntensity,
@@ -41,7 +42,6 @@ export function initViewerPreferences({ applyEnvironmentPreset, syncToolControls
         syncBloomControl();
       },
     ],
-    toonShading: ['toon-btn', toggleToonShading],
     grid: ['grid-btn', toggleGrid],
     smoothShading: ['shading-btn', toggleSmoothShading],
     navigationGizmo: ['trackball-btn', toggleTrackballGizmo],
@@ -59,8 +59,9 @@ export function initViewerPreferences({ applyEnvironmentPreset, syncToolControls
         applyEnvironmentPreset(value);
       } else if (name === 'textureMode') {
         setTextureDisplayMode(value, activeMeshes);
-      } else if (name === 'ambientOcclusion') {
-        setAmbientOcclusionStrength(value);
+      } else if (Object.hasOwn(lightingControls, name)) {
+        setCharacterLighting(name, value);
+        requestRender();
         syncToolControls();
       } else if (name === 'keyLightIntensity') {
         setKeyLightIntensity(value);

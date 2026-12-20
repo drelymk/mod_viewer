@@ -15,7 +15,7 @@ from . import unity_prop_textures
 from .runtime import ExtractionCancelled, check_cancelled
 
 
-def _passes(reader, row, entries, position, sections, facts, compare):
+def material_pass(reader, row, entries, position, sections, facts, compare):
     """The facts of every material drawing section *position* of one renderer: its own slot, plus every extra
     material when it is the last section."""
     if position >= len(entries):
@@ -25,12 +25,12 @@ def _passes(reader, row, entries, position, sections, facts, compare):
     for slot in slots:
         if not isinstance(entries[slot], dict):
             raise ValueError("A renderer lacks the component's material slot.")
-        _locator, material = reader.material(row, entries[slot], compare)
+        locator, material = reader.material(row, entries[slot], compare)
         floats = (material or {}).get("floats")
         if not isinstance(floats, dict):
             raise ValueError("The material could not be read.")
-        found.append((*facts(floats), material.get("name")))
-    drawn = [fact for fact in found if fact[0] != "shadow"]
+        found.append((facts(floats), locator, material, slot))
+    drawn = [fact for fact in found if fact[0][0] != "shadow"]
     if len(drawn) != 1:
         raise ValueError("The component's material passes are not modeled.")
     return drawn[0]
@@ -49,9 +49,9 @@ def _component_facts(reader, chosen, rows_for, number, count, facts, compare):
             if not isinstance(entries, list):
                 raise ValueError("A renderer's materials could not be read.")
             for position in positions:
-                mode, opacity, depth_write, name = _passes(reader, row, entries, position, len(sections), facts, compare)
-                found.add((mode, opacity, depth_write))
-                names.add(name)
+                value, _, material, _ = material_pass(reader, row, entries, position, len(sections), facts, compare)
+                found.add(value)
+                names.add(material.get("name"))
     if not found:
         raise ValueError("No renderer proves the component's material.")
     if len(found) > 1:

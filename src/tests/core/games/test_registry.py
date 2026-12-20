@@ -391,8 +391,8 @@ def _extraction_fields(backend):
         {"texture_apis": ["rabbitfx"], "material_kind": "cape", "fields": {}}]),
         "material_kind", id="unknown-material-kind"),
     pytest.param(lambda d: d.update(materials=[
-        {"texture_apis": ["rabbitfx"], "fields": {"direct_shadow_model": "made_up"}}]),
-        "made_up", id="unknown-shadow-model"),
+        {"texture_apis": ["rabbitfx"], "fields": {"direct_specular_model": "made_up"}}]),
+        "made_up", id="unknown-specular-model"),
     pytest.param(lambda d: d.update(materials=[
         {"texture_apis": [], "fields": {}}]), "texture_apis", id="empty-texture-apis"),
     pytest.param(lambda d: d.update(modules=[]), "modules", id="modules-not-object"),

@@ -17,6 +17,7 @@ import {
   copyGameMaterialTextures,
   disposeGameMaterial,
 } from './material-profile.js';
+import { irisKeys } from './iris.js';
 import { syncBlendLayers } from './blend-layers.js';
 import { syncLoosePartMaterial } from './loose-parts.js';
 
@@ -49,6 +50,40 @@ function profileId(profile) {
   return id;
 }
 
+export function faceSdfKey(mesh) {
+  const { materialFeatures: proof, materialKind, materialKindOverride } = mesh.userData;
+  const key = proof?.textures?._FaceSdfMap;
+  return mesh.userData.materialProfile?.texture_api === 'gimi' &&
+    materialKind === 'face' &&
+    (!materialKindOverride || materialKindOverride === 'face') &&
+    proof?.features?.includes('face_sdf') &&
+    key?.startsWith('light_map::')
+    ? key
+    : null;
+}
+
+// A proven auxiliary key does not change the user's primary texture choice.
+// Only live evidence can supply it, including after a toggle or semantic refresh.
+export function packedFeatures(mesh) {
+  const { materialFeatures: proof, materialProfile, materialKind, materialKindOverride } = mesh.userData;
+  if (materialProfile?.texture_api !== 'gimi' || !proof?.features) return null;
+  const has = (feature) => proof.features.includes(feature);
+  const hair = has('hair_map') && materialKind === 'hair';
+  if (
+    materialKindOverride &&
+    !(hair && materialKindOverride === 'hair') &&
+    !(has('face_sdf') && materialKindOverride === 'face') &&
+    !((has('shell') || has('crystal')) && materialKindOverride === 'special')
+  )
+    return null;
+  const light = proof.textures?._LightMapTex;
+  const normal = proof.textures?._BumpMap;
+  const lightKey = (hair || has('light_map_ao')) && light?.startsWith('light_map::') ? light : null;
+  const normalKey = has('normal_b_id') && normal?.startsWith('normal_map::') ? normal : null;
+  if (!lightKey && !normalKey) return null;
+  return { lightKey, normalKey, hair: hair && !!lightKey, ao: has('light_map_ao') && !!lightKey };
+}
+
 function sharingKey(mesh, material) {
   const source = material.userData.gameMaterialSource;
   const data = mesh.userData;
@@ -58,6 +93,11 @@ function sharingKey(mesh, material) {
     profileId(source.profile),
     source.fallbackColor ?? null,
     source.hasUv,
+    packedFeatures(mesh),
+    source.iris,
+    irisKeys(mesh),
+    source.faceSdf,
+    faceSdfKey(mesh),
     source.blend ?? null,
     ...INPUT_FIELDS.map((field) => data[field] || null),
     data.normalMapEnabled !== false,

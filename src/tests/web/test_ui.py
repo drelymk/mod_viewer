@@ -1207,8 +1207,8 @@ def test_docks_and_toolbar_auto_hide_until_hovered(viewer):
     page.mouse.move(playback['x'] + playback['width'] / 2, playback['y'] + playback['height'] / 2)
     shown('tool-panel', True)
     shown('animation-playback', True)
-    page.locator('#ao-btn').click()
-    popover = page.locator('#ao-popover')
+    page.locator('#lighting-btn').click()
+    popover = page.locator('#lighting-popover')
     assert popover.is_visible()
     popover.hover()
     page.wait_for_timeout(900)
@@ -1466,8 +1466,8 @@ def test_library_folder_context_menus_open_native_folders_without_loading(viewer
 def test_environment_and_tools_restore_and_save_without_orientation_or_source_edits(viewer):
     settings = {
         'environment': 'sunset', 'wireframe': True, 'outlines': True,
-        'ambientOcclusion': 0.4, 'bloom': True, 'glossy': 50,
-        'toonShading': True, 'grid': False, 'smoothShading': False,
+        'ambientFill': 40, 'bloom': True, 'glossy': 50,
+        'diffuseWrap': 0, 'grid': False, 'smoothShading': False,
         'textureMode': 'diffuse', 'environmentLight': True,
         'keyLightIntensity': 0.75, 'navigationGizmo': False,
     }
@@ -1476,11 +1476,11 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
     sunset = page.locator('#environment-tab-sunset')
     assert sunset.inner_text() == 'Sunset' and sunset.get_attribute('aria-selected') == 'true'
     assert bridge_calls(page, 'preferencesSave') == []
-    for control in ['wire', 'outline', 'toon']:
+    for control in ['wire', 'outline']:
         assert page.locator(f'#{control}-btn').get_attribute('aria-pressed') == 'true'
     for control in ['grid', 'shading', 'trackball']:
         assert page.locator(f'#{control}-btn').get_attribute('aria-pressed') == 'false'
-    assert page.locator('#ao-slider').input_value() == '40'
+    assert page.locator('#lighting-ambientFill').input_value() == '40'
     assert page.locator('#light-slider').input_value() == '100'
     assert page.locator('#light-slider').is_disabled()
     assert page.locator('#environment-light').is_checked()
@@ -1509,7 +1509,7 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
       window.dispatchEvent(new Event('mod-viewer-mesh-state-changed'));
     }""")
     assert page.locator('#bloom-btn').get_attribute('aria-pressed') == 'true'
-    for control in ['wire', 'outline', 'bloom', 'toon', 'grid', 'shading', 'trackball']:
+    for control in ['wire', 'outline', 'bloom', 'grid', 'shading', 'trackball']:
         page.locator(f'#{control}-btn').click()
     page.locator('#environment-tab-default').click()
     page.locator('#texture-btn').click()
@@ -1519,21 +1519,33 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
     assert page.locator('#light-slider').is_enabled()
     assert page.locator('#light-slider').input_value() == '50'
     page.locator('#light-btn').click()
+    page.locator('#lighting-btn').click()
+    lighting = page.get_by_role('dialog', name='Character lighting', exact=True)
+    assert lighting.locator('input').evaluate_all('els => els.map(e => e.valueAsNumber)') == [40, 100, 0, 100, 0, 100, 62]
+    lighting.get_by_label('Shadow tint', exact=True).fill('150')
+    assert lighting.locator('output').nth(3).inner_text() == '150%'
+    lighting.get_by_label('Warmth', exact=True).fill('100')
+    lighting.get_by_role('button', name='Reset').click()
+    assert lighting.locator('input').evaluate_all('els => els.map(e => e.valueAsNumber)') == [100, 100, 0, 100, 28, 100, 62]
+    assert lighting.get_by_role('button', name='Reset').is_disabled()
+    lighting.get_by_label('Ambient fill', exact=True).fill('0')
+    lighting.get_by_label('Warmth', exact=True).fill('65')
+    page.locator('#lighting-btn').click()
     page.evaluate("""() => {
-      for(const id of ['ao-slider','light-slider','glossy-slider']) {
+      for(const id of ['light-slider','glossy-slider']) {
         const slider=document.getElementById(id); slider.value='0';
         slider.dispatchEvent(new Event('input',{bubbles:true}));
         slider.dispatchEvent(new Event('change',{bubbles:true}));
       }
     }""")
     page.wait_for_function("""() => Object.keys(Object.assign({}, ...window.__bridge.calls
-      .filter(call => call.name === 'preferencesSave').map(call => call.args[0]))).length === 13""")
+      .filter(call => call.name === 'preferencesSave').map(call => call.args[0]))).length === 15""")
     patches = bridge_calls(page, 'preferencesSave')
     saved = {name: value for args in patches for name, value in args[0].items()}
     expected = {
         'environment': 'default', 'wireframe': False, 'outlines': False,
-        'ambientOcclusion': 0, 'bloom': False, 'glossy': 0,
-        'toonShading': False, 'grid': True, 'smoothShading': True,
+        'ambientFill': 0, 'warmth': 65, 'shadowTint': 100, 'bloom': False, 'glossy': 0,
+        'diffuseWrap': 28, 'grid': True, 'smoothShading': True,
         'textureMode': 'all', 'keyLightIntensity': 0, 'environmentLight': False, 'navigationGizmo': True,
     }
     assert saved == expected
@@ -1549,7 +1561,8 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
     assert page.locator('#environment-tab-sunset').get_attribute('aria-selected') == 'false'
     assert page.locator('#grid-btn').get_attribute('aria-pressed') == 'true'
     assert page.locator('#wire-btn').get_attribute('aria-pressed') == 'false'
-    assert page.locator('#ao-slider').input_value() == '0'
+    assert page.locator('#lighting-ambientFill').input_value() == '0'
+    assert page.locator('#lighting-warmth').input_value() == '65'
     assert page.locator('#light-slider').input_value() == '0'
     assert page.locator('#light-slider').is_enabled()
     assert not page.locator('#environment-light').is_checked()
@@ -1586,10 +1599,21 @@ def test_toolbar_groups_environment_tabs_and_weight_rig_sections(viewer):
     page.wait_for_function('window.modViewer.getEnvironmentPreset().id === "indoor"')
     assert tabs.nth(2).get_attribute('aria-selected') == 'true'
 
-    page.locator('#ao-btn').click()
-    assert page.locator('#ao-popover').is_visible()
+    page.locator('#lighting-btn').click()
+    popover = page.locator('#lighting-popover')
+    assert popover.is_visible()
+    original_size = page.viewport_size
+    page.set_viewport_size({'width': 800, 'height': 360})
+    page.wait_for_function("""() => {
+      const panel = document.getElementById('lighting-popover');
+      const rect = panel.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight
+        && panel.scrollWidth <= panel.clientWidth;
+    }""")
+    popover.get_by_label('Self-shadow strength').scroll_into_view_if_needed()
+    page.set_viewport_size(original_size)
     page.keyboard.press('Escape')
-    assert page.locator('#ao-popover').is_hidden()
+    assert page.locator('#lighting-popover').is_hidden()
 
     label = page.locator('.open-disabled-toggle')
     assert label.is_visible()

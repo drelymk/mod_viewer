@@ -25,7 +25,7 @@ from app.mods.texture_save.service import save_texture_color
 from core.textures.profiles import texture_profile_for
 from core.games.registry import asset_types
 
-from app.assets import folders as asset_folders
+from app.assets import folders as asset_folders, material_evidence
 from app.assets.rig import resolve_game_rig, unmapped_joint_fallback
 from app.mods import loader as mod_loader
 from app.bridge import mesh_edit
@@ -41,6 +41,7 @@ class ModPreview:
         self._animations = AnimationSessions()
         self._active_mesh_keys = {}
         self._skinning_manifests = {}
+        self._material_proofs = {}
         self._current_model_folder = None
         self._last_weight_blob_bytes = 0
         self._model_generation = 0
@@ -98,6 +99,7 @@ class ModPreview:
         context = mod_loader.ModLoadContext(
             folder_path, metadata=saved_metadata, ini=snapshot,
             revision=edit_session.current_revision(folder_path))
+        context.material_proofs = self._material_proofs.get(folder_path, {})
         context.buffer_overrides = edit_session.ib_overrides_for(folder_path)
         if defer_assets:
             context.asset_folder_loader = self._load_asset_folders
@@ -128,6 +130,7 @@ class ModPreview:
             self._current_model_folder = None
             self._active_mesh_keys.clear()
             self._skinning_manifests.clear()
+            self._material_proofs.clear()
             self._last_weight_blob_bytes = 0
         for url in pending:
             server.release_geometry(url)
@@ -223,6 +226,7 @@ class ModPreview:
                 publication.discard()
                 self._active_mesh_keys.pop(folder_path, None)
                 self._skinning_manifests.pop(folder_path, None)
+                self._material_proofs.pop(folder_path, None)
                 return result
 
             if context.texture_rules is not None:
@@ -249,12 +253,15 @@ class ModPreview:
                 texture_source=publication.register,
                 texture_profile=game_metadata.get("id"),
                 source=getattr(context, "source", None))
+            for entry in result.get("meshes", {}).values():
+                material_evidence.invalidate_changed(entry)
             controls = result.setdefault("controls", {})
             metadata.hydrate_present(folder_path, controls.get("present"),
                                      saved_metadata)
             server.publish_payload_geometry(result, geometry)
             publication.commit()
             self._active_mesh_keys[folder_path] = set(result.get("meshes", {}))
+            self._material_proofs[folder_path] = getattr(context, "material_proofs", {})
             self._skinning_manifests[folder_path] = dict(
                 getattr(context, "skinning_manifest", {}) or {})
             with self._model_state_lock:
@@ -264,11 +271,13 @@ class ModPreview:
             publication.discard()
             self._active_mesh_keys.pop(folder_path, None)
             self._skinning_manifests.pop(folder_path, None)
+            self._material_proofs.pop(folder_path, None)
             return {"error": str(error)}
         except Exception:
             publication.discard()
             self._active_mesh_keys.pop(folder_path, None)
             self._skinning_manifests.pop(folder_path, None)
+            self._material_proofs.pop(folder_path, None)
             raise
 
     def get_present_state(self, folder_path):

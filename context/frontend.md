@@ -120,7 +120,7 @@
   intensity 0 for none). three caches a layout function's code from the first shader that
   uses it, in another declaration order, so a backdrop gets a throwaway node build before
   its staged compile, or the shown one misses the pipeline cache. Staging covers the direct
-  main pass only; AO and bloom build their backdrop on first draw.
+  main pass only. Bloom builds its backdrop on first draw.
 - The outdoor presets' lawn is the one environment geometry: a static blade mesh
   (`grass-field.js`) in model-size units on the locked ground frame, added hidden at
   startup so presets never change scene children, shown only once its shaders

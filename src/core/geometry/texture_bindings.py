@@ -18,6 +18,7 @@ class TextureRegistry:
         self.texture_source = texture_source
         self.source = source
         self._sources = {}
+        self.material_files = {}
         self._keys = {}
         self._paths = {}
 
@@ -48,6 +49,7 @@ class TextureRegistry:
         if key and key not in self._sources:
             value = self.texture_source(path, role) if self.texture_source else None
             self._sources[key] = value or ""
+            self.material_files[key] = path
         return key
 
     @property

@@ -51,8 +51,9 @@ To hide one INI of a multi-INI mod, right-click its header in `Meshes` and choos
 **Viewport.** Left-drag orbits, right-drag pans, scroll zooms. The toolbar groups
 its tools into:
 
-- **Display:** wireframe, outlines, smooth shading, `Toon shadows`, grid, `Glossy
-  materials` and `Ambient occlusion` (0–100%), the texture filter (`All maps`,
+- **Display:** wireframe, outlines, smooth shading, grid, `Glossy materials`,
+  `Character lighting` (ambient and camera fill, warmth, shadow tint, light wrap,
+  highlight compression and self-shadow strength), the texture filter (`All maps`,
   `Diffuse and NormalMap`, `Diffuse only`, `No textures`) and `Emission bloom`
   when a GlowMap is found.
 - **Lighting:** `Key light` intensity, plus environments `Default`, `Studio`,

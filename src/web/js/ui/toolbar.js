@@ -1,14 +1,14 @@
 // Toolbar controls that only coordinate DOM state and viewer-wide controls.
 
+import { lighting, lightingControls, setCharacterLighting } from '../mesh/character-lighting.js';
+import { requestRender } from '../scene/render-scheduler.js';
 import { activeMeshes } from '../mesh/visibility.js';
 import { ENVIRONMENT_PRESETS } from '../scene/environment.js';
 import {
   ENVIRONMENT_APPLIED_EVENT,
-  getAmbientOcclusionStrength,
   getEnvironmentPreset,
   getKeyLightIntensity,
   isEnvironmentLightEnabled,
-  setAmbientOcclusionStrength,
   setEnvironmentLight,
   setEnvironmentPreset,
   setKeyLightIntensity,
@@ -18,7 +18,6 @@ import { getGlossyLevel, getTextureDisplayMode, setGlossyLevel, setTextureDispla
 import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
 
 const $ = (id) => document.getElementById(id);
-const AO_MAX_STRENGTH = 1;
 
 /** Centre a fixed popover above its button, clamped to the viewport. */
 function positionPopover(popover, button) {
@@ -32,16 +31,6 @@ function positionPopover(popover, button) {
   const top = Math.max(gutter, buttonRect.top - popoverRect.height - gutter);
   popover.style.left = `${left}px`;
   popover.style.top = `${top}px`;
-}
-
-function normalizeAmbientOcclusionLevel(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return 0;
-  return Math.min(100, Math.max(0, Math.round(number)));
-}
-
-function strengthToAmbientOcclusionLevel(value) {
-  return normalizeAmbientOcclusionLevel((Number(value) / AO_MAX_STRENGTH) * 100);
 }
 
 function normalizeKeyLightLevel(value) {
@@ -122,16 +111,14 @@ export function initEnvironmentControl(onChange = () => {}) {
 export function initToolPopovers(onChange = () => {}) {
   const textureButton = $('texture-btn');
   const lightButton = $('light-btn');
-  const aoButton = $('ao-btn');
+  const lightingButton = $('lighting-btn');
   const glossyButton = $('glossy-btn');
   const texturePopover = $('texture-popover');
   const lightPopover = $('light-popover');
-  const aoPopover = $('ao-popover');
+  const lightingPopover = $('lighting-popover');
   const glossyPopover = $('glossy-popover');
   const glossySlider = $('glossy-slider');
   const glossyValue = $('glossy-value');
-  const aoSlider = $('ao-slider');
-  const aoValue = $('ao-value');
   const lightSlider = $('light-slider');
   const environmentLight = $('environment-light');
   const lightValue = $('light-value');
@@ -143,35 +130,63 @@ export function initToolPopovers(onChange = () => {}) {
   const closeAll = () => {
     close(texturePopover);
     close(lightPopover);
-    close(aoPopover);
+    close(lightingPopover);
     close(glossyPopover);
     textureButton?.setAttribute('aria-expanded', 'false');
     lightButton?.setAttribute('aria-expanded', 'false');
-    aoButton?.setAttribute('aria-expanded', 'false');
+    lightingButton?.setAttribute('aria-expanded', 'false');
     glossyButton?.setAttribute('aria-expanded', 'false');
     activeToolPopover = null;
   };
 
-  const updateAmbientOcclusionControl = (value) => {
-    const level = normalizeAmbientOcclusionLevel(value);
-    if (aoSlider) aoSlider.value = String(level);
-    if (aoValue) {
-      aoValue.value = `${level}%`;
-      aoValue.textContent = `${level}%`;
+  const rows = [];
+  for (const [name, { initial, max }] of Object.entries(lightingControls)) {
+    const row = document.createElement('div');
+    row.className = 'range-control-row';
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.id = `lighting-${name}`;
+    slider.className = 'range-control-slider';
+    slider.min = '0';
+    slider.max = String(max);
+    const label = document.createElement('label');
+    label.htmlFor = slider.id;
+    const output = document.createElement('output');
+    output.htmlFor.add(slider.id);
+    output.className = 'range-control-value';
+    row.append(label, output);
+    $('lighting-controls').append(row, slider);
+    rows.push({ name, initial, slider, label, output });
+    slider.addEventListener('input', () => applyLighting(name, slider.valueAsNumber, false));
+    slider.addEventListener('change', () => applyLighting(name, slider.valueAsNumber, true));
+  }
+  function updateLightingControls() {
+    const title = t('render.characterLighting');
+    lightingButton.title = title;
+    lightingButton.setAttribute('aria-label', title);
+    let changed = false;
+    for (const { name, initial, slider, label, output } of rows) {
+      const value = Math.round(lighting[name].value * 100);
+      label.textContent = t(`render.${name}`);
+      slider.value = String(value);
+      output.value = `${value}%`;
+      slider.setAttribute('aria-valuetext', output.value);
+      changed ||= value !== initial;
     }
-    aoButton?.classList.toggle('active', level === 100);
-    aoButton?.classList.toggle('partial', level > 0 && level < 100);
-    const label = t('render.ambientOcclusion', { level });
-    aoButton?.setAttribute('aria-label', label);
-    if (aoButton) aoButton.title = label;
-    return level;
-  };
-
-  const applyAmbientOcclusionLevel = (value) => {
-    const level = normalizeAmbientOcclusionLevel(value);
-    setAmbientOcclusionStrength((level / 100) * AO_MAX_STRENGTH);
-    return updateAmbientOcclusionControl(strengthToAmbientOcclusionLevel(getAmbientOcclusionStrength()));
-  };
+    lightingButton.classList.toggle('active', changed);
+    $('lighting-reset').disabled = !changed;
+  }
+  function applyLighting(name, value, persist) {
+    setCharacterLighting(name, value);
+    updateLightingControls();
+    requestRender();
+    onChange(name, value, { persist });
+  }
+  $('lighting-reset').addEventListener('click', () => {
+    for (const { name, initial, slider } of rows) {
+      if (slider.valueAsNumber !== initial) applyLighting(name, initial, true);
+    }
+  });
 
   const updateGlossyControl = () => {
     const level = getGlossyLevel();
@@ -265,17 +280,17 @@ export function initToolPopovers(onChange = () => {}) {
     (lightSlider?.disabled ? environmentLight : lightSlider)?.focus();
   }
 
-  function toggleAmbientOcclusionPopover() {
-    if (!aoPopover) return;
-    const wasOpen = !aoPopover.hidden;
+  function toggleLightingPopover() {
+    if (!lightingPopover) return;
+    const wasOpen = !lightingPopover.hidden;
     closeAll();
     if (wasOpen) return;
-    updateAmbientOcclusionControl(strengthToAmbientOcclusionLevel(getAmbientOcclusionStrength()));
-    aoPopover.hidden = false;
-    aoButton?.setAttribute('aria-expanded', 'true');
-    activeToolPopover = { popover: aoPopover, button: aoButton };
-    positionPopover(aoPopover, aoButton);
-    aoSlider?.focus();
+    updateLightingControls();
+    lightingPopover.hidden = false;
+    lightingButton?.setAttribute('aria-expanded', 'true');
+    activeToolPopover = { popover: lightingPopover, button: lightingButton };
+    positionPopover(lightingPopover, lightingButton);
+    rows[0].slider.focus();
   }
 
   function toggleGlossyPopover() {
@@ -293,15 +308,15 @@ export function initToolPopovers(onChange = () => {}) {
 
   textureButton?.setAttribute('aria-haspopup', 'menu');
   lightButton?.setAttribute('aria-haspopup', 'dialog');
-  aoButton?.setAttribute('aria-haspopup', 'dialog');
+  lightingButton?.setAttribute('aria-haspopup', 'dialog');
   glossyButton?.setAttribute('aria-haspopup', 'dialog');
   textureButton?.setAttribute('aria-expanded', 'false');
   lightButton?.setAttribute('aria-expanded', 'false');
-  aoButton?.setAttribute('aria-expanded', 'false');
+  lightingButton?.setAttribute('aria-expanded', 'false');
   glossyButton?.setAttribute('aria-expanded', 'false');
   const syncToolControls = () => {
     updateGlossyControl();
-    updateAmbientOcclusionControl(strengthToAmbientOcclusionLevel(getAmbientOcclusionStrength()));
+    updateLightingControls();
     updateKeyLightControl();
   };
   syncToolControls();
@@ -323,7 +338,7 @@ export function initToolPopovers(onChange = () => {}) {
     updateKeyLightControl();
     onChange('environmentLight', environmentLight.checked);
   });
-  aoButton?.addEventListener('click', toggleAmbientOcclusionPopover);
+  lightingButton?.addEventListener('click', toggleLightingPopover);
   glossyButton?.addEventListener('click', toggleGlossyPopover);
   glossySlider?.addEventListener('input', () => {
     setGlossyLevel(glossySlider.value, activeMeshes);
@@ -339,22 +354,14 @@ export function initToolPopovers(onChange = () => {}) {
     applyKeyLightLevel(lightSlider.value);
     onChange('keyLightIntensity', getKeyLightIntensity(), { persist: false });
   });
-  aoSlider?.addEventListener('input', () => {
-    applyAmbientOcclusionLevel(aoSlider.value);
-    onChange('ambientOcclusion', getAmbientOcclusionStrength(), { persist: false });
-  });
   lightSlider?.addEventListener('change', () => {
     applyKeyLightLevel(lightSlider.value);
     onChange('keyLightIntensity', getKeyLightIntensity());
   });
-  aoSlider?.addEventListener('change', () => {
-    applyAmbientOcclusionLevel(aoSlider.value);
-    onChange('ambientOcclusion', getAmbientOcclusionStrength());
-  });
   document.addEventListener('click', (event) => {
     if (
       event.target.closest(
-        '#texture-btn, #texture-popover, #light-btn, #light-popover, #ao-btn, #ao-popover, #glossy-btn, #glossy-popover',
+        '#texture-btn, #texture-popover, #light-btn, #light-popover, #lighting-btn, #lighting-popover, #glossy-btn, #glossy-popover',
       )
     ) {
       return;

@@ -1500,7 +1500,8 @@ def test_install_replaces_optional_opacity_and_object_folder_files_together(tmp_
     (asset / "ObjectA").mkdir(parents=True)
     (asset / "ObjectA/Metadata.json").write_bytes(b"old metadata")
     (asset / "Opacity.json").write_bytes(b"old opacity")
-    assert "Opacity.json" in sidecar_revision(asset)
+    (asset / "Materials.json").write_bytes(b"old materials")
+    assert {"Opacity.json", "Materials.json"} <= sidecar_revision(asset).keys()
 
     def stage(name, opacity, files=()):
         directory = tmp_path / name
@@ -1510,6 +1511,7 @@ def test_install_replaces_optional_opacity_and_object_folder_files_together(tmp_
             (output / file).write_bytes(b"new")
         if opacity:
             (output / "Opacity.json").write_bytes(opacity)
+            (output / "Materials.json").write_bytes(b"materials " + opacity)
         for file in files:
             (output / "AssetFiles" / file).parent.mkdir(parents=True, exist_ok=True)
             (output / "AssetFiles" / file).write_bytes(b"new " + file.encode())
@@ -1519,10 +1521,12 @@ def test_install_replaces_optional_opacity_and_object_folder_files_together(tmp_
     (asset / "GameTextures/old.dds").write_bytes(b"old texture")
     install_package(asset, *reversed(stage("without", None)))
     assert (asset / "Opacity.json").read_bytes() == b"old opacity" and (asset / "GameTextures/old.dds").is_file()
+    assert (asset / "Materials.json").read_bytes() == b"old materials"
     # A new Opacity.json sets an older extraction's texture folder aside; staged files land in their object folder.
     directory, output = stage("with", b"new opacity", ("ObjectA/Metadata.json", "ObjectA/T_Glass_D-1.dds"))
     install_package(asset, output, directory)
     assert (asset / "Opacity.json").read_bytes() == b"new opacity" and not (asset / "GameTextures").exists()
+    assert (asset / "Materials.json").read_bytes() == b"materials new opacity"
     assert (asset / "ObjectA/Metadata.json").read_bytes() == b"new ObjectA/Metadata.json"
     assert (asset / "ObjectA/T_Glass_D-1.dds").read_bytes() == b"new ObjectA/T_Glass_D-1.dds"
     assert (directory / "previous/GameTextures/old.dds").read_bytes() == b"old texture"

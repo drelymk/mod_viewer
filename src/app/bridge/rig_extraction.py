@@ -9,7 +9,7 @@ import uuid
 
 import webview
 
-from app.assets import opacity as asset_opacity
+from app.assets import material_evidence, opacity as asset_opacity
 from app.assets import paths as asset_paths
 from app.assets.game_extract import backends, nte_runtime
 from app.assets.game_extract.component_textures import ASSET_FILES
@@ -19,7 +19,7 @@ from app.settings import config, game_folders
 
 _OUTPUTS = ("Rig.json", "Animation", "RigExtraction.json")
 # Written only by games whose rig extraction reads component materials; an Asset that already has one keeps it otherwise.
-_OPTIONAL_OUTPUTS = (asset_opacity.FILENAME,)
+_OPTIONAL_OUTPUTS = (asset_opacity.FILENAME, material_evidence.FILENAME)
 # Older extractions kept game textures in this folder; a new Opacity.json, whose textures live in the object
 # folders, sets it aside.
 _RETIRED = "GameTextures"

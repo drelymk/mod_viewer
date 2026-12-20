@@ -32,6 +32,7 @@ from app.mods.controls import (
     load_present_state,  # noqa: F401
     unwired_pending_sections,  # noqa: F401
 )
+from app.assets import material_evidence
 from app.mods.enrichment import _register_material_profile
 
 
@@ -54,6 +55,7 @@ class ModLoadContext:
     # rules its analysis produced, so Asset Fill need not analyse again.
     revision: int | None = None
     texture_rules: tuple | None = None
+    material_proofs: dict = field(default_factory=dict)
 
     def __post_init__(self):
         if not isinstance(self.ini, ModIniSnapshot):
@@ -175,6 +177,7 @@ def _mesh_semantic_projection(parsed, context, active_mesh_keys=None):
         detected, "asset_enrichment").enrich(parsed, context)
     mesh_payload = load_modules.resolve(detected, "mesh_build").semantics(
         parsed, context, active_mesh_keys=active_mesh_keys)
+    material_evidence.refresh(mesh_payload, context.material_proofs)
     # Keep semantic refresh on the same authoritative material-resolution
     # chain as a full model load. Viewer-only choices affect evidence here but
     # never edit the source INI.
@@ -297,6 +300,7 @@ def load_mod(folder_path=None, overrides=None, pending_new_sections=None, *,
         context.skinning_manifest = getattr(
             built, "skinning_manifest", None) or {}
 
+        context.material_proofs = material_evidence.replacements(built, context, texture_source)
         # Viewer-only material choices are hydrated into the same evidence
         # field used by the classifier. This never edits the source INI.
         from .metadata import hydrate_component_material_kinds

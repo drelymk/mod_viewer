@@ -129,7 +129,7 @@ const atmosphereAccent = (atmosphere) => ({
  *   them. Atmosphere zenith/horizon colours approximate the scattering sky.
  * - accent: preset light, positioned relative to the model target.
  * - rim: tint and strength scale for the materials' viewer rim, so silhouettes
- *   pick up the backdrop instead of a separate directional (toon) light, and
+ *   pick up the backdrop instead of a separate directional light, and
  *   optionally the direction of the light it wraps (default: lightDirection).
  * - key: the colour the movable key light leans toward (the preset's sun, moon
  *   or room light); its brightness and position stay the viewer's.
@@ -174,7 +174,7 @@ const PRESET_DEFINITIONS = deepFreeze({
     shadow: { sun: 0.47 },
     lights: { ambient: 0.32, hemisphere: 0.36 },
     // Broad neutral IBL lifts faces and fabric without adding a competing
-    // toon boundary beside the movable inspection key.
+    // light source beside the movable inspection key.
     ibl: { intensity: 0.85, ambient: 0.1, hemisphere: 0.23 },
     backdrop: { spill: 0.22, daylight: 0 },
     floor: {

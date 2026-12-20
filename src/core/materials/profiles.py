@@ -73,27 +73,7 @@ class MaterialInterpretation:
     # response outright. This is useful for Genshin's classification-like R
     # channel; ZZZ's authored specular mask remains a direct response.
     specular_influence: float | None = None
-    toon_specular_shininess: float = 10.0
-    toon_specular_threshold_bias: float = 1.015
-    toon_specular_softness: float = 0.0
-    toon_specular_metal_cutoff: float | None = None
-    shadow_threshold: float = 0.5
-    shadow_softness: float = 0.08
-    shadow_level: float = 0.0
-    shadow_mask_strength: float = 0.5
-    shadow_influence: float = 1.0
-    direct_shadow_model: str | None = None
-    classified_shadow_process: float = 0.55
-    classified_shadow_front_offset: float = 0.4
-    classified_shadow_width: float = 0.01
-    # RabbitFX LightMap.G is a packed shadow/visibility classification.  It
-    # is not a linear multiplier for the direct-light response.
-    classified_shadow_mask_cutoff: float = 0.1
-    # Exact LightMap.G endpoints are commonly an un-authored/alternate packed
-    # value rather than a RabbitFX shadow classification.  Ignore those
-    # endpoints while retaining midrange authored classifications.
-    classified_shadow_mask_endpoint_tolerance: float = 0.01
-    classified_shadow_influence: float = 1.0
+    hair_shadow_threshold: float | None = None
     body_specular_power: float = 1.0
     body_toon_specular_cutoff: float = 0.1
     body_specular_mask_cutoff: float = 0.5
@@ -114,10 +94,6 @@ class MaterialInterpretation:
                     "normal_xy must contain exactly two RGBA channels")
         if self.normal_source not in ("normal_map", "normal_data"):
             raise ValueError(f"Unknown normal source: {self.normal_source}")
-        if self.direct_shadow_model not in (
-                None, "toon_ndotl", "toon_shadow_mask", "classified_shadow"):
-            raise ValueError(
-                f"Unknown direct shadow model: {self.direct_shadow_model}")
         if self.direct_specular_model not in (None, "packed_body_specular"):
             raise ValueError(
                 f"Unknown direct specular model: {self.direct_specular_model}")
@@ -155,23 +131,7 @@ class MaterialInterpretation:
             "metalness_scale": self.metalness_scale,
             "specular_scale": self.specular_scale,
             "specular_influence": self.specular_influence,
-            "toon_specular_shininess": self.toon_specular_shininess,
-            "toon_specular_threshold_bias": self.toon_specular_threshold_bias,
-            "toon_specular_softness": self.toon_specular_softness,
-            "toon_specular_metal_cutoff": self.toon_specular_metal_cutoff,
-            "shadow_threshold": self.shadow_threshold,
-            "shadow_softness": self.shadow_softness,
-            "shadow_level": self.shadow_level,
-            "shadow_mask_strength": self.shadow_mask_strength,
-            "shadow_influence": self.shadow_influence,
-            "direct_shadow_model": self.direct_shadow_model,
-            "classified_shadow_process": self.classified_shadow_process,
-            "classified_shadow_front_offset": self.classified_shadow_front_offset,
-            "classified_shadow_width": self.classified_shadow_width,
-            "classified_shadow_mask_cutoff": self.classified_shadow_mask_cutoff,
-            "classified_shadow_mask_endpoint_tolerance": (
-                self.classified_shadow_mask_endpoint_tolerance),
-            "classified_shadow_influence": self.classified_shadow_influence,
+            "hair_shadow_threshold": self.hair_shadow_threshold,
             "body_specular_power": self.body_specular_power,
             "body_toon_specular_cutoff": self.body_toon_specular_cutoff,
             "body_specular_mask_cutoff": self.body_specular_mask_cutoff,

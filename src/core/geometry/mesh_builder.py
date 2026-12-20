@@ -57,6 +57,9 @@ class MeshBuildResult:
     skinning_manifest: dict[str, SkinningManifestEntry] | None = None
     animations: dict | None = None
     diagnostics: dict | None = None
+    # Private inputs to material proof, never part of the browser payload.
+    material_bindings: dict | None = None
+    material_files: dict | None = None
 
 
 def _vertex_range_reader(buffers, mod_dir, source, group):
@@ -108,6 +111,7 @@ def build_mesh_result(groups, mod_dir, max_draws=0, geometry=None,
     sparse_shape_cache = cache.sparse_shapes
     result = {}
     skinning_manifest = {}
+    material_bindings = {}
     animation_clocks = {}
     for clock in animations or ():
         animation_id, value = _animation_clock_dict(clock)
@@ -338,6 +342,7 @@ def build_mesh_result(groups, mod_dir, max_draws=0, geometry=None,
             binding = draw.asset_binding
             if binding is not None and hasattr(binding, "to_dict"):
                 entry["asset_binding"] = binding.to_dict()
+                material_bindings[draw.label] = binding
             if draw.texture_provenance:
                 entry["texture_resolution"] = dict(draw.texture_provenance)
             if draw.asset_slot_evidence:
@@ -360,7 +365,8 @@ def build_mesh_result(groups, mod_dir, max_draws=0, geometry=None,
         skinning_manifest=skinning_manifest,
         animations={key: animation_clocks[key]
                     for key in sorted(used_clock_ids)},
-        diagnostics=animation_diagnostics,
+        diagnostics=animation_diagnostics, material_bindings=material_bindings,
+        material_files=registry.material_files,
     )
 
 

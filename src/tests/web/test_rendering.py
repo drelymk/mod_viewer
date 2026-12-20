@@ -305,11 +305,10 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
         }""")
         assert independent
         colors = []
-        for mode in ['direct', 'ao', 'bloom', 'ao-bloom']:
+        for mode in ['direct', 'bloom']:
             previous = page.evaluate('window.modViewer.getRenderCount()')
             page.evaluate("""async mode => {
               const s = await import('./js/scene/scene.js');
-              s.setAmbientOcclusionStrength(mode.includes('ao') ? 0.5 : 0);
               s.setBloomAvailable(true); s.setBloomEnabled(mode.includes('bloom'));
               const {requestRender} = await import('./js/scene/render-scheduler.js'); requestRender();
             }""", mode)
@@ -356,7 +355,7 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
           const picking = raycaster.intersectObjects(s.scene.children, true).every(hit => !hit.object.isSkyMesh);
           s.camera.near = initial.near; s.camera.far = initial.far; s.camera.updateProjectionMatrix();
           s.camera.position.copy(initial.position);
-          s.setAmbientOcclusionStrength(0); s.setBloomEnabled(false);
+          s.setBloomEnabled(false);
           s.setEnvironmentPreset('default');
           const {mirror} = s.getEnvironmentDebugState();
           return {procedural:background.isNode, isolated, picking, fog:s.scene.fog, rim:presetRim && rimFollows(),
@@ -555,7 +554,7 @@ def test_webgpu_texture_and_visibility_reach_the_frame(viewer):
     assert max(abs(a - b) for a, b in zip(before, restored)) < 15
 
 
-def test_filtered_ao_contacts_and_render_graph_lifecycle(module_page):
+def test_emission_bloom_render_graph_lifecycle(module_page):
     result = module_page.evaluate("""async profile => {
       const T = await import('three/webgpu');
       const M = await import('./js/mesh/material-profile.js');
@@ -588,56 +587,30 @@ def test_filtered_ao_contacts_and_render_graph_lifecycle(module_page):
       const helper = new T.Mesh(new T.PlaneGeometry(0.2,0.2),helperMaterial);
       helper.position.set(0.65,-0.65,0.02);
       const meshes = [plate,contact,emission,transparent];
-      meshes.forEach(mesh => mesh.layers.enable(1));
-      let draws = [];
-      for(const [index,mesh] of [...meshes,helper].entries()) {
-        scene.add(mesh);
-        mesh.onBeforeRender = (_renderer,currentScene) => {
-          if(currentScene.name === 'Character AO pre-pass') draws.push(index);
-        };
-      }
+      scene.add(...meshes,helper);
       const pipeline = createViewportRenderPipeline({renderer,scene,camera});
       pipeline.setMeshes(meshes);
       const capture = async () => {
-        draws = [];
         await new Promise(requestAnimationFrame); pipeline.render();
         await renderer.backend.device.queue.onSubmittedWorkDone();
-        return {image:renderer.domElement.toDataURL(), state:pipeline.getDebugState(),
-          draws:[...draws], byteNormals:pipeline.getDebugState().prePassNormalType === T.UnsignedByteType};
+        return {image:renderer.domElement.toDataURL(), state:pipeline.getDebugState()};
       };
       try {
         const direct = await capture();
-        pipeline.setAmbientOcclusionStrength(1);
-        const ao = await capture(), repeated = await capture();
-        pipeline.setAmbientOcclusionSuppressedByWireframe(true);
-        const wire = await capture();
-        pipeline.setAmbientOcclusionSuppressedByWireframe(false);
         pipeline.setBloomAvailable(true); pipeline.setBloomEnabled(true);
-        const combined = await capture();
-        pipeline.setAmbientOcclusionStrength(0);
         const bloom = await capture();
         const memory = renderer.info.memory.textures;
-        for(let i=0;i<3;i++) {
-          pipeline.setAmbientOcclusionStrength(1); await capture();
-          pipeline.setAmbientOcclusionStrength(0); await capture();
-        }
+        pipeline.setBloomSuppressedByWireframe(true);
+        const wire = await capture();
+        pipeline.setBloomSuppressedByWireframe(false);
+        pipeline.setBloomSuppressedByDebug(true);
+        const debug = await capture();
+        pipeline.setBloomSuppressedByDebug(false);
+        const repeated = await capture();
         const stableMemory = renderer.info.memory.textures === memory;
-        pipeline.setBloomEnabled(false);
-        ambient.intensity = 0; key.intensity = 1;
-        const directLight = await capture();
-        pipeline.setAmbientOcclusionStrength(1);
-        const directLightAO = await capture();
-        contact.visible = false;
-        const hidden = await capture();
-        renderer.setSize(321,241); camera.aspect = 321/241; camera.updateProjectionMatrix();
-        const resized = await capture();
-        pipeline.reset(); pipeline.setAmbientOcclusionStrength(0);
-        pipeline.setMeshes([plate]); pipeline.setAmbientOcclusionStrength(1);
-        const replaced = await capture();
-        pipeline.setAmbientOcclusionStrength(0);
+        pipeline.reset();
         const restored = await capture();
-        return {direct,ao,repeated,wire,combined,bloom,directLight,directLightAO,hidden,
-          resized,replaced,restored,stableMemory,errors,webgpu:renderer.backend.isWebGPUBackend===true};
+        return {direct,bloom,wire,debug,repeated,restored,stableMemory,errors,webgpu:renderer.backend.isWebGPUBackend===true};
       } finally {
         pipeline.dispose();
         for(const mesh of [...meshes,helper]) mesh.geometry.dispose();
@@ -652,34 +625,320 @@ def test_filtered_ao_contacts_and_render_graph_lifecycle(module_page):
         with Image.open(io.BytesIO(base64.b64decode(data))) as image:
             return image.convert('RGB').copy()
 
-    direct, ao = pixels('direct'), pixels('ao')
-    darkened = ImageChops.subtract(direct.convert('L'), ao.convert('L')).histogram()
-    assert sum(darkened[4:]) > 50
-    for point in [(60, 260), (10, 10), (76, 76), (244, 76)]:
-        assert max(abs(a-b) for a, b in zip(direct.getpixel(point), ao.getpixel(point))) <= 2
-    assert pixels('repeated').tobytes() == ao.tobytes()
-    assert pixels('wire').tobytes() == direct.tobytes()
-    difference = ImageChops.difference(pixels('directLight'), pixels('directLightAO'))
-    assert all(maximum <= 2 for _minimum, maximum in difference.getextrema())
-    lit = pixels('directLight')
-    assert max(abs(a-b) for a, b in zip(lit.getpixel((160, 160)), lit.getpixel((60, 260)))) <= 5
-    for name, mode in [('direct', 'direct'), ('ao', 'ao'), ('wire', 'direct'),
-                       ('combined', 'ao-bloom'), ('bloom', 'bloom'), ('restored', 'direct')]:
-        assert result[name]['state']['activeRenderMode'] == mode
-    assert result['wire']['state']['strength'] == 1
-    assert result['ao']['state']['blurEnabled']
-    assert sorted(result['ao']['draws']) == [0, 1, 2]
-    assert 1 not in result['hidden']['draws']
-    for name in ['direct', 'wire', 'bloom', 'restored']:
-        assert result[name]['draws'] == []
-    for name in ['ao', 'combined', 'resized', 'replaced']:
-        assert result[name]['byteNormals']
-    assert result['resized']['state']['resolution'] == [161, 121]
-    assert result['replaced']['state']['modelSize'] > 0
+    direct = pixels('direct')
+    assert ImageChops.difference(direct, pixels('bloom')).getbbox()
+    for name in ['direct', 'wire', 'debug', 'restored']:
+        assert result[name]['state']['activeRenderMode'] == 'direct'
+        assert pixels(name).tobytes() == direct.tobytes()
+    assert result['bloom']['state']['activeRenderMode'] == 'bloom'
+    assert pixels('bloom').tobytes() == pixels('repeated').tobytes()
     assert result['stableMemory'] and result['webgpu'] and result['errors'] == []
 
 
-def test_genshin_light_map_preserves_glossy_response_outside_toon_mode(module_page):
+@pytest.mark.parametrize("kind,slot", [("face", "_FaceSdfMap"), ("eye", "_EyeMaskWithMatcap"), ("hair", "_LightMapTex")])
+def test_native_binding_follows_live_semantics_visibility_and_replacement_rollback(viewer, kind, slot):
+    payload = model_payload(2)
+    profile = material_profile_for("genshin", "gimi").to_metadata()
+    payload["metadata"]["material_profiles"][profile["id"]] = profile
+    paint, field = "diffuse::01.png", "light_map::02.png"
+    payload["textures"] = {paint: solid_texture((205, 180, 160)), field: solid_texture((125, 0, 0))}
+    for entry in payload["meshes"].values():
+        entry.update(tex_key=paint, material_profile_id=profile["id"], material_kind=kind)
+    proof = dict(features=["face_sdf"], textures={slot: field}, bindings={"tex_key": paint})
+    if kind == "hair":
+        proof["features"] = ["hair_map", "normal_b_id", "light_map_ao"]
+        proof["textures"]["_BumpMap"] = "normal_map::03.png"
+        payload["textures"]["normal_map::03.png"] = solid_texture((128, 128, 255))
+    if kind == "eye":
+        proof["features"] = ["layered_iris"]
+        proof["iris"] = dict(size=1, intensity=0.5, layers=[
+            dict(slot="_ParallaxLayer1Tex", scale=0, intensity=1, additive=False)])
+        proof["textures"].update(_BaseMatcapTex="diffuse::04.png", _ParallaxLayer1Tex="diffuse::05.png")
+        payload["textures"].update({"diffuse::04.png": solid_texture((60, 100, 120)),
+                                    "diffuse::05.png": solid_texture((180, 160, 100))})
+    payload["meshes"]["mesh-00"]["material_features"] = proof
+    page = _open_fixture(viewer, payload)
+    role = {"face": "face_sdf", "hair": "light_map"}.get(kind, slot)
+    if kind == "hair":
+        wait_texture(page, role="normal_map")
+    wait_texture(page, role=role)
+    if kind == "eye":
+        wait_texture(page, role="_ParallaxLayer1Tex")
+        wait_texture(page, role="_BaseMatcapTex")
+    page.evaluate("""async ({entries, profiles, role}) => {
+      const [a,b] = modViewer.activeMeshes;
+      const {setMeshTextureState,refreshMeshTexture} = await import('./js/mesh/mesh-factory.js');
+      const {updateMeshSemantics} = await import('./js/mesh/mesh-state.js');
+      const field = () => window.__getTexture(a.material,role);
+      if (role === '_EyeMaskWithMatcap') {
+        for (const slot of ['_BaseMatcapTex','_ParallaxLayer1Tex']) {
+          if (window.__getTexture(a.material,slot).colorSpace !== 'srgb') throw Error('iris color space');
+        }
+      }
+      const initial = field();
+      if (role === 'light_map') {
+        if (a.userData.lightMapKey || a.userData.normalMapKey) throw Error('primary assignment changed');
+        const flags = a.material.userData.gameMaterial.packed.flags.value;
+        if (flags.x!==1 || flags.y!==1 || flags.z!==1) throw Error('missing packed evidence');
+      }
+      if (initial.colorSpace !== '' || a.material === b.material) throw Error('incorrect native material sharing');
+      const update = meshes => updateMeshSemantics(meshes,{materialProfiles:profiles}).success;
+      const off = {...entries['mesh-00'],material_features:null};
+      const broken = {...entries['mesh-01'],get conditions(){throw Error('fixture rollback')}};
+      if (update({'mesh-00':off,'mesh-01':broken}) || field()!==initial || !a.userData.materialFeatures)
+        throw Error('lost binding after rollback');
+      if (!update({...entries,'mesh-00':off}) || field()) throw Error('stale binding');
+      if (!update(entries) || field()!==initial) throw Error('failed to restore binding');
+      a.visible=false;
+      setMeshTextureState(a,{diffuse:'diffuse::03.png'},{render:false});
+      if (field() || a.userData.materialFeatures) throw Error('changed diffuse');
+      setMeshTextureState(a,{diffuse:entries['mesh-00'].tex_key},{render:false});
+      if (field()) throw Error('hidden request');
+      a.visible=true;
+      refreshMeshTexture(a);
+      if (field()!==initial) throw Error('lost binding after toggle');
+    }""", dict(entries=payload["meshes"], profiles=payload["metadata"]["material_profiles"], role=role))
+
+
+def test_layered_iris_preserves_unmasked_pixels_and_requires_every_layer(module_page):
+    import numpy as np
+
+    result = module_page.evaluate("""async profile => {
+      const T = await import('three/webgpu');
+      const M = await import('./js/mesh/material-profile.js');
+      const {updateFaceFrame} = await import('./js/mesh/face-frame.js');
+      const renderer = new T.WebGPURenderer();
+      await renderer.init();
+      const target = new T.RenderTarget(64,4,{depthBuffer:false});
+      renderer.setRenderTarget(target);
+      const scene = new T.Scene(), camera = new T.OrthographicCamera(-1,1,1,-1,0.1,10);
+      camera.position.z = 2;
+      const iris = {size:1,intensity:0.5,layers:[
+        {slot:'_ParallaxLayer1Tex',scale:0,intensity:1,additive:false},
+        {slot:'_ParallaxLayer2Tex',scale:-0.08,intensity:1,additive:true}]};
+      const material = M.createGameMaterial(profile,0xffffff,{iris});
+      const mesh = new T.Mesh(new T.PlaneGeometry(2,2),material);
+      mesh.userData.materialEvidence={iris}; scene.add(mesh);
+      const textures = [];
+      function strip(fn) {
+        const pixels = Array.from({length:64},(_,i)=>fn(i)).flat();
+        const t = new T.DataTexture(new Uint8Array(pixels),64,1);
+        textures.push(t); t.needsUpdate=true; return t;
+      }
+      const layer = strip(i=>[0,90,0,i===40?255:0]);
+      const maps = {diffuse:strip(()=>[50,60,70,255]),
+        _EyeMaskWithMatcap:strip(i=>[0,0,0,i>=16&&i<48?255:0]),
+        _BaseMatcapTex:strip(()=>[0,0,125,255]),
+        _ParallaxLayer1Tex:strip(i=>[i===32?100:30,0,0,255])};
+      const state = {baselinePositions:mesh.geometry.attributes.position.array,
+        indices:new Uint32Array(4), weights:new Float32Array(4).fill(1), influenceCount:1};
+      async function sample(angle,last) {
+        updateFaceFrame(mesh,state,new Map([[0,new T.Matrix4().makeRotationY(angle)]]));
+        M.updateGameMaterialTextures(mesh,{...maps,_ParallaxLayer2Tex:last});
+        renderer.render(scene,camera);
+        const data = await renderer.readRenderTargetPixelsAsync(target,0,0,64,4);
+        return Array.from({length:64},(_,i)=>Array.from(data.slice(4*i,4*i+3)));
+      }
+      const result = [await sample(0,null),await sample(0,layer),await sample(1,layer),
+        await sample(-1,layer),await sample(0,null)];
+      M.disposeGameMaterial(material); material.dispose(); mesh.geometry.dispose();
+      textures.forEach(t=>t.dispose()); renderer.setRenderTarget(null); target.dispose(); renderer.dispose();
+      return result;
+    }""", material_profile_for("genshin", "gimi").to_metadata())
+    baseline, front, left, right, restored = map(np.asarray, result)
+    assert np.array_equal(baseline, restored)
+    for sample in (front, left, right):
+        assert np.array_equal(sample[:16], baseline[:16])
+        assert np.array_equal(sample[48:], baseline[48:])
+        assert sample[:, 0].argmax() == 32 and sample[32, 2] > baseline[32, 2]
+    assert front[:, 1].argmax() == 40
+    assert {left[:, 1].argmax(), right[:, 1].argmax()} == {37, 43}
+
+
+def test_face_sdf_mirrors_linear_map_and_restores_unbound_lighting(module_page):
+    samples = module_page.evaluate("""async profile => {
+      const T = await import('three/webgpu');
+      const M = await import('./js/mesh/material-profile.js');
+      const renderer = new T.WebGPURenderer();
+      await renderer.init();
+      const scene = new T.Scene();
+      const camera = new T.OrthographicCamera(-1,1,1,-1,0.1,10);
+      camera.position.z = 2;
+      const light = new T.DirectionalLight(0xffffff,1);
+      scene.add(light);
+      const target = new T.RenderTarget(4,4,{depthBuffer:false});
+      renderer.setRenderTarget(target);
+      const geometry = new T.PlaneGeometry(2,2);
+      const material = M.createGameMaterial(profile,0xffffff,{faceSdf:true});
+      const mesh = new T.Mesh(geometry,material);
+      scene.add(mesh);
+      const diffuse = new T.DataTexture(new Uint8Array([180,140,120,255]),1,1);
+      const sdf = new T.DataTexture(new Uint8Array([0,0,0,0,255,0,0,255]),2,1);
+      diffuse.needsUpdate = sdf.needsUpdate = true;
+      M.setFaceKeyLight(light);
+      const sample = async (x,z,map) => {
+        light.position.set(x,0,z);
+        M.updateGameMaterialTextures(mesh,{diffuse,face_sdf:map});
+        renderer.render(scene,camera);
+        const pixels = await renderer.readRenderTargetPixelsAsync(target,0,0,4,4);
+        return [pixels[0],pixels[12]];
+      };
+      const result = [await sample(1,0,null),await sample(-1,0,sdf),await sample(1,0,sdf),
+        await sample(-0.001,1,sdf),await sample(0.001,1,sdf),await sample(1,0,null)];
+      light.color.setRGB(0,0,1);
+      // Let the renderer refresh its per-frame light color before readback.
+      await new Promise(requestAnimationFrame);
+      result.push(await sample(0,1,sdf));
+      light.intensity = 0;
+      scene.add(new T.AmbientLight(0xffffff,0.4));
+      result.push(await sample(0,1,sdf),await sample(0,1,null));
+      M.disposeGameMaterial(material); material.dispose(); diffuse.dispose(); sdf.dispose();
+      renderer.setRenderTarget(null); target.dispose(); geometry.dispose(); renderer.dispose();
+      return result;
+    }""", material_profile_for('genshin', 'gimi').to_metadata())
+    baseline, left, right, front_left, front_right, restored, blue, ambient, ordinary = samples
+    assert max(blue) <= 1  # No red from a blue key.
+    assert ambient == ordinary and min(ambient) > 0
+    assert baseline == restored
+    assert left == right[::-1] and abs(left[0] - left[1]) > 12
+    assert front_left == front_right and abs(front_left[0] - front_left[1]) <= 1
+
+
+def test_character_fill_tracks_camera_and_tints_shaded_normals(module_page):
+    samples = module_page.evaluate("""async () => {
+      const T = await import('three/webgpu');
+      const M = await import('./js/mesh/material-profile.js');
+      const renderer = new T.WebGPURenderer();
+      await renderer.init();
+      const scene = new T.Scene(), camera = new T.OrthographicCamera(-1,1,1,-1,0.1,10);
+      camera.position.z = 2;
+      const material = M.createGameMaterial(null,0xffffff);
+      M.setGameMaterialRimEnabled(material,false);
+      const mesh = new T.Mesh(new T.PlaneGeometry(4,4),material);
+      mesh.rotation.x = 1.2;
+      scene.add(mesh,new T.AmbientLight(0xffffff,0.35));
+      const target = new T.RenderTarget(4,4);
+      renderer.setRenderTarget(target);
+      const sample = async roll => {
+        camera.rotation.z = roll;
+        renderer.render(scene,camera);
+        const pixels = await renderer.readRenderTargetPixelsAsync(target,1,1,1,1);
+        return Array.from(pixels.slice(0,3));
+      };
+      try {
+        const {setCharacterLighting} = await import('./js/mesh/character-lighting.js');
+        scene.background = new T.Color(0x456789);
+        const background = async () => Array.from(await renderer.readRenderTargetPixelsAsync(target,0,0,1,1));
+        const shade = await sample(0), fill = await sample(Math.PI);
+        const before = await background();
+        setCharacterLighting('warmth',100);
+        const warm = await sample(Math.PI), after = await background();
+        setCharacterLighting('warmth',0);
+        setCharacterLighting('cameraFill',0);
+        const fixed = await sample(0), rolled = await sample(Math.PI);
+        setCharacterLighting('shadowTint',0);
+        const neutral = await sample(0);
+        setCharacterLighting('ambientFill',0);
+        const dim = await sample(0);
+        setCharacterLighting('cameraFill',100);
+        setCharacterLighting('shadowTint',100);
+        setCharacterLighting('ambientFill',100);
+        const restored = await sample(0);
+        const key = new T.DirectionalLight(0xffffff,1);
+        key.position.set(1,0,0); scene.add(key);
+        setCharacterLighting('diffuseWrap',0);
+        const grazing = await sample(0);
+        setCharacterLighting('diffuseWrap',100);
+        const wrapped = await sample(0);
+        return {shade,fill,warm,before,after,fixed,rolled,neutral,dim,restored,grazing,wrapped};
+      } finally {
+        renderer.setRenderTarget(null); target.dispose(); mesh.geometry.dispose();
+        M.disposeGameMaterial(material); material.dispose(); renderer.dispose();
+      }
+    }""")
+    shade, fill = samples['shade'], samples['fill']
+    assert shade == samples['restored']
+    assert samples['before'] == samples['after']
+    warm = samples['warm']
+    assert warm[0] > fill[0] + 15 and warm[2] < fill[2] - 25
+    assert abs(warm[1] - fill[1]) <= 6
+    assert min(shade) > 80 and shade[2] > shade[0] + 12, samples
+    assert fill[0] > shade[0] + 20, samples
+    assert samples['fixed'] == samples['rolled']
+    assert max(samples['neutral']) - min(samples['neutral']) <= 1
+    assert min(samples['neutral']) > max(samples['dim']) + 50
+    assert samples['wrapped'][0] > samples['grazing'][0] + 20
+
+
+def test_verified_packed_channels_modify_independent_lighting_terms(module_page):
+    samples = module_page.evaluate("""async profile => {
+      const T = await import('three/webgpu');
+      const M = await import('./js/mesh/material-profile.js');
+      const renderer = new T.WebGPURenderer();
+      await renderer.init();
+      const scene = new T.Scene(), camera = new T.OrthographicCamera(-1,1,1,-1,0.1,10);
+      camera.position.z = 2;
+      const key = new T.DirectionalLight(0xffffff,1), ambient = new T.AmbientLight(0xffffff,1);
+      key.position.set(0,0,2);
+      scene.add(key,ambient);
+      const material = M.createGameMaterial(profile,0xffffff);
+      M.setGameMaterialRimEnabled(material,false);
+      const mesh = new T.Mesh(new T.PlaneGeometry(2,2),material);
+      scene.add(mesh);
+      const target = new T.RenderTarget(4,4,{depthBuffer:false});
+      renderer.setRenderTarget(target);
+      const texture = values => {
+        const t = new T.DataTexture(new Uint8Array(values),1,1);
+        t.needsUpdate = true;
+        return t;
+      };
+      const light = texture([0,128,128,0]), normal = texture([128,128,255,255]);
+      const diffuse = texture([180,130,90,255]);
+      const sample = async (packed,light_map=light,normal_map=normal) => {
+        M.updateGameMaterialTextures(mesh,{diffuse,light_map,normal_map,packed});
+        renderer.render(scene,camera);
+        const pixels = await renderer.readRenderTargetPixelsAsync(target,0,0,4,4);
+        return Array.from(pixels.slice(0,3));
+      };
+      const normalId = {normalKey:'normal_map::01.dds'};
+      const ordinary = await sample(null);
+      const sheen = await sample({hair:true});
+      const neutral = await sample({ao:true});
+      const missing = await sample({hair:true,ao:true},null);
+      const unbound = await sample(null,null);
+      light.image.data[1]=0; light.needsUpdate=true;
+      const base = await sample(null);
+      const contact = await sample({ao:true});
+      // Light intensity is cached per frame. Remove the source entirely
+      // so consecutive readbacks always exercise direct lighting alone.
+      scene.remove(ambient);
+      const direct = await sample(null);
+      const directWithAO = await sample({ao:true});
+      const idOn = await sample(normalId);
+      normal.image.data[2]=0; normal.needsUpdate=true;
+      const idOff = await sample(normalId);
+      M.setMaterialDebugMode([material],'material-id');
+      const low = await sample(normalId);
+      normal.image.data[2]=255; normal.needsUpdate=true;
+      const high = await sample(normalId);
+      const fallback = await sample(null);
+      const noNormal = await sample(normalId,light,null);
+      M.disposeGameMaterial(material); material.dispose(); mesh.geometry.dispose();
+      for(const t of [light,normal,diffuse]) t.dispose();
+      renderer.setRenderTarget(null); target.dispose(); renderer.dispose();
+      return {ordinary,sheen,neutral,missing,unbound,base,contact,direct,directWithAO,idOn,idOff,
+        low,high,fallback,noNormal};
+    }""", material_profile_for("genshin", "gimi").to_metadata())
+    assert sum(samples["sheen"]) > sum(samples["ordinary"]) + 10
+    assert samples["neutral"] == samples["ordinary"]
+    assert samples["missing"] == samples["unbound"]
+    assert sum(samples["contact"]) < sum(samples["base"])
+    assert samples["direct"] == samples["directWithAO"] == samples["idOn"] == samples["idOff"]
+    assert samples["low"] == samples["fallback"] == samples["noNormal"]
+    assert samples["high"] != samples["low"]
+
+
+def test_genshin_light_map_preserves_glossy_response_with_character_lighting(module_page):
     result = module_page.evaluate("""async profile => {
       const T = await import('three/webgpu');
       const M = await import('./js/mesh/material-profile.js');
@@ -697,24 +956,23 @@ def test_genshin_light_map_preserves_glossy_response_outside_toon_mode(module_pa
       packed.needsUpdate = true;
       const target = new T.RenderTarget(4,4,{depthBuffer:false});
       renderer.setRenderTarget(target);
-      const sample = async (roughness,toon,map) => {
+      const sample = async (roughness,map) => {
         material.roughness = roughness;
-        M.setGameMaterialToonEnabled(material,toon);
         M.updateGameMaterialTextures(mesh,{light_map:map});
         renderer.render(scene,camera);
         const pixels = await renderer.readRenderTargetPixelsAsync(target,0,0,4,4);
         return pixels[0]+pixels[1]+pixels[2];
       };
       try {
-        const matte = await sample(1,false,packed);
+        const {setCharacterLighting} = await import('./js/mesh/character-lighting.js');
+        const matte = await sample(1,packed);
         const version = material.version;
-        const glossy = await sample(0.2,false,packed);
-        const masked = await sample(0.2,true,packed);
-        const noMap = await sample(0.2,true,null);
-        packed.image.data[2] = 153; packed.needsUpdate = true;
-        const authored = await sample(0.2,true,packed);
-        const restored = await sample(0.2,false,packed);
-        return {matte,glossy,masked,noMap,authored,restored,
+        const glossy = await sample(0.2,packed);
+        setCharacterLighting('highlightCompression',0);
+        const uncompressed = await sample(0.2,packed);
+        setCharacterLighting('highlightCompression',100);
+        const restored = await sample(0.2,packed);
+        return {matte,glossy,uncompressed,restored,
           stable:material.version===version,webgpu:renderer.backend.isWebGPUBackend===true};
       } finally {
         renderer.setRenderTarget(null); target.dispose(); packed.dispose();
@@ -722,10 +980,8 @@ def test_genshin_light_map_preserves_glossy_response_outside_toon_mode(module_pa
       }
     }""", material_profile_for('genshin', 'gimi').to_metadata())
     assert result['webgpu'] and result['stable']
-    assert result['glossy'] > result['matte'] + 100, result
-    assert result['masked'] < result['glossy'] / 4, result
-    assert result['noMap'] > result['masked'] + 100, result
-    assert result['authored'] > result['masked'] + 100, result
+    assert result['matte'] + 100 < result['glossy'] < 3 * 180, result
+    assert result['uncompressed'] > result['glossy'] + 100, result
     assert abs(result['restored'] - result['glossy']) <= 3, result
 
 
@@ -2046,7 +2302,9 @@ def test_close_zoom_surface_shadow_stays_smooth_without_redrawing_the_map(viewer
             rows = [[gray.getpixel((x, y)) for x in range(360)] for y in range(60, 300)]
         # A flat receiver has one monotonic transition; per-pixel sample noise
         # introduces repeated backwards steps inside that shadow edge.
-        assert all(row[-1] - row[0] > 30 for row in rows)
+        contrast = [row[-1] - row[0] for row in rows]
+        # Keep a readable edge without the deep contrast of full key occlusion.
+        assert min(contrast) >= 12 and max(contrast) <= 25
         backwards = sum(max(left-right, 0) for row in rows for left, right in zip(row, row[1:]))
         assert backwards < len(rows) / 2, backwards
         states.append(page.evaluate("""async () => {
@@ -2055,6 +2313,13 @@ def test_close_zoom_surface_shadow_stays_smooth_without_redrawing_the_map(viewer
           return {fitCount, shadowUpdateCount};
         }"""))
     assert states[1] == states[0]
+    page.locator('#lighting-btn').click()
+    page.locator('#lighting-selfShadow').fill('0')
+    page.keyboard.press('Escape')
+    mesh_pixels(page, [[0,0,0]])
+    with Image.open(io.BytesIO(page.screenshot(clip=clip))) as image:
+        gray = image.convert('L')
+        assert abs(gray.getpixel((359, 180)) - gray.getpixel((0, 180))) < 5
 
 
 @pytest.mark.parametrize('mip_count', [2, 3, 4])
@@ -2849,7 +3114,7 @@ def test_a_masked_part_shows_its_solid_and_translucent_pixels_whatever_their_ord
         let sums = [0,0,0];
         for (let index = 0; index < size*size; index++) for (let c = 0; c < 3; c++) sums[c] += pixels[index*4+c];
         const info = {mean:sums.map((value) => value/(size*size)), transparent:mesh.material.transparent,
-                      depthWrite:mesh.material.depthWrite, layers:mesh.children.length, ao:mesh.layers.isEnabled(1)};
+                      depthWrite:mesh.material.depthWrite, layers:mesh.children.length};
         mesh.geometry.dispose(); M.disposeGameMaterial(mesh.material); mesh.material.dispose();
         color.dispose(); mask.dispose(); backMesh.geometry.dispose(); backMaterial.dispose();
         return info;
@@ -2863,7 +3128,7 @@ def test_a_masked_part_shows_its_solid_and_translucent_pixels_whatever_their_ord
     }""", kind)
     assert result['webgpu']
     far, near = result['farFirst'], result['nearFirst']
-    assert (far['transparent'], far['depthWrite'], far['layers'], far['ao']) == (True, True, 2, False), result
+    assert (far['transparent'], far['depthWrite'], far['layers']) == (True, True, 2), result
     # The half-masked green layer lets the red layer behind it show through (not the background), in both orders.
     assert far['mean'][0] > 25 and far['mean'][1] > 25 and far['mean'][2] < 10, result
     assert all(abs(a - b) <= 3 for a, b in zip(far['mean'], near['mean'])), result

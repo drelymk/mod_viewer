@@ -5,11 +5,15 @@
   material kind are distinct. Resolve per-mesh profiles from structural evidence
   and `(game, texture_api, material_kind)` with validated base fallback; weak
   component names or filenames never activate specialized semantics.
-- Character AO uses spatial filtering with no temporal settling. Keep
-  character-only opaque depth/normals, ambient-only composition, independent
-  emission bloom, and the direct path when disabled or suppressed by wireframe.
-  Packed normal targets stay byte textures across pass setup and graph switches.
-  Directional shadow filtering stays deterministic at close zoom.
+- Character lighting is viewer-wide. Share uniforms across current and future
+  materials. Keep defaults and slider limits in `mesh/character-lighting.js`.
+  Warmth affects direct and indirect diffuse lighting only. Preserve highlights,
+  emission, diagnostic views and the environment.
+  Only emission bloom needs a viewport postprocessing pass.
+  Character fill follows the camera in view space and enters indirect irradiance
+  before texture-based contact shading. Wrap direct diffuse and soften cast shadows on characters only.
+  Keep floor projection independent and compress direct highlights after authored
+  gates and sheen. Directional shadow filtering stays deterministic at close zoom.
 - Initialize the oriented geometry normal before branching on a normal map (shared
   expressions in an inactive branch can leave the fallback at zero). Cache lit
   output before rim/debug paths reuse RGB and alpha so lighting constants are
@@ -24,18 +28,15 @@
   Every per-mesh write first calls `claimMeshMaterial`, which moves the mesh to the group of
   its inputs (or a copy); a hidden sharer never writes. Release through
   `releaseMeshMaterial`; groups outlive their users until the model is cleared.
-- Lighting model and decoder ids in profile rules are structural (`toon_ndotl`,
-  `toon_shadow_mask`, `classified_shadow`, `packed_body_specular`, `five_region_scalar`)
-  and their tuning fields carry no game prefix; a game selects a model by id, never
-  by name. Add a new structural id instead of reusing one named for another game.
-- Genshin LightMap: R response, G toon shadow, B specular area, A regions; the B
-  highlight threshold follows the Toon toggle, ordinary shading keeps the physical
-  glossy response. ZZZ: LightMap G gives conservative metalness, MaterialMap B
-  specular response; MaterialMap R is ID data and G stays packed/unknown.
+- Lighting and decoder IDs in profile rules are structural (`packed_body_specular`,
+  `five_region_scalar`). A game selects a model by ID, never by name.
+- Genshin LightMap: R response, G strand visibility, B highlight width for verified
+  hair, A regions. ZZZ: LightMap G gives conservative metalness, MaterialMap B
+  specular response. MaterialMap R is ID data and G stays packed/unknown.
 - Genshin and ZZZ reconstruct `normal_map` RG in TSL, WuWa `normal_data` RG.
   Zero-filled RG falls back to geometry normals; B/A stay diagnostic or
-  profile-specific. RabbitFX uses LightMap G for shadow; its base is shadow-only
-  and Normalmap B/A response needs reliable exact body-profile evidence.
+  profile-specific. RabbitFX exposes LightMap G for inspection.
+  Normalmap B/A response needs reliable exact body-profile evidence.
 - Every see-through part goes through one model, `mesh/blend-state.js` (state, from the entry keys that
   `core/geometry/blend.py` publishes) and `mesh/blend-layers.js` (passes); never add a fifth path. The state is
   on the mesh (`userData.blend`), so profile swaps keep it. Four sources feed one alpha per pixel
@@ -61,8 +62,7 @@
   parts also get a depth-only child over the blended pixels (same geometry, just before the pass that draws them),
   so only the nearest blended surface stays whatever the triangle order (else overlapping flaps show a mosaic).
   Children follow the mesh's geometry and current material live; `syncBlendLayers` re-points the depth pass
-  after a material swap. Blended parts are not on the AO pre-pass layer (its packed normal target is opaque) and
-  get no global inverted-hull outline: their own surface cannot hide the hull's back faces, which paint them black.
+  after a material swap. Blended parts get no global inverted-hull outline because their own surface cannot hide the hull's back faces, which paint them black.
 - Gate diagnostic modes by material capability; unsupported modes keep normal
   rendering. Diagnostic-only channels never trigger startup requests.
 - Costly shader terms (background clouds, floor, night sky, mirrored sky) run in a TSL `If` only where
@@ -70,3 +70,41 @@
   uniformity, so a derivative (`fwidth`, implicit-LOD sampling) in the branch is undefined where a quad
   splits: take cheap footprints before the `If`, and put its edge where the skipped term's weight is already
   about zero (never on a hard edge such as the reflected model).
+
+## Automatic GIMI features
+
+Assets and Asset Fill share the same resolver. Match object, geometry hash, exact range,
+metadata digest and a winding-independent multiset of position/UV triangles rounded to
+five decimals. Replacements also require exact Asset/component/range bindings and may
+use a triangle subset respecting multiplicity. Compare active primary DDS top mips to
+native dimensions, format and content, retaining role-specific keys. Only inspect registered
+sources, cache per load and never decode for matching. Skip conflicting or incomplete proof.
+Semantic refresh can reuse a loaded proof only for the same draw identity, binding and inputs.
+Invalidate on rebinding and restore evidence with mesh state on rollback.
+
+`material_features` describes native switches, available property-to-texture keys and
+unavailable inputs. A feature may exist without a broad kind. Explicit kind overrides retain
+precedence and cannot supply missing inputs. Renderers must use live `userData.materialFeatures`,
+check all required maps, and include any shader-affecting inputs in sharing keys before use.
+See [rendering plan](../docs/material-rendering-plan.md).
+
+Verified GIMI faces sample the red and alpha bands of `_FaceSdfMap` through a separate
+linear `light_map` registration and a distinct placeholder. Never prime the ordinary light
+map from this auxiliary request. Mirror U in head space before the DDS transform. Local
++Z is forward at rest. During posing, transform the rest spans with the final skin palette
+without reading GPU positions. Split blend layers use their owning draw's posed frame.
+The SDF shapes only the key light's diffuse contribution.
+Preserve scene tint, ambient light and highlights. Missing diffuse, missing SDF and
+incompatible kinds retain ordinary lighting.
+
+Layered irises require the linear eye mask, sRGB base matcap and every enabled sRGB
+layer. The mask alpha confines the whole effect. Sample each layer in native order
+with its bounded scale in posed head space. Leave zero-scale pupils fixed. Unsupported
+blend settings or missing inputs preserve ordinary shading. The resolver projects
+only validated settings. Include these graph inputs and all live keys in sharing.
+
+GIMI hair uses verified LightMap G for strand visibility and B for highlight width.
+Filter G over the pixel footprint only on hair. Apply verified color AO to indirect light only. A proven Normal B ID replaces
+LightMap A in the material-ID view independently of hair and AO. Normal reconstruction
+still uses RG. Linear aliases of verified candidates never change primary choices.
+Include live switches and auxiliary keys in sharing and rebind after semantic success.

@@ -19,7 +19,7 @@ import { t } from '../i18n/index.js';
 import { setMaxTextureDimension } from '../textures/gpu-limits.js';
 import { waitForModelTextures } from '../mesh/mesh-factory.js';
 import { setAnimationComputeRenderer, withAnimationGpuAccess } from '../mesh/deformation-gpu.js';
-import { setViewerRimLook } from '../mesh/material-profile.js';
+import { setFaceKeyLight, setViewerRimLook } from '../mesh/material-profile.js';
 
 const container = document.getElementById('canvas-container');
 const openButton = document.getElementById('open-btn');
@@ -128,6 +128,7 @@ scene.add(ambientLight, hemisphereLight);
 const keyLight = new THREE.DirectionalLight(0xffffff, 1);
 keyLight.position.set(5, 10, 7);
 scene.add(keyLight, keyLight.target);
+setFaceKeyLight(keyLight);
 
 const grid = createViewerGrid();
 scene.add(grid);
@@ -224,7 +225,6 @@ setCharacterShadowMapInvalidator(({ request = true } = {}) => {
 });
 setCharacterShadowGeometryInvalidator(({ request = true } = {}) => {
   characterShadowController.invalidateGeometry();
-  viewportRenderPipeline.invalidateGeometry();
   if (request) requestRender();
 });
 const viewGizmoController = createViewGizmoController({
@@ -365,7 +365,6 @@ export function resetView() {
   // Reset and quarter turns re-seat the model, so the floor re-anchors;
   // other transforms keep the floor locked from load.
   characterShadowController.reanchorGround();
-  viewportRenderPipeline.invalidateGeometry();
   notifyModelTransformChanged(restoredMeshes, 'reset-view', reset?.translationDeltaWorld || null);
   requestRender();
 }
@@ -441,7 +440,6 @@ export function translateModel(meshes = [], delta, options = {}) {
     return [];
   if (changedMeshes.length) {
     characterShadowController.invalidateGeometry();
-    viewportRenderPipeline.invalidateGeometry();
   }
   notifyModelTransformChanged(eventMeshes, 'translate', deltaWorld, kinematics);
   requestRender();
@@ -496,7 +494,6 @@ export function setCharacterGroundAnchor(anchor, { request = true } = {}) {
 
 export function invalidateCharacterShadowGeometry({ request = true } = {}) {
   characterShadowController.invalidateGeometry();
-  viewportRenderPipeline.invalidateGeometry();
   if (request) requestRender();
 }
 
@@ -515,32 +512,12 @@ export function invalidateCharacterShadowFit({ request = true } = {}) {
   if (request) requestRender();
 }
 
-export function invalidateViewportModelGeometry({ request = true } = {}) {
-  viewportRenderPipeline.invalidateGeometry();
-  if (request) requestRender();
-}
-
 export function getCharacterShadowDebugState() {
   return characterShadowController.getDebugState();
 }
 
 export function getViewportRenderPipelineDebugState() {
   return viewportRenderPipeline.getDebugState();
-}
-
-export function setAmbientOcclusionStrength(value) {
-  const changed = viewportRenderPipeline.setAmbientOcclusionStrength(value);
-  if (changed) requestRender();
-  return changed;
-}
-
-export function getAmbientOcclusionStrength() {
-  return viewportRenderPipeline.getAmbientOcclusionStrength();
-}
-
-export function setAmbientOcclusionSuppressedByWireframe(value) {
-  viewportRenderPipeline.setAmbientOcclusionSuppressedByWireframe(value);
-  requestRender();
 }
 
 export function setBloomEnabled(value) {
@@ -572,7 +549,6 @@ export function setBloomSuppressedByDebug(value) {
 export function rotateModelQuarterTurn(meshes = []) {
   const changedMeshes = cameraFrame.rotateModelQuarterTurn(meshes);
   characterShadowController.reanchorGround();
-  viewportRenderPipeline.invalidateGeometry();
   notifyModelTransformChanged(changedMeshes, 'rotate-y');
   requestRender();
 }
@@ -580,7 +556,6 @@ export function rotateModelQuarterTurn(meshes = []) {
 export function rotateModelHorizontalQuarterTurn(meshes = []) {
   const changedMeshes = cameraFrame.rotateModelHorizontalQuarterTurn(meshes);
   characterShadowController.reanchorGround();
-  viewportRenderPipeline.invalidateGeometry();
   notifyModelTransformChanged(changedMeshes, 'rotate-x');
   requestRender();
 }
