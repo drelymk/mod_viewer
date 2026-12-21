@@ -325,7 +325,7 @@ function syncBloomControl() {
   const label = available
     ? t('render.emissionBloom', { state: enabled ? t('common.on') : t('common.off') })
     : t('render.bloomUnavailable');
-  button.title = label;
+  button.dataset.tip = label;
   button.setAttribute('aria-label', label);
   return enabled;
 }

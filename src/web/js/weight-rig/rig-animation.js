@@ -31,7 +31,7 @@ export const BY_NAME_MARK = '\u{1F517}';
 function animationOption(item) {
   if (!item.by_name) return new Option(item.name, item.id);
   const option = new Option(`${BY_NAME_MARK} ${item.name}`, item.id);
-  option.title = t('animation.byNameHint');
+  option.dataset.tip = t('animation.byNameHint');
   return option;
 }
 

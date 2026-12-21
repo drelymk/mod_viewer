@@ -78,7 +78,7 @@ function syncSourceLabelLanguage() {
   const source = viewerState.currentSource;
   if (!source) {
     element.textContent = t('toolbar.noModLoaded');
-    element.title = '';
+    element.dataset.tip = '';
     return;
   }
   if (source.kind === 'asset') {
@@ -86,7 +86,7 @@ function syncSourceLabelLanguage() {
     element.textContent = t('model.assetPreviewSeparator', {
       name: sourceName(path),
     });
-    element.title = path;
+    element.dataset.tip = path;
   } else if (source.kind === 'mod') {
     element.textContent = source.imported
       ? t('model.importedMod', { name: sourceName(source.path) })
@@ -128,7 +128,7 @@ export async function refreshPendingState(path = viewerState.currentModPath, gua
   const blocked = imported || unapplied || (pending && hasUnwiredToggle());
   const readOnlySource = viewerState.currentSource?.kind === 'mod' && viewerState.currentSource?.readOnly === true;
   $('export-btn').disabled = readOnlySource || !pending || blocked;
-  $('export-btn').title = imported
+  $('export-btn').dataset.tip = imported
     ? t('model.importExportUnavailable')
     : unapplied
       ? t('errors.exportBlocked', { detail: t('mesh.unappliedChangesDetail') })
@@ -177,7 +177,7 @@ export function clearScene({ preserveModelOrientation = false } = {}) {
 function clearPendingState() {
   $('pending-indicator').classList.remove('show');
   $('export-btn').disabled = true;
-  $('export-btn').title = t('toolbar.export');
+  $('export-btn').dataset.tip = t('toolbar.export');
   syncModelExportAvailability();
 }
 
@@ -215,7 +215,7 @@ function beginModLoad(path, message, { preserveModelOrientation = false, onReloa
   $('hint').style.display = 'none';
   $('empty-actions').style.display = 'none';
   $('mod-path').textContent = path;
-  $('mod-path').title = path;
+  $('mod-path').dataset.tip = path;
   setHealthReport(null);
   setHealthLoader(() => window.pywebview.api.get_diagnostics(path));
   setIniEditorContext(path, onReload || reloadCurrentMod);
@@ -243,7 +243,7 @@ function beginAssetLoad(path, entry, message = t('status.loadingAsset'), { prese
   $('hint').style.display = 'none';
   $('empty-actions').style.display = 'none';
   $('mod-path').textContent = t('model.assetPreviewSeparator', { name: path });
-  $('mod-path').title = path;
+  $('mod-path').dataset.tip = path;
   setAssetResolution(null);
   showLoading(true, message);
 }
@@ -475,7 +475,7 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false, ch
   $('mod-path').textContent = viewerState.currentSource?.imported
     ? t('model.importedMod', { name: folderName })
     : folderName;
-  $('mod-path').title = path;
+  $('mod-path').dataset.tip = path;
   viewerState.displayedModPath = path;
   viewerState.displayedSource = { ...viewerState.currentSource };
   window.dispatchEvent(
@@ -552,7 +552,7 @@ async function loadAssetAt(path, entry = {}, handlers = {}) {
   }
   const folderName = path.replace(/\\/g, '/').split('/').filter(Boolean).at(-1);
   $('mod-path').textContent = t('model.assetPreviewSeparator', { name: folderName });
-  $('mod-path').title = path;
+  $('mod-path').dataset.tip = path;
   viewerState.displayedModPath = null;
   viewerState.displayedSource = { ...viewerState.currentSource };
   window.dispatchEvent(

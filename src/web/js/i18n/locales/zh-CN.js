@@ -5,6 +5,7 @@ export default {
   'settings.autoLoadRig': '骨架',
   'settings.autoLoadAnimation': '动画',
   'animation.select': '选择动画',
+  'animation.exclusive': '专属动画',
   'animation.previous': '上一个动画',
   'animation.next': '下一个动画',
   'animation.unavailable': '动画不可用。',

@@ -102,7 +102,7 @@ function buildToggleItem(info, ctx) {
   prevBtn.type = 'button';
   prevBtn.className = 'toggle-step-btn';
   prevBtn.appendChild(createIcon('chevron-left'));
-  prevBtn.title = t('toggle.previous');
+  prevBtn.dataset.tip = t('toggle.previous');
   prevBtn.setAttribute('aria-label', t('toggle.previous'));
   prevBtn.addEventListener('click', () => {
     cyclePosition = findCyclePosition(cycleVars, positions, cyclePosition);
@@ -118,7 +118,7 @@ function buildToggleItem(info, ctx) {
   const btn = document.createElement('button');
   btn.className = 'toggle-cycle-btn';
   btn.appendChild(createIcon('chevron-right'));
-  btn.title = t('toggle.cycle');
+  btn.dataset.tip = t('toggle.cycle');
   btn.setAttribute('aria-label', t('toggle.cycle'));
 
   // A plain assignable slot (not addEventListener) so a recording session can
@@ -152,8 +152,7 @@ function buildToggleItem(info, ctx) {
     warnBadge = document.createElement('span');
     warnBadge.className = 'toggle-unwired-badge';
     warnBadge.appendChild(createIcon('diagnostics'));
-    warnBadge.dataset.i18nTitle = 'toggle.unwired';
-    warnBadge.title = t('toggle.unwired');
+    warnBadge.dataset.tip = t('toggle.unwired');
     left.appendChild(warnBadge);
   }
   row.appendChild(left);
@@ -165,13 +164,13 @@ function buildToggleItem(info, ctx) {
   const valSpan = document.createElement('span');
   valSpan.className = 'toggle-value';
   valSpan.textContent = describe();
-  valSpan.title = valSpan.textContent;
+  valSpan.dataset.tip = valSpan.textContent;
   row.appendChild(valSpan);
 
   valueSyncers.push(() => {
     cyclePosition = findCyclePosition(cycleVars, positions, cyclePosition);
     valSpan.textContent = describe();
-    valSpan.title = valSpan.textContent;
+    valSpan.dataset.tip = valSpan.textContent;
   });
 
   const moreBtn = document.createElement('button');
@@ -179,7 +178,7 @@ function buildToggleItem(info, ctx) {
   moreBtn.className = 'toggle-icon-btn toggle-more-btn';
   moreBtn.appendChild(createIcon('more'));
   moreBtn.setAttribute('aria-haspopup', 'menu');
-  moreBtn.title = t('toggle.actions');
+  moreBtn.dataset.tip = t('toggle.actions');
   moreBtn.setAttribute('aria-label', t('toggle.actions'));
 
   const actions = document.createElement('span');
@@ -248,15 +247,15 @@ function buildToggleItem(info, ctx) {
   });
 
   const syncLabels = () => {
-    moreBtn.title = t('toggle.actions');
+    moreBtn.dataset.tip = t('toggle.actions');
     moreBtn.setAttribute('aria-label', t('toggle.actions'));
-    prevBtn.title = t('toggle.previous');
+    prevBtn.dataset.tip = t('toggle.previous');
     prevBtn.setAttribute('aria-label', t('toggle.previous'));
     if (!item.classList.contains('recording')) {
-      btn.title = t('toggle.cycle');
+      btn.dataset.tip = t('toggle.cycle');
       btn.setAttribute('aria-label', t('toggle.cycle'));
     }
-    if (warnBadge) warnBadge.title = t('toggle.unwired');
+    if (warnBadge) warnBadge.dataset.tip = t('toggle.unwired');
     saveBtn.textContent = t('common.save');
     cancelBtn.textContent = t('common.cancel');
   };

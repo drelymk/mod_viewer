@@ -384,7 +384,7 @@ function syncCountBadge(badge, meshes) {
   const targets = visibilityTargets(meshes);
   const visible = targets.filter(meshUnderlyingVisible).length;
   badge.textContent = `${visible}/${targets.length}`;
-  badge.title = t('mesh.visibleCount', { visible, total: targets.length });
+  badge.dataset.tip = t('mesh.visibleCount', { visible, total: targets.length });
   badge.classList.toggle('partial', visible > 0 && visible < targets.length);
   badge.classList.toggle('none', visible === 0);
 }
@@ -399,8 +399,8 @@ function syncGroupVisibilityButton(button, meshes) {
     targets.some((mesh) => mesh.userData.manuallyToggled),
   );
   button.setAttribute('aria-pressed', any && !all ? 'mixed' : String(all));
-  button.title = t(all ? 'mesh.hideGroup' : 'mesh.showGroup', { name: button.dataset.visibilityName });
-  button.setAttribute('aria-label', button.title);
+  button.dataset.tip = t(all ? 'mesh.hideGroup' : 'mesh.showGroup', { name: button.dataset.visibilityName });
+  button.setAttribute('aria-label', button.dataset.tip);
 }
 
 export function buildGroupVisibilityButton(name, getMeshes, className) {
@@ -451,7 +451,7 @@ function buildHeaderEditActions(mesh, descriptor, ids) {
       }
       const label = t(action.key);
       button.setAttribute('aria-label', label);
-      button.title = action.reason ? `${label}: ${t(action.reason)}` : label;
+      button.dataset.tip = action.reason ? `${label}: ${t(action.reason)}` : label;
       button.disabled = action.disabled;
     }
   };
@@ -491,7 +491,7 @@ export function buildGroupHeader(groupName, itemsWrap, componentDescriptor) {
   const nameSpan = document.createElement('span');
   nameSpan.className = 'group-name';
   nameSpan.textContent = groupName;
-  nameSpan.title = groupName;
+  nameSpan.dataset.tip = groupName;
 
   const countBadge = buildCountBadge();
   hdr.append(chevron, visibilityButton, nameSpan, countBadge);
@@ -524,7 +524,7 @@ export function buildGroupHeader(groupName, itemsWrap, componentDescriptor) {
     const state = componentDescriptor?.meshEditState || 'clean';
     editBadge.hidden = state !== 'edited';
     editBadge.dataset.state = state;
-    editBadge.title = t('toolbar.edited');
+    editBadge.dataset.tip = t('toolbar.edited');
     editBadge.textContent = t('toolbar.edited');
     const history = componentDescriptor.getMeshEditHistory();
     historyControls.hidden = !history.visible;
@@ -532,7 +532,7 @@ export function buildGroupHeader(groupName, itemsWrap, componentDescriptor) {
       const direction = button.dataset.meshEditAction;
       button.disabled = !history[direction];
       button.setAttribute('aria-label', t(`mesh.${direction}`));
-      button.title = `${t(`mesh.${direction}`)} (Ctrl+${direction === 'undo' ? 'Z' : 'Y'})`;
+      button.dataset.tip = `${t(`mesh.${direction}`)} (Ctrl+${direction === 'undo' ? 'Z' : 'Y'})`;
     });
   };
   hdr.append(editBadge, editActions.controls, historyControls);
@@ -665,9 +665,9 @@ export function buildDrawRow(
     cb.classList.toggle('state-manual', !!m.userData.manuallyToggled);
     cb.setAttribute('aria-pressed', String(visible));
     if (m.userData.manuallyToggled) {
-      cb.title = t(visible ? 'mesh.visibleManual' : 'mesh.hiddenManual');
+      cb.dataset.tip = t(visible ? 'mesh.visibleManual' : 'mesh.hiddenManual');
     } else {
-      cb.title = t(visible ? 'mesh.visibleAutomatic' : 'mesh.hiddenAutomatic');
+      cb.dataset.tip = t(visible ? 'mesh.visibleAutomatic' : 'mesh.hiddenAutomatic');
     }
   };
   updateStateIndicator(mesh);

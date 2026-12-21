@@ -865,7 +865,7 @@ function syncBoneOptions(state) {
         label += ` · ${t('weightRig.offset', { offset: source.boneIdOffset })}`;
       }
       heading.textContent = label.toUpperCase();
-      heading.title = source.file;
+      heading.dataset.tip = source.file;
       const optionById = new Map();
       const metaById = new Map();
       const pickedById = new Map((picked?.influences || []).map((influence) => [influence.boneId, influence.weight]));

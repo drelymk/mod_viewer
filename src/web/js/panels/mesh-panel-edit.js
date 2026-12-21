@@ -101,7 +101,7 @@ function syncFaceSelectionModes() {
     const mode = button.dataset.faceSelectionMode;
     const label = t(`mesh.selectionMode.${mode}`);
     button.setAttribute('aria-label', label);
-    button.title = `${t('mesh.selectionMode')}: ${label}`;
+    button.dataset.tip = `${t('mesh.selectionMode')}: ${label}`;
     button.setAttribute('aria-pressed', String(face.mode === mode));
     button.disabled = tools.face.disabled;
   }

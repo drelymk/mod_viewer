@@ -29,7 +29,7 @@ export function createViewGizmoController({ camera, controls, element, onChange 
     const label = t('gizmo.toggle', {
       state: visible ? t('common.on') : t('common.off'),
     });
-    button.title = label;
+    button.dataset.tip = label;
     button.setAttribute('aria-label', label);
   }
   syncAxisLabels();

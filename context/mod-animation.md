@@ -66,3 +66,6 @@ WWMI sparse shape animation. Game-clip playback lives in
   in the viewport toolbar; hidden without visible, unsuspended active animation.
   Decide from clock/track metadata, never by scanning frame buffers. Visibility
   changes wake the existing runtime; tracks on one clock keep its phase.
+- With a loaded mod track and rig clips, Exclusive animation below Rest pose
+  stops the rig clip and uses ordinary mod playback controls. The picker remains
+  available while mod tracks are hidden, suspended or disabled by INI controls.

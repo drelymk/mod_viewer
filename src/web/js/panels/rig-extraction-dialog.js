@@ -119,7 +119,7 @@ export function initRigExtractionDialog({ onSaved }) {
       support = null;
       supportError = false;
       $('asset').value = selected.path;
-      $('asset').title = selected.path;
+      $('asset').dataset.tip = selected.path;
       $('query').value = selected.name || selected.path.split(/[\\/]/).pop();
       $('game').value = '';
       setModalError($('error'));

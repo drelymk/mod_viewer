@@ -169,7 +169,7 @@ function enterRecordingUI() {
 
   ui.originalCycleClick = ui.cycleBtn.onclick;
   ui.cycleBtn.onclick = () => advance();
-  ui.cycleBtn.title = t('record.nextPosition');
+  ui.cycleBtn.dataset.tip = t('record.nextPosition');
 
   ui.recordRow.style.display = 'flex';
   ui.saveBtn.onclick = () => save();
@@ -191,7 +191,7 @@ function exitRecordingUI() {
   if (ui.prevBtn) ui.prevBtn.style.display = '';
   ui.recordRow.style.display = 'none';
   ui.cycleBtn.onclick = ui.originalCycleClick;
-  ui.cycleBtn.title = t('record.cycleValue');
+  ui.cycleBtn.dataset.tip = t('record.cycleValue');
   // Cancel just changed toggleState back; Save's caller reloads the whole
   // panel anyway, but refreshing here too keeps this in sync either way.
   ui.valSpan.textContent = ui.describe();
@@ -325,6 +325,6 @@ function cancel() {
 
 window.addEventListener(LANGUAGE_CHANGED, () => {
   if (!active) return;
-  active.ui.cycleBtn.title = t('record.nextPosition');
+  active.ui.cycleBtn.dataset.tip = t('record.nextPosition');
   active.ui.valSpan.textContent = positionLabel();
 });

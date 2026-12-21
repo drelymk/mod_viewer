@@ -2,7 +2,7 @@ import math
 import pytest
 import struct
 
-from .payloads import model_payload, weighted_payload
+from .payloads import append_stream, model_payload, weighted_payload
 from .support import ALL_AUTO_LOAD, bridge_calls, expand_weight_rig_sections, open_model, wait_loaded
 
 
@@ -256,6 +256,77 @@ def test_auto_weight_rig_load_order_and_viewport_playback_lifecycle(viewer, kind
     assert page.locator('#animation-playback').is_hidden()
     assert bridge_calls(page, 'export') == []
     assert errors == []
+
+
+def test_exclusive_animation_uses_mod_transport_and_releases_asset_playback(viewer):
+    payload, weights = weighted_payload(include_ineligible=True)
+    payload['animations'] = {}
+    payload['state']['defaults'] = {'input00': '0', 'input01': '0'}
+    for index, mesh in enumerate(payload['meshes'].values()):
+        clock = f'clock-{index:02d}'
+        payload['animations'][clock] = {
+            'frame_start': 0, 'frame_end': 1, 'fps': 30,
+            'conditions': [[{'var': f'input{index:02d}', 'value': '1'}]],
+        }
+        mesh['animation_id'] = clock
+        mesh['animation_geometry'] = {
+            'frames': 2, 'frame_start': 0, 'position_frame_bytes': 36,
+            'positions': append_stream(payload, 'f', [0, 0, 0, 1, 0, 0, 0, 1, 0,
+                                                       0, 0, .5, 1, 0, .5, 0, 1, .5]),
+        }
+    bones = [dict(name='Root', parent=-1, translation=[0, 0, 0], rotation=[0, 0, 0, 1]),
+             dict(name='Joint01', parent=0, translation=[1, 0, 0], rotation=[0, 0, 0, 1])]
+    weights['game_rigs'] = {'rig01': dict(id='rig01', version=2, bones=bones, animation_session='session01',
+        animations=[dict(id='clip01', name='clip01', duration=1)])}
+    weights['meshes']['mesh-00'].update(game_rig_id='rig01', game_bone_map={'0': 0, '1': 1})
+    page = viewer({'model01': payload, 'model02': model_payload(), 'fixture-weights': weights},
+                  preferences={'autoLoadAnimation': True})
+    page.evaluate('''async () => {
+      const runtime=await import('./js/mesh/animation-runtime.js');
+      const {setToggleValue, refreshAll}=await import('./js/mesh/visibility.js');
+      const {getLoadedWeightRigFeature}=await import('./js/weight-rig/weight-rig-feature.js');
+      window.__modPlayback=runtime.getAnimationPlaybackState;
+      window.__rigPlayback=()=>getLoadedWeightRigFeature()?.getRigAnimationState();
+      window.__activateModClock=index=>{setToggleValue(`input0${index}`, '1'); refreshAll();};
+      const values=new Float32Array([0,0,0,0,0,0,1, 1,0,0,0,0,0,1, 1,0,0,0,0,0,1, 1,0,0,0,0,0,1]);
+      const url=URL.createObjectURL(new Blob([values]));
+      window.pywebview.api.get_model_animation=async ()=>({status:'ok',clip:{skeleton_id:'rig01',frame_count:2,
+        bone_count:2,duration:1,data:{url,length:values.byteLength}}});
+    }''')
+    open_model(page, 'model01')
+    wait_loaded(page, 2)
+    page.wait_for_function("window.__rigPlayback()?.playing && window.modViewer.activeMeshes[0].userData.animationSuspended")
+    trigger = page.locator('#animation-clip')
+    play = page.locator('#animation-play-pause')
+    slider = page.locator('#animation-frame')
+    trigger.click()
+    assert page.locator('.animation-option-name').all_text_contents() == ['Rest pose', 'Exclusive animation', 'clip01']
+    page.locator('.animation-option[data-kind="exclusive"]').click()
+    assert 'Exclusive animation' in trigger.text_content()
+    assert page.evaluate('!window.__rigPlayback().selected && !window.modViewer.activeMeshes[0].userData.animationSuspended')
+    assert play.is_hidden() and slider.is_hidden()
+    page.evaluate('window.__activateModClock(0)')
+    slider.wait_for()
+    slider.evaluate("node=>{node.value='1';node.dispatchEvent(new Event('input'));}")
+    assert page.evaluate('window.__modPlayback().paused && window.__modPlayback().frame === 1')
+    assert page.evaluate('window.modViewer.activeMeshes[0].geometry.attributes.position.array[2]') == .5
+    page.locator('#animation-stop').click()
+    assert page.evaluate('window.__modPlayback().paused && window.__modPlayback().frame === 0')
+    page.evaluate('window.__activateModClock(1)')
+    page.locator('#animation-tools #animation-play-pause').wait_for()
+    assert slider.is_hidden() and trigger.is_visible()
+    play.click()
+    assert page.evaluate('!window.__modPlayback().paused && !window.__rigPlayback().selected')
+    trigger.click()
+    assert page.locator('.animation-option[aria-selected="true"]').text_content() == 'Exclusive animation'
+    page.locator('.animation-option[data-value="clip01"]').click()
+    page.wait_for_function("window.__rigPlayback().playing && window.modViewer.activeMeshes[0].userData.animationSuspended")
+    assert slider.is_visible() and slider.get_attribute('step') == '0.001'
+    trigger.click()
+    page.locator('.animation-option[data-kind="exclusive"]').click()
+    open_model(page, 'model02')
+    wait_loaded(page)
+    assert trigger.is_hidden() and play.is_hidden()
 
 
 def test_partial_auto_load_expands_only_enabled_sections_and_publishes_clips_on_demand(viewer):
@@ -1716,7 +1787,7 @@ def test_name_paired_sequences_are_marked_and_the_show_props_toggle_hides_every_
       const select = document.createElement('select');
       fillRigClipSelect(select, [{id:'clip01', name:'Clip01', duration:1}],
         [{id:'seq01', name:'Authored01'}, {id:'seq02', name:'Named01', by_name:true}]);
-      const options = [...select.querySelectorAll('optgroup option')].map(option => [option.textContent, !!option.title]);
+      const options = [...select.querySelectorAll('optgroup option')].map(option => [option.textContent, !!option.dataset.tip]);
       // One triangle skinned to prop bone 1; a prop-track-v2 affine track scales it in from nothing.
       const geometry = new ArrayBuffer(3 * 56 + 12);
       new Float32Array(geometry, 0, 24).set([1,0,0, 0,0,1, 0,0,  0,1,0, 0,0,1, 1,0,  0,0,1, 0,0,1, 0,1]);
@@ -1797,7 +1868,7 @@ def test_viewport_dock_marks_name_paired_sequences_and_toggles_every_prop(viewer
     # Only the name-paired sequence carries the link mark and its hint.
     page.locator('#animation-clip').click()
     marked = page.evaluate('''() => [...document.querySelectorAll('#animation-options .animation-option')]
-      .map(node => [node.dataset.value, !!node.querySelector('.animation-by-name-mark'), !!node.title])''')
+      .map(node => [node.dataset.value, !!node.querySelector('.animation-by-name-mark'), !!node.dataset.tip])''')
     assert [item for item in marked if item[1] or item[2]] == [['sequence02', True, True]]
 
 

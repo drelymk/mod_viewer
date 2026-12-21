@@ -21,7 +21,7 @@ export function initFullscreen() {
     document.documentElement.classList.toggle(ROOT_CLASS, enabled);
     button.setAttribute('aria-pressed', String(enabled));
     const key = enabled ? 'toolbar.exitFullscreen' : 'toolbar.fullscreen';
-    button.dataset.i18nTitle = key;
+    button.dataset.i18nTip = key;
     button.dataset.i18nAriaLabel = key;
     applyTranslations(button);
     button.querySelector('use')?.setAttribute('href', enabled ? '#icon-fullscreen-exit' : '#icon-expand');

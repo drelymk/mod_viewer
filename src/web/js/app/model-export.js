@@ -22,7 +22,7 @@ export function syncModelExportAvailability() {
   exportButton.setAttribute('aria-label', label);
   if (assetMode) {
     exportButton.disabled = !assetState.available || busy;
-    exportButton.title = label;
+    exportButton.dataset.tip = label;
     $('pending-indicator').classList.toggle('show', !!assetState.pending);
     $('pending-indicator').setAttribute('aria-hidden', String(!assetState.pending));
   }

@@ -136,13 +136,13 @@ export function createUVView(mesh, { expanded = false, onExpanded = () => {}, ge
   function syncLabels() {
     label.textContent = t('inspector.uv');
     stage.setAttribute('aria-label', label.textContent);
-    expand.title = t(overlay ? 'inspector.uvClose' : 'inspector.uvExpand');
-    expand.setAttribute('aria-label', expand.title);
+    expand.dataset.tip = t(overlay ? 'inspector.uvClose' : 'inspector.uvExpand');
+    expand.setAttribute('aria-label', expand.dataset.tip);
     expand.setAttribute('aria-pressed', String(!!overlay));
     const close = overlay?.querySelector('.uv-viewport-close');
     if (close) {
-      close.title = t('inspector.uvClose');
-      close.setAttribute('aria-label', close.title);
+      close.dataset.tip = t('inspector.uvClose');
+      close.setAttribute('aria-label', close.dataset.tip);
     }
     status.textContent = statusKey ? t(statusKey) : '';
     const b = display?.bounds;

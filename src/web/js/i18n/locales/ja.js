@@ -6,6 +6,7 @@ export default {
   'settings.autoLoadRig': 'リグ',
   'settings.autoLoadAnimation': 'アニメーション',
   'animation.select': 'アニメーションを選択',
+  'animation.exclusive': '専用アニメーション',
   'animation.previous': '前のアニメーション',
   'animation.next': '次のアニメーション',
   'animation.unavailable': 'アニメーションを利用できません。',

@@ -854,7 +854,7 @@ export function clearDDSPreviews() {}
     columns = "getComputedStyle(document.querySelector('#menu-list')).gridTemplateColumns.split(' ').length"
     assert module_page.evaluate(columns) == 4
     assert module_page.locator('.menu-item .ui-icon').count() == 5
-    module_page.locator('.menu-item button').first.click()
+    module_page.get_by_role('button', name='Cycle $option0 (menu slot 0)').click()
     assert module_page.locator('.menu-value').first.inner_text() == '1'
 
     module_page.set_viewport_size({"width": 800, "height": 600})
@@ -3508,7 +3508,8 @@ def test_baked_playback_pause_seek_controls_and_ownership_lifecycle(module_page)
         frames:1,positions:append(new Float32Array([0,0,0,1,0,0,0,1,0]))},
         {'clock-01':clock});
       window.__frame(1000);
-      const staticHidden = !runtime.getAnimationPlaybackState().available && window.__pendingFrames() === 0;
+      const stationaryState = runtime.getAnimationPlaybackState();
+      const staticHidden = !stationaryState.hasModAnimation && !stationaryState.available && window.__pendingFrames() === 0;
       runtime.registerAnimatedMesh(mesh,'clock-01',geometry,{'clock-01':clock});
       runtime.registerAnimatedMesh(other,'clock-01',geometry,{'clock-01':clock});
       const decoded = mesh.userData.animationState.positions;
@@ -3536,8 +3537,8 @@ def test_baked_playback_pause_seek_controls_and_ownership_lifecycle(module_page)
       window.__frame(30000);
       const released = [...positions.array];
       controls.setControlValue('input01','0'); runtime.wakeAnimationRuntime(); window.__frame(30010);
-      const disabled = [...positions.array], inactive = !runtime.getAnimationPlaybackState().available &&
-        runtime.getAnimationPlaybackState().frame === null;
+      const disabled = [...positions.array], disabledState = runtime.getAnimationPlaybackState();
+      const inactive = disabledState.hasModAnimation && !disabledState.available && disabledState.frame === null;
       controls.setControlValue('input01','1'); runtime.wakeAnimationRuntime(); window.__frame(30020);
       const activated = runtime.getAnimationPlaybackState();
       const late = new T.Mesh(mesh.geometry.clone());
@@ -3569,7 +3570,8 @@ def test_baked_playback_pause_seek_controls_and_ownership_lifecycle(module_page)
     def frame(z):
         return [0, 0, z, 1, 0, z, 0, 1, z]
     assert result['before'] == {
-        'available': True, 'canSeek': True, 'paused': False, 'frameStart': 10, 'frameEnd': 12, 'frame': 11}
+        'hasModAnimation': True, 'available': True, 'canSeek': True, 'paused': False,
+        'frameStart': 10, 'frameEnd': 12, 'frame': 11}
     assert result['staticHidden'] and result['shared'] and result['hidden']
     assert result['sleeping'] and result['noControlWrites'] and result['stable']
     assert result['frozen'] == result['resumed'] == result['selected'] == result['seekResumed'] == frame(1)
@@ -3580,7 +3582,8 @@ def test_baked_playback_pause_seek_controls_and_ownership_lifecycle(module_page)
     assert result['inactive'] and result['activated']['frame'] == 10
     assert result['ambiguous']['available'] and not result['ambiguous']['canSeek'] and result['refused']
     assert result['cleared'] == {
-        'available': False, 'canSeek': False, 'paused': False, 'frameStart': None, 'frameEnd': None, 'frame': None}
+        'hasModAnimation': False, 'available': False, 'canSeek': False, 'paused': False,
+        'frameStart': None, 'frameEnd': None, 'frame': None}
     assert result['automatic']
 
 
