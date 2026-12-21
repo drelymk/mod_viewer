@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "id": "silver_palace",
+  "label": "Silver Palace",
+  "formats": [],
+  "order": 60,
+  "asset": {
+    "type": "SVP",
+    "add_fields": ["character"],
+    "folder_fields": ["game_folder", "key_manifest"],
+    "settings_fields": ["default_animation", "key_manifest"],
+    "layout": "component_metadata",
+    "extraction": "silver_palace",
+    "rig_rest_positions": true,
+    "clip_label_pattern": "AN_[^_]+_(.+)",
+    "unreal_archive": {
+      "engine": "GAME_UE5_4",
+      "read_container_soft_references": false,
+      "content_root": "SilverPalace/Content",
+      "archive_folders": [
+        "SilverPalace/Content/Paks",
+        "SilverPalace/Saved/Paks",
+        "SilverPalace/Saved/PersistentDownloadDir/Paks"
+      ],
+      "recursive_archives": true,
+      "non_recursive_archive_folders": ["SilverPalace/Content/Paks"],
+      "selective_mount_base_folders": ["SilverPalace/Content/Paks", "SilverPalace/Saved/Paks"],
+      "character_roots": ["Client/Content/ArtRes/CharRes/Hero"],
+      "character_meshes": "{character}/Default/Role/Meshes/Combat",
+      "exclude_meshes": "_State\\d+_",
+      "rig_mesh": "_Body\\d+$",
+      "animation_root": "Client/Content/ArtRes/AnimRes/Hero/{character}",
+      "base_color_parameter": "BaseMap",
+      "allow_extra_chains": true,
+      "companion_rest": "skinned",
+      "notes": [
+        "Unreal Engine 5.4 IoStore (toc v7) and pak v11 archives; the main AES key opens the main archives with plain AES. The parser's own SilverPalace version (a custom cipher) fails on the Global build, so the stock Unreal Engine 5.4 version is used.",
+        "Most data is downloaded below Saved; the shipped Content/Paks folder is the one that must exist. Packages have versioned properties, so no mappings file is needed.",
+        "Some modular hero mesh archives require a per-container key. Their version 4 IoStore headers have a soft-reference trailer the standard reader cannot read. Extraction needs the package store and redirects, which come before that trailer.",
+        "A hero's outfit meshes (body, face, hair, hat) share the body Skeleton's bone names; the face has more sections than the body, so the rig mesh is picked by name (geometry still proves it).",
+        "Animation Skeletons include extra branches absent from the body mesh. Retained bones must still match by name and parent.",
+        "Hair and hat meshes store a different rest pose only on a skirt simulation bone they do not skin, so companions compare rest poses on their skinned bones.",
+        "Combat State variants (`_State01_`) are alternate bodies and are not part of the outfit."
+      ]
+    }
+  },
+  "view": {
+    "upright_rotation": true,
+    "initial_rotation_y_deg": 180,
+    "notes": "Unreal Engine skeletal meshes share the Z-up, opposite-facing convention of the other Unreal games."
+  },
+  "texture": {
+    "normal_y_sign": -1,
+    "bind_normal_map": false,
+    "normal_transport_role": "normal_map",
+    "notes": "Assets are built from game archives with base color only; normal and other maps are not bound until their packing is modeled."
+  },
+  "geometry": {
+    "reverse_winding": true
+  },
+  "materials": [],
+  "notes": "Assets are built from the game archives (no 3DMigoto runtime) in the WWMI component_metadata layout and UEFormat convention of the other Unreal extractions."
+}

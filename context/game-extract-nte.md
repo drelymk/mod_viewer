@@ -10,7 +10,7 @@ is `nte_layout.LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
   `gameFolders.<asset type>.Settings.AesKey`, next to the game folder and the mappings file
   (`Settings.Mappings`, an absolute path picked through the native `*.usmap` picker). Never log
   it, echo it in errors, or pass it on a command line; the helper receives it in its first
-  `key` request over stdin. This is the one exception to the pinned-key rule in game-extract.md.
+  `key` request over stdin. Profile-driven archive games also use a user-supplied key.
 - Game folder and mappings grants are native-picker tokens of the same kind. The Asset Folder
   form saves them only after Add/Edit succeeds; rebuilds re-validate the saved values.
 - A mappings file must be a `.usmap` file with the Unreal magic bytes and a bounded size.

@@ -4,8 +4,9 @@ import dataclasses
 import re
 from typing import Mapping
 
+from .archive_extraction import ArchiveSpec, parse_archive
 from .extraction import ASSET_EXTRACTION_BACKENDS, parse_extraction_materials, parse_extraction_paths
-from .formats import _ID_RE, _check_notes, _fail, _object, _required
+from .formats import RESERVED_IDS, _ID_RE, _check_notes, _fail, _object, _required
 
 
 # Asset layouts are code (indexing, loading, enrichment); a profile names one of
@@ -23,11 +24,11 @@ ASSET_CAPABILITIES = _HASH_ONLY_CAPABILITIES + ("rig_rest_positions",)
 # Dialog fields a profile opts into; the frontend shows only the fields a profile lists,
 # so a field added later never changes an existing profile.
 ASSET_ADD_FIELDS = frozenset({"dump_folder", "character"})
-ASSET_FOLDER_FIELDS = frozenset({"game_folder", "aes_key", "mappings"})
-GAME_SETTINGS_FIELDS = frozenset({"default_animation", "aes_key", "mappings"})
+ASSET_FOLDER_FIELDS = frozenset({"game_folder", "aes_key", "mappings", "key_manifest"})
+GAME_SETTINGS_FIELDS = frozenset({"default_animation", "aes_key", "mappings", "key_manifest"})
 _ASSET_KEYS = frozenset({
     "type", "layout", "index_dialect", "texture_api", "clip_label_pattern",
-    "extraction", "extraction_paths", "extraction_materials",
+    "extraction", "extraction_paths", "extraction_materials", "unreal_archive",
     "capture", "add_fields", "folder_fields", "settings_fields", "package_mods", "notes",
     *ASSET_CAPABILITIES})
 _PACKAGE_MOD_KEYS = frozenset({"content_root", "notes"})
@@ -57,6 +58,7 @@ class AssetSpec:
     extraction: str | None = None
     extraction_paths: Mapping[str, str | tuple[str, ...]] | None = None
     extraction_materials: Mapping[str, str] | None = None
+    unreal_archive: ArchiveSpec | None = None
     capture: str | None = None
     add_fields: tuple = ()  # Add/Update Asset dialog fields (ASSET_ADD_FIELDS)
     folder_fields: tuple = ()  # Add Asset Folder dialog fields (ASSET_FOLDER_FIELDS)
@@ -126,7 +128,22 @@ def parse_asset(value, source):
         if label_pattern is None or label_pattern.groups != 1:
             _fail(source, "asset.clip_label_pattern", "must be null or a regular expression with exactly one group")
 
+    archive = None
+    if "unreal_archive" in asset:
+        archive = parse_archive(asset["unreal_archive"], source)
+        extraction = asset.get("extraction")
+        if (not isinstance(extraction, str) or not _ID_RE.fullmatch(extraction)
+                or extraction in ASSET_EXTRACTION_BACKENDS or extraction in RESERVED_IDS):
+            _fail(source, "asset.extraction", "an unreal_archive profile names its own extraction id, "
+                  f"which must not be one of {sorted(ASSET_EXTRACTION_BACKENDS)}")
+        if layout != "component_metadata":
+            _fail(source, "asset.unreal_archive", "requires the component_metadata layout")
+        for name in ("extraction_paths", "extraction_materials"):
+            if name in asset:
+                _fail(source, f"asset.{name}", "configure the archive in asset.unreal_archive")
     for name, allowed in (("extraction", ASSET_EXTRACTION_BACKENDS), ("capture", ASSET_CAPTURE_FAMILIES)):
+        if name == "extraction" and archive is not None:
+            continue
         if name in asset and (not isinstance(asset[name], str) or asset[name] not in allowed):
             _fail(source, f"asset.{name}", f"must be one of {sorted(allowed)}")
 
@@ -138,6 +155,8 @@ def parse_asset(value, source):
                 or len(set(listed)) != len(listed)):
             _fail(source, f"asset.{name}", f"must be a list of distinct values from {sorted(allowed)}")
         fields[name] = tuple(listed)
+        if "key_manifest" in listed and (archive is None or "aes_key" in listed):
+            _fail(source, f"asset.{name}", "key_manifest requires an unreal_archive profile and replaces aes_key")
 
     package_mods = _parse_package_mods(asset.get("package_mods"), source, layout, asset.get("extraction"))
 
@@ -148,8 +167,9 @@ def parse_asset(value, source):
         texture_api=texture_api,
         clip_label_pattern=label_pattern,
         extraction=asset.get("extraction"),
-        extraction_paths=parse_extraction_paths(asset, source),
-        extraction_materials=parse_extraction_materials(asset, source),
+        extraction_paths=None if archive is not None else parse_extraction_paths(asset, source),
+        extraction_materials=None if archive is not None else parse_extraction_materials(asset, source),
+        unreal_archive=archive,
         capture=asset.get("capture"),
         package_mods=package_mods,
         **fields,

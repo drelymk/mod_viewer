@@ -600,6 +600,13 @@
           <span data-i18n="folder.aesKey">AES key</span>
           <input id="afm-game-key" type="text" autocomplete="off" spellcheck="false" placeholder="0x…" />
         </label>
+        <label id="afm-game-key-manifest-row" class="modal-field" hidden>
+          <span data-i18n="folder.aesKeyFile">AES key file</span>
+          <div class="asset-folder-path-field">
+            <input id="afm-game-key-manifest" type="text" readonly />
+            <button id="afm-game-key-manifest-browse" type="button" data-i18n="modal.browse">Browse</button>
+          </div>
+        </label>
         <label id="afm-game-mappings-row" class="modal-field">
           <span data-i18n="folder.mappings">Mappings file</span>
           <div class="asset-folder-path-field">
@@ -912,6 +919,13 @@
     <label id="game-settings-key-row" class="modal-field" for="game-settings-key" hidden>
       <span data-i18n="folder.aesKey">AES key</span>
       <input id="game-settings-key" type="text" autocomplete="off" spellcheck="false" placeholder="0x…">
+    </label>
+    <label id="game-settings-key-manifest-row" class="modal-field" hidden>
+      <span data-i18n="folder.aesKeyFile">AES key file</span>
+      <div class="asset-folder-path-field">
+        <input id="game-settings-key-manifest" type="text" readonly>
+        <button id="game-settings-key-manifest-browse" type="button" data-i18n="modal.browse">Browse</button>
+      </div>
     </label>
     <label id="game-settings-mappings-row" class="modal-field" hidden>
       <span data-i18n="folder.mappings">Mappings file</span>

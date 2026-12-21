@@ -6,7 +6,7 @@ import pytest
 
 from app.assets import folders as asset_folders
 from app.assets import index as asset_index
-from app.assets.game_extract import backends, nte_runtime
+from app.assets.game_extract import archive_runtime, backends
 from app.bridge.registry import AssetFolderRegistry
 from app.settings import game_folders, paths
 
@@ -31,10 +31,10 @@ class FakeRig:
     def __init__(self, game, mappings):
         self.game, self.mappings = str(game), str(mappings)
 
-    def resolve_source(self, kind, folder_token, mappings_token, key):
+    def resolve_source(self, kind, folder_token, mappings_token, key, key_manifest_token=None):
         if folder_token != "folder-token" or mappings_token != "mapping-token":
             raise ValueError("Choose the game folder through the native picker first.")
-        return {"path": self.game, "mappings": self.mappings, "key": nte_runtime.validate_key(key)}
+        return {"path": self.game, "mappings": self.mappings, "key": archive_runtime.validate_key(key)}
 
     def saved_source_values(self, kind):
         saved = game_folders.load_game_source(kind)

@@ -3,6 +3,7 @@
 Adapters are registered by extraction id, and a game profile's ``asset.extraction``
 selects one.  Register an adapter here when another game's verified extraction is
 available, and add its id to core ASSET_EXTRACTION_BACKENDS (checked on import).
+Profiles with an asset.unreal_archive block use the shared Unreal archive adapter.
 Folder grants, background jobs and atomic sidecar installation stay in the bridge.
 Each adapter module implements only its game's archive/layout contract.
 """
@@ -11,7 +12,7 @@ from pathlib import Path
 
 from app.settings.game_folders import GAME_KINDS
 from core.games.registry import ASSET_EXTRACTION_BACKENDS, asset_spec
-from . import gi, nte, wwmi, zzz
+from . import gi, nte, unreal_archive, wwmi, zzz
 
 
 class UnsupportedGame(ValueError):
@@ -28,7 +29,11 @@ def backend_for(kind):
     if kind not in GAME_KINDS:
         raise ValueError("Unknown game folder.")
     spec = asset_spec(kind)
-    return _ADAPTERS.get(spec.extraction) if spec is not None and spec.extraction else None
+    if spec is None or not spec.extraction:
+        return None
+    if spec.unreal_archive is not None:
+        return unreal_archive.Adapter(spec.extraction)
+    return _ADAPTERS.get(spec.extraction)
 
 
 def require_backend(kind):

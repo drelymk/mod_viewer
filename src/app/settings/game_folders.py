@@ -4,9 +4,8 @@ Every part is optional and an empty entry is dropped. A bare path string is the 
 entry form; it is still read and rewritten as an object on the next save.
 
 ``Settings`` holds ``DefaultAni`` (default animation name), and for games whose extraction
-needs user-supplied archive access, ``AesKey`` (``0x`` + 64 hex digits) and ``Mappings``
-(absolute path of the Unreal mappings file). The key is config-only: never log it or echo it
-in error text."""
+needs user-supplied archive access, ``AesKey`` (``0x`` + 64 hex digits), ``Mappings`` and
+``KeyManifest`` (absolute paths to native-picked files). Never log or echo key values."""
 
 import os
 import re
@@ -22,6 +21,7 @@ SETTINGS_KEY = "Settings"
 DEFAULT_ANI_KEY = "DefaultAni"
 AES_KEY_KEY = "AesKey"
 MAPPINGS_KEY = "Mappings"
+KEY_MANIFEST_KEY = "KeyManifest"
 GAME_KINDS = tuple(asset_types())
 MAX_DEFAULT_ANIMATION_LENGTH = 500
 MAX_PATH_LENGTH = 4096
@@ -53,10 +53,18 @@ def _validated_mappings(kind, path):
     return path
 
 
+def _validated_key_manifest(kind, path):
+    if (not isinstance(path, str) or not os.path.isabs(path)
+            or len(path) > MAX_PATH_LENGTH or not path.lower().endswith(".json")):
+        raise ValueError(f"Invalid AES key file: {kind}.")
+    return path
+
+
 _SETTING_VALIDATORS = {
     DEFAULT_ANI_KEY: _validated_default_animation,
     AES_KEY_KEY: _validated_aes_key,
     MAPPINGS_KEY: _validated_mappings,
+    KEY_MANIFEST_KEY: _validated_key_manifest,
 }
 
 
@@ -108,12 +116,15 @@ def load_default_animations(config_file=None):
 
 
 def load_game_source(kind, config_file=None):
-    """The saved game source ``{"path", "key", "mappings"}``; each value is None when unset."""
+    """The saved game source, with ``key_manifest`` present when a file was chosen."""
     if kind not in GAME_KINDS:
         raise ValueError(f"Unknown game folder: {kind}.")
     entry = _read_entries(config_file).get(kind, {})
     settings = entry.get(SETTINGS_KEY, {})
-    return {"path": entry.get(PATH_KEY), "key": settings.get(AES_KEY_KEY), "mappings": settings.get(MAPPINGS_KEY)}
+    source = {"path": entry.get(PATH_KEY), "key": settings.get(AES_KEY_KEY), "mappings": settings.get(MAPPINGS_KEY)}
+    if KEY_MANIFEST_KEY in settings:
+        source["key_manifest"] = settings[KEY_MANIFEST_KEY]
+    return source
 
 
 def _update_entry(kind, config_file, *, path=_KEEP, settings=None):
@@ -155,22 +166,23 @@ def save_game_folder(kind, path, config_file=None):
 
 
 @config.transaction()
-def save_game_source(kind, path, key, mappings, config_file=None):
-    """Set one game's folder, AES key and mappings file together; other settings are kept."""
+def save_game_source(kind, path, key, mappings, config_file=None, *, key_manifest=None):
+    """Set a game's folder and its selected key and mappings sources together."""
     entries = _update_entry(kind, config_file, path=path,
-                            settings={AES_KEY_KEY: key, MAPPINGS_KEY: mappings})
+                            settings={AES_KEY_KEY: key, MAPPINGS_KEY: mappings, KEY_MANIFEST_KEY: key_manifest})
     return _paths(entries)
 
 
-_SETTING_KEYS = {"default_animation": DEFAULT_ANI_KEY, "aes_key": AES_KEY_KEY, "mappings": MAPPINGS_KEY}
+_SETTING_KEYS = {"default_animation": DEFAULT_ANI_KEY, "aes_key": AES_KEY_KEY, "mappings": MAPPINGS_KEY,
+                 "key_manifest": KEY_MANIFEST_KEY}
 
 
 @config.transaction()
 def save_game_settings(kind, config_file=None, **settings):
     """Set or clear (None or blank) the given settings of one game in one write.
 
-    Keyword names are the profile settings fields (``default_animation``, ``aes_key``, ``mappings``).
-    Settings that are not passed and the game folder are kept; values are never echoed in errors."""
+    Keyword names are the profile settings fields. Omitted settings and the game folder are kept.
+    Values are never echoed in errors."""
     if not settings or not set(settings) <= set(_SETTING_KEYS):
         raise ValueError(f"Invalid game settings: {kind}.")
     values = {}

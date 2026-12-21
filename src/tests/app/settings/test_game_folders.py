@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from app.assets.game_extract import nte_runtime
+from app.assets.game_extract import archive_runtime
 from app.bridge.api import ModViewerAPI
 from app.settings import game_folders, paths
 
@@ -147,7 +147,7 @@ def test_game_settings_save_only_profile_listed_settings_in_one_write(tmp_path, 
     filename.write_text(json.dumps({"version": 1, "modFolders": []}), encoding="utf-8")
     monkeypatch.setattr(paths, "config_path", lambda: str(filename))
     mappings = tmp_path / "game.usmap"
-    mappings.write_bytes(nte_runtime.MAPPINGS_MAGIC + b"\0" * 8)
+    mappings.write_bytes(archive_runtime.MAPPINGS_MAGIC + b"\0" * 8)
     api = ModViewerAPI()
     grant = api._rig_extraction._grant_mappings(str(mappings), "NTE")
 

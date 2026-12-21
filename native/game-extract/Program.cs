@@ -45,6 +45,8 @@ internal static class Program
         if (args is ["--paks", var paks, "--work", var wuwaWork]) (layout, work) = (GameLayout.WuWa(paks), wuwaWork);
         else if (args is ["--game", "nte", "--content", var content, "--mappings", var mappings, "--work", var nteWork])
             (layout, work) = (GameLayout.Nte(content, mappings), nteWork);
+        else if (args is ["--game", "archive", "--root", var archiveRoot, "--work", var archiveWork])
+            (layout, work) = (GameLayout.Archive(archiveRoot), archiveWork);
         else return 2;
         work = Path.GetFullPath(work);
         Globals.FatalObjectSerializationErrors = true;
@@ -72,13 +74,18 @@ internal static class Program
 
 // One supported game installation. WuWa bundles its public keys; NTE receives its user-supplied main
 // key in the first protocol request (never on the command line) and needs a mappings file for its
-// unversioned packages. NTE packages are exposed under the same virtual Client/Content/ namespace.
-internal sealed record GameLayout(string Game, string Root, string? Mappings, EGame Version, string RealPrefix)
+// unversioned packages. An archive game (a game profile's ``unreal_archive``) receives its whole layout
+// in a ``layout`` request, then its key. Every game's packages are exposed under the same virtual
+// Client/Content/ namespace.
+internal sealed record GameLayout(string Game, string Root, string? Mappings, EGame Version, string RealPrefix,
+    string[]? Folders = null, bool Recursive = false, bool Configured = true, bool ReadContainerSoftReferences = true,
+    string[]? ArchiveSubset = null, bool TraceArchives = false)
 {
     public static GameLayout WuWa(string paks) => new("wuwa", paks, null, EGame.GAME_WutheringWaves, Contract.VirtualPrefix);
     public static GameLayout Nte(string content, string mappings) =>
         new("nte", content, mappings, EGame.GAME_NevernessToEverness, "HT/Content/");
-    public bool UserKey => Game == "nte";
+    public static GameLayout Archive(string root) => new("archive", root, null, EGame.GAME_UE4_LATEST, "", Configured: false);
+    public bool UserKey => Game is "nte" or "archive";
 
     public string Virtual(string path) =>
         path.StartsWith(RealPrefix, StringComparison.OrdinalIgnoreCase) ? Contract.VirtualPrefix + path[RealPrefix.Length..] : path;
@@ -89,7 +96,7 @@ internal sealed record GameLayout(string Game, string Root, string? Mappings, EG
 
 internal sealed class GameSession(GameLayout layout, string work) : IDisposable
 {
-    private FAesKey? userKey;
+    private List<KeyValuePair<FGuid, FAesKey>>? userKeys;
     private DefaultFileProvider? provider;
     private readonly Dictionary<string, DefaultFileProvider> tiers = new(StringComparer.Ordinal);
     private string[] packages = [];
@@ -116,12 +123,13 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
     private async Task Mount()
     {
         if (provider is not null) return;
+        if (!layout.Configured) throw new InvalidDataException();
         // Explicit existing paths prevent the upstream helpers' download fallback.
         foreach (var name in new[] { "oodle-data-shared.dll", "zlib-ng2.dll", "CUE4Parse-Natives.dll" })
             if (!File.Exists(Path.Combine(AppContext.BaseDirectory, name))) throw new FileNotFoundException();
         await OodleHelper.InitializeAsync(Path.Combine(AppContext.BaseDirectory, "oodle-data-shared.dll"));
         await ZlibHelper.InitializeAsync(Path.Combine(AppContext.BaseDirectory, "zlib-ng2.dll"));
-        var mounted = await Open(layout, layout.Root, userKey);
+        var mounted = await Open(layout, layout.Root, userKeys);
         try { MountOverlay(mounted); }
         catch { mounted.Dispose(); throw; }
         packages = mounted.Files.Values.Where(file => file.IsUePackage)
@@ -136,15 +144,25 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         provider = mounted;
     }
 
-    private static async Task<DefaultFileProvider> Open(GameLayout layout, string directory, FAesKey? userKey)
+    private static async Task<DefaultFileProvider> Open(GameLayout layout, string directory,
+        List<KeyValuePair<FGuid, FAesKey>>? userKeys)
     {
-        var keyPairs = layout.UserKey
-            ? new List<KeyValuePair<FGuid, FAesKey>> { new(default, userKey ?? throw new InvalidDataException()) }
-            : LoadKeys();
+        var keyPairs = layout.UserKey ? userKeys ?? throw new InvalidDataException() : LoadKeys();
         var main = keyPairs[0].Value;
         // NTE: base archives sit directly in Paks (subfolders there hold user mods, never mounted) and
-        // live patches in PatchPaks beside it.
-        var mounted = layout.UserKey
+        // live patches in PatchPaks beside it. An archive game names its folders below the game root;
+        // the first must exist, the others are optional (downloaded content may be absent).
+        if (layout.Folders is { Length: > 0 } folders && !Directory.Exists(Contract.Folder(directory, folders[0])))
+            throw new DirectoryNotFoundException();
+        var mounted = layout.Folders is { Length: > 0 } archiveFolders
+            ? new ArchiveProvider(new DirectoryInfo(Contract.Folder(directory, archiveFolders[0])),
+                archiveFolders.Skip(1).Select(folder => new DirectoryInfo(Contract.Folder(directory, folder))).Where(folder => folder.Exists).ToArray(),
+                layout.Recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly,
+                new VersionContainer(layout.Version, optionOverrides: new Dictionary<string, bool>
+                {
+                    ["IoStore.ReadContainerSoftReferences"] = layout.ReadContainerSoftReferences
+                }), layout.ArchiveSubset, layout.TraceArchives)
+            : layout.UserKey
             ? new DefaultFileProvider(new DirectoryInfo(Path.Combine(directory, "Paks")),
                 [new DirectoryInfo(Path.Combine(directory, "PatchPaks"))], SearchOption.TopDirectoryOnly,
                 new VersionContainer(layout.Version), StringComparer.OrdinalIgnoreCase)
@@ -218,17 +236,24 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
     public async Task<object> Execute(JObject request)
     {
         var operation = (string?)request["op"];
+        if (operation == "layout")
+        {
+            // An archive game's layout: accepted once, before its key and before mounting.
+            if (layout.Configured || userKeys is not null || provider is not null) throw new InvalidDataException();
+            layout = Contract.ArchiveLayout(layout.Root, request);
+            return new { ok = true };
+        }
         if (operation == "key")
         {
-            // Accepted once, before mounting, and only for games whose key the user supplies.
-            if (!layout.UserKey || userKey is not null || provider is not null) throw new InvalidDataException();
-            userKey = new FAesKey(Contract.Key((string?)request["key"]));
+            // Accepted once, after the layout and before mounting, and only for games whose key the user supplies.
+            if (!layout.UserKey || !layout.Configured || userKeys is not null || provider is not null) throw new InvalidDataException();
+            userKeys = Contract.UserKeys(request, layout.Game == "archive");
             return new { ok = true };
         }
         if (operation == "overlay")
         {
             // Accepted once, after the key and before mounting, and only for the user-keyed game.
-            if (!layout.UserKey || userKey is null || overlay.Length > 0 || provider is not null) throw new InvalidDataException();
+            if (layout.Game != "nte" || userKeys is null || overlay.Length > 0 || provider is not null) throw new InvalidDataException();
             var containers = request["containers"]?.ToObject<string[]>();
             if (containers is null || containers.Length is < 1 or > 32) throw new InvalidDataException();
             overlay = containers.Select(Contract.Container).ToArray();
@@ -239,6 +264,8 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             await Mount();
             return PreviewMesh(Contract.Package((string?)request["path"]));
         }
+        if (operation == "archiveUsage" && layout.TraceArchives && provider is ArchiveProvider traced)
+            return new { archives = traced.UsedArchives(layout.Root, (bool?)request["reset"] ?? false), mounted = traced.MountedVfs.Count };
         if (operation is not ("search" or "folders" or "names" or "export" or "batch")) throw new InvalidDataException();
         await Mount();
         if (operation == "names")
@@ -302,6 +329,11 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
                     var package = Load(path);
                     exports = Enumerable.Range(1, package.ExportMapLength)
                         .Select(index => package.ResolvePackageIndex(new FPackageIndex(package, index))?.Class?.Name.Text ?? "").ToArray();
+                    // Type lookup alone never follows a sequence's Skeleton. Trace the same package
+                    // imports as metadata export without decoding tracks or staging every clip.
+                    if (layout.TraceArchives && package is IoPackage io &&
+                        (exports.Contains("AnimSequence") || exports.Contains("AnimMontage")))
+                        _ = io.ImportedPackages.Value;
                 }
                 catch { exports = []; }
                 types.Add(path, exports);
@@ -547,6 +579,23 @@ internal static class Contract
         return value;
     }
 
+    public static List<KeyValuePair<FGuid, FAesKey>> UserKeys(JObject request, bool allowDynamic)
+    {
+        var keys = new List<KeyValuePair<FGuid, FAesKey>> { new(default, new FAesKey(Key((string?)request["key"]))) };
+        if (request["dynamicKeys"] is not { } value) return keys;
+        if (!allowDynamic || value is not JArray dynamicKeys || dynamicKeys.Count > 2048) throw new InvalidDataException();
+        var identifiers = new HashSet<FGuid> { default };
+        foreach (var item in dynamicKeys)
+        {
+            if (item is not JObject entry || !Guid.TryParseExact((string?)entry["guid"], "N", out var guid))
+                throw new InvalidDataException();
+            var identifier = new FGuid(guid.ToString("N"));
+            if (!identifiers.Add(identifier)) throw new InvalidDataException();
+            keys.Add(new(identifier, new FAesKey(Key((string?)entry["key"]))));
+        }
+        return keys;
+    }
+
     public static string Segment(string value)
     {
         if (value.Length is < 1 or > 256 || value is "." or ".." || value.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')))
@@ -573,6 +622,50 @@ internal static class Contract
         if (value is null || value.Length > 1024 || !value.StartsWith(VirtualPrefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
         foreach (var segment in value.Split('/')) Segment(segment);
         return value;
+    }
+
+    // A relative folder below the game root, written with '/' between safe segments.
+    public static string Folder(string root, string relative) =>
+        Destination(root, Path.Combine([Path.GetFullPath(root), .. relative.Split('/').Select(Segment)]));
+
+    // An archive game's layout request: a CUE4Parse game version, the content root that maps to the virtual
+    // namespace, one to eight archive folders below the game root (the first is required at mount time),
+    // whether their subfolders are searched, and an optional mappings file.
+    public static GameLayout ArchiveLayout(string root, JObject request)
+    {
+        var engine = (string?)request["engine"];
+        if (engine is null || !engine.StartsWith("GAME_", StringComparison.Ordinal)
+            || !Enum.TryParse<EGame>(engine, false, out var version) || !Enum.IsDefined(version)) throw new InvalidDataException();
+        var content = (string?)request["contentRoot"];
+        if (content is null || content.Length > 256) throw new InvalidDataException();
+        foreach (var segment in content.Split('/')) Segment(segment);
+        var folders = request["folders"]?.ToObject<string[]>();
+        if (folders is null || folders.Length is < 1 or > 8) throw new InvalidDataException();
+        foreach (var folder in folders)
+            if (folder is null || folder.Length > 512) throw new InvalidDataException();
+            else Folder(root, folder);
+        var recursion = request["recursive"] switch
+        {
+            JArray flags when flags.Count == folders.Length && flags.All(flag => flag.Type == JTokenType.Boolean)
+                => flags.Select(flag => (bool)flag).ToArray(),
+            { Type: JTokenType.Boolean } flag => Enumerable.Repeat((bool)flag, folders.Length).ToArray(),
+            _ => throw new InvalidDataException()
+        };
+        var readSoftReferences = request["readContainerSoftReferences"];
+        if (readSoftReferences is not null && readSoftReferences.Type != JTokenType.Boolean) throw new InvalidDataException();
+        var trace = request["traceArchives"];
+        if (trace is not null && trace.Type != JTokenType.Boolean) throw new InvalidDataException();
+        string? mappings = null;
+        if (request["mappings"] is { Type: not JTokenType.Null } value)
+        {
+            mappings = (string?)value;
+            if (mappings is null || !Path.IsPathFullyQualified(mappings) || !mappings.EndsWith(".usmap", StringComparison.OrdinalIgnoreCase)
+                || !File.Exists(mappings)) throw new InvalidDataException();
+        }
+        var recursive = recursion.All(value => value);
+        var subset = ArchiveProvider.ParseSubset(root, folders, recursion, request["archiveSubset"]);
+        return new GameLayout("archive", root, mappings, version, content + "/", folders, recursive,
+            ReadContainerSoftReferences: (bool?)readSoftReferences ?? true, ArchiveSubset: subset, TraceArchives: (bool?)trace ?? false);
     }
 
     public static string Destination(string root, string? value)
@@ -607,6 +700,38 @@ internal static class Contract
             throw new InvalidOperationException("Unsafe container accepted.");
         }
         var root = Path.Combine(Path.GetTempPath(), "extract-contract");
+        var userKeys = new JObject
+        {
+            ["key"] = "0x" + new string('a', 64),
+            ["dynamicKeys"] = new JArray(new JObject
+            {
+                ["guid"] = "0123456789abcdef0123456789abcdef",
+                ["key"] = "0x" + new string('b', 64)
+            })
+        };
+        if (UserKeys(userKeys, true).Count != 2) throw new InvalidOperationException("Archive key list is inconsistent.");
+        try
+        {
+            UserKeys(userKeys, false);
+            throw new InvalidOperationException("Dynamic archive keys were accepted outside archive mode.");
+        }
+        catch (InvalidDataException) { }
+        var archive = ArchiveLayout(root, JObject.Parse("""{"engine":"GAME_UE5_4","contentRoot":"Game/Content","folders":["Game/Content/Paks","Game/Saved/Paks"],"recursive":true,"mappings":null}"""));
+        if (archive.Virtual("Game/Content/Characters/A") != "Client/Content/Characters/A" || !archive.Configured || archive.Mappings is not null)
+            throw new InvalidOperationException("Archive layout mapping is inconsistent.");
+        foreach (var bad in new[] {
+            """{"engine":"GAME_UE5_4","contentRoot":"Game/Content","folders":["Paks"],"recursive":[false,true]}""",
+            """{"engine":"UE5_4","contentRoot":"Game/Content","folders":["Paks"],"recursive":true}""",
+            """{"engine":"GAME_UE5_4","contentRoot":"../Content","folders":["Paks"],"recursive":true}""",
+            """{"engine":"GAME_UE5_4","contentRoot":"Game/Content","folders":["../Paks"],"recursive":true}""",
+            """{"engine":"GAME_UE5_4","contentRoot":"Game/Content","folders":["C:/Paks"],"recursive":true}""",
+            """{"engine":"GAME_UE5_4","contentRoot":"Game/Content","folders":[],"recursive":true}""",
+            """{"engine":"GAME_UE5_4","contentRoot":"Game/Content","folders":["Paks"]}""",
+            """{"engine":"GAME_UE5_4","contentRoot":"Game/Content","folders":["Paks"],"recursive":true,"mappings":"relative.usmap"}""" })
+        {
+            try { ArchiveLayout(root, JObject.Parse(bad)); } catch (InvalidDataException) { continue; }
+            throw new InvalidOperationException("Unsafe archive layout accepted.");
+        }
         Destination(root, Path.Combine(root, "output", "mesh.json"));
         foreach (var path in new[] { root + "-sibling", Path.Combine(root, "..", "outside") })
         {

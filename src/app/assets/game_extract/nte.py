@@ -6,16 +6,13 @@ the only discovery step and it is stored in the Asset Folder's index.
 """
 
 import hashlib
-import json
 from pathlib import Path
 import shutil
 
 from app.assets import index as asset_index
-from app.assets import paths
-from app.assets.loader.component_metadata import _metadata_paths
 from app.settings import game_folders
 from core.games.registry import extraction_profile
-from . import native, nte_assets, nte_layout, nte_runtime, pipeline, runtime, skin_reuse
+from . import archive_assets, native, nte_assets, nte_layout, nte_runtime, pipeline, runtime, skin_reuse
 from .runtime import ExtractionCancelled
 
 
@@ -57,17 +54,7 @@ def open_source_client(source, work, cancel):
 
 def recorded_character(root, record):
     """The character id build_asset recorded in this Asset's metadata, or None."""
-    for relative in _metadata_paths(record):
-        file = paths.safe_asset_path(root, relative)
-        if not file:
-            continue
-        try:
-            source = json.loads(Path(file).read_text(encoding="utf-8-sig")).get("source")
-        except (OSError, ValueError, AttributeError):
-            continue
-        if isinstance(source, dict) and source.get("game") == EXTRACTION and isinstance(source.get("character"), str):
-            return source["character"]
-    return None
+    return archive_assets.recorded_character(root, record, EXTRACTION)
 
 
 def build(client, root, record, output, query, progress, cancel, index=None):

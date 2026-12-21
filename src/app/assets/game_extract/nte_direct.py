@@ -9,7 +9,7 @@ from core.geometry.migoto_dump import pack_indices
 from core.geometry.transport import GeometryBlob, canonicalize_uvs
 from core.geometry.vertex_attributes import VertexAttributeSource, decode_normals
 from core.materials.profiles import material_profile_for
-from . import nte_assets, pipeline
+from . import archive_assets, nte_assets, pipeline
 from .runtime import ExtractionCancelled, check_cancelled
 from .wuwa_props import _dds
 
@@ -22,8 +22,8 @@ def _characters(client, plan, selected, cancel):
     for item in plan.characters:
         check_cancelled(cancel)
         try:
-            packages = nte_assets._character_meshes(client, item.id)
-        except nte_assets.AmbiguousCharacter:
+            packages = nte_assets.character_meshes(client, item.id)
+        except archive_assets.AmbiguousCharacter:
             if not plan.auto_select and item.id == selected.id:
                 raise
             continue
@@ -49,7 +49,7 @@ def _pack_section(blob, mesh, package, first, count, reverse):
     uv = mesh["uv"][0] if mesh["uv"] else None
     normals = mesh.get("normals")
     # Match the existing SNORM precision without constructing an interleaved Asset buffer.
-    packed = (bytes(nte_assets._snorm(x) & 255 for v in vertices for x in normals[v])
+    packed = (bytes(archive_assets._snorm(x) & 255 for v in vertices for x in normals[v])
               if normals else b"\x00\x00\x7f" * len(vertices))
     normal = decode_normals(VertexAttributeSource(package, 3, 0, "snorm8x3"), packed, range(len(vertices)))
     texcoords = b"".join(struct.pack("<2f", *uv[v]) for v in vertices) if uv else bytes(8 * len(vertices))
@@ -79,7 +79,7 @@ def _geometry(state, plan, packages):
         mesh = state.client.preview_mesh(package)
         folder = state.work / str(number)
         metadata = state.rows(package, folder / "meta")
-        kept = nte_assets._sections(state, package, mesh, metadata)
+        kept = archive_assets._sections(state, package, mesh, metadata)
         ordinals = {first: i for i, (first, _) in enumerate(mesh["sections"])}
         parts = []
         for first, count, material, base, blend, opacity in kept:
@@ -109,7 +109,7 @@ def _geometry(state, plan, packages):
 def preview(client, plan, character, job):
     """Run all provider calls on the owning worker. Only packed results cross to the UI."""
     chosen, choices, packages = _characters(client, plan, character, job.cancel)
-    state = nte_assets._State(client, chosen.id, job.cancel)
+    state = nte_assets.preview_state(client, chosen.id, job.cancel)
     geometry, entries, profiles, meshes, textures = _geometry(state, plan, packages)
     job.geometry(chosen, choices, geometry, entries, profiles)
     for package in sorted(textures, key=lambda p: p not in state.textures):

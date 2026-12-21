@@ -20,7 +20,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "native/game-extract"
 PARSER_COMMIT = "cb909733773daea9015a67f6955d6f2ec24d3629"
-VERSION = "direct-14-" + PARSER_COMMIT[:12]
+VERSION = "direct-19-" + PARSER_COMMIT[:12]
 PINS = {
     "keys": (
         "https://raw.githubusercontent.com/yarik0chka/wuwa-keys/21757cc025d5c7660fa4ad485411f4c5e35aa025/keys.json",
@@ -369,6 +369,25 @@ def build(dotnet="dotnet", *, update_locks=False, verify_format=False, force=Fal
     cache = ROOT / ".quality-reports/game-extract-build"
     cache.mkdir(parents=True, exist_ok=True)
     parser, acl, rtm = (source(name, cache) for name in ("parser", "acl", "rtm"))
+    # The viewer uses the package store and redirects, but does not consume
+    # the trailing soft-reference table. Let an archive profile omit that table.
+    container_header = parser / "CUE4Parse/UE4/IO/Objects/FIoContainerHeader.cs"
+    header_source = container_header.read_text(encoding="utf-8")
+    marker = (
+        "            if (Version == EIoContainerHeaderVersion.SoftPackageReferences)"
+    )
+    if header_source.count(marker) != 1:
+        raise ValueError(
+            "Pinned parser container header no longer matches the soft-reference option"
+        )
+    container_header.write_text(
+        header_source.replace(
+            marker,
+            "            if (Version == EIoContainerHeaderVersion.SoftPackageReferences\n"
+            '                && Ar.Versions.Options.GetValueOrDefault("IoStore.ReadContainerSoftReferences", true))',
+        ),
+        encoding="utf-8",
+    )
     environment = {
         **os.environ,
         "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
@@ -425,6 +444,7 @@ def build(dotnet="dotnet", *, update_locks=False, verify_format=False, force=Fal
                 "--verify-no-changes",
                 "--include",
                 "Program.cs",
+                "ArchiveProvider.cs",
             ],
             cwd=PROJECT,
             env=environment,

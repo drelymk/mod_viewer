@@ -19,4 +19,6 @@ def _extract_props(*, client, root, record, captured, palettes, mesh_package, me
 
 LAYOUT = pipeline.Layout(game=runtime.EXTRACTION, search_root=pipeline.ROLE_ROOT, character_root=_character_root,
                          animation_root=None, extract_props=_extract_props, shared_layers=True, structural_fallback=True,
+                         companions=lambda client, root: client.search(root.rsplit("/", 1)[-1], "SkeletalMesh",
+                                                                      pipeline.CHARACTER_ROOT),
                          **extraction_profile(runtime.EXTRACTION).asset.extraction_materials)

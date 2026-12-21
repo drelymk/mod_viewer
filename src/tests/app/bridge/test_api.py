@@ -68,6 +68,7 @@ EXPECTED_API_METHODS = {
     "extract_game_asset",
     "select_game_source_folder",
     "select_game_mappings",
+    "select_game_key_manifest",
     "start_game_index",
     "get_game_index_job",
     "cancel_game_index",
@@ -206,12 +207,14 @@ def test_startup_request_preserves_disabled_ini_flag(tmp_path, monkeypatch):
 def test_game_profiles_bridge_is_a_read_only_profile_listing():
     games = ModViewerAPI().get_game_profiles()["games"]
     by_id = {game["id"]: game for game in games}
-    assert [game["id"] for game in games] == ["genshin", "zzz", "wuwa", "hsr", "nte"]
+    assert [game["id"] for game in games] == ["genshin", "zzz", "wuwa", "hsr", "nte", "silver_palace"]
     assert by_id["zzz"] == {"id": "zzz", "label": "Zenless Zone Zero", "assetType": "ZZMI",
                             "addAssetFields": ["dump_folder"], "folderFields": [],
                             "settingsFields": ["default_animation"],
                             "view": {"uprightRotation": True, "initialRotationYDeg": 0.0}}
     assert by_id["hsr"]["assetType"] is None
+    assert (by_id["silver_palace"]["assetType"], by_id["silver_palace"]["folderFields"]) == ("SVP", ["game_folder", "key_manifest"])
+    assert by_id["silver_palace"]["settingsFields"] == ["default_animation", "key_manifest"]
 
 
 def test_viewer_preferences_bridge_round_trip_and_invalid_config(tmp_path, monkeypatch):

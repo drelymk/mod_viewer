@@ -1,5 +1,6 @@
 """Asset menus and the shared extraction dialog use native-picked dump paths."""
 
+import pytest
 
 def test_asset_add_update_dialog_lifecycle(module_page):
     result = module_page.evaluate('''async () => {
@@ -161,3 +162,96 @@ def test_dialog_fields_come_only_from_the_asset_type_profile(module_page):
         'library/DUMPMI': [False, True], 'library/SRCMI': [True, False], 'library/BAREMI': [True, True]}
     assert result['folder'] == {
         'DUMPMI': [True, True, True, True], 'SRCMI': [False, False, False, False], 'BAREMI': [True, True, True, True]}
+
+
+@pytest.mark.parametrize("manifest", [False, True])
+def test_add_asset_folder_dialog_shows_a_failed_add(module_page, manifest):
+    result = module_page.evaluate('''async (manifest) => {
+      const html = await (await fetch('./index.html')).text();
+      document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
+      const style = document.createElement('link');
+      style.rel = 'stylesheet'; style.href = './css/app.css';
+      await new Promise((resolve, reject) => {style.onload = resolve; style.onerror = reject; document.head.append(style);});
+      const {setGameProfiles} = await import('./js/app/game-profiles.js');
+      setGameProfiles({games: [{id: 'src', label: 'Source', assetType: 'SRCMI', addAssetFields: ['character'],
+        folderFields: ['game_folder', manifest ? 'key_manifest' : 'aes_key'],
+        view: {uprightRotation: false, initialRotationYDeg: 0}}]});
+      let submitted = null, prefill;
+      window.pywebview = {api: {
+        get_asset_folders: async () => ({folders: []}),
+        list_asset_subfolders: async () => ({folders: []}),
+        get_game_source: () => new Promise(resolve => { prefill = resolve; }),
+        select_asset_folder: async () => 'library',
+        select_game_source_folder: async () => ({token: 'grant', path: 'game', kind: 'SRCMI'}),
+        select_game_key_manifest: async () => ({token: 'manifest-grant', path: 'selected-archive.json'}),
+        add_asset_folder: async (_type, _path, source) => {
+          submitted = source;
+          return {error: 'synthetic failure'};
+        },
+      }};
+      const {initAssetFolderPanel} = await import('./js/panels/asset-folder-panel.js');
+      initAssetFolderPanel({getCurrentSource: () => null, switchAsset: async () => true});
+      const $ = id => document.getElementById(id);
+      const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+      await settle();
+      $('asset-folder-add').click();
+      await settle();
+      $('afm-browse').click();
+      $('afm-game-browse').click();
+      await settle();
+      if (manifest) $('afm-game-key-manifest-browse').click();
+      else {
+        $('afm-game-key').value = '0x' + '11'.repeat(32);
+        $('afm-game-key').dispatchEvent(new Event('input'));
+      }
+      await settle();
+      prefill({folder: {token: 'old', path: 'previous'}, key: 'old', keyManifest: manifest ? {token: 'old'} : null});
+      await settle();
+      $('afm-form').requestSubmit();
+      await settle();
+      const error = $('afm-error');
+      return [submitted?.folder, submitted?.key, error.textContent, getComputedStyle(error).display,
+              $('asset-folder-modal-backdrop').classList.contains('show'),
+              $('afm-game-key-row').hidden, submitted?.key === null,
+              submitted?.keyManifest ?? null, $('afm-game-key-manifest').value];
+    }''', manifest)
+    assert result == ['grant', None if manifest else '0x' + '11' * 32, 'synthetic failure', 'block', True, manifest, manifest,
+                      'manifest-grant' if manifest else None, 'selected-archive.json' if manifest else '']
+
+
+def test_game_settings_browses_for_a_replacement_key_manifest(module_page):
+    result = module_page.evaluate('''async () => {
+      const html = await (await fetch('./index.html')).text();
+      document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
+      const {setGameProfiles} = await import('./js/app/game-profiles.js');
+      setGameProfiles({games: [{id: 'src', label: 'Source', assetType: 'SRCMI',
+        settingsFields: ['key_manifest'], view: {uprightRotation: false, initialRotationYDeg: 0}}]});
+      let submitted = null;
+      window.pywebview = {api: {
+        get_game_source: async () => ({keyManifest: {token: 'previous', path: 'previous.json'}}),
+        select_game_key_manifest: async () => ({token: 'replacement', path: 'selected-archive.json'}),
+        set_game_settings: async (kind, settings) => {
+          submitted = [kind, settings];
+          return {value: {}};
+        },
+      }};
+      const {initGameSettingsDialog} = await import('./js/panels/game-settings-dialog.js');
+      const dialog = initGameSettingsDialog();
+      const $ = id => document.getElementById('game-settings-' + id);
+      const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+      dialog.open('SRCMI', '');
+      await settle();
+      const field = $('key-manifest');
+      const initial = [field.value, field.readOnly, $('key-row').hidden];
+      $('key-manifest-browse').click();
+      await settle();
+      $('save').click();
+      await settle();
+      return {initial, selected: field.value, submitted, closed: !$('backdrop').classList.contains('show')};
+    }''')
+    assert result == {
+        "initial": ["previous.json", True, True],
+        "selected": "selected-archive.json",
+        "submitted": ["SRCMI", {"keyManifestToken": "replacement"}],
+        "closed": True,
+    }

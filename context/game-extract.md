@@ -28,8 +28,9 @@ Rules every game backend follows. Per-game proof lives in
   last, so live patches win). Otherwise a clip decodes against a base copy of a since-extended
   Skeleton and its tracks land on the wrong bones (NTE `PatchPaks`).
 - Never publish private configuration, keys or native logs.
-- NTE is the one exception to pinned keys: its AES key is user-supplied and stored only in local
-  config (see [game-extract-nte.md](game-extract-nte.md)).
+- NTE and profile-driven archive games are the exceptions to pinned keys: their AES key is
+  user-supplied, stored only in local config and sent to the helper over stdin, never argv (see
+  [game-extract-nte.md](game-extract-nte.md), [game-extract-archive.md](game-extract-archive.md)).
 
 ## Settings and backends
 

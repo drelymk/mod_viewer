@@ -37,6 +37,38 @@ def _sequence(*notifies):
     return dict(Type="AnimSequence", Properties=dict(SequenceLength=4.0, Notifies=list(notifies)))
 
 
+def test_prop_textures_use_shared_material_reader(tmp_path):
+    material = "Client/Content/Synthetic/Prop/Material"
+    texture = "Client/Content/Synthetic/Prop/Texture"
+
+    class Client:
+        work = tmp_path / "work"
+
+        def export(self, kind, package, folder):
+            assert (kind, package) == ("json", material)
+            folder.mkdir(parents=True, exist_ok=True)
+            file = folder / "material.json"
+            file.write_text(json.dumps([dict(Type="MaterialInstanceConstant", Properties=dict(
+                TextureParameterValues=[dict(ParameterInfo=dict(Name=nte_props.DIFFUSE_PARAMETER),
+                                             ParameterValue=dict(ObjectPath=_path(texture)))]))]), encoding="utf-8")
+            return [file]
+
+        def texture(self, package, folder):
+            assert package == texture
+            folder.mkdir(parents=True, exist_ok=True)
+            file = folder / "texture.bin"
+            file.write_bytes(bytes([1, 2, 3, 255]))
+            return file, dict(format="PF_B8G8R8A8", width=1, height=1, srgb=True)
+
+    library = tmp_path / "library"
+    (library / "Props").mkdir(parents=True)
+    entry, missing = {}, {}
+    nte_props._attach_textures(Client(), library, [(entry, material), (missing, None)], threading.Event())
+    file = library / entry["textures"]["diffuse"]["file"]
+    assert file.read_bytes().startswith(b"DDS ")
+    assert "texture_error" in missing
+
+
 def test_spawn_notifies_read_times_flags_and_unknown_settings():
     rows = [_state("A", SpanLife=6.0, MontageToPlay=dict(AssetPathName="/Game/Synthetic/Prop/Show.Show"), WeaponMeshTag="Show",
                    StartSection="Start", OffsetTransform=dict(Translation=dict(X=1)), bShowForkWeapon=True),
