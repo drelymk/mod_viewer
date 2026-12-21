@@ -162,7 +162,7 @@ export function initToolPopovers(onChange = () => {}) {
   }
   function updateLightingControls() {
     const title = t('render.characterLighting');
-    lightingButton.title = title;
+    lightingButton.dataset.tip = title;
     lightingButton.setAttribute('aria-label', title);
     let changed = false;
     for (const { name, initial, slider, label, output } of rows) {
@@ -197,7 +197,7 @@ export function initToolPopovers(onChange = () => {}) {
     glossyButton?.classList.toggle('off', level === 0);
     const label = t('render.glossy', { level });
     glossyButton?.setAttribute('aria-label', label);
-    if (glossyButton) glossyButton.title = label;
+    if (glossyButton) glossyButton.dataset.tip = label;
   };
 
   function renderTextureOptions() {
@@ -257,7 +257,7 @@ export function initToolPopovers(onChange = () => {}) {
         ? t('render.keyLightOff')
         : `${t('render.keyLight')}: ${level}%`;
     lightButton?.setAttribute('aria-label', label);
-    if (lightButton) lightButton.title = label;
+    if (lightButton) lightButton.dataset.tip = label;
     return level;
   };
 

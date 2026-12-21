@@ -1380,6 +1380,35 @@ def test_hide_panels_toggle_docks_panels_by_default_and_persists(viewer):
     restored.wait_for_function("getComputedStyle(document.getElementById('left-dock')).opacity === '0'")
 
 
+def test_shared_tooltips_and_character_lighting_reset_style(viewer):
+    page = viewer({})
+    bubble = page.locator('.ui-tooltip')
+    page.locator('#settings-btn').click()
+    tip = page.locator('#settings-ambient-motion-description')
+    tip.hover()
+    bubble.wait_for(state='visible')
+    assert bubble.inner_text() == tip.get_attribute('data-tip')
+    tooltip_style = bubble.evaluate('(el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).borderRadius]')
+    page.locator('#settings-done').click()
+    lighting = page.locator('#lighting-btn')
+    lighting.hover()
+    bubble.wait_for(state='visible')
+    assert bubble.inner_text() == lighting.get_attribute('data-tip')
+    assert bubble.evaluate('(el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).borderRadius]') == tooltip_style
+    assert lighting.get_attribute('title') is None
+    lighting.click()
+    reset = page.locator('#lighting-reset')
+    assert reset.evaluate("el => el.classList.contains('ui-button')")
+    assert reset.is_disabled()
+    slider = page.locator('#lighting-controls input[type="range"]').first
+    original = slider.input_value()
+    slider.fill('0' if original != '0' else '1')
+    assert reset.is_enabled()
+    reset.click()
+    assert slider.input_value() == original
+    assert reset.is_disabled()
+
+
 def test_ambient_motion_setting_saves_and_restores_on_the_environment(viewer):
     page = viewer({'fixture-01': model_payload()})
     state = ("async () => (await import('./js/scene/scene.js'))"

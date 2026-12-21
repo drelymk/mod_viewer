@@ -1205,7 +1205,6 @@ button:focus-visible, input:focus-visible, select:focus-visible,
 }
 .lighting-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .lighting-heading h3 { font-size: 14px; margin: 0; }
-#lighting-reset { font-size: 12px; padding: 4px 8px; }
 #lighting-controls .range-control-row { margin-bottom: 4px; font-size: 12px; }
 
 #right-dock {
@@ -1599,6 +1598,7 @@ button:focus-visible, input:focus-visible, select:focus-visible,
 .animation-still-toggle[aria-pressed="true"] { color: var(--accent-soft); border-color: var(--accent-soft); }
 .animation-option .animation-by-name-mark { width: 13px; height: 13px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 2; }
 .animation-transport { display: flex; align-items: center; gap: 4px; }
+.animation-transport[hidden] { display: none; }
 .animation-playback .animation-play {
   width: 34px; height: 34px; min-width: 34px; margin-right: 2px; border-radius: 50%;
   color: #fff; background: var(--accent); border-color: transparent;

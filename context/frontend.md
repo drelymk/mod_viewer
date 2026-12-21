@@ -198,16 +198,19 @@
   auto-hide from edge strips, the header pairs with the environment tabs and the footer with the toolbar
   (touching one shows both; they hide once neither is held), the dock handles vanish, and `--toolbar-height`/
   `--footer-height` drop to 0 while `--toolbar-size`/`--footer-size` keep the bars' size.
-- Localize UI text through the catalog with compatible placeholders and English
-  fallback. Language is app config. Keep resource, mesh, section and metadata IDs intact.
+- Localize UI text with catalog placeholders and English fallback. Language is
+  app config; preserve resource, mesh, section and metadata IDs.
+- Use `data-tip` and `data-i18n-tip` for shared `.ui-tooltip` hints. Use `.ui-button`
+  for standard buttons.
 - Clear restores the empty viewer after confirming unsaved edits. App config persists.
 - Reset/Turn/Tilt stay in the viewport toolbar. Apply auto-upright, game/base facing
   and manual rotation in that order, late-adopted meshes included. Reset keeps the
   base transform; removed meshes leave the baseline. Direct Assets use the backend's
   game metadata for orientation without transforming stored geometry.
-- Docks float over the viewport; framing and projection use the whole canvas, and
+- Docks overlay the viewport. Framing and projection use the whole canvas;
   dock changes never shift, re-centre or refit the view.
 
 ## Game profiles
 
-- Game Folder rows, Asset type lists, upright orientation and initial facing come from `get_game_profiles` (loaded once by `app/game-profiles.js` before startup uses them); the frontend holds no game id or Asset type literal.
+- `app/game-profiles.js` loads `get_game_profiles` at startup for Game Folder rows,
+  Asset types, upright orientation and facing. No frontend game id or Asset type literals.

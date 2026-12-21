@@ -13,6 +13,7 @@ export function initTooltips() {
   document.body.append(bubble);
   let anchor = null;
   let timer = 0;
+  const tipText = (target) => target?.dataset.tip || target?.selectedOptions?.[0]?.dataset.tip;
 
   const hide = () => {
     clearTimeout(timer);
@@ -30,17 +31,18 @@ export function initTooltips() {
     bubble.style.top = `${Math.max(MARGIN, top)}px`;
   };
   const show = (target, delay) => {
-    if (target === anchor || !target.dataset.tip) return;
+    if (target === anchor || !tipText(target)) return;
     hide();
     anchor = target;
     timer = setTimeout(() => {
-      if (!anchor?.isConnected || !anchor.dataset.tip) return hide();
-      bubble.textContent = anchor.dataset.tip;
+      if (!anchor?.isConnected || !tipText(anchor)) return hide();
+      bubble.textContent = tipText(anchor);
       bubble.hidden = false;
       place();
     }, delay);
   };
-  const tipOf = (event) => event.target.closest?.('[data-tip]');
+  // Native option menus cannot display the app bubble. Show the selected option's hint on the select.
+  const tipOf = (event) => event.target.closest?.('[data-tip], select');
 
   document.addEventListener('mouseover', (event) => {
     const target = tipOf(event);

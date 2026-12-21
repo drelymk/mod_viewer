@@ -14,7 +14,14 @@ import { sortRigAnimations, splitRigClips } from '../weight-rig/rig-animation.js
 import { findDefaultAnimationId } from '../app/default-animation.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
-const ICONS = { rest: '#icon-rest-pose', clip: '#icon-clip', sequence: '#icon-sequence', byName: '#icon-by-name' };
+const ICONS = {
+  rest: '#icon-rest-pose',
+  exclusive: '#icon-clip',
+  clip: '#icon-clip',
+  sequence: '#icon-sequence',
+  byName: '#icon-by-name',
+};
+const EXCLUSIVE_ANIMATION = ':exclusive';
 const PAGE = 8;
 const EMPTY_CATALOG = Object.freeze({ clips: [], sequences: [], byId: new Map() });
 
@@ -95,12 +102,13 @@ export function initAnimationPlayback() {
   let options = [];
   let active = -1;
   let lastChoice = null;
+  let exclusive = false;
   let collapsed = false;
   let stepSequence = null;
 
   const getRig = () => getLoadedWeightRigFeature();
   const rigState = () => getRig()?.getRigAnimationState();
-  const rigAvailable = () => !!rigState()?.clips.length;
+  const usesRigPlayback = () => !exclusive && !!rigState()?.clips.length;
 
   const describe = (choice) => {
     if (choice.kind === 'sequence') {
@@ -112,17 +120,25 @@ export function initAnimationPlayback() {
   };
 
   // Ticks rerun sync at 60 Hz; the catalog only changes with the rig or locale.
-  function refreshCatalog(rig) {
+  function refreshCatalog(rig, hasModAnimation) {
     const locale = getLocale();
-    if (catalogKey?.clips === rig.clips && catalogKey.sequences === rig.sequences && catalogKey.locale === locale)
+    if (
+      catalogKey?.clips === rig.clips &&
+      catalogKey.sequences === rig.sequences &&
+      catalogKey.locale === locale &&
+      catalogKey.hasModAnimation === hasModAnimation
+    )
       return false;
-    catalogKey = { clips: rig.clips, sequences: rig.sequences, locale };
+    catalogKey = { clips: rig.clips, sequences: rig.sequences, locale, hasModAnimation };
     const { own: clips, shared } = splitRigClips(rig.clips);
     const sequences = sortRigAnimations(rig.sequences);
     catalog = {
       clips,
       shared,
       sequences,
+      exclusive: hasModAnimation
+        ? { kind: 'exclusive', id: EXCLUSIVE_ANIMATION, item: { name: t('animation.exclusive') } }
+        : null,
       byId: new Map([
         ...clips.map((item) => [item.id, { kind: 'clip', pool: 'clips', id: item.id, item }]),
         ...shared.map((item) => [item.id, { kind: 'clip', pool: 'shared', id: item.id, item }]),
@@ -173,7 +189,7 @@ export function initAnimationPlayback() {
     const name = document.createElement('span');
     name.className = 'animation-option-name';
     name.textContent = choice.kind === 'rest' ? t('weightRig.animationRest') : choice.item.name;
-    name.title = name.textContent;
+    name.dataset.tip = name.textContent;
     const meta = document.createElement('span');
     meta.className = 'animation-option-meta';
     meta.textContent = choice.kind === 'rest' ? '' : describe(choice);
@@ -183,7 +199,7 @@ export function initAnimationPlayback() {
       const mark = icon('byName');
       mark.classList.add('animation-by-name-mark');
       node.append(mark);
-      node.title = t('animation.byNameHint');
+      node.dataset.tip = t('animation.byNameHint');
     }
     node.append(meta);
     return node;
@@ -192,11 +208,13 @@ export function initAnimationPlayback() {
   // focus: 'selected' reveals the playing entry, 'first' follows a new query.
   function renderOptions(focus = 'selected') {
     const query = search.value.trim();
+    const modChoice = catalog.exclusive;
+    const showExclusive = modChoice && animationMatches(modChoice.item.name, query);
     const clips = catalog.clips.filter((item) => animationMatches(item.name, query));
     const sequences = catalog.sequences.filter((item) => animationMatches(item.name, query));
     const shared = catalog.shared.filter((item) => animationMatches(item.name, query));
     const counts = {
-      all: clips.length + sequences.length + shared.length,
+      all: clips.length + sequences.length + shared.length + Number(!!showExclusive),
       clips: clips.length,
       sequences: sequences.length,
       shared: shared.length,
@@ -216,7 +234,7 @@ export function initAnimationPlayback() {
     ]
       .filter(([pool]) => (filter === 'all' || filter === pool) && catalog[pool].length)
       .map(([, label, kind, items]) => [label, kind, items]);
-    const selected = rigState()?.selected || '';
+    const selected = exclusive ? EXCLUSIVE_ANIMATION : rigState()?.selected || '';
     const labelled = filter === 'all' && present.length > 1;
     const nodes = [];
     options = [];
@@ -225,6 +243,7 @@ export function initAnimationPlayback() {
       options.push(choice);
     };
     if (filter === 'all' && !query) add({ kind: 'rest', id: '' });
+    if (filter === 'all' && showExclusive) add(modChoice);
     for (const [label, kind, items] of groups) {
       if (!items.length) continue;
       if (labelled) {
@@ -271,7 +290,9 @@ export function initAnimationPlayback() {
     // A picked query is done; reopening shows the whole list around the choice.
     search.value = '';
     closePicker({ focus: true });
-    void getRig()?.selectRigAnimation(choice.id);
+    exclusive = choice.kind === 'exclusive';
+    if (exclusive) getRig()?.stopRigAnimation();
+    else void getRig()?.selectRigAnimation(choice.id);
   }
 
   function renderSteps(sequence, rig) {
@@ -282,7 +303,7 @@ export function initAnimationPlayback() {
           const node = document.createElement('span');
           node.className = 'animation-step';
           node.style.flexGrow = String(Math.max(0.05, step.leave - step.start));
-          node.title = `${index + 1}. ${catalog.byId.get(step.clip)?.item.name || step.clip}`;
+          node.dataset.tip = `${index + 1}. ${catalog.byId.get(step.clip)?.item.name || step.clip}`;
           return node;
         }),
       );
@@ -303,18 +324,18 @@ export function initAnimationPlayback() {
     });
   }
 
-  function syncRig(rig) {
-    if (refreshCatalog(rig) && !picker.hidden) renderOptions('selected');
-    if (rig.selected) lastChoice = rig.selected;
-    const choice = catalog.byId.get(rig.selected) || null;
+  function syncChoice(choice) {
     const kind = choice?.kind || 'rest';
     const name = choice?.item.name || t('weightRig.animationRest');
     trigger.dataset.kind = kind;
     triggerIcon.setAttribute('href', ICONS[kind]);
     setText(triggerName, name);
     setText(triggerMeta, choice ? describe(choice) : '');
-    trigger.title = name;
+    trigger.dataset.tip = name;
     trigger.setAttribute('aria-label', `${t('animation.select')}: ${name}`);
+  }
+
+  function syncRig(rig, choice) {
     stopButton.disabled = !rig.selected && !rig.loading;
     propsButton.hidden = !rig.hasProps;
     propsButton.setAttribute('aria-pressed', String(!!getRig()?.getRigPropsShown()));
@@ -329,7 +350,7 @@ export function initAnimationPlayback() {
     if (sequence) renderSteps(sequence, rig);
     else stepSequence = null;
     // The scrubber covers the step bar, so it names the playing step.
-    slider.title = live ? steps.children[rig.step]?.title || '' : '';
+    slider.dataset.tip = live ? steps.children[rig.step]?.dataset.tip || '' : '';
     const position = live ? rig.sequenceTime : rig.time;
     const duration = live ? rig.sequenceDuration : rig.duration;
     slider.disabled = rig.loading || !duration;
@@ -358,37 +379,47 @@ export function initAnimationPlayback() {
   function sync() {
     const state = getAnimationPlaybackState();
     const rig = rigState();
-    const useRig = !!rig?.clips.length;
+    const hasRig = !!rig?.clips.length;
+    if (!hasRig || !state.hasModAnimation || rig.selected) exclusive = false;
+    const useRig = hasRig && !exclusive;
     const canSeek = useRig || state.canSeek;
     const paused = useRig ? !rig.playing : state.paused;
     const available = useRig || state.available;
-    const docked = available && canSeek;
+    const docked = hasRig || (available && canSeek);
     bar.hidden = !docked || collapsed;
     if (bar.hidden) closePicker();
-    tools.hidden = !available;
+    tools.hidden = !available && !docked;
     toggle.hidden = !docked;
     toggle.classList.toggle('active', !collapsed);
     toggle.setAttribute('aria-pressed', String(!collapsed));
     const toggleLabel = t(collapsed ? 'animation.showControls' : 'animation.hideControls');
-    toggle.title = toggleLabel;
+    toggle.dataset.tip = toggleLabel;
     toggle.setAttribute('aria-label', toggleLabel);
     // A collapsed dock leaves its play button beside the toggle.
     button.hidden = !available;
     button.disabled = useRig && rig.loading;
-    if (docked && !collapsed) {
+    if (canSeek && !collapsed) {
       if (button.parentElement !== transport) transport.prepend(button);
     } else if (button.parentElement !== tools) tools.append(button);
     const label = t(paused ? 'animation.play' : 'animation.pause');
-    button.title = `${label} (Space)`;
+    button.dataset.tip = `${label} (Space)`;
     button.setAttribute('aria-label', label);
     button.querySelector('use').setAttribute('href', paused ? '#icon-play' : '#icon-pause');
     bar.classList.toggle('playing', !paused);
-    head.hidden = !useRig;
+    head.hidden = !hasRig;
+    transport.hidden = !canSeek;
+    let choice = null;
+    if (hasRig) {
+      if (refreshCatalog(rig, state.hasModAnimation) && !picker.hidden) renderOptions('selected');
+      if (rig.selected) lastChoice = rig.selected;
+      choice = exclusive ? catalog.exclusive : catalog.byId.get(rig.selected);
+      syncChoice(choice);
+    }
     if (useRig) {
-      syncRig(rig);
+      syncRig(rig, choice);
       return;
     }
-    if (catalogKey) {
+    if (!hasRig && catalogKey) {
       catalogKey = null;
       catalog = EMPTY_CATALOG;
       lastChoice = null;
@@ -397,7 +428,7 @@ export function initAnimationPlayback() {
     stepSequence = null;
     steps.hidden = true;
     timeline.classList.remove('sequence');
-    slider.title = '';
+    slider.dataset.tip = '';
     message.hidden = true;
     stopButton.disabled = false;
     propsButton.hidden = true;
@@ -417,7 +448,7 @@ export function initAnimationPlayback() {
   }
 
   function togglePlayback() {
-    if (!rigAvailable()) return setAnimationPaused(!getAnimationPlaybackState().paused);
+    if (!usesRigPlayback()) return setAnimationPaused(!getAnimationPlaybackState().paused);
     const state = rigState();
     if (state.selected && state.duration) return getRig().setRigAnimationPlaying(!state.playing);
     // Play after Stop resumes the last choice instead of jumping to the first clip.
@@ -450,14 +481,14 @@ export function initAnimationPlayback() {
 
   button.addEventListener('click', togglePlayback);
   stopButton.addEventListener('click', () => {
-    if (rigAvailable()) return getRig().stopRigAnimation();
+    if (usesRigPlayback()) return getRig().stopRigAnimation();
     const state = getAnimationPlaybackState();
     setAnimationPaused(true);
     if (state.frameStart !== null) setAnimationFrame(state.frameStart);
   });
   slider.addEventListener('input', () => {
     setProgress(slider);
-    if (rigAvailable()) getRig().seekRigAnimation(slider.value);
+    if (usesRigPlayback()) getRig().seekRigAnimation(slider.value);
     else setAnimationFrame(slider.value);
   });
   // Shows or hides every game prop (on by default); the Weight/Rig panel checkbox mirrors this.

@@ -108,7 +108,7 @@ async function chooseIni() {
     button.type = 'button';
     button.role = 'menuitem';
     button.textContent = file.dirty ? `${file.label}  •` : file.label;
-    button.title = file.dirty ? t('ini.modifiedMemory') : file.label;
+    button.dataset.tip = file.dirty ? t('ini.modifiedMemory') : file.label;
     button.addEventListener('click', () => openIniEditor(file.value));
     menu.appendChild(button);
   }

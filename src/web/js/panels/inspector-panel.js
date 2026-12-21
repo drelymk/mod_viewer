@@ -123,12 +123,12 @@ function componentContext(record) {
 function buildHeader(content, title, context, titleHint = '') {
   const header = document.createElement('div');
   header.className = 'inspector-header';
-  if (titleHint) header.title = titleHint;
+  if (titleHint) header.dataset.tip = titleHint;
   const headingRow = document.createElement('div');
   headingRow.className = 'inspector-heading';
   const heading = document.createElement('h3');
   heading.textContent = title;
-  heading.title = title;
+  heading.dataset.tip = title;
   headingRow.appendChild(heading);
   header.appendChild(headingRow);
   const subtitle = addText(header, 'inspector-context', context || '');
@@ -142,7 +142,7 @@ function updateVisibilityButton(button, mesh) {
   button.classList.toggle('state-hidden', !visible);
   button.classList.toggle('state-manual', !!mesh.userData.manuallyToggled);
   button.setAttribute('aria-pressed', String(visible));
-  button.title = t(
+  button.dataset.tip = t(
     mesh.userData.manuallyToggled
       ? visible
         ? 'mesh.visibleManual'
@@ -151,7 +151,7 @@ function updateVisibilityButton(button, mesh) {
         ? 'mesh.visibleAutomatic'
         : 'mesh.hiddenAutomatic',
   );
-  button.setAttribute('aria-label', button.title);
+  button.setAttribute('aria-label', button.dataset.tip);
 }
 
 function buildVisibilityButton(mesh) {
@@ -284,7 +284,7 @@ function buildTextureControls(content, record, mesh) {
     option.type = 'button';
     option.className = 'inspector-texture-option';
     option.textContent = label;
-    option.title = titleText || label;
+    option.dataset.tip = titleText || label;
     option.dataset.textureChoice = choice;
     option.dataset.textureValue = value == null ? '' : value;
     option.classList.toggle('selected', selected);
@@ -323,7 +323,7 @@ function updateTextureControlState(content, mesh, component) {
   const automatic = content.querySelector('.inspector-texture-option[data-texture-choice="automatic"]');
   if (automatic) {
     automatic.textContent = automaticTextureLabel(override.resolved, pool);
-    automatic.title = override.resolved || t('inspector.automatic');
+    automatic.dataset.tip = override.resolved || t('inspector.automatic');
   }
   content.querySelectorAll('.inspector-texture-option').forEach((option) => {
     const selected =
@@ -450,12 +450,12 @@ function syncTextureSaveAction(section, mesh) {
   const eligibility = canSaveTexture(mesh);
   if (eligibility.reason === 'compressed-mod') {
     action.disabled = true;
-    action.title = textureEligibilityMessage(eligibility);
+    action.dataset.tip = textureEligibilityMessage(eligibility);
     return;
   }
   const hasTargets = getTextureSaveTargets(mesh).length > 0;
   action.disabled = !hasTargets;
-  action.title = hasTargets ? '' : t('inspector.adjustBeforeSave');
+  action.dataset.tip = hasTargets ? '' : t('inspector.adjustBeforeSave');
 }
 
 function updateColorAdjustment(section, mesh, field, controlValue, persist = false) {
@@ -474,7 +474,7 @@ function buildTextureSaveAction(section, mesh) {
     bake.textContent = t('inspector.saveTexture');
     const hasTargets = getTextureSaveTargets(mesh).length > 0;
     bake.disabled = !hasTargets;
-    if (!hasTargets) bake.title = t('inspector.adjustBeforeSave');
+    if (!hasTargets) bake.dataset.tip = t('inspector.adjustBeforeSave');
     bake.addEventListener('click', async () => {
       bake.disabled = true;
       try {
@@ -493,7 +493,7 @@ function buildTextureSaveAction(section, mesh) {
     bake.className = 'ui-button inspector-texture-bake';
     bake.textContent = t('inspector.saveTexture');
     bake.disabled = true;
-    bake.title = textureEligibilityMessage(eligibility);
+    bake.dataset.tip = textureEligibilityMessage(eligibility);
     section.appendChild(bake);
   } else if (eligibility.reason === 'unsupported-texture-type') {
     addText(section, 'inspector-texture-bake-hint', textureEligibilityMessage(eligibility));
@@ -853,7 +853,7 @@ function buildMeshEditSection(content, component, mesh = null, heading = content
     button.appendChild(createIcon(MESH_EDIT_ICONS[action.id]));
     button.setAttribute('aria-label', label);
     button.disabled = action.disabled;
-    button.title = action.reason ? `${label}: ${t(action.reason)}` : label;
+    button.dataset.tip = action.reason ? `${label}: ${t(action.reason)}` : label;
     if (action.reason) button.setAttribute('aria-description', t(action.reason));
     button.addEventListener('click', () => {
       void tools.run(action.id);

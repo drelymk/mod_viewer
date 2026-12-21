@@ -6,6 +6,7 @@ export default {
   'settings.autoLoadRig': 'Риг',
   'settings.autoLoadAnimation': 'Анимация',
   'animation.select': 'Выбрать анимацию',
+  'animation.exclusive': 'Эксклюзивная анимация',
   'animation.previous': 'Предыдущая анимация',
   'animation.next': 'Следующая анимация',
   'animation.unavailable': 'Анимация недоступна.',

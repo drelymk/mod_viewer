@@ -6,6 +6,7 @@ export default {
   'settings.autoLoadRig': '리그',
   'settings.autoLoadAnimation': '애니메이션',
   'animation.select': '애니메이션 선택',
+  'animation.exclusive': '전용 애니메이션',
   'animation.previous': '이전 애니메이션',
   'animation.next': '다음 애니메이션',
   'animation.unavailable': '애니메이션을 사용할 수 없습니다.',

@@ -73,7 +73,7 @@ function buildMenuItem(info) {
   btn.className = 'toggle-cycle-btn';
   btn.appendChild(createIcon('cycle'));
   const syncLabel = () => {
-    btn.title = t('menu.cycle', {
+    btn.dataset.tip = t('menu.cycle', {
       variable: displayName(info.var),
       slot: info.slot,
     });

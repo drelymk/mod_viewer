@@ -141,7 +141,7 @@ function renderReport() {
       item.className = `health-item ${issue.severity || 'warning'}`;
       if (issue.ini) {
         item.classList.add('navigable');
-        item.title = t('health.openAtLine');
+        item.dataset.tip = t('health.openAtLine');
         item.addEventListener('dblclick', () => {
           closeReport();
           openIniEditor(issue.ini, issue.line || 1);
@@ -196,7 +196,7 @@ export function setHealthReport(report, assetResolution = undefined) {
   button.classList.toggle('warning', !!report && count > 0 && errors === 0);
   button.classList.toggle('error', errors > 0);
   $('health-count').textContent = report ? String(count) : reportLoader ? '…' : '—';
-  button.title = !report
+  button.dataset.tip = !report
     ? reportLoader
       ? t('health.run')
       : t('health.open')
@@ -249,7 +249,7 @@ export function refreshHealthReport({ force = false } = {}) {
   entry.promise = (async () => {
     const button = $('health-btn');
     button.disabled = true;
-    button.title = t('health.running');
+    button.dataset.tip = t('health.running');
     try {
       const report = await loader();
       if (generation !== reportGeneration || loader !== reportLoader || requestId !== healthRequestId) return null;

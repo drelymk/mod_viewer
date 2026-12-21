@@ -23,26 +23,26 @@ function updateRenderModeLabels() {
   const wireButton = document.getElementById('wire-btn');
   if (wireButton) {
     const label = t('render.wireframe', { state: stateWord(wireframe) });
-    wireButton.title = label;
+    wireButton.dataset.tip = label;
     wireButton.setAttribute('aria-label', label);
   }
   const outlineButton = document.getElementById('outline-btn');
   if (outlineButton) {
     const label = t('render.outlines', { state: stateWord(outlineButton.getAttribute('aria-pressed') === 'true') });
-    outlineButton.title = label;
+    outlineButton.dataset.tip = label;
     outlineButton.setAttribute('aria-label', label);
   }
   const shadingButton = document.getElementById('shading-btn');
   if (shadingButton) {
     const label = t('render.shading', { state: stateWord(smoothShading) });
-    shadingButton.title = label;
+    shadingButton.dataset.tip = label;
     shadingButton.setAttribute('aria-label', label);
   }
   const textureButton = document.getElementById('texture-btn');
   if (textureButton) {
     const mode = textureModes[textureModeIndex];
     const label = t(`render.textureMode.${mode}`);
-    textureButton.title = label;
+    textureButton.dataset.tip = label;
     textureButton.setAttribute('aria-label', label);
   }
 }
@@ -78,7 +78,7 @@ export function toggleWireframeMode(meshes) {
   button.classList.toggle('active', wireframe);
   button.setAttribute('aria-pressed', String(wireframe));
   const label = t('render.wireframe', { state: stateWord(wireframe) });
-  button.title = label;
+  button.dataset.tip = label;
   button.setAttribute('aria-label', label);
   meshes.forEach((mesh) => {
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -96,7 +96,7 @@ export function toggleSmoothShadingMode(meshes) {
   button.classList.toggle('off', !smoothShading);
   button.setAttribute('aria-pressed', String(smoothShading));
   const label = t('render.shading', { state: stateWord(smoothShading) });
-  button.title = label;
+  button.dataset.tip = label;
   button.setAttribute('aria-label', label);
   meshes.forEach((mesh) => {
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -138,7 +138,7 @@ export function setTextureDisplayMode(mode, meshes) {
   button.classList.toggle('diffuse-only', mode === 'diffuse');
   button.classList.toggle('off', mode === 'none');
   const label = t(`render.textureMode.${mode}`);
-  button.title = label;
+  button.dataset.tip = label;
   button.setAttribute('aria-label', label);
   setTextureMode(mode);
   meshes.forEach(refreshMeshTexture);

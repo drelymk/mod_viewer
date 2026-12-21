@@ -28,7 +28,7 @@ export function initViewerPreferences({ applyEnvironmentPreset, syncToolControls
     button.classList.toggle('active', enabled);
     button.setAttribute('aria-pressed', String(enabled));
     const label = t('render.outlines', { state: enabled ? t('common.on') : t('common.off') });
-    button.title = label;
+    button.dataset.tip = label;
     button.setAttribute('aria-label', label);
     return enabled;
   };
@@ -101,7 +101,7 @@ export function initViewerPreferences({ applyEnvironmentPreset, syncToolControls
     const label = t('render.grid', {
       state: readBoolean('grid') ? t('common.on') : t('common.off'),
     });
-    button.title = label;
+    button.dataset.tip = label;
     button.setAttribute('aria-label', label);
   });
   return { ...persistence, applyOutlines };
