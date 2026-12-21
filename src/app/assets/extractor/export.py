@@ -417,8 +417,7 @@ def export(package, output, context=None, *, options=None):
                     payloads.texture(source, texname, identity)
                     if _texture_candidate(texture):
                         reference = os.path.relpath(stage / texname, mesh_directory).replace(os.sep, "/")
-                        texmeta.append(captured_row(texture, source.suffix, reference) if component_metadata else
-                                       [texture["role"], source.suffix, texture["hash"], reference])
+                        texmeta.append(captured_row(texture, source.suffix, reference))
                     mappings.append(dict(output=texname, **texture))
                     associations += 1
                     textures.add(identity)

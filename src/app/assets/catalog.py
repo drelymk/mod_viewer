@@ -50,7 +50,8 @@ def add(asset_type, folder_path, *, characters=None, allow_empty=False):
                 "That Asset Folder path is already registered.")
         new_entries = entries + [entry]
         index = asset_index.build_index(asset_type, entry["path"],
-                                        allow_empty=allow_empty, characters=characters)
+                                        allow_empty=allow_empty, allow_empty_root=True,
+                                        characters=characters)
         _commit_index_and_entries(
             asset_type, entry["path"], index, new_entries)
         return new_entries
@@ -80,7 +81,8 @@ def edit(original_path, asset_type, folder_path, *, characters=None, allow_empty
         new_entries = list(entries)
         new_entries[original_index] = entry
         index = asset_index.build_index(asset_type, entry["path"],
-                                        allow_empty=allow_empty, characters=characters)
+                                        allow_empty=allow_empty, allow_empty_root=True,
+                                        characters=characters)
         _commit_index_and_entries(
             asset_type, entry["path"], index, new_entries)
     except (asset_folders.AssetFolderError, asset_index.AssetIndexError) as error:
@@ -129,7 +131,8 @@ def rebuild(folder_path, *, characters=None, allow_empty=False):
                 "That Asset Folder is not registered.")
         previous = asset_index.snapshot_index(entry["type"], folder_path)
         index = asset_index.build_index(entry["type"], folder_path,
-                                        allow_empty=allow_empty, characters=characters)
+                                        allow_empty=allow_empty, allow_empty_root=True,
+                                        characters=characters)
         asset_index.save_index(index)
     except (asset_folders.AssetFolderError, asset_index.AssetIndexError) as error:
         raise _error(error, index_preserved=(

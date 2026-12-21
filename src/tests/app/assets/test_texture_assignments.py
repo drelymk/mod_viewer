@@ -296,15 +296,10 @@ def test_asset_assignments_export_reopen_clear_and_portable_copy(asset_case, tmp
     assert all((case.asset / p).read_bytes() == data for p, data in originals.items() if p.suffix != ".json")
     native = json.loads(_metadata(case).read_bytes())["components"][0]
     rows = native["texture_hashes"][0]
-    if case.kind == "WWMI":
-        # An uncaptured file takes an extra row per role; the role is the last element.
-        chosen_rows = [item for item in rows if item[3] == "chosen.png"]
-        assert {item[4] for item in chosen_rows} == {"Diffuse", "NormalMap", "EmissionMap"}
-        assert all(item[0].startswith("TextureExtra") and item[2] == "" for item in chosen_rows)
-    else:
-        assert ["Diffuse", ".png", "", "chosen.png"] in rows
-        assert all(item[2] == "" for item in rows
-                   if item[0] in ("NormalMap", "EmissionMap") and item[3] == "chosen.png")
+    # An uncaptured file takes an extra row per role; the role is the last element.
+    chosen_rows = [item for item in rows if item[3] == "chosen.png"]
+    assert {item[4] for item in chosen_rows} == {"Diffuse", "NormalMap", "EmissionMap"}
+    assert all(item[0].startswith("TextureExtra") and item[2] == "" for item in chosen_rows)
     assert "diffuse" in native["texture_assignment_roles"]["0"]
     assert str(case.root) not in _metadata(case).read_text()
     assert not (case.asset / "texture_assignments.json").exists()
@@ -454,6 +449,9 @@ def test_relabeling_a_captured_candidate_preserves_its_native_hash(asset_case):
     filename = _metadata(case)
     value = json.loads(filename.read_bytes())
     row = value["components"][0]["texture_hashes"][0]
+    legacy_file = row[0].pop()
+    legacy_name = "base-33333333.png"
+    (filename.parent / legacy_file).rename(filename.parent / legacy_name)
     row.append(["TextureSlot02", ".png", "55555555", "chosen.png"])
     filename.write_text(json.dumps(value))
     index.save_index(index.build_index(case.kind, str(case.root)))
@@ -463,8 +461,8 @@ def test_relabeling_a_captured_candidate_preserves_its_native_hash(asset_case):
     assert case.api.export_asset_textures(
         str(case.asset), payload["metadata"]["asset"]["texture_session"], roles) == {"saved": 2}
     row = json.loads(filename.read_bytes())["components"][0]["texture_hashes"][0]
-    assert ["Diffuse", ".png", "55555555", "chosen.png"] in row
-    assert not any(item[0] == "Diffuse" and item[2] == "33333333" for item in row)
+    assert ["TextureSlot02", ".png", "55555555", "chosen.png", "Diffuse"] in row
+    assert any(item[2:] == ["33333333", legacy_name] for item in row)
 
 
 @pytest.mark.parametrize("container", ["list", "records", "components"])
@@ -498,8 +496,10 @@ def test_native_json_entry_and_range_provenance_is_preserved(asset_case, contain
     actual = json.loads(filename.read_bytes())
     entries = actual if container == "list" else actual[container]
     assert "texture_hashes" not in entries[0]
-    assert ["Diffuse", "", "", None] in entries[0]["textureHashes"][0]
-    assert ["Diffuse", ".png", "", "00000001/chosen.png"] in entries[0]["textureHashes"][1]
+    assert entries[0]["texture_assignment_roles"] == {"0": ["diffuse"], "1": ["diffuse"]}
+    assert not any(item[4:] == ["Diffuse"] for item in entries[0]["textureHashes"][0])
+    assert any(item[0].startswith("TextureExtra") and item[1:] == [
+        ".png", "", "00000001/chosen.png", "Diffuse"] for item in entries[0]["textureHashes"][1])
     if container != "list":
         assert actual["custom"] == "retained"
     assert _snapshot(case.api.load_asset(str(case.asset))) == roles
@@ -540,11 +540,10 @@ def test_editing_one_part_preserves_unavailable_and_unedited_roles(asset_case):
     missing = ["NormalMap", ".dds", "66666666", "missing-normal.dds"]
 
     def kept(row, rows):
-        # A saved WWMI range holds an old role row as a slot-first row with the
+        # A saved range holds an old role row as a slot-first row with the
         # role last; an untouched range keeps it exactly.
         label, *rest = row
-        return row in rows or (case.kind == "WWMI" and any(
-            item[1:4] == rest and item[4:] == [label] for item in rows))
+        return row in rows or any(item[1:4] == rest and item[4:] == [label] for item in rows)
 
     value["components"][0]["texture_hashes"][0].append(missing)
     filename.write_text(json.dumps(value))
@@ -593,7 +592,7 @@ def test_nested_picked_image_reopens_and_supplies_automatic_defaults(asset_case,
     assert _automatic_bindings(case, tmp_path, monkeypatch)[geometry_hash] == roles[first]
 
 
-@pytest.mark.parametrize("asset_case", ["WWMI"], indirect=True)
+@pytest.mark.parametrize("asset_case", ["GIMI", "ZZMI", "WWMI"], indirect=True)
 def test_a_saved_role_moves_between_slot_rows_without_changing_them(asset_case):
     from app.assets.enrichment import _apply_slot_hashes, _hash_evidence
     from app.assets.resolver import AssetComponentBinding
@@ -603,8 +602,9 @@ def test_a_saved_role_moves_between_slot_rows_without_changing_them(asset_case):
     folder = case.asset / "00000001"
     metadata = _metadata(case)
     value = json.loads(metadata.read_bytes())
-    slots = [["TextureSlot00", ".png", "11111111", "Components-0 t=light.png"],
-             ["TextureSlot01", ".png", "33333333", "Components-0 t=base.png", "Diffuse"],
+    prefix = "Components-0 t=" if case.kind == "WWMI" else ""
+    slots = [["TextureSlot00", ".png", "11111111", prefix + "light.png"],
+             ["TextureSlot01", ".png", "33333333", prefix + "base.png", "Diffuse"],
              ["TextureSlot02", ".png", "55555555", "chosen.png"]]
     value["components"][0]["texture_hashes"] = [[list(row) for row in slots]]
     metadata.write_text(json.dumps(value))
@@ -634,20 +634,23 @@ def test_a_saved_role_moves_between_slot_rows_without_changing_them(asset_case):
         return draw.texture_default("diffuse")
 
     # Extraction proved the diffuse at slot 1.
-    assert diffuse_for_binding_at_slot(1) == "mod-color.png"
-    assert diffuse_for_binding_at_slot(2) is None
+    if case.kind == "WWMI":
+        assert diffuse_for_binding_at_slot(1) == "mod-color.png"
+        assert diffuse_for_binding_at_slot(2) is None
     # Choosing another captured file moves the role; the rows themselves stay put.
     first = choose("chosen.png")
     assert first == [*slots[:1], slots[1][:4], [*slots[2], "Diffuse"]]
-    assert diffuse_for_binding_at_slot(2) == "mod-color.png"
-    assert diffuse_for_binding_at_slot(1) is None
+    if case.kind == "WWMI":
+        assert diffuse_for_binding_at_slot(2) == "mod-color.png"
+        assert diffuse_for_binding_at_slot(1) is None
 
     # A file that was never captured takes an extra row and claims no slot.
     second = choose("second.png")
     assert second[:3] == slots[:1] + [slots[1][:4], slots[2]]
     assert [row[0] for row in second] == ["TextureSlot00", "TextureSlot01", "TextureSlot02", "TextureExtra01"]
     assert second[3][3] == "second.png" and second[3][4:] == ["Diffuse"]
-    assert diffuse_for_binding_at_slot(2) is None
+    if case.kind == "WWMI":
+        assert diffuse_for_binding_at_slot(2) is None
 
     # Choosing a captured file again moves the role back and drops the extra row.
     assert choose("chosen.png") == first

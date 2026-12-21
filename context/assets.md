@@ -5,6 +5,8 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
 
 ## Index and previews
 
+- An empty registered Asset Folder has a ready index with zero Assets. It can
+  be edited or rebuilt before any Assets are added.
 - Index Assets from metadata only. Heavy geometry/textures load only for explicit
   indexed-Asset loading, the missing-original-parts action, or the saved opt-in to
   restore missing parts after a successful mod load. Read geometry-object metadata
@@ -48,14 +50,16 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
   There is no separate assignment JSON. Store metadata-relative image references
   and explicit role clears; keep captured native hashes for the same file, never
   copy a role's old hash to a new file and never fabricate hashes.
-- WWMI texture rows are `[slot_label, ext, hash, file(, role)]`: the permanent
+- Asset texture rows in `hash.json` and `Metadata.json` are
+  `[slot_label, ext, hash, file(, role)]`. The permanent
   slot label first (`TextureSlotNN`, `...VariantNNN` for other passes,
   `TextureExtraNN` for a chosen file never captured), the optional role last.
   Extraction sets a role only where it proves one; a save moves the role onto the
   row holding the chosen file (a unique primary-pass row, else an extra row that
   claims no slot) and never renames, reorders or drops a captured row. Authored
-  roles with no marker row are explicit clears. Read old role-first rows through
-  `texture_rows.canonical_rows`; GIMI/ZZMI rows keep role labels.
+  roles with no marker row are explicit clears. Legacy role-first rows remain
+  readable and are converted when their range is edited. Legacy hash Assets
+  keep unresolved slot identities and can still resolve hash-only references.
 - Only manual diffuse overrides and manually edited roles on independent
   texture-run owners are edits; inherited rendered changes, unavailable textures
   and rendered nulls never author metadata. Preserve unassigned images, geometry,

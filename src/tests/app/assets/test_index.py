@@ -468,10 +468,44 @@ def test_api_add_rebuild_and_delete_manage_index_transactionally(
     assert not os.path.exists(cache)
 
 
+@pytest.mark.parametrize("asset_type, filename, metadata", [
+    ("ZZMI", "hash.json", [{"ib": "a1a1a1a1", "object_indexes": [0]}]),
+    ("GIMI", "hash.json", [{"ib": "a1a1a1a1", "object_indexes": [0]}]),
+    ("WWMI", "Metadata.json", {"vb0_hash": "a1a1a1a1"}),
+])
+def test_api_registers_empty_asset_folder_and_indexes_assets_added_later(
+        tmp_path, monkeypatch, asset_type, filename, metadata):
+    config = _config(tmp_path)
+    monkeypatch.setattr(paths, "config_path", lambda: config)
+    root = tmp_path / "library"
+    root.mkdir()
+    api = ModViewerAPI()
+    assert "native folder picker" in api.add_asset_folder(asset_type, str(root))["error"]
+    api._access.remember_asset_picker_selection(str(root))
+
+    added = api.add_asset_folder(asset_type, str(root))["folders"][0]
+    assert added["type"] == asset_type
+    assert added["path"] == asset_folders.normalize_path(str(root))
+    assert added["index"]["status"] == "ready"
+    assert added["index"]["assetCount"] == 0
+    assert ModViewerAPI().get_asset_folders()["folders"] == [added]
+    assert api.list_asset_subfolders(str(root)) == {"folders": []}
+    edited = api.edit_asset_folder(str(root), asset_type, str(root))["folders"][0]
+    empty_rebuild = api.rebuild_asset_index(str(root))["folders"][0]
+    for entry in (edited, empty_rebuild):
+        assert entry["index"]["status"] == "ready"
+        assert entry["index"]["assetCount"] == 0
+
+    write_json(root / "Asset01" / filename, metadata)
+    rebuilt = api.rebuild_asset_index(str(root))["folders"][0]
+    assert rebuilt["index"]["assetCount"] == 1
+    assert load_index(asset_type, str(root))["assets"][0]["path"] == "Asset01"
+
+
 def test_api_add_failure_leaves_config_and_index_unchanged(tmp_path, monkeypatch):
     config = _config(tmp_path)
     root = tmp_path / "invalid"
-    root.mkdir()
+    write_json(root / "Asset01" / "hash.json", [])
     monkeypatch.setattr(paths, "config_path", lambda: config)
     api = ModViewerAPI()
     api._access.remember_asset_picker_selection(str(root))

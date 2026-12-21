@@ -141,7 +141,7 @@ def _texture_records(binding, raw):
         for item in row:
             if not isinstance(item, list) or len(item) < 3:
                 continue
-            native_role = row_role(item) if component_metadata else texture_role(item[0])
+            native_role = row_role(item)
             authored = authored_role(entry, position, native_role)
             if native_component and not compact and not authored:
                 continue
@@ -149,7 +149,7 @@ def _texture_records(binding, raw):
             texture_hash = normalize_geometry_hash(item[2])
             extension = item[1] if isinstance(item[1], str) else None
             file_reference = None
-            if (compact or authored) and len(item) > 3:
+            if (compact or authored) and len(item) > 3 and (component_metadata or item[3] is not None):
                 relative = item[3]
                 file_reference = (asset_paths.safe_asset_path(
                     binding.root, os.path.join(os.path.dirname(binding.metadata), relative))
@@ -164,7 +164,7 @@ def _texture_records(binding, raw):
                     role, texture_hash or "", extension,
                     component_name=component_name,
                     classification=classification, file_reference=file_reference, authored=authored,
-                    slot=row_slot(item) if native_component else None))
+                    slot=row_slot(item)))
         if records:
             return records
     return records

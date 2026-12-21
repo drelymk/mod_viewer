@@ -450,7 +450,7 @@ def test_zzz_extraction_adds_textured_props_driven_only_by_uncaptured_bones(tmp_
     # bytes, which proves that slot's role. _OtherTex matches nothing and stays unused.
     body_block, prop_block, other_block = bytes(range(8)), bytes(range(8, 16)), bytes(8)
     metadata = json.loads((asset / "hash.json").read_text())
-    metadata[0]["texture_hashes"] = [[["Diffuse", ".dds", "33333333", "body-diffuse.dds"]]]
+    metadata[0]["texture_hashes"] = [[["TextureSlot03", ".dds", "33333333", "body-diffuse.dds", "Diffuse"]]]
     (asset / "hash.json").write_text(json.dumps(metadata))
     (asset / "body-diffuse.dds").write_bytes(unity_prop_textures.unity_dds.encode(4, 4, 10, body_block, srgb=True))
     record = index.build_index("ZZMI", root)["assets"][0]
