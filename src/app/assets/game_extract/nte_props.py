@@ -40,7 +40,7 @@ from app.assets.animation_conversion import keys_hold_pose
 from app.assets.animations import MAX_PROP_BONES
 from . import wuwa_effect_settings as transforms
 from .native import read_limited, read_mesh
-from .nte_assets import DIFFUSE_PARAMETER, _State
+from .nte_assets import DIFFUSE_PARAMETER, preview_state
 from .pipeline import MAX_ANIMATION_BYTES, document, exported_file, package_name, rest_worlds
 from . import nte_runtime, runtime
 from .runtime import ExtractionCancelled, check_cancelled, list_packages
@@ -610,12 +610,12 @@ def static_parts(client, package, world):
 
 def _attach_textures(client, library, props, cancel):
     """Give each written (entry, material) its ``BaseColor`` as the diffuse role, or a ``texture_error``."""
-    state = _State(client, "props", cancel)
+    state = preview_state(client, "props", cancel)
     for entry, material in props:
         try:
             if not material:
                 raise ValueError("The prop material is unavailable.")
-            base = state.material(material)["params"].get(DIFFUSE_PARAMETER)
+            base = state.reader.facts(material)["params"].get(DIFFUSE_PARAMETER)
             if not base:
                 raise ValueError(f"The prop material has no {DIFFUSE_PARAMETER} texture.")
             info = state.texture(base)
