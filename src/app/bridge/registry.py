@@ -141,6 +141,9 @@ class AssetFolderRegistry:
         client = None
         try:
             cancel = threading.Event()
+            indexed = getattr(backend, "indexed_characters", None)
+            if indexed is not None:
+                return indexed(source, work, cancel)
             client = backend.open_source_client(source, work, cancel)
             return backend.list_characters(client, cancel)
         finally:
@@ -153,7 +156,7 @@ class AssetFolderRegistry:
         if not isinstance(game, dict):
             raise ValueError("Choose the game folder and complete its game source fields first.")
         source = self._rig_extraction.resolve_source(
-            asset_type, game.get("folder"), game.get("mappings"), game.get("key"))
+            asset_type, game.get("folder"), game.get("mappings"), game.get("key"), game.get("keyManifest"))
         return source, self._list_characters(backend, source)
 
     def _commit_with_game_source(self, asset_type, game, commit):
@@ -166,7 +169,8 @@ class AssetFolderRegistry:
         source, characters = self._listed_source(backend, asset_type, game)
         with config.transaction():
             entries = commit(characters=characters, allow_empty=True)
-            game_folders.save_game_source(asset_type, source["path"], source["key"], source["mappings"])
+            game_folders.save_game_source(asset_type, source["path"], source["key"], source["mappings"],
+                                          key_manifest=source.get("key_manifest"))
         return entries
 
     @staticmethod
@@ -281,11 +285,15 @@ class AssetFolderRegistry:
             work, payload = stage / "work", stage / "payload"
             work.mkdir()
             cancel = threading.Event()
-            client = backend.open_source_client(source, work, cancel)
-            try:
-                report = backend.build_asset(client, character_id, payload, cancel)
-            finally:
-                client.close()
+            extract = getattr(backend, "extract_source_asset", None)
+            if extract is not None:
+                report = extract(source, character_id, work, payload, cancel)
+            else:
+                client = backend.open_source_client(source, work, cancel)
+                try:
+                    report = backend.build_asset(client, character_id, payload, cancel)
+                finally:
+                    client.close()
             with config.transaction():
                 entries, entry, destination, original = extraction._target(folder_path, name, original_path)
                 extraction.install_staged(entry, destination, original, payload, stage)

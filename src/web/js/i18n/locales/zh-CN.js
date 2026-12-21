@@ -242,6 +242,8 @@ export default {
   'folder.characters': '{count} 个角色',
   'folder.gameSourceRequired': '请选择游戏文件夹和映射文件，并输入 AES 密钥。',
   'folder.gameSourceKeyRequired': '请选择游戏文件夹，并输入 AES 密钥。',
+  'folder.gameSourceManifestRequired': '请选择游戏文件夹和 AES 密钥文件。',
+  'folder.aesKeyFile': 'AES 密钥文件',
   'mesh.loadMissingParts': '加载缺失部分',
   'mesh.removeMissingParts': '移除缺失部分',
   'mesh.removeIni': '移除',

@@ -8,7 +8,8 @@ from .formats import _check_notes, _fail, _object
 
 _ARCHIVE_KEYS = frozenset({
     "engine", "content_root", "archive_folders", "recursive_archives", "character_roots", "character_meshes",
-    "exclude_meshes", "rig_mesh", "animation_root", "base_color_parameter", "opacity_scalar", "companion_rest", "notes"})
+    "exclude_meshes", "rig_mesh", "animation_root", "base_color_parameter", "opacity_scalar", "companion_rest",
+    "read_container_soft_references", "selective_mount_base_folders", "non_recursive_archive_folders", "notes"})
 _ARCHIVE_ENGINE_RE = re.compile(r"GAME_[A-Za-z0-9_]+")
 _ARCHIVE_SEGMENT_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _ARCHIVE_CHARACTER = "{character}"
@@ -36,6 +37,13 @@ class ArchiveSpec:
     exclude_meshes: re.Pattern | None = None  # searched in a mesh package name: meshes never offered
     opacity_scalar: str | None = None  # material scalar holding a section's opacity
     companion_rest: str = "all"  # companion rest poses must equal the rig on all bones, or only on skinned ones
+    read_container_soft_references: bool = True  # optional trailing IoStore metadata
+    selective_mount_base_folders: tuple = ()  # archive roots always included by the mount probe
+
+    non_recursive_archive_folders: tuple = ()
+
+    def recursive_for(self, folder):
+        return self.recursive_archives and folder not in self.non_recursive_archive_folders
 
     def folder(self, template, character):
         return template.replace(_ARCHIVE_CHARACTER, character)
@@ -103,8 +111,19 @@ def parse_archive(value, source):
     rest = archive.get("companion_rest", "all")
     if not isinstance(rest, str) or rest not in _ARCHIVE_COMPANION_REST:
         _fail(source, f"{path}.companion_rest", f"must be one of {sorted(_ARCHIVE_COMPANION_REST)}")
+    soft_references = archive.get("read_container_soft_references", True)
+    if not isinstance(soft_references, bool):
+        _fail(source, f"{path}.read_container_soft_references", "must be a boolean")
+    for key in ("selective_mount_base_folders", "non_recursive_archive_folders"):
+        items = archive.get(key, [])
+        if (not isinstance(items, list) or len(items) > len(lists["archive_folders"])
+                or any(not isinstance(folder, str) or folder not in lists["archive_folders"] for folder in items)
+                or len(set(items)) != len(items)):
+            _fail(source, f"{path}.{key}", "must list distinct entries from archive_folders")
+        lists[key] = tuple(items)
     return ArchiveSpec(
         engine=engine,
         content_root=_archive_folder(archive["content_root"], source, f"{path}.content_root"),
         recursive_archives=archive["recursive_archives"],
-        companion_rest=rest, **templates, **lists, **patterns, **names)
+        companion_rest=rest, read_container_soft_references=soft_references,
+        **templates, **lists, **patterns, **names)

@@ -72,18 +72,21 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
   let editorMode = 'add';
   let originalPath = null;
   let gameLoadRevision = 0;
-  let gameGrants = { folder: null, mappings: null };
+  let gameGrants = { folder: null, mappings: null, keyManifest: null };
   let rootTypes = [];
   const gameInputs = {
     section: $('afm-game-source'),
     rows: {
       game_folder: $('afm-game-folder-row'),
       aes_key: $('afm-game-key-row'),
+      key_manifest: $('afm-game-key-manifest-row'),
       mappings: $('afm-game-mappings-row'),
     },
     path: $('afm-game-path'),
     browse: $('afm-game-browse'),
     key: $('afm-game-key'),
+    keyManifest: $('afm-game-key-manifest'),
+    keyManifestBrowse: $('afm-game-key-manifest-browse'),
     mappings: $('afm-game-mappings'),
     mappingsBrowse: $('afm-game-mappings-browse'),
   };
@@ -315,9 +318,10 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
   }
 
   function clearGameSource() {
-    gameGrants = { folder: null, mappings: null };
+    gameGrants = { folder: null, mappings: null, keyManifest: null };
     gameInputs.path.value = '';
     gameInputs.key.value = '';
+    gameInputs.keyManifest.value = '';
     gameInputs.mappings.value = '';
   }
 
@@ -339,17 +343,20 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
       gameGrants = {
         folder: saved?.folder || null,
         mappings: saved?.mappings || null,
+        keyManifest: gameGrants.keyManifest || saved?.keyManifest || null,
       };
       gameInputs.path.value = saved?.folder?.path || '';
       gameInputs.mappings.value = saved?.mappings?.path || '';
       gameInputs.key.value = saved?.key || '';
+      gameInputs.keyManifest.value = gameGrants.keyManifest?.path || '';
     } catch (caught) {
       if (revision === gameLoadRevision) setTextError(modalError, caught.message || String(caught));
     }
   }
 
   function setGameInputsDisabled(value) {
-    for (const input of [gameInputs.browse, gameInputs.key, gameInputs.mappingsBrowse]) input.disabled = value;
+    for (const input of [gameInputs.browse, gameInputs.key, gameInputs.mappingsBrowse, gameInputs.keyManifestBrowse])
+      input.disabled = value;
   }
 
   function openEditor(mode, entry = null) {
@@ -421,6 +428,21 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
     gameGrants.mappings = response;
     gameInputs.mappings.value = response.path;
   });
+  gameInputs.keyManifestBrowse.addEventListener('click', async () => {
+    const revision = gameLoadRevision;
+    try {
+      const response = await (await bridgeReady()).select_game_key_manifest(typeInput.value);
+      if (revision !== gameLoadRevision || !response) return;
+      if (response.error) {
+        setTextError(modalError, response.error);
+        return;
+      }
+      gameGrants.keyManifest = response;
+      gameInputs.keyManifest.value = response.path;
+    } catch (error) {
+      if (revision === gameLoadRevision) setTextError(modalError, error.message);
+    }
+  });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const path = selectedPath || pathInput.value.trim();
@@ -433,20 +455,29 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
     let game = null;
     if (gameType) {
       const key = fields.has('aes_key') ? gameInputs.key.value.trim() : null;
+      const keyManifest = fields.has('key_manifest') ? gameGrants.keyManifest : null;
       const folder = fields.has('game_folder') ? gameGrants.folder : null;
       const mappings = fields.has('mappings') ? gameGrants.mappings : null;
       if (
         (fields.has('game_folder') && !folder) ||
         (fields.has('mappings') && !mappings) ||
-        (fields.has('aes_key') && !key)
+        (fields.has('aes_key') && !key) ||
+        (fields.has('key_manifest') && !keyManifest)
       ) {
         setTextError(
           modalError,
-          t(fields.has('mappings') ? 'folder.gameSourceRequired' : 'folder.gameSourceKeyRequired'),
+          t(
+            fields.has('key_manifest')
+              ? 'folder.gameSourceManifestRequired'
+              : fields.has('mappings')
+                ? 'folder.gameSourceRequired'
+                : 'folder.gameSourceKeyRequired',
+          ),
         );
         return;
       }
       game = { folder: folder?.token ?? null, mappings: mappings?.token ?? null, key };
+      if (keyManifest) game.keyManifest = keyManifest.token;
     }
     const originalSaveText = editorMode === 'edit' ? t('common.save') : t('common.add');
     editorBusy = true;

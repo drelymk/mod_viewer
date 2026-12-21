@@ -317,6 +317,10 @@ def test_skeleton_order_is_proven_by_unique_names_and_parent_names(source, expec
     parents = {"Root": None, "A": "Root", "B": "A", "C": "Root", "Nub": "B", "X": "Root", "Y": "X"}
     listed = [_bone(name, -1 if parents[name] is None else source.index(parents[name])) for name in source]
     assert pipeline.skeleton_order(listed, rig) == expected
+    if "X" in source:
+        assert pipeline.skeleton_order(listed, rig, allow_extra_chains=True) == [0, 1, 2]
+        listed[source.index("B")]["parent"] = source.index("X")
+        assert pipeline.skeleton_order(listed, rig, allow_extra_chains=True) is None
     if expected:
         listed[source.index("B")]["parent"] = source.index("Root")  # same names, another hierarchy
         assert pipeline.skeleton_order(listed, rig) is None
@@ -471,12 +475,12 @@ def _reordered_skeleton_client(client, bones, *, rename=None, virtual=False, ext
     """Serve the mesh's Skeleton with its bones listed in reverse and clips stored in that order.
 
     With ``virtual`` the Skeleton declares one virtual bone and every clip also keys it (after the bones).
-    With ``extra`` it also lists a leaf bone the mesh lacks, last, which every clip stores and keys."""
+    With ``extra`` it appends a chain the mesh lacks, which every clip stores and keys."""
     listed = [dict(bones[1], parent=1), dict(bones[0])]
     if rename:
         listed[0]["name"] = rename
-    if extra:
-        listed.append(dict(name="Nub", parent=1, translation=[4, 5, 6], rotation=[0, 0, 0, 1], scale=[1, 1, 1]))
+    for number in range(extra):
+        listed.append(dict(name=f"Nub{number}", parent=1 + number, translation=[4, 5, 6], rotation=[0, 0, 0, 1], scale=[1, 1, 1]))
     source = dict(Type="Skeleton",
                   Properties=dict(BoneTree=[dict(TranslationRetargetingMode="EBoneTranslationRetargetingMode::Animation")] * len(listed),
                                   VirtualBones=[dict(VirtualBoneName="VB synthetic")] if virtual else []),
@@ -488,7 +492,7 @@ def _reordered_skeleton_client(client, bones, *, rename=None, virtual=False, ext
     original_export, original_batch = client.export, client.batch
     tables = {BASE: [1], LAYER: [0]}  # the same two bones, indexed in Skeleton order
     if extra:
-        tables = {package: [*table, 2] for package, table in tables.items()}
+        tables = {package: [*table, *range(2, len(listed))] for package, table in tables.items()}
     if virtual:
         tables = {package: [*table, len(listed)] for package, table in tables.items()}
 
@@ -512,20 +516,22 @@ def _reordered_skeleton_client(client, bones, *, rename=None, virtual=False, ext
                 rows = client.rows[package]
                 swapped = [rows[number ^ 1] for number in range(len(rows))]
                 if extra:
-                    swapped = [row for number in range(0, len(swapped), 2) for row in (*swapped[number:number + 2], (7, 7, 7, 0, 0, 0, 1))]
+                    omitted = [(7, 7, 7, 0, 0, 0, 1)] * extra
+                    swapped = [row for number in range(0, len(swapped), 2) for row in swapped[number:number + 2] + omitted]
                 file.write_bytes(psa(listed, swapped))
         return result
 
     client.export, client.batch = export, batch
 
 
-@pytest.mark.parametrize("virtual, extra", [(False, False), (True, False), (False, True), (True, True)])
+@pytest.mark.parametrize("virtual, extra", [(False, 0), (True, 0), (False, 1), (True, 1), (True, 2)])
 def test_clips_on_a_reordered_skeleton_are_mapped_to_rig_bones_by_name(tmp_path, virtual, extra):
     root, _asset, record, client, _ = fixture(tmp_path)
     baseline, _ = pipeline.build(client, str(root), record, tmp_path / "baseline", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     bones = read_mesh(client.export("mesh", MESH, client.work / "original")[0])["bones"]
     _reordered_skeleton_client(client, bones, virtual=virtual, extra=extra)
-    result, _ = pipeline.build(client, str(root), record, tmp_path / "reordered", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
+    layout = dataclasses.replace(wuwa_layout.LAYOUT, allow_extra_chains=extra > 1)
+    result, _ = pipeline.build(client, str(root), record, tmp_path / "reordered", "Character01", lambda *_: None, threading.Event(), layout=layout)
     assert result["imported"] == baseline["imported"] and result["secondary"] == baseline["secondary"] == 1
     assert (tmp_path / "reordered/Animation/Clip01.bin").read_bytes() == (tmp_path / "baseline/Animation/Clip01.bin").read_bytes()
     clips = [json.loads((tmp_path / name / "Animation/Clip01.json").read_text()) for name in ("reordered", "baseline")]
@@ -1809,6 +1815,11 @@ def test_native_session_reuse_redaction_and_cancellation(tmp_path, monkeypatch):
     assert calls[0][0] == [str(tmp_path / "tool.exe"), "--paks", str(game), "--work", str(work)]
     assert "shell" not in calls[0][1] and not (work / "games.json").exists()
     response = {"error": "synthetic-private-token"}
+    client.keep_session_on_request_error = True
+    with pytest.raises(runtime.NativeRequestError):
+        client.call("export", kind="texture")
+    assert stopped == [] and client.process is not None
+    client.keep_session_on_request_error = False
     with pytest.raises(ValueError) as failure:
         client.call("search", query="fixture")
     assert "synthetic-private-token" not in str(failure.value)

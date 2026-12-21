@@ -107,10 +107,10 @@ def _vertex_buffer(mesh, native, slots):
 class _State:
     """Caches and report collections for one Asset build."""
 
-    def __init__(self, client, character, cancel, game, base_color, opacity_scalar):
+    def __init__(self, client, character, cancel, game, base_color, opacity_scalar, work=None):
         self.client, self.character, self.cancel = client, character, cancel
         self.game, self.base_color = game, base_color
-        self.work = client.work / f"{game}-asset"
+        self.work = work if work is not None else client.work / f"{game}-asset"
         self.textures = {}
         self.reader = MaterialReader(self.rows, self.work, opacity_scalar)
         self.skipped, self.texture_warnings, self.meshes = [], [], []
@@ -236,7 +236,7 @@ def _write_object(state, package, payload):
     return dict(mesh=package, object=vb0, components=len(components), vertex_count=vertex_total, index_count=index_total)
 
 
-def build_asset(client, character, meshes, payload_dir, cancel, *, game, report_format, base_color, opacity_scalar=None):
+def build_asset(client, character, meshes, payload_dir, cancel, *, game, report_format, base_color, opacity_scalar=None, work=None):
     """Write one object folder per skeletal mesh package in *meshes* into *payload_dir* (the Asset root).
 
     *game* is the extraction id recorded in metadata and the report, *base_color* the material texture
@@ -244,7 +244,7 @@ def build_asset(client, character, meshes, payload_dir, cancel, *, game, report_
     Returns the report dict, which is also written as ``extraction_report.json`` in that folder."""
     if not meshes:
         raise ValueError("The selected character has no skeletal meshes.")
-    state = _State(client, character, cancel, game, base_color, opacity_scalar)
+    state = _State(client, character, cancel, game, base_color, opacity_scalar, work)
     payload = Path(payload_dir)
     payload.mkdir(parents=True, exist_ok=True)
     for package in meshes:
@@ -260,7 +260,8 @@ def build_asset(client, character, meshes, payload_dir, cancel, *, game, report_
     report = dict(format=report_format, version=1, game=game, character=character,
                   hashes=SYNTHETIC_HASH_NOTE, meshes=state.meshes, components=components,
                   skipped_sections=state.skipped,
-                  texture_warnings=[dict(item) for item in {(w["texture"], w["reason"]): w for w in state.texture_warnings}.values()])
+                  texture_warnings=sorted({(w["texture"], w["reason"]): w for w in state.texture_warnings}.values(),
+                                          key=lambda warning: (warning["texture"] or "", warning["reason"])))
     opacity_sidecar.write(payload, state.opacity)
     (payload / "extraction_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report

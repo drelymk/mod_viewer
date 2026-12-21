@@ -13,14 +13,17 @@ export function initGameSettingsDialog() {
   const input = $('default-animation');
   const key = $('key');
   const mappings = $('mappings');
+  const keyManifest = $('key-manifest');
   const rows = {
     default_animation: $('default-animation-row'),
     aes_key: $('key-row'),
     mappings: $('mappings-row'),
+    key_manifest: $('key-manifest-row'),
   };
   let kind = null;
   let fields = new Set();
   let mappingsGrant = null;
+  let keyManifestGrant = null;
   let loadRevision = 0;
   let busy = false;
   const hide = () => backdrop.classList.remove('show');
@@ -39,6 +42,7 @@ export function initGameSettingsDialog() {
       if (fields.has('default_animation')) values.defaultAnimation = input.value;
       if (fields.has('aes_key')) values.aesKey = key.value;
       if (fields.has('mappings') && mappingsGrant) values.mappingsToken = mappingsGrant.token;
+      if (fields.has('key_manifest') && keyManifestGrant) values.keyManifestToken = keyManifestGrant.token;
       const result = await (await bridgeReady()).set_game_settings(kind, values);
       if (result.error) {
         setModalError($('error'), result.error);
@@ -77,6 +81,21 @@ export function initGameSettingsDialog() {
       if (request === loadRevision) setModalError($('error'), error.message);
     }
   });
+  $('key-manifest-browse').addEventListener('click', async () => {
+    const request = loadRevision;
+    try {
+      const response = await (await bridgeReady()).select_game_key_manifest(kind);
+      if (request !== loadRevision || !response) return;
+      if (response.error) {
+        setModalError($('error'), response.error);
+        return;
+      }
+      keyManifestGrant = response;
+      keyManifest.value = response.path;
+    } catch (error) {
+      if (request === loadRevision) setModalError($('error'), error.message);
+    }
+  });
 
   // Prefills the saved AES key and mappings file of a game source.
   async function loadSource(request) {
@@ -90,6 +109,8 @@ export function initGameSettingsDialog() {
       key.value = saved?.key || '';
       mappingsGrant = saved?.mappings || null;
       mappings.value = mappingsGrant?.path || '';
+      keyManifestGrant ||= saved?.keyManifest || null;
+      keyManifest.value = keyManifestGrant?.path || '';
     } catch (error) {
       if (request === loadRevision) setModalError($('error'), error.message);
     }
@@ -107,8 +128,10 @@ export function initGameSettingsDialog() {
       key.value = '';
       mappings.value = '';
       mappingsGrant = null;
+      keyManifest.value = '';
+      keyManifestGrant = null;
       backdrop.classList.add('show');
-      if (fields.has('aes_key') || fields.has('mappings')) void loadSource(request);
+      if (fields.has('aes_key') || fields.has('mappings') || fields.has('key_manifest')) void loadSource(request);
       if (fields.has('default_animation')) {
         input.focus();
         input.select();

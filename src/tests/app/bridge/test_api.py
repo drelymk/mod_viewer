@@ -68,6 +68,7 @@ EXPECTED_API_METHODS = {
     "extract_game_asset",
     "select_game_source_folder",
     "select_game_mappings",
+    "select_game_key_manifest",
     "start_game_index",
     "get_game_index_job",
     "cancel_game_index",
@@ -212,7 +213,8 @@ def test_game_profiles_bridge_is_a_read_only_profile_listing():
                             "settingsFields": ["default_animation"],
                             "view": {"uprightRotation": True, "initialRotationYDeg": 0.0}}
     assert by_id["hsr"]["assetType"] is None
-    assert (by_id["silver_palace"]["assetType"], by_id["silver_palace"]["folderFields"]) == ("SVP", ["game_folder", "aes_key"])
+    assert (by_id["silver_palace"]["assetType"], by_id["silver_palace"]["folderFields"]) == ("SVP", ["game_folder", "key_manifest"])
+    assert by_id["silver_palace"]["settingsFields"] == ["default_animation", "key_manifest"]
 
 
 def test_viewer_preferences_bridge_round_trip_and_invalid_config(tmp_path, monkeypatch):

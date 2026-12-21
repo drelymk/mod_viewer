@@ -253,6 +253,8 @@ export default {
   'folder.characters': '{count} personajes',
   'folder.gameSourceRequired': 'Elige la carpeta del juego y el archivo de mapeos, e introduce la clave AES.',
   'folder.gameSourceKeyRequired': 'Elige la carpeta del juego e introduce la clave AES.',
+  'folder.gameSourceManifestRequired': 'Elige la carpeta del juego y el archivo de claves AES.',
+  'folder.aesKeyFile': 'Archivo de claves AES',
   'mesh.loadMissingParts': 'Cargar partes que faltan',
   'mesh.removeMissingParts': 'Quitar partes que faltan',
   'mesh.removeIni': 'Quitar',

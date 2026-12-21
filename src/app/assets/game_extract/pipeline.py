@@ -424,6 +424,8 @@ def sequence(file, morph_names=(), *, skeleton=None):
     if len(matches) != 1:
         return None
     properties = matches[0].get("Properties") or {}
+    if "Skeleton" in properties and not isinstance(properties["Skeleton"], dict):
+        raise ValueError("An animation Skeleton reference could not be resolved. Check the game files and rebuild the index.")
     if (properties.get("AdditiveAnimType") not in (None, "AAT_None")
             or (skeleton is not None and package_name(properties.get("Skeleton", {}).get("ObjectPath")) != skeleton)):
         morph_names = ()
@@ -452,18 +454,18 @@ def sequence(file, morph_names=(), *, skeleton=None):
                 Windows=submesh_windows(matches[0], rows, properties.get("SequenceLength")) if type(properties.get("SequenceLength")) in (int, float) else [])
 
 
-def skeleton_order(source, bones):
+def skeleton_order(source, bones, *, allow_extra_chains=False):
     """Each rig bone's row in ``source`` when it lists the rig's bones, each name once and
     under the same parent name, in a different order (Unreal links animation tracks to mesh bones
     by name through the Skeleton, whose names Unreal compares case-insensitively: a Skeleton may spell a
     bone ``Mouth`` where the mesh says ``mouth``) or with extra bones; None for the same order or any
     other difference. An extra Skeleton bone must be a leaf (nothing has it as a parent): the mesh does
-    not skin it and no other bone follows it, so a clip's rows for it are dropped."""
+    not skin it. Archive layouts also allow omitted branches when every retained parent matches."""
     names, target = [bone["name"].casefold() for bone in source], [bone["name"].casefold() for bone in bones]
     if names == target or len(set(names)) != len(names) or len(set(target)) != len(target) or not set(target) <= set(names):
         return None
     known, parents = set(target), {bone["parent"] for bone in source if type(bone["parent"]) is int}
-    if any(name not in known and index in parents for index, name in enumerate(names)):
+    if not allow_extra_chains and any(name not in known and index in parents for index, name in enumerate(names)):
         return None
     row = {name: index for index, name in enumerate(names)}
     order = [row[name] for name in target]
@@ -475,7 +477,7 @@ def skeleton_order(source, bones):
     return order
 
 
-def animation_reference(bones, rig):
+def animation_reference(bones, rig, *, allow_extra_chains=False):
     """Check the mesh's declared skeleton (``source_skeleton`` bones) for conservative absolute-local playback.
 
     This fallback is only for Animation mode with the rig's own hierarchy, in the rig's
@@ -485,7 +487,7 @@ def animation_reference(bones, rig):
     absolute-local behavior as Animation. Explicit other modes require native
     mesh-targeted conversion first.
     """
-    order = skeleton_order(bones, rig["bones"])
+    order = skeleton_order(bones, rig["bones"], allow_extra_chains=allow_extra_chains)
     if order is None and len(bones) != len(rig["bones"]):
         raise ValueError("The animation source skeleton requires unsupported retargeting.")
     if order is not None:
@@ -661,6 +663,10 @@ class Layout:
     companions: Optional[Callable[[str], tuple]] = None
     # Whether a companion's rest pose must equal the rig's on all its bones ("all") or on its skinned bones ("skinned").
     companion_rest: str = "all"
+    # Allow whole unskinned Skeleton branches outside the mesh's parent-closed bone set.
+    allow_extra_chains: bool = False
+    # Complete native discovery already verified against a selective archive index.
+    animation_packages: Optional[dict] = None
 
 
 def section_shapes(file):
@@ -1135,7 +1141,13 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
         return _reuse_original(originals_root or root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics,
                                export_targets, layout.character_root(skeleton).rsplit("/", 1)[-1], by_name=always_reuse), fingerprints
     anim_root = character_root if layout.animation_root is None else layout.animation_root(skeleton)
-    packages = list_packages(client, "AnimSequence", anim_root, cancel)
+
+    def discover(kind):
+        if layout.animation_packages is not None:
+            return layout.animation_packages[kind]
+        return list_packages(client, kind, anim_root, cancel)
+
+    packages = discover("AnimSequence")
     if not packages:
         raise ValueError("No character animation sequences were found.")
     metadata_dir = client.work / "animation-metadata"
@@ -1149,7 +1161,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     virtual = 0
     try:
         source_bones, virtual = skeleton_and_virtual_bones(client, skeleton)
-        order = skeleton_order(source_bones, rig["bones"])
+        order = skeleton_order(source_bones, rig["bones"], allow_extra_chains=layout.allow_extra_chains)
     except ExtractionCancelled:
         raise
     except (ValueError, KeyError, TypeError) as error:
@@ -1190,7 +1202,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                 bone = row["BoneTreeIndex"]
                 if type(bone) is int and 0 <= bone < len(inverse):
                     if inverse[bone] is None:
-                        continue  # a leaf Skeleton bone the mesh lacks moves nothing in this rig
+                        continue  # an omitted Skeleton branch moves nothing in this rig
                     bone = inverse[bone]
                 rig_tracks.append(dict(BoneTreeIndex=bone))
             properties["TrackToSkeletonMapTable"] = rig_tracks
@@ -1284,7 +1296,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
             if reference_failure is not None:
                 raise ValueError(reference_failure)
             try:
-                reference = animation_reference(source_bones, rig)
+                reference = animation_reference(source_bones, rig, allow_extra_chains=layout.allow_extra_chains)
             except (ValueError, KeyError, TypeError) as error:
                 reference_failure = str(error) if isinstance(error, ValueError) else "Animation source skeleton metadata is incomplete."
                 raise ValueError(reference_failure) from error
@@ -1406,7 +1418,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     # Weapon notifies of those montages, and the montages with some that map to no single clip.
     montage_weapon_lists, unmapped_weapon = collections.defaultdict(list), []
     try:
-        montages = sorted(list_packages(client, "AnimMontage", anim_root, cancel))[:montage_sequences.MAX_MONTAGES]
+        montages = sorted(discover("AnimMontage"))[:montage_sequences.MAX_MONTAGES]
         montage_dir = client.work / "montage-metadata"
         files = client.batch("json", montages, montage_dir) if montages else {}
         loaded = []

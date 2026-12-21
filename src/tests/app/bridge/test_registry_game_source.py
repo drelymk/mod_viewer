@@ -31,7 +31,7 @@ class FakeRig:
     def __init__(self, game, mappings):
         self.game, self.mappings = str(game), str(mappings)
 
-    def resolve_source(self, kind, folder_token, mappings_token, key):
+    def resolve_source(self, kind, folder_token, mappings_token, key, key_manifest_token=None):
         if folder_token != "folder-token" or mappings_token != "mapping-token":
             raise ValueError("Choose the game folder through the native picker first.")
         return {"path": self.game, "mappings": self.mappings, "key": nte_runtime.validate_key(key)}

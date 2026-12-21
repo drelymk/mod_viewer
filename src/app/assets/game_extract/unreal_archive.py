@@ -4,14 +4,14 @@ A game profile with an ``asset.unreal_archive`` block (``core.games.archive_extr
 this adapter for its own extraction id: the archive layout, where characters and their meshes and
 clips live, which mesh carries the rig and which material parameters to read all come from that
 block. Nothing here names a game. Like NTE, the game folder and AES key (and a mappings file when
-the profile asks for one) are a per-game source saved with the Asset Folder, and there is no game
-index: listing characters is the only discovery step, stored in the Asset Folder's index.
+the profile asks for one) are a per-game source saved with the Asset Folder. Character discovery is
+cached per installation and copied to each Asset Folder's index for the picker.
 """
 
 from app.assets.index.index import MAX_CHARACTER_MESHES, MAX_CHARACTERS
 from app.settings import game_folders
 from core.games.registry import extraction_profile
-from . import archive_assets, archive_runtime, native, pipeline, runtime, skin_reuse
+from . import archive_assets, archive_index, archive_runtime, native, pipeline, runtime, skin_reuse
 from .runtime import check_cancelled
 
 
@@ -41,6 +41,10 @@ class Adapter:
         return self._profile.asset.unreal_archive
 
     @property
+    def asset_type(self):
+        return self._profile.asset_type
+
+    @property
     def label(self):
         return self._profile.label
 
@@ -62,12 +66,22 @@ class Adapter:
     def open_client(self, folder, work, cancel):
         """A session for the game folder *folder* with the key (and mappings) saved for this game."""
         source = game_folders.load_game_source(self._profile.asset_type)
-        return self.open_source_client(dict(source, path=folder), work, cancel)
+        source = dict(source, path=folder)
+        client = self.open_source_client(source, work, cancel)
+        if self.spec.selective_mount_base_folders:
+            client.rig_source = source
+        return client
 
     def open_source_client(self, source, work, cancel):
         """A session for an explicit, already validated ``{"path", "key", "mappings"}`` source."""
+        manifest = source.get("key_manifest")
+        if "key_manifest" in self._profile.asset.folder_fields and not manifest:
+            raise ValueError("Choose the game's AES key file through the native picker first.")
         return archive_runtime.Client(runtime.ensure_runtime(cancel), source["path"], self.spec, self.label,
-                                      source["key"], source.get("mappings"), work, cancel)
+                                      source["key"], source.get("mappings"), work, cancel, key_manifest=manifest)
+
+    def indexed_characters(self, source, work, cancel):
+        return archive_index.ensure(self, source, work, cancel)["characters"]
 
     # ---- characters ----
 
@@ -110,10 +124,38 @@ class Adapter:
     def build_asset(self, client, character, payload_dir, cancel):
         """Write one object folder per mesh of *character* into *payload_dir* (the Asset root)."""
         _check_character(character)
+        return self.build_indexed_meshes(client, character, self.character_meshes(client, character), payload_dir, cancel)
+
+    def build_indexed_meshes(self, client, character, meshes, payload_dir, cancel, **options):
         spec = self.spec
-        return archive_assets.build_asset(client, character, self.character_meshes(client, character), payload_dir, cancel,
+        return archive_assets.build_asset(client, character, meshes, payload_dir, cancel,
                                           game=self.EXTRACTION, report_format=REPORT_FORMAT,
-                                          base_color=spec.base_color_parameter, opacity_scalar=spec.opacity_scalar)
+                                          base_color=spec.base_color_parameter, opacity_scalar=spec.opacity_scalar, **options)
+
+    def extract_source_asset(self, source, character, work, payload_dir, cancel):
+        _check_character(character)
+        if not self.spec.selective_mount_base_folders:
+            client = self.open_source_client(source, work, cancel)
+            try:
+                return self.build_asset(client, character, payload_dir, cancel)
+            finally:
+                client.close()
+        index = archive_index.ensure(self, source, work, cancel)
+        row = next((row for row in index["characters"] if row["id"] == character), None)
+        if row is None:
+            raise ValueError("The character is no longer in the game index. Rebuild the Asset Folder index.")
+        plan = index["plans"][character]
+        if plan is None:
+            raise ValueError("The game index could not build this character from the installed archives.")
+        client = self.open_source_client(source, work, cancel)
+        try:
+            client.configure_archives(plan["archives"])
+            report = self.build_indexed_meshes(client, character, row["meshes"], payload_dir, cancel)
+        finally:
+            client.close()
+        if archive_index.payload_digest(payload_dir, cancel) != plan["digest"]:
+            raise ValueError("The selected archives did not reproduce the indexed Asset. Existing Asset files were preserved.")
+        return report
 
     # ---- rig and clips ----
 
@@ -121,14 +163,14 @@ class Adapter:
         """The character id build_asset recorded in this Asset's metadata, or None."""
         return archive_assets.recorded_character(root, record, self.EXTRACTION)
 
-    def layout(self, character):
+    def layout(self, character, packages=None):
         """The pipeline layout of *character*: its clips are under the profile's animation root."""
         spec = self.spec
         animation_root = spec.folder(spec.animation_root, character)
         return pipeline.Layout(
             game=self.EXTRACTION, search_root=spec.character_roots[0], extra_search_roots=spec.character_roots[1:],
             character_root=lambda mesh: mesh.rsplit("/", 1)[0], animation_root=lambda skeleton: animation_root,
-            shared_layers=False, structural_fallback=False,
+            shared_layers=False, structural_fallback=False, allow_extra_chains=True, animation_packages=packages,
             # Leftover parts are proven against the other meshes of the rig mesh's own folder.
             companions=lambda folder: ("", folder), companion_rest=spec.companion_rest)
 
@@ -137,12 +179,18 @@ class Adapter:
         if not character:
             raise ValueError(f"Build this Asset from the {self.label} game folder first; its character is not recorded.")
         _check_character(character)
+        packages = fingerprint = None
+        if getattr(client, "rig_source", None) is not None:
+            packages, fingerprint = archive_index.rig_packages(self, client, character, cancel)
         # The profile's rig mesh among the character's meshes discovers the one candidate; geometry still proves it.
         rigs = [mesh for mesh in self.character_meshes(client, character) if self.spec.rig_mesh.search(mesh.rsplit("/", 1)[-1])]
         if len(rigs) != 1:
             raise ValueError("The character's rig mesh could not be identified uniquely.")
-        return pipeline.build(client, root, record, output, rigs[0], progress, cancel, index, layout=self.layout(character),
-                              originals=lambda: skin_reuse.indexed_assets(root, self.EXTRACTION))
+        result = pipeline.build(client, root, record, output, rigs[0], progress, cancel, index, layout=self.layout(character, packages),
+                                originals=lambda: skin_reuse.indexed_assets(root, self.EXTRACTION))
+        if fingerprint is not None:
+            archive_index.verify_source(self, client, fingerprint)
+        return result
 
 
 def _check_character(character):

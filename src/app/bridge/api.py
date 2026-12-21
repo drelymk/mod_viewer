@@ -35,7 +35,8 @@ _LOGGER = logging.getLogger(__name__)
 
 
 # Wire names of the settings `set_game_settings` accepts, mapped to the profile settings fields.
-_GAME_SETTING_FIELDS = {"defaultAnimation": "default_animation", "aesKey": "aes_key", "mappingsToken": "mappings"}
+_GAME_SETTING_FIELDS = {"defaultAnimation": "default_animation", "aesKey": "aes_key", "mappingsToken": "mappings",
+                        "keyManifestToken": "key_manifest"}
 
 
 class ModViewerAPI:
@@ -198,6 +199,12 @@ class ModViewerAPI:
         except (OSError, ValueError) as error:
             return {"error": str(error)}
 
+    def select_game_key_manifest(self, kind):
+        try:
+            return self._rig_extraction.pick_key_manifest(self._window, kind)
+        except (OSError, ValueError) as error:
+            return {"error": str(error)}
+
     def get_game_extraction_support(self):
         return backends.capabilities()
 
@@ -252,8 +259,8 @@ class ModViewerAPI:
     def set_game_settings(self, kind, values):
         """Save the settings the game profile lists, atomically; returns the default animations.
 
-        ``defaultAnimation`` and ``aesKey`` clear when blank; ``mappingsToken`` is a native-picker grant
-        (``None`` clears). Settings the profile does not list are rejected."""
+        ``defaultAnimation`` and ``aesKey`` clear when blank. ``mappingsToken`` and ``keyManifestToken``
+        are native-picker grants (``None`` clears). Settings the profile does not list are rejected."""
         try:
             spec = asset_spec(kind)
             if spec is None or not isinstance(values, dict) or not set(values) <= set(_GAME_SETTING_FIELDS):
@@ -264,6 +271,9 @@ class ModViewerAPI:
             token = changes.get("mappings")
             if token is not None:
                 changes["mappings"] = self._rig_extraction.mappings_path(kind, token)
+            token = changes.get("key_manifest")
+            if token is not None:
+                changes["key_manifest"] = self._rig_extraction.key_manifest_path(kind, token)
             return {"value": game_folders.save_game_settings(kind, **changes)}
         except (OSError, ValueError) as error:
             return {"error": str(error)}

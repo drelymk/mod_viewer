@@ -24,8 +24,8 @@ ASSET_CAPABILITIES = _HASH_ONLY_CAPABILITIES + ("rig_rest_positions",)
 # Dialog fields a profile opts into; the frontend shows only the fields a profile lists,
 # so a field added later never changes an existing profile.
 ASSET_ADD_FIELDS = frozenset({"dump_folder", "character"})
-ASSET_FOLDER_FIELDS = frozenset({"game_folder", "aes_key", "mappings"})
-GAME_SETTINGS_FIELDS = frozenset({"default_animation", "aes_key", "mappings"})
+ASSET_FOLDER_FIELDS = frozenset({"game_folder", "aes_key", "mappings", "key_manifest"})
+GAME_SETTINGS_FIELDS = frozenset({"default_animation", "aes_key", "mappings", "key_manifest"})
 _ASSET_KEYS = frozenset({
     "type", "layout", "index_dialect", "texture_api", "clip_label_pattern",
     "extraction", "extraction_paths", "extraction_materials", "unreal_archive",
@@ -155,6 +155,8 @@ def parse_asset(value, source):
                 or len(set(listed)) != len(listed)):
             _fail(source, f"asset.{name}", f"must be a list of distinct values from {sorted(allowed)}")
         fields[name] = tuple(listed)
+        if "key_manifest" in listed and (archive is None or "aes_key" in listed):
+            _fail(source, f"asset.{name}", "key_manifest requires an unreal_archive profile and replaces aes_key")
 
     package_mods = _parse_package_mods(asset.get("package_mods"), source, layout, asset.get("extraction"))
 

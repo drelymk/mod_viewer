@@ -250,6 +250,8 @@ export default {
   'folder.characters': '{count} キャラクター',
   'folder.gameSourceRequired': 'ゲームフォルダーとマッピングファイルを選び、AES キーを入力してください。',
   'folder.gameSourceKeyRequired': 'ゲームフォルダーを選び、AES キーを入力してください。',
+  'folder.gameSourceManifestRequired': 'ゲームフォルダーと AES キーファイルを選んでください。',
+  'folder.aesKeyFile': 'AES キーファイル',
   'mesh.loadMissingParts': '不足部分を読み込む',
   'mesh.removeMissingParts': '不足部分を削除',
   'mesh.removeIni': '削除',

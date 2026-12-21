@@ -15,7 +15,7 @@ from .bundle import runtime_directory
 
 EXTRACTION = "wuwa"  # game-folder extraction id; also the persisted report `game`
 PARSER_COMMIT = "cb909733773daea9015a67f6955d6f2ec24d3629"
-VERSION = "direct-15-" + PARSER_COMMIT[:12]
+VERSION = "direct-19-" + PARSER_COMMIT[:12]
 # Helper changes that leave discovery metadata unchanged keep existing game indexes valid.
 INDEX_VERSION = "direct-4-" + PARSER_COMMIT[:12]
 # Every game's packages appear under this virtual prefix, whatever the archive mount root is.
@@ -31,6 +31,10 @@ class ExtractionCancelled(ValueError):
 
 class SearchTruncated(ValueError):
     pass
+
+
+class NativeRequestError(ValueError):
+    """The helper answered but could not complete one request."""
 
 
 def check_cancelled(cancel):
@@ -114,6 +118,8 @@ def find_paks(game_folder):
 
 
 class Client:
+    keep_session_on_request_error = False
+
     def __init__(self, executable, game_folder, work, cancel):
         self.executable, self.work, self.cancel = Path(executable), Path(work), cancel
         self.paks = find_paks(game_folder)
@@ -192,9 +198,15 @@ class Client:
             if output.stat().st_size > MAX_RESPONSE:
                 raise ValueError("The game extraction response is too large.")
             result = json.loads(output.read_text(encoding="utf-8-sig"))
-            if not isinstance(result, dict) or result.get("error"):
-                raise ValueError("Game data could not be extracted. Check that the installation is complete. A game update may require a newer Mod Viewer release with updated bundled keys or parser support.")
+            if not isinstance(result, dict):
+                raise ValueError("The game extraction helper returned an invalid response.")
+            if result.get("error"):
+                raise NativeRequestError("Game data could not be extracted. Check that the installation is complete. A game update may require a newer Mod Viewer release with updated bundled keys or parser support.")
             return result
+        except NativeRequestError:
+            if operation in ("layout", "key") or not self.keep_session_on_request_error:
+                self.close()
+            raise
         except (OSError, json.JSONDecodeError) as error:
             self.close()
             raise ValueError("The game extraction helper returned an invalid response.") from error

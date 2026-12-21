@@ -251,6 +251,8 @@ export default {
   'folder.characters': '{count} персонажей',
   'folder.gameSourceRequired': 'Выберите папку игры и файл соответствий и введите ключ AES.',
   'folder.gameSourceKeyRequired': 'Выберите папку игры и введите ключ AES.',
+  'folder.gameSourceManifestRequired': 'Выберите папку игры и файл ключей AES.',
+  'folder.aesKeyFile': 'Файл ключей AES',
   'mesh.loadMissingParts': 'Загрузить недостающие части',
   'mesh.removeMissingParts': 'Удалить недостающие части',
   'mesh.removeIni': 'Удалить',

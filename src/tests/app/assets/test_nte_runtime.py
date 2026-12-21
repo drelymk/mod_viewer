@@ -63,7 +63,9 @@ def test_find_content_accepts_each_install_layout(tmp_path, layout):
 
 
 def test_find_content_rejects_folders_without_archives(tmp_path):
-    (tmp_path / "Client" / "WindowsNoEditor" / "HT" / "Content" / "Paks").mkdir(parents=True)
+    mods = tmp_path / "Client" / "WindowsNoEditor" / "HT" / "Content" / "Paks" / "Mods"
+    mods.mkdir(parents=True)
+    (mods / "replacement.utoc").touch()
     with pytest.raises(ValueError, match="installation folder"):
         nte_runtime.find_content(str(tmp_path))
 

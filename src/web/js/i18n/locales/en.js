@@ -238,6 +238,8 @@ export default {
   'folder.characters': '{count} characters',
   'folder.gameSourceRequired': 'Choose the game folder and mappings file, and enter the AES key.',
   'folder.gameSourceKeyRequired': 'Choose the game folder and enter the AES key.',
+  'folder.gameSourceManifestRequired': 'Choose the game folder and the AES key file.',
+  'folder.aesKeyFile': 'AES key file',
   'mesh.loadMissingParts': 'Load missing parts',
   'mesh.removeMissingParts': 'Remove missing parts',
   'mesh.removeIni': 'Remove',
