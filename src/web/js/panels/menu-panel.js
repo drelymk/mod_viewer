@@ -77,6 +77,7 @@ function buildMenuItem(info) {
       variable: displayName(info.var),
       slot: info.slot,
     });
+    btn.setAttribute('aria-label', btn.dataset.tip);
   };
   syncLabel();
   if (info.image) {

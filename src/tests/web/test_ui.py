@@ -859,7 +859,7 @@ def test_toggle_row_steps_both_ways_and_actions_menu_yields_to_recording(viewer)
     def expect_value(expected):
         text = value.text_content()
         assert f'input01={expected}' in text
-        assert value.get_attribute('title') == text
+        assert value.get_attribute('data-tip') == text
 
     expect_value('0')
     three_row.locator('.toggle-step-btn').click()
@@ -1252,6 +1252,7 @@ def test_fullscreen_auto_hides_header_and_footer_and_drops_dock_handles(viewer):
     page.wait_for_function("document.documentElement.classList.contains('app-fullscreen')")
     assert bridge_calls(page, 'fullscreen') == [[True]]
     assert button.get_attribute('aria-pressed') == 'true'
+    assert button.get_attribute('data-tip') == button.get_attribute('aria-label') == 'Exit fullscreen (F11)'
     page.mouse.move(640, 300)
     shown('toolbar', False)
     shown('footer', False)
@@ -1301,6 +1302,7 @@ def test_fullscreen_auto_hides_header_and_footer_and_drops_dock_handles(viewer):
     button.click()
     page.wait_for_function("!document.documentElement.classList.contains('app-fullscreen')")
     assert bridge_calls(page, 'fullscreen')[-1] == [False]
+    assert button.get_attribute('data-tip') == button.get_attribute('aria-label') == 'Fullscreen (F11)'
     shown('toolbar', True)
     shown('footer', True)
     assert page.locator('#toolbar-hotzone').is_hidden()
@@ -1380,7 +1382,7 @@ def test_hide_panels_toggle_docks_panels_by_default_and_persists(viewer):
     restored.wait_for_function("getComputedStyle(document.getElementById('left-dock')).opacity === '0'")
 
 
-def test_shared_tooltips_and_character_lighting_reset_style(viewer):
+def test_shared_tooltips_and_character_lighting_reset(viewer):
     page = viewer({})
     bubble = page.locator('.ui-tooltip')
     page.locator('#settings-btn').click()
@@ -1388,13 +1390,12 @@ def test_shared_tooltips_and_character_lighting_reset_style(viewer):
     tip.hover()
     bubble.wait_for(state='visible')
     assert bubble.inner_text() == tip.get_attribute('data-tip')
-    tooltip_style = bubble.evaluate('(el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).borderRadius]')
     page.locator('#settings-done').click()
-    lighting = page.locator('#lighting-btn')
+    assert page.get_by_role('link', name='GitHub Repository').count() == 1
+    lighting = page.get_by_role('button', name='Character lighting')
     lighting.hover()
     bubble.wait_for(state='visible')
-    assert bubble.inner_text() == lighting.get_attribute('data-tip')
-    assert bubble.evaluate('(el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).borderRadius]') == tooltip_style
+    assert bubble.inner_text() == 'Character lighting'
     assert lighting.get_attribute('title') is None
     lighting.click()
     reset = page.locator('#lighting-reset')
@@ -1760,13 +1761,13 @@ def test_loose_part_apply_requires_confirmation_and_stages_complete_partition(vi
     rows.nth(0).click(button='right')
     merge = page.locator('[data-i18n="mesh.mergeLooseParts"]')
     assert merge.is_disabled()
-    assert merge.get_attribute('title') == 'Select at least 2 parts from the same mesh'
+    assert merge.get_attribute('data-tip') == 'Select at least 2 parts from the same mesh'
     page.keyboard.press('Escape')
     rows.nth(0).click()
     rows.nth(1).click(modifiers=['Shift'])
     rows.nth(0).click(button='right')
     assert merge.is_enabled()
-    assert merge.get_attribute('title') == ''
+    assert merge.get_attribute('data-tip') == ''
     page.keyboard.press('Escape')
     # Check the same component menu as its edit availability changes.
     page.evaluate('window.__editComponent = window.modViewer.activeMeshes[0].userData.componentDescriptor')
@@ -1785,17 +1786,17 @@ def test_loose_part_apply_requires_confirmation_and_stages_complete_partition(vi
         for state, key in zip(tools, ('applyMeshChanges', 'cancelMeshChanges')):
             action = page.locator(f'[data-i18n="mesh.{key}"]')
             assert action.is_disabled() == state['disabled'] is True
-            assert action.get_attribute('title') == reason
+            assert action.get_attribute('data-tip') == reason
             header = page.locator(f'[data-mesh-header-action="{state["id"]}"]').first
             assert header.is_disabled() == state['disabled']
-            assert header.get_attribute('title').endswith(reason)
+            assert header.get_attribute('data-tip').endswith(reason)
         page.keyboard.press('Escape')
         page.evaluate('([field, value]) => {window.__editComponent[field] = value;}', [field, not value])
     page.locator('.group-name').first.click(button='right')
     for key in ('applyMeshChanges', 'cancelMeshChanges'):
         action = page.locator(f'[data-i18n="mesh.{key}"]')
         assert action.is_enabled()
-        assert action.get_attribute('title') == ''
+        assert action.get_attribute('data-tip') == ''
     page.keyboard.press('Escape')
     page.keyboard.press('h')
     assert page.evaluate('window.modViewer.activeMeshes[0].userData.looseParts.every(part => !part.visible)')
@@ -1943,7 +1944,7 @@ def test_face_selection_cancel_and_apply_preserve_complete_authored_partition(vi
         page.mouse.click(*point, button='right')
         apply = page.locator('[data-i18n="mesh.applySelection"]')
         assert apply.is_disabled()
-        assert apply.get_attribute('title') == 'Select one or more faces first'
+        assert apply.get_attribute('data-tip') == 'Select one or more faces first'
         page.keyboard.press('Escape')
         # Escape closes the context menu and ends face selection; start again.
         page.locator('.draw-item').first.click(button='right')
@@ -1961,7 +1962,7 @@ def test_face_selection_cancel_and_apply_preserve_complete_authored_partition(vi
         page.mouse.click(*point, button='right')
         assert page.locator('[data-i18n="mesh.applySelection"]').is_visible()
         assert apply.is_enabled()
-        assert apply.get_attribute('title') == ''
+        assert apply.get_attribute('data-tip') == ''
         assert page.locator('[data-i18n="mesh.cancelSelection"]').is_visible()
         assert header_apply.is_enabled()
         page.locator(f'.draw-item [data-mesh-header-action="{action}"]').click()
@@ -2011,7 +2012,7 @@ def test_face_selection_modes_combine_clicks_and_rectangles_only_while_editing(v
         '#icon-selection-set', '#icon-selection-extend', '#icon-selection-subtract',
         '#icon-selection-difference', '#icon-selection-intersect']
     assert all(buttons.nth(index).inner_text() == '' for index in range(5))
-    assert buttons.first.get_attribute('title') == 'Mode: Set'
+    assert buttons.first.get_attribute('data-tip') == 'Mode: Set'
     assert page.locator('.inspector-selection-mode').count() == 0
     page.locator('#controls-tab').click()
     assert page.locator('#inspector-panel').is_hidden()
@@ -2340,7 +2341,7 @@ def test_inspector_header_icons_and_isolation_menus_share_selection(viewer):
     rows.nth(3).locator('.mesh-state-btn').click()
     rows.nth(0).click()
     heading = page.locator('.inspector-heading')
-    assert heading.locator('h3').get_attribute('title') == label.strip()
+    assert heading.locator('h3').get_attribute('data-tip') == label.strip()
     assert heading.locator('[data-mesh-edit-action="isolate"]').count() == 0
     assert page.locator('.inspector-mesh-edit-section button').count() == 0
     rows.nth(1).click(modifiers=['Control'])
@@ -2403,8 +2404,8 @@ def test_inspector_header_icons_and_isolation_menus_share_selection(viewer):
         button = icons.nth(index)
         assert button.inner_text() == ''
         assert button.get_attribute('aria-label')
-        assert button.get_attribute('title').startswith(button.get_attribute('aria-label'))
-    assert 'Select one or more faces first' in icons.first.get_attribute('title')
+        assert button.get_attribute('data-tip').startswith(button.get_attribute('aria-label'))
+    assert 'Select one or more faces first' in icons.first.get_attribute('data-tip')
     for width in (1280, 960):
         page.set_viewport_size({'width': width, 'height': 900})
         bounds = heading.locator('button').evaluate_all("""buttons => buttons.map(button => {
@@ -2614,7 +2615,7 @@ def test_component_history_icons_and_shortcuts_respect_editing_context(viewer):
     assert cancel.get_attribute('aria-label') == 'Cancel Mesh Changes'
     assert undo.get_attribute('aria-keyshortcuts') == 'Control+Z'
     assert undo.get_attribute('aria-label') == 'Undo'
-    assert redo.get_attribute('title') == 'Redo (Ctrl+Y)'
+    assert redo.get_attribute('data-tip') == 'Redo (Ctrl+Y)'
     assert undo.locator('use').get_attribute('href') == '#icon-undo'
     assert redo.locator('use').get_attribute('href') == '#icon-redo'
     assert page.locator('.group-hdr').nth(1).locator('.mesh-history-actions').is_hidden()

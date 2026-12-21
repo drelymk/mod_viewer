@@ -854,7 +854,7 @@ export function clearDDSPreviews() {}
     columns = "getComputedStyle(document.querySelector('#menu-list')).gridTemplateColumns.split(' ').length"
     assert module_page.evaluate(columns) == 4
     assert module_page.locator('.menu-item .ui-icon').count() == 5
-    module_page.locator('.menu-item button').first.click()
+    module_page.get_by_role('button', name='Cycle $option0 (menu slot 0)').click()
     assert module_page.locator('.menu-value').first.inner_text() == '1'
 
     module_page.set_viewport_size({"width": 800, "height": 600})

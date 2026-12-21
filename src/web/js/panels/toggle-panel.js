@@ -152,7 +152,6 @@ function buildToggleItem(info, ctx) {
     warnBadge = document.createElement('span');
     warnBadge.className = 'toggle-unwired-badge';
     warnBadge.appendChild(createIcon('diagnostics'));
-    warnBadge.dataset.i18nTitle = 'toggle.unwired';
     warnBadge.dataset.tip = t('toggle.unwired');
     left.appendChild(warnBadge);
   }

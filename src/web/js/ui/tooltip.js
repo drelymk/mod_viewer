@@ -35,8 +35,9 @@ export function initTooltips() {
     hide();
     anchor = target;
     timer = setTimeout(() => {
-      if (!anchor?.isConnected || !tipText(anchor)) return hide();
-      bubble.textContent = tipText(anchor);
+      const text = tipText(target);
+      if (!target.isConnected || !text) return hide();
+      bubble.textContent = text;
       bubble.hidden = false;
       place();
     }, delay);

@@ -161,9 +161,6 @@ export function initToolPopovers(onChange = () => {}) {
     slider.addEventListener('change', () => applyLighting(name, slider.valueAsNumber, true));
   }
   function updateLightingControls() {
-    const title = t('render.characterLighting');
-    lightingButton.dataset.tip = title;
-    lightingButton.setAttribute('aria-label', title);
     let changed = false;
     for (const { name, initial, slider, label, output } of rows) {
       const value = Math.round(lighting[name].value * 100);

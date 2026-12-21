@@ -108,7 +108,7 @@ export function initAnimationPlayback() {
 
   const getRig = () => getLoadedWeightRigFeature();
   const rigState = () => getRig()?.getRigAnimationState();
-  const usesRigPlayback = () => !exclusive && !!rigState()?.clips.length;
+  const usesRigPlayback = (rig) => !exclusive && !!rig?.clips.length;
 
   const describe = (choice) => {
     if (choice.kind === 'sequence') {
@@ -209,12 +209,12 @@ export function initAnimationPlayback() {
   function renderOptions(focus = 'selected') {
     const query = search.value.trim();
     const modChoice = catalog.exclusive;
-    const showExclusive = modChoice && animationMatches(modChoice.item.name, query);
+    const showExclusive = !!modChoice && animationMatches(modChoice.item.name, query);
     const clips = catalog.clips.filter((item) => animationMatches(item.name, query));
     const sequences = catalog.sequences.filter((item) => animationMatches(item.name, query));
     const shared = catalog.shared.filter((item) => animationMatches(item.name, query));
     const counts = {
-      all: clips.length + sequences.length + shared.length + Number(!!showExclusive),
+      all: clips.length + sequences.length + shared.length + Number(showExclusive),
       clips: clips.length,
       sequences: sequences.length,
       shared: shared.length,
@@ -295,7 +295,7 @@ export function initAnimationPlayback() {
     else void getRig()?.selectRigAnimation(choice.id);
   }
 
-  function renderSteps(sequence, rig) {
+  function renderSteps(sequence, rig, live) {
     if (stepSequence !== sequence) {
       stepSequence = sequence;
       steps.replaceChildren(
@@ -308,8 +308,6 @@ export function initAnimationPlayback() {
         }),
       );
     }
-    // A selection that is still loading keeps the previous sequence's step state.
-    const live = !rig.loading && rig.stepCount === sequence.steps.length;
     [...steps.children].forEach((node, index) => {
       const step = sequence.steps[index];
       const span = step.leave - step.start;
@@ -347,7 +345,7 @@ export function initAnimationPlayback() {
     timeline.classList.toggle('sequence', !!sequence);
     slider.hidden = false;
     steps.hidden = !sequence;
-    if (sequence) renderSteps(sequence, rig);
+    if (sequence) renderSteps(sequence, rig, live);
     else stepSequence = null;
     // The scrubber covers the step bar, so it names the playing step.
     slider.dataset.tip = live ? steps.children[rig.step]?.dataset.tip || '' : '';
@@ -376,18 +374,17 @@ export function initAnimationPlayback() {
     );
   }
 
-  function sync() {
-    const state = getAnimationPlaybackState();
+  function sync(state = getAnimationPlaybackState()) {
     const rig = rigState();
     const hasRig = !!rig?.clips.length;
     if (!hasRig || !state.hasModAnimation || rig.selected) exclusive = false;
-    const useRig = hasRig && !exclusive;
+    const useRig = usesRigPlayback(rig);
     const canSeek = useRig || state.canSeek;
     const paused = useRig ? !rig.playing : state.paused;
     const available = useRig || state.available;
-    const docked = hasRig || (available && canSeek);
+    const docked = hasRig || canSeek;
     bar.hidden = !docked || collapsed;
-    if (bar.hidden) closePicker();
+    if (bar.hidden || !hasRig) closePicker();
     tools.hidden = !available && !docked;
     toggle.hidden = !docked;
     toggle.classList.toggle('active', !collapsed);
@@ -408,22 +405,16 @@ export function initAnimationPlayback() {
     bar.classList.toggle('playing', !paused);
     head.hidden = !hasRig;
     transport.hidden = !canSeek;
-    let choice = null;
     if (hasRig) {
       if (refreshCatalog(rig, state.hasModAnimation) && !picker.hidden) renderOptions('selected');
       if (rig.selected) lastChoice = rig.selected;
-      choice = exclusive ? catalog.exclusive : catalog.byId.get(rig.selected);
+      const choice = exclusive ? catalog.exclusive : catalog.byId.get(rig.selected);
       syncChoice(choice);
-    }
-    if (useRig) {
-      syncRig(rig, choice);
-      return;
-    }
-    if (!hasRig && catalogKey) {
+      if (useRig) return syncRig(rig, choice);
+    } else if (catalogKey) {
       catalogKey = null;
       catalog = EMPTY_CATALOG;
       lastChoice = null;
-      closePicker();
     }
     stepSequence = null;
     steps.hidden = true;
@@ -448,8 +439,8 @@ export function initAnimationPlayback() {
   }
 
   function togglePlayback() {
-    if (!usesRigPlayback()) return setAnimationPaused(!getAnimationPlaybackState().paused);
     const state = rigState();
+    if (!usesRigPlayback(state)) return setAnimationPaused(!getAnimationPlaybackState().paused);
     if (state.selected && state.duration) return getRig().setRigAnimationPlaying(!state.playing);
     // Play after Stop resumes the last choice instead of jumping to the first clip.
     const id =
@@ -481,14 +472,14 @@ export function initAnimationPlayback() {
 
   button.addEventListener('click', togglePlayback);
   stopButton.addEventListener('click', () => {
-    if (usesRigPlayback()) return getRig().stopRigAnimation();
+    if (usesRigPlayback(rigState())) return getRig().stopRigAnimation();
     const state = getAnimationPlaybackState();
     setAnimationPaused(true);
     if (state.frameStart !== null) setAnimationFrame(state.frameStart);
   });
   slider.addEventListener('input', () => {
     setProgress(slider);
-    if (usesRigPlayback()) getRig().seekRigAnimation(slider.value);
+    if (usesRigPlayback(rigState())) getRig().seekRigAnimation(slider.value);
     else setAnimationFrame(slider.value);
   });
   // Shows or hides every game prop (on by default); the Weight/Rig panel checkbox mirrors this.
