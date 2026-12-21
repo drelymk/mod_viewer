@@ -13,6 +13,7 @@ from pathlib import Path
 import struct
 
 from app.assets import opacity as opacity_sidecar, paths
+from app.assets.index.index import MAX_CHARACTERS
 from app.assets.loader.component_metadata import _metadata_paths
 from .materials import MASKED_BLEND, MaterialReader, blend_mode, mesh_sections, section_material
 from .native import read_mesh
@@ -32,6 +33,45 @@ ELEMENTS = [("POSITION", 0, "R32G32B32_FLOAT", 0), ("TANGENT", 0, "R8G8B8A8_SNOR
             ("NORMAL", 0, "R8G8B8A8_SNORM", 16), ("BLENDWEIGHTS", 0, "R8G8B8A8_UNORM", 20),
             ("BLENDINDICES", 0, "R8G8B8A8_UINT", 24), ("BLENDWEIGHTS", 1, "R8G8B8A8_UNORM", 28),
             ("BLENDINDICES", 1, "R8G8B8A8_UINT", 32)] + [("TEXCOORD", i, "R32G32_FLOAT", 36 + 8 * i) for i in range(MAX_UV_CHANNELS)]
+
+
+def check_character(character):
+    if not isinstance(character, str) or not character or "/" in character or "\\" in character or character in (".", ".."):
+        raise ValueError("Choose a character from the game list.")
+
+
+class AmbiguousCharacter(ValueError):
+    pass
+
+
+def character_meshes(client, character, roots, find_meshes):
+    """The meshes of the character folder *character*, from the one root that holds meshes for it.
+
+    A folder name with meshes under more than one root names two characters; it is refused, not guessed."""
+    found = [meshes for root in roots if (meshes := find_meshes(client, root, character))]
+    if len(found) > 1:
+        raise AmbiguousCharacter("This character folder exists in more than one game folder.")
+    return found[0] if found else []
+
+
+def list_characters(client, cancel, character_roots, find_meshes):
+    """The character folders under the roots that hold meshes: ``[{"id", "meshes"}]``.
+
+    Game paths compare case-insensitively, so folder names do too; an ambiguous name is left out."""
+    roots = {}
+    for root in character_roots:
+        for name in client.folders(root):
+            roots.setdefault(name.casefold(), (name, []))[1].append(root)
+    characters = []
+    for name, held in roots.values():
+        check_cancelled(cancel)
+        try:
+            meshes = character_meshes(client, name, held, find_meshes)
+        except AmbiguousCharacter:
+            continue
+        if meshes:
+            characters.append({"id": name, "meshes": meshes})
+    return sorted(characters, key=lambda item: item["id"])[:MAX_CHARACTERS]
 
 
 def format_text(uv_channels=MAX_UV_CHANNELS):
@@ -104,7 +144,7 @@ def _vertex_buffer(mesh, native, slots):
     return bytes(buffer)
 
 
-class _State:
+class AssetState:
     """Caches and report collections for one Asset build."""
 
     def __init__(self, client, character, cancel, game, base_color, opacity_scalar, work=None):
@@ -244,7 +284,7 @@ def build_asset(client, character, meshes, payload_dir, cancel, *, game, report_
     Returns the report dict, which is also written as ``extraction_report.json`` in that folder."""
     if not meshes:
         raise ValueError("The selected character has no skeletal meshes.")
-    state = _State(client, character, cancel, game, base_color, opacity_scalar, work)
+    state = AssetState(client, character, cancel, game, base_color, opacity_scalar, work)
     payload = Path(payload_dir)
     payload.mkdir(parents=True, exist_ok=True)
     for package in meshes:

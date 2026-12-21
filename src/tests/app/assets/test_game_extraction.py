@@ -530,8 +530,8 @@ def test_clips_on_a_reordered_skeleton_are_mapped_to_rig_bones_by_name(tmp_path,
     baseline, _ = pipeline.build(client, str(root), record, tmp_path / "baseline", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     bones = read_mesh(client.export("mesh", MESH, client.work / "original")[0])["bones"]
     _reordered_skeleton_client(client, bones, virtual=virtual, extra=extra)
-    layout = dataclasses.replace(wuwa_layout.LAYOUT, allow_extra_chains=extra > 1)
-    result, _ = pipeline.build(client, str(root), record, tmp_path / "reordered", "Character01", lambda *_: None, threading.Event(), layout=layout)
+    layout = dataclasses.replace(wuwa_layout.LAYOUT, allow_extra_chains=extra > 1, rig_package=MESH, structural_fallback=False)
+    result, _ = pipeline.build(client, str(root), record, tmp_path / "reordered", None, lambda *_: None, threading.Event(), layout=layout)
     assert result["imported"] == baseline["imported"] and result["secondary"] == baseline["secondary"] == 1
     assert (tmp_path / "reordered/Animation/Clip01.bin").read_bytes() == (tmp_path / "baseline/Animation/Clip01.bin").read_bytes()
     clips = [json.loads((tmp_path / name / "Animation/Clip01.json").read_text()) for name in ("reordered", "baseline")]
@@ -683,7 +683,7 @@ def test_companion_prop_discovery_and_unique_sub_skeleton_adoption(tmp_path, mon
     monkeypatch.setattr(pipeline, "read_mesh", lambda package: moved)
     folder = CHARACTER + "/Model"
     Client.search = lambda self, query, kind, under: [own_accessory] if (query, under) == ("", folder) else []
-    layout = dataclasses.replace(wuwa_layout.LAYOUT, companions=lambda root: ("", root + "/Model"))
+    layout = dataclasses.replace(wuwa_layout.LAYOUT, companions=lambda client, root: client.search("", "SkeletalMesh", root + "/Model"))
 
     def adopt(**changes):
         return pipeline.adopt_companions(Client(), captured, primary, primary_package, {0}, CHARACTER, threading.Event(),

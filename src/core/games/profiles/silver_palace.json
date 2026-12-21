@@ -31,12 +31,14 @@
       "rig_mesh": "_Body\\d+$",
       "animation_root": "Client/Content/ArtRes/AnimRes/Hero/{character}",
       "base_color_parameter": "BaseMap",
+      "allow_extra_chains": true,
       "companion_rest": "skinned",
       "notes": [
         "Unreal Engine 5.4 IoStore (toc v7) and pak v11 archives; the main AES key opens the main archives with plain AES. The parser's own SilverPalace version (a custom cipher) fails on the Global build, so the stock Unreal Engine 5.4 version is used.",
         "Most data is downloaded below Saved; the shipped Content/Paks folder is the one that must exist. Packages have versioned properties, so no mappings file is needed.",
         "Some modular hero mesh archives require a per-container key. Their version 4 IoStore headers have a soft-reference trailer the standard reader cannot read. Extraction needs the package store and redirects, which come before that trailer.",
         "A hero's outfit meshes (body, face, hair, hat) share the body Skeleton's bone names; the face has more sections than the body, so the rig mesh is picked by name (geometry still proves it).",
+        "Animation Skeletons include extra branches absent from the body mesh. Retained bones must still match by name and parent.",
         "Hair and hat meshes store a different rest pose only on a skirt simulation bone they do not skin, so companions compare rest poses on their skinned bones.",
         "Combat State variants (`_State01_`) are alternate bodies and are not part of the outfit."
       ]

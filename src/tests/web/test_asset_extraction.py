@@ -176,11 +176,11 @@ def test_add_asset_folder_dialog_shows_a_failed_add(module_page, manifest):
       setGameProfiles({games: [{id: 'src', label: 'Source', assetType: 'SRCMI', addAssetFields: ['character'],
         folderFields: ['game_folder', manifest ? 'key_manifest' : 'aes_key'],
         view: {uprightRotation: false, initialRotationYDeg: 0}}]});
-      let submitted = null;
+      let submitted = null, prefill;
       window.pywebview = {api: {
         get_asset_folders: async () => ({folders: []}),
         list_asset_subfolders: async () => ({folders: []}),
-        get_game_source: async () => ({}),
+        get_game_source: () => new Promise(resolve => { prefill = resolve; }),
         select_asset_folder: async () => 'library',
         select_game_source_folder: async () => ({token: 'grant', path: 'game', kind: 'SRCMI'}),
         select_game_key_manifest: async () => ({token: 'manifest-grant', path: 'selected-archive.json'}),
@@ -200,17 +200,22 @@ def test_add_asset_folder_dialog_shows_a_failed_add(module_page, manifest):
       $('afm-game-browse').click();
       await settle();
       if (manifest) $('afm-game-key-manifest-browse').click();
-      else $('afm-game-key').value = '0x' + '11'.repeat(32);
+      else {
+        $('afm-game-key').value = '0x' + '11'.repeat(32);
+        $('afm-game-key').dispatchEvent(new Event('input'));
+      }
+      await settle();
+      prefill({folder: {token: 'old', path: 'previous'}, key: 'old', keyManifest: manifest ? {token: 'old'} : null});
       await settle();
       $('afm-form').requestSubmit();
       await settle();
       const error = $('afm-error');
-      return [error.textContent, getComputedStyle(error).display,
+      return [submitted?.folder, submitted?.key, error.textContent, getComputedStyle(error).display,
               $('asset-folder-modal-backdrop').classList.contains('show'),
               $('afm-game-key-row').hidden, submitted?.key === null,
               submitted?.keyManifest ?? null, $('afm-game-key-manifest').value];
     }''', manifest)
-    assert result == ['synthetic failure', 'block', True, manifest, manifest,
+    assert result == ['grant', None if manifest else '0x' + '11' * 32, 'synthetic failure', 'block', True, manifest, manifest,
                       'manifest-grant' if manifest else None, 'selected-archive.json' if manifest else '']
 
 

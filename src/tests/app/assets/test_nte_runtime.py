@@ -3,7 +3,7 @@ import threading
 
 import pytest
 
-from app.assets.game_extract import nte_preview_mesh, nte_runtime, runtime
+from app.assets.game_extract import archive_runtime, nte_preview_mesh, nte_runtime, runtime
 
 KEY = "0x" + "ab" * 32
 MAGIC = b"\xc4\x30"
@@ -11,14 +11,14 @@ MAGIC = b"\xc4\x30"
 
 @pytest.mark.parametrize("key", [KEY, "0x" + "AB" * 32, "  " + KEY + "\n"])
 def test_validate_key_accepts_hex_keys_and_strips_space(key):
-    assert nte_runtime.validate_key(key) == key.strip()
+    assert archive_runtime.validate_key(key) == key.strip()
 
 
 @pytest.mark.parametrize("key", [
     "", None, 5, "0x" + "ab" * 31, "0x" + "ab" * 33, "ab" * 32, "0x" + "zz" * 32, "0X" + "ab" * 32])
 def test_validate_key_rejects_malformed_keys_without_echoing_them(key):
     with pytest.raises(ValueError) as error:
-        nte_runtime.validate_key(key)
+        archive_runtime.validate_key(key)
     assert not (isinstance(key, str) and key and key.strip() in str(error.value))
 
 
@@ -33,20 +33,20 @@ def test_validate_mappings_checks_suffix_magic_and_size(tmp_path, name, content,
     file = tmp_path / name
     file.write_bytes(content)
     if message is None:
-        assert nte_runtime.validate_mappings(str(file)) == str(file.resolve())
+        assert archive_runtime.validate_mappings(str(file)) == str(file.resolve())
     else:
         with pytest.raises(ValueError, match=message):
-            nte_runtime.validate_mappings(str(file))
+            archive_runtime.validate_mappings(str(file))
 
 
 def test_validate_mappings_rejects_oversized_and_relative_paths(tmp_path, monkeypatch):
     file = tmp_path / "game.usmap"
     file.write_bytes(MAGIC + b"payload")
-    monkeypatch.setattr(nte_runtime, "MAX_MAPPINGS_BYTES", 4)
+    monkeypatch.setattr(archive_runtime, "MAX_MAPPINGS_BYTES", 4)
     with pytest.raises(ValueError, match="Choose the game's .usmap"):
-        nte_runtime.validate_mappings(str(file))
+        archive_runtime.validate_mappings(str(file))
     with pytest.raises(ValueError, match="Choose the game's .usmap"):
-        nte_runtime.validate_mappings("game.usmap")
+        archive_runtime.validate_mappings("game.usmap")
 
 
 @pytest.mark.parametrize("layout", [

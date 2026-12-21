@@ -226,15 +226,18 @@ def test_profile_drives_character_listing_asset_build_and_rig_layout(adapter, tm
     adapter.build(client, "root", {}, tmp_path / "output", "typed query", None, cancel)
     layout = calls["layout"]
     # The rig mesh is the profile's pick among the character's meshes, never the user's query.
-    assert calls["query"] == body
+    assert calls["query"] is None and layout.rig_package == body
     assert (layout.game, layout.search_root, layout.character_root(body)) == ("synthetic_archive", HEROES, folder)
     assert layout.animation_root(body + "_Skeleton") == "Client/Content/Synthetic/Anim/Hero01"
-    assert layout.allow_extra_chains
-    assert layout.companions(folder) == ("", folder) and layout.companion_rest == "skinned"
+    assert not layout.allow_extra_chains
+    assert layout.companions(client, folder) == [body, face] and layout.companion_rest == "skinned"
     assert not (layout.extract_props or layout.shared_layers or layout.structural_fallback or layout.physics_bones or layout.spawn_props)
 
     meshes[folder].append(_mesh("Hero01", "Extra_Body02"))
     with pytest.raises(ValueError, match="rig mesh"):
+        adapter.build(client, "root", {}, tmp_path / "output", "", None, cancel)
+    meshes[folder].extend(_mesh("Hero01", f"Part{i}") for i in range(64))
+    with pytest.raises(ValueError, match="too many skeletal meshes"):
         adapter.build(client, "root", {}, tmp_path / "output", "", None, cancel)
     monkeypatch.setattr(archive_assets, "recorded_character", lambda root, record, game: None)
     with pytest.raises(ValueError, match="Synthetic Game"):
@@ -263,6 +266,8 @@ def test_archive_session_finds_the_install_and_sends_layout_then_key_over_stdin(
     assert adapter.validate_folder(install) == install
     with pytest.raises(ValueError, match="Synthetic Game installation folder"):
         archive_runtime.find_root(launcher / "Tools", spec, "Synthetic Game")
+    for index in range(65):
+        (launcher / f"Other{index}").mkdir()
     second = launcher / "Second Install" / "Synthetic" / "Content" / "Paks"
     second.mkdir(parents=True)
     (second / "other.ucas").write_bytes(b"payload without a container index")

@@ -2,6 +2,7 @@
 
 import { confirmDialog } from '../ui/dialogs.js';
 import { bridgeReady } from '../app/bridge.js';
+import { bindGameSource } from './game-source.js';
 import { assetFields, assetTypes } from '../app/game-profiles.js';
 import { createFolderRegistryPanel } from './folder-registry-panel.js';
 import { createIcon } from '../ui/ui-icons.js';
@@ -46,7 +47,7 @@ function indexSummary(entry) {
       skipped,
     });
     return Number.isFinite(index.characterCount)
-      ? `${summary} · ${t('folder.characters', { count: index.characterCount })}`
+      ? `${summary} Â· ${t('folder.characters', { count: index.characterCount })}`
       : summary;
   }
   if (index.status === 'invalid') return t('folder.indexInvalid');
@@ -71,8 +72,7 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
 
   let editorMode = 'add';
   let originalPath = null;
-  let gameLoadRevision = 0;
-  let gameGrants = { folder: null, mappings: null, keyManifest: null };
+  let gameGrants;
   let rootTypes = [];
   const gameInputs = {
     section: $('afm-game-source'),
@@ -317,41 +317,13 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
     return best?.type ?? null;
   }
 
-  function clearGameSource() {
-    gameGrants = { folder: null, mappings: null, keyManifest: null };
-    gameInputs.path.value = '';
-    gameInputs.key.value = '';
-    gameInputs.keyManifest.value = '';
-    gameInputs.mappings.value = '';
-  }
+  const loadSource = bindGameSource(gameInputs, (message) => setTextError(modalError, message));
 
-  // Shows the game-source fields the type's profile lists and prefills its saved folder, key and mappings.
-  async function loadGameSource(type) {
-    const revision = ++gameLoadRevision;
-    clearGameSource();
+  function loadGameSource(type) {
     const fields = assetFields(type, 'folder');
     for (const [field, row] of Object.entries(gameInputs.rows)) row.hidden = !fields.has(field);
     gameInputs.section.hidden = fields.size === 0;
-    if (!fields.size) return;
-    try {
-      const saved = await (await bridgeReady()).get_game_source(type);
-      if (revision !== gameLoadRevision) return;
-      if (saved?.error) {
-        setTextError(modalError, saved.error);
-        return;
-      }
-      gameGrants = {
-        folder: saved?.folder || null,
-        mappings: saved?.mappings || null,
-        keyManifest: gameGrants.keyManifest || saved?.keyManifest || null,
-      };
-      gameInputs.path.value = saved?.folder?.path || '';
-      gameInputs.mappings.value = saved?.mappings?.path || '';
-      gameInputs.key.value = saved?.key || '';
-      gameInputs.keyManifest.value = gameGrants.keyManifest?.path || '';
-    } catch (caught) {
-      if (revision === gameLoadRevision) setTextError(modalError, caught.message || String(caught));
-    }
+    gameGrants = loadSource(type, fields);
   }
 
   function setGameInputsDisabled(value) {
@@ -370,7 +342,7 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
     pathInput.value = entry?.path || '';
     setTextError(modalError, '');
     backdrop.classList.add('show');
-    void loadGameSource(typeInput.value);
+    loadGameSource(typeInput.value);
     typeInput.focus();
   }
 
@@ -407,42 +379,7 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
     selectedPath = picked;
     pathInput.value = picked;
   });
-  typeInput.addEventListener('change', () => void loadGameSource(typeInput.value));
-  gameInputs.browse.addEventListener('click', async () => {
-    const response = await (await bridgeReady()).select_game_source_folder(typeInput.value);
-    if (!response) return;
-    if (response.error) {
-      setTextError(modalError, response.error);
-      return;
-    }
-    gameGrants.folder = response;
-    gameInputs.path.value = response.path;
-  });
-  gameInputs.mappingsBrowse.addEventListener('click', async () => {
-    const response = await (await bridgeReady()).select_game_mappings(typeInput.value);
-    if (!response) return;
-    if (response.error) {
-      setTextError(modalError, response.error);
-      return;
-    }
-    gameGrants.mappings = response;
-    gameInputs.mappings.value = response.path;
-  });
-  gameInputs.keyManifestBrowse.addEventListener('click', async () => {
-    const revision = gameLoadRevision;
-    try {
-      const response = await (await bridgeReady()).select_game_key_manifest(typeInput.value);
-      if (revision !== gameLoadRevision || !response) return;
-      if (response.error) {
-        setTextError(modalError, response.error);
-        return;
-      }
-      gameGrants.keyManifest = response;
-      gameInputs.keyManifest.value = response.path;
-    } catch (error) {
-      if (revision === gameLoadRevision) setTextError(modalError, error.message);
-    }
-  });
+  typeInput.addEventListener('change', () => loadGameSource(typeInput.value));
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const path = selectedPath || pathInput.value.trim();

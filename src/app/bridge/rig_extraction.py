@@ -11,7 +11,7 @@ import webview
 
 from app.assets import material_evidence, opacity as asset_opacity
 from app.assets import paths as asset_paths
-from app.assets.game_extract import archive_runtime, backends, nte_runtime
+from app.assets.game_extract import archive_runtime, backends
 from core.games.registry import asset_spec
 from app.assets.game_extract.component_textures import ASSET_FILES
 from app.assets.game_extract.runtime import ExtractionCancelled, check_cancelled
@@ -108,24 +108,25 @@ class RigExtraction:
         self._key_manifests = {}
         self._active = None
 
+    def _remember(self, grants, path, kind):
+        token = uuid.uuid4().hex
+        with self._lock:
+            if len(grants) >= 16:
+                grants.pop(next(iter(grants)))
+            grants[token] = {"path": path, "kind": kind}
+        return {"token": token, "path": path, "kind": kind}
+
     def _grant(self, folder, kind):
         folder = Path(folder).resolve()
         backends.validate_folder(kind, folder)
-        token = uuid.uuid4().hex
-        with self._lock:
-            if len(self._games) >= 16:
-                self._games.pop(next(iter(self._games)))
-            self._games[token] = {"path": str(folder), "kind": kind}
-        return {"token": token, "path": str(folder), "kind": kind}
+        return self._remember(self._games, str(folder), kind)
 
     def _grant_mappings(self, path, kind):
-        path = nte_runtime.validate_mappings(path)
-        token = uuid.uuid4().hex
-        with self._lock:
-            if len(self._mappings) >= 16:
-                self._mappings.pop(next(iter(self._mappings)))
-            self._mappings[token] = {"path": path, "kind": kind}
-        return {"token": token, "path": path, "kind": kind}
+        return self._remember(self._mappings, archive_runtime.validate_mappings(path), kind)
+
+    def _grant_key_manifest(self, path, kind):
+        archive_runtime.read_key_manifest(path)
+        return self._remember(self._key_manifests, path, kind)
 
     def pick_game(self, window, kind, persist=True):
         backends.backend_for(kind)
@@ -154,17 +155,7 @@ class RigExtraction:
             mappings = self._mappings.get(token) if isinstance(token, str) else None
         if not mappings or mappings["kind"] != kind:
             raise ValueError("Choose the game's mappings file through the native picker first.")
-        return nte_runtime.validate_mappings(mappings["path"])
-
-    def _grant_key_manifest(self, path, kind):
-        archive_runtime.read_key_manifest(path)
-        token = uuid.uuid4().hex
-        grant = {"token": token, "path": path, "kind": kind}
-        with self._lock:
-            if len(self._key_manifests) >= 16:
-                self._key_manifests.pop(next(iter(self._key_manifests)))
-            self._key_manifests[token] = grant
-        return grant.copy()
+        return archive_runtime.validate_mappings(mappings["path"])
 
     def pick_key_manifest(self, window, kind):
         backends.require_backend(kind)
@@ -211,28 +202,23 @@ class RigExtraction:
                 pass
         return source
 
-    @staticmethod
-    def _needs_mappings(kind):
-        """Whether the game's profile asks for a mappings file (its Asset Folder form lists the field)."""
-        spec = asset_spec(kind)
-        return spec is not None and "mappings" in spec.folder_fields
-
     def saved_source_values(self, kind):
         """The validated saved ``{"path", "mappings", "key"}`` of a game source, or a ValueError.
 
         ``mappings`` is None for a game whose profile does not ask for one."""
         backends.require_backend(kind)
         saved = game_folders.load_game_source(kind)
-        needs_mappings = self._needs_mappings(kind)
-        needs_manifest = "key_manifest" in asset_spec(kind).folder_fields
+        fields = asset_spec(kind).folder_fields
+        needs_mappings = "mappings" in fields
+        needs_manifest = "key_manifest" in fields
         if needs_manifest and (not saved["path"] or not saved.get("key_manifest")):
             raise ValueError("Choose the game folder and AES key file for this Asset Folder first.")
         if not saved["path"] or (not needs_manifest and not saved["key"]) or (needs_mappings and not saved["mappings"]):
             raise ValueError("Choose the game folder, mappings file and AES key for this Asset Folder first."
                              if needs_mappings else "Choose the game folder and AES key for this Asset Folder first.")
         backends.validate_folder(kind, saved["path"])
-        source = {"path": saved["path"], "mappings": nte_runtime.validate_mappings(saved["mappings"]) if needs_mappings else None,
-                  "key": None if needs_manifest else nte_runtime.validate_key(saved["key"])}
+        source = {"path": saved["path"], "mappings": archive_runtime.validate_mappings(saved["mappings"]) if needs_mappings else None,
+                  "key": None if needs_manifest else archive_runtime.validate_key(saved["key"])}
         if needs_manifest:
             source["key_manifest"] = saved["key_manifest"]
         return source
@@ -246,12 +232,13 @@ class RigExtraction:
             folder = self._games.get(folder_token) if isinstance(folder_token, str) else None
         if not folder or folder["kind"] != kind:
             raise ValueError("Choose the game folder through the native picker first.")
-        mappings = self.mappings_path(kind, mappings_token) if self._needs_mappings(kind) else None
+        fields = asset_spec(kind).folder_fields
+        mappings = self.mappings_path(kind, mappings_token) if "mappings" in fields else None
         backends.validate_folder(kind, folder["path"])
-        if "key_manifest" in asset_spec(kind).folder_fields:
+        if "key_manifest" in fields:
             return {"path": folder["path"], "mappings": mappings, "key": None,
                     "key_manifest": self.key_manifest_path(kind, key_manifest_token)}
-        return {"path": folder["path"], "mappings": mappings, "key": nte_runtime.validate_key(key)}
+        return {"path": folder["path"], "mappings": mappings, "key": archive_runtime.validate_key(key)}
 
     def saved_game(self, kind):
         """Grant the folder saved in Settings, which was chosen through the native picker."""

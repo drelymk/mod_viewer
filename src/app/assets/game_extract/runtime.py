@@ -275,6 +275,9 @@ class Client:
         # An absent tier fails here: a helper error would restart the helper for every texture.
         if not (self.paks.parent / tier).is_dir():
             raise ValueError("The game texture tier is not installed.")
+        return self._export_texture(package, destination, tier)
+
+    def _export_texture(self, package, destination, tier):
         result = self.call("export", kind="texture", path=package, outDir=str(destination), tier=tier)
         files = self._files(result, destination)
         texture = result.get("texture")

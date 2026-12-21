@@ -22,8 +22,8 @@ def _characters(client, plan, selected, cancel):
     for item in plan.characters:
         check_cancelled(cancel)
         try:
-            packages = nte_assets._character_meshes(client, item.id)
-        except nte_assets.AmbiguousCharacter:
+            packages = nte_assets.character_meshes(client, item.id)
+        except archive_assets.AmbiguousCharacter:
             if not plan.auto_select and item.id == selected.id:
                 raise
             continue
@@ -109,7 +109,7 @@ def _geometry(state, plan, packages):
 def preview(client, plan, character, job):
     """Run all provider calls on the owning worker. Only packed results cross to the UI."""
     chosen, choices, packages = _characters(client, plan, character, job.cancel)
-    state = nte_assets._State(client, chosen.id, job.cancel)
+    state = nte_assets.preview_state(client, chosen.id, job.cancel)
     geometry, entries, profiles, meshes, textures = _geometry(state, plan, packages)
     job.geometry(chosen, choices, geometry, entries, profiles)
     for package in sorted(textures, key=lambda p: p not in state.textures):

@@ -9,14 +9,38 @@ import json
 from pathlib import Path
 from uuid import UUID
 
-from . import nte_runtime, runtime
+from app.settings.game_folders import AES_KEY_PATTERN
+from . import runtime
 
 
 ARCHIVE_SUFFIXES = (".pak", ".utoc", ".ucas")
 MAX_ARCHIVE_FILES = 20000
-MAX_CANDIDATE_FOLDERS = 64
+MAX_MAPPINGS_BYTES = 128 * 1024 * 1024
+# Unreal mappings files start with this little-endian magic.
+MAPPINGS_MAGIC = b"\xc4\x30"
 MAX_KEY_MANIFEST_BYTES = 512 * 1024
 MAX_DYNAMIC_KEYS = 2048
+
+
+def validate_key(key):
+    if not isinstance(key, str) or not AES_KEY_PATTERN.fullmatch(key.strip()):
+        raise ValueError("Enter the AES key as 0x followed by 64 hexadecimal digits.")
+    return key.strip()
+
+
+def validate_mappings(path):
+    file = Path(path) if isinstance(path, str) and path else None
+    if file is None or not file.is_absolute() or file.suffix.lower() != ".usmap":
+        raise ValueError("Choose the game's .usmap mappings file.")
+    try:
+        if not file.is_file() or not 0 < file.stat().st_size <= MAX_MAPPINGS_BYTES:
+            raise ValueError("Choose the game's .usmap mappings file.")
+        with file.open("rb") as stream:
+            if stream.read(2) != MAPPINGS_MAGIC:
+                raise ValueError("The selected file is not an Unreal mappings (.usmap) file.")
+    except OSError as error:
+        raise ValueError("The mappings file could not be read.") from error
+    return str(file.resolve())
 
 
 def read_key_manifest(manifest):
@@ -33,20 +57,16 @@ def read_key_manifest(manifest):
         entries = document.get("dynamicKeys") if isinstance(document, dict) else None
         if not isinstance(entries, list) or len(entries) > MAX_DYNAMIC_KEYS:
             raise ValueError
-        main_key = nte_runtime.validate_key(document["mainKey"])
+        main_key = validate_key(document["mainKey"])
         keys = {}
         for entry in entries:
             guid = UUID(entry["guid"])
             if not guid.int or guid.hex in keys:
                 raise ValueError
-            keys[guid.hex] = nte_runtime.validate_key(entry["key"])
+            keys[guid.hex] = validate_key(entry["key"])
     except (OSError, ValueError, AttributeError, TypeError, KeyError, RecursionError):
         raise ValueError("The archive key manifest needs a valid main key and unique container keys.") from None
     return main_key, [{"guid": guid, "key": key} for guid, key in keys.items()]
-
-
-def _folder(root, relative):
-    return root.joinpath(*relative.split("/"))
 
 
 def _archives(root, folder, recursive):
@@ -55,8 +75,9 @@ def _archives(root, folder, recursive):
     if not folder.resolve().is_relative_to(root):
         raise ValueError("Game archives must remain inside the selected game folder.")
     archives = {}
-    for directory, _, _ in folder.walk():
-        for path in directory.iterdir():
+    for directory, directories, files in folder.walk():
+        for name in directories + files:
+            path = directory / name
             if recursive and (path.is_symlink() or path.is_junction()) and path.is_dir():
                 raise ValueError("Game archive subfolders must not be links.")
             if path.suffix.lower() in ARCHIVE_SUFFIXES and path.is_file():
@@ -82,20 +103,23 @@ def installation(game_folder, spec, label):
         raise ValueError("The selected game folder changed. Choose it again through the native picker.")
     candidates = [root]
     if root.is_dir():
-        candidates += sorted(path for path in root.iterdir() if path.is_dir())[:MAX_CANDIDATE_FOLDERS]
+        candidates.extend(path for path in root.iterdir() if path.is_dir())
+    first = spec.archive_folders[0]
     matches = []
     for candidate in candidates:
         canonical = candidate.resolve()
         if not canonical.is_relative_to(root):
             continue
-        archives = _archives(canonical, _folder(canonical, spec.archive_folders[0]), spec.recursive_for(spec.archive_folders[0]))
+        archives = _archives(canonical, canonical / first, spec.recursive_for(first))
         if any(not name.lower().endswith(".ucas") for name in archives):
             matches.append((canonical, archives))
+            if len(matches) > 1:
+                break
     if len(matches) != 1:
         raise ValueError(f"Choose the {label} installation folder (the one containing {spec.archive_folders[0]}).")
     found, archives = matches[0]
     for relative in spec.archive_folders[1:]:
-        archives.update(_archives(found, _folder(found, relative), spec.recursive_for(relative)))
+        archives.update(_archives(found, found / relative, spec.recursive_for(relative)))
     return found, archives
 
 
@@ -103,16 +127,23 @@ def find_root(game_folder, spec, label):
     return installation(game_folder, spec, label)[0]
 
 
-class Client(runtime.Client):
+class BaseArchiveClient(runtime.Client):
+    """Archive assets use the stored top mip from the main archives."""
+
+    def texture(self, package, destination):
+        return self._export_texture(package, destination, "base")
+
+
+class Client(BaseArchiveClient):
     """A helper session for one archive game installation, its key and optional mappings file."""
 
     def __init__(self, executable, game_folder, spec, label, key, mappings, work, cancel, *, key_manifest=None):
         self.executable, self.work, self.cancel = Path(executable), Path(work), cancel
         self.spec, self.label = spec, label
         self.root, self.archives = installation(game_folder, spec, label)
-        self.mappings = nte_runtime.validate_mappings(mappings) if mappings else None
+        self.mappings = validate_mappings(mappings) if mappings else None
         self._key, self._dynamic_keys = (
-            read_key_manifest(key_manifest) if key_manifest else (nte_runtime.validate_key(key), []))
+            read_key_manifest(key_manifest) if key_manifest else (validate_key(key), []))
         self.serial = 0
         self.process = None
         self._archive_options = {}
@@ -145,17 +176,15 @@ class Client(runtime.Client):
             if self.process is None and operation not in ("layout", "key"):
                 if self.serial and self._archive_options:
                     raise ValueError("The indexed archive session stopped. Try the operation again.")
-                runtime.Client.call(self, "layout", timeout=60, engine=self.spec.engine, contentRoot=self.spec.content_root,
-                                    folders=list(self.spec.archive_folders), recursive=(
-                                        [self.spec.recursive_for(folder) for folder in self.spec.archive_folders]
-                                        if self.spec.non_recursive_archive_folders else self.spec.recursive_archives),
-                                    mappings=self.mappings, readContainerSoftReferences=self.spec.read_container_soft_references,
-                                    **self._archive_options)
+                recursive = [self.spec.recursive_for(folder) for folder in self.spec.archive_folders]
+                super().call("layout", timeout=60, engine=self.spec.engine, contentRoot=self.spec.content_root,
+                             folders=list(self.spec.archive_folders), recursive=recursive, mappings=self.mappings,
+                             readContainerSoftReferences=self.spec.read_container_soft_references, **self._archive_options)
                 key_request = {"key": self._key}
                 if self._dynamic_keys:
                     key_request["dynamicKeys"] = self._dynamic_keys
-                runtime.Client.call(self, "key", timeout=60, **key_request)
-            return runtime.Client.call(self, operation, timeout=timeout, **arguments)
+                super().call("key", timeout=60, **key_request)
+            return super().call(operation, timeout=timeout, **arguments)
         except runtime.ExtractionCancelled:
             raise
         except ValueError as error:
@@ -163,6 +192,3 @@ class Client(runtime.Client):
                 raise ValueError(f"{self.label} data could not be read. Check the AES key and that the installation "
                                  "is complete.") from error
             raise
-
-    # Textures live in the main archives (no quality tiers).
-    texture = nte_runtime.Client.texture

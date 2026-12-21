@@ -8,18 +8,15 @@ protocol request, never on the command line, and exposes NTE packages under the 
 
 from pathlib import Path
 
-from app.settings.game_folders import AES_KEY_PATTERN
 from core.games.registry import extraction_profile
 from . import runtime
+from .archive_runtime import BaseArchiveClient, validate_key, validate_mappings
 
 
 EXTRACTION = "nte"
 _ASSET = extraction_profile(EXTRACTION).asset
 PATHS = _ASSET.extraction_paths
 MATERIALS = _ASSET.extraction_materials
-MAX_MAPPINGS_BYTES = 128 * 1024 * 1024
-# Unreal mappings files start with this little-endian magic.
-MAPPINGS_MAGIC = b"\xc4\x30"
 MAX_OVERLAY_CONTAINERS = 32
 
 
@@ -49,27 +46,6 @@ def find_content(game_folder):
     raise ValueError(f"Choose the {_label()} installation folder (the one containing {paths[0]}/{base}).")
 
 
-def validate_key(key):
-    if not isinstance(key, str) or not AES_KEY_PATTERN.fullmatch(key.strip()):
-        raise ValueError("Enter the AES key as 0x followed by 64 hexadecimal digits.")
-    return key.strip()
-
-
-def validate_mappings(path):
-    file = Path(path) if isinstance(path, str) and path else None
-    if file is None or not file.is_absolute() or file.suffix.lower() != ".usmap":
-        raise ValueError("Choose the game's .usmap mappings file.")
-    try:
-        if not file.is_file() or not 0 < file.stat().st_size <= MAX_MAPPINGS_BYTES:
-            raise ValueError("Choose the game's .usmap mappings file.")
-        with file.open("rb") as stream:
-            if stream.read(2) != MAPPINGS_MAGIC:
-                raise ValueError("The selected file is not an Unreal mappings (.usmap) file.")
-    except OSError as error:
-        raise ValueError("The mappings file could not be read.") from error
-    return str(file.resolve())
-
-
 def validate_overlay(containers):
     """Absolute ``.utoc`` paths of unencrypted mod containers, each with its ``.ucas`` beside it."""
     paths = tuple(containers)
@@ -87,7 +63,7 @@ def validate_overlay(containers):
     return tuple(checked)
 
 
-class Client(runtime.Client):
+class Client(BaseArchiveClient):
     """A helper session for one NTE installation, key and mappings file.
 
     ``overlay`` lists mod containers the helper mounts above every game archive (view-only)."""
@@ -131,14 +107,3 @@ class Client(runtime.Client):
             return nte_preview_mesh.decode(package, result, data)
         finally:
             output.unlink(missing_ok=True)
-
-    def texture(self, package, destination):
-        """One Texture2D's stored top mip from the main archives: (file, description)."""
-        result = self.call("export", kind="texture", path=package, outDir=str(destination), tier="base")
-        files = self._files(result, destination)
-        texture = result.get("texture")
-        if (len(files) != 1 or not isinstance(texture, dict) or not isinstance(texture.get("format"), str)
-                or not isinstance(texture.get("srgb"), bool)
-                or any(type(texture.get(key)) is not int or not 0 < texture[key] <= 16384 for key in ("width", "height"))):
-            raise ValueError("The game texture export is incomplete.")
-        return files[0], texture

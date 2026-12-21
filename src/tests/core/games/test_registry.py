@@ -107,6 +107,7 @@ def test_bundled_profiles_define_the_supported_games():
     archive = asset_spec("SVP").unreal_archive
     assert extraction_profile("silver_palace").asset_type == "SVP" and asset_spec("NTE").unreal_archive is None
     assert asset_spec("SVP").folder_fields == ("game_folder", "key_manifest")
+    assert archive.allow_extra_chains
     assert archive.engine.startswith("GAME_") and archive.archive_folders and archive.recursive_archives is True
     assert [archive.recursive_for(folder) for folder in archive.archive_folders] == [False, True, True]
     assert archive.folder(archive.animation_root, "Hero01").endswith("/Hero01")
@@ -410,6 +411,7 @@ def _extraction_fields(backend):
           ("archive-meshes-without-character", {"character_meshes": "Meshes"}, "asset.unreal_archive.character_meshes"),
           ("archive-animation-without-character", {"animation_root": "Client/Content/Anim"},
            "asset.unreal_archive.animation_root"),
+          ("archive-bad-chain-flag", {"allow_extra_chains": 1}, "asset.unreal_archive.allow_extra_chains"),
           ("archive-bad-rig-pattern", {"rig_mesh": "("}, "asset.unreal_archive.rig_mesh"),
           ("archive-unknown-flat-root", {"non_recursive_archive_folders": ["Unknown"]},
            "asset.unreal_archive.non_recursive_archive_folders"),

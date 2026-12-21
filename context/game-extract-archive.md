@@ -31,17 +31,17 @@
   Update first ensure the index, then mount only the character's traced archives and profile base folders. Verify
   the resulting staged Asset against the index before installation. Missing paths or a digest mismatch fail without
   falling back to a full mount. The helper accepts only paths in the authorized archive inventory and profile roots.
-- Rig: the one character mesh matching `rig_mesh` is the rig query (a face or accessory mesh can match more captured
+- Rig: the one character mesh matching `rig_mesh` is the sole rig candidate (a face or accessory mesh can match more captured
   parts and would otherwise win with a smaller skeleton); zero or several are an error. Clips come from
   `animation_root`; props, spawn props, physics layers, shared layers and structural fallback are off.
-- Archive clips may omit entire Skeleton branches from playback only when every rig bone has a unique
-  name match and the same parent name. Remap both file rows and authored tracks. Other layouts keep the leaf-only rule.
+- Only profiles setting `allow_extra_chains: true` may omit entire Skeleton branches from playback only when every rig bone has a unique
+  name match and the same parent name. Remap both file rows and authored tracks. The default keeps the leaf-only rule.
 - The same catalog scan traces sequence and montage discovery for every buildable character. The helper must
   follow IoStore imports during tracing because export types alone miss external Skeleton containers. Each plan in
   the game index holds the Asset subset and the combined rig subset. Verify the sorted package identities by
   type on the selective rig mount before conversion. No separate rig cache or first-run training extraction.
 - Companions (`pipeline.Layout.companions`, `companion_rest`): leftover components are proven against the other
-  meshes of the rig mesh's folder. With `companion_rest: skinned` a companion's rest pose must equal the rig's only on
+  eligible meshes from the same filtered character list. With `companion_rest: skinned` a companion's rest pose must equal the rig's only on
   the bones it skins (hair and hats can differ on an unskinned dynamic chain); `all` keeps WuWa's full comparison.
 - Profiles listing `key_manifest` use a native JSON file picker in their declared dialogs. The bridge grants a token for the chosen
   file and saves its canonical path with the game source. The backend reads its `mainKey` and `dynamicKeys`

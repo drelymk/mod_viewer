@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from app.assets.game_extract import archive_assets, nte_assets
+from app.assets.game_extract import archive_assets, materials, nte_assets
 
 PLAYER = nte_assets.PLAYER_ROOT
 CHARACTER = f"{PLAYER}/synthetic_char"
@@ -38,17 +38,17 @@ def _block(a0, a1, index, texels=16):
     (0, 0, 6, 0),
 ])
 def test_bc3_alpha_block_decodes_both_palette_modes(a0, a1, index, expected):
-    assert nte_assets.alpha_block(_block(a0, a1, index)) == [expected] * 16
+    assert archive_assets.alpha_block(_block(a0, a1, index)) == [expected] * 16
 
 
 def test_bc3_reaches_checks_every_block_against_the_threshold():
     data = _block(0, 0, 0) + _block(200, 0, 0)
 
-    assert nte_assets.bc3_reaches(data, 85) is True
-    assert nte_assets.bc3_reaches(data, 201) is False
-    assert nte_assets.bc3_reaches(_block(0, 0, 0), 1) is False
+    assert archive_assets.bc3_reaches(data, 85) is True
+    assert archive_assets.bc3_reaches(data, 201) is False
+    assert archive_assets.bc3_reaches(_block(0, 0, 0), 1) is False
     with pytest.raises(ValueError):
-        nte_assets.bc3_reaches(data[:-1], 1)
+        archive_assets.bc3_reaches(data[:-1], 1)
 
 
 def _clear_texture():
@@ -66,7 +66,7 @@ def _clear_texture():
     ("BLEND_Additive", 0.3333, None, None),
 ])
 def test_section_exclusion_uses_only_the_masked_alpha_evidence(blend, clip, texture, reason):
-    result = nte_assets.skip_reason(blend, clip, texture)
+    result = archive_assets.skip_reason(blend, clip, texture)
 
     if reason is None:
         assert result is None
@@ -79,7 +79,7 @@ def test_section_exclusion_uses_only_the_masked_alpha_evidence(blend, clip, text
     ("BLEND_TranslucentGreyTransmittance", "translucent"), ("BLEND_Additive", "translucent"),
 ])
 def test_blend_mode_names_the_viewer_blend(blend, mode):
-    assert nte_assets.blend_mode(blend) == mode
+    assert materials.blend_mode(blend) == mode
 
 
 class FakeClient:

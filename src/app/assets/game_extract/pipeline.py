@@ -460,7 +460,7 @@ def skeleton_order(source, bones, *, allow_extra_chains=False):
     by name through the Skeleton, whose names Unreal compares case-insensitively: a Skeleton may spell a
     bone ``Mouth`` where the mesh says ``mouth``) or with extra bones; None for the same order or any
     other difference. An extra Skeleton bone must be a leaf (nothing has it as a parent): the mesh does
-    not skin it. Archive layouts also allow omitted branches when every retained parent matches."""
+    not skin it. Profiles may also allow omitted branches when every retained parent matches."""
     names, target = [bone["name"].casefold() for bone in source], [bone["name"].casefold() for bone in bones]
     if names == target or len(set(names)) != len(names) or len(set(target)) != len(target) or not set(target) <= set(names):
         return None
@@ -659,12 +659,14 @@ class Layout:
     translucent_mask_parameter: Optional[str] = None
     # The character shader's remap (offset, width) of that red channel: multiplier 1, range 0..1, proven from its pixel shader.
     translucent_mask_range: tuple = (0.0, 1.0)
-    # character root -> (search query, package folder) of meshes that may prove leftover components; None: none.
-    companions: Optional[Callable[[str], tuple]] = None
+    # (client, character root) -> candidate packages for leftover components.
+    companions: Optional[Callable] = None
     # Whether a companion's rest pose must equal the rig's on all its bones ("all") or on its skinned bones ("skinned").
     companion_rest: str = "all"
     # Allow whole unskinned Skeleton branches outside the mesh's parent-closed bone set.
     allow_extra_chains: bool = False
+    # An exact package selected by the adapter still needs geometry verification.
+    rig_package: Optional[str] = None
     # Complete native discovery already verified against a selective archive index.
     animation_packages: Optional[dict] = None
 
@@ -854,11 +856,10 @@ def adopt_companions(client, captured, primary, primary_package, proven, charact
     remaining = [index for index in range(len(captured)) if index not in proven]
     if not remaining or layout.companions is None:
         return {}
-    query, folder = layout.companions(character_root)
     try:
         # The shape index covers only some character folders. It must never hide
         # accessories elsewhere or a second matching mesh that makes proof ambiguous.
-        names = list(dict.fromkeys(client.search(query, "SkeletalMesh", folder)))
+        names = list(dict.fromkeys(layout.companions(client, character_root)))
     except ExtractionCancelled:
         raise
     except ValueError:
@@ -1051,7 +1052,9 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     progress("search", 0, 0)
     # The character name is tried first; captured geometry is the fallback.
     named = []
-    if query:
+    if layout.rig_package is not None:
+        named = [layout.rig_package]
+    elif query:
         try:
             named = (index.search(query, layout.search_root) if index is not None
                      else [package for root in (layout.search_root, *layout.extra_search_roots)
