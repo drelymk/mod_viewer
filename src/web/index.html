@@ -16,6 +16,9 @@
   <symbol id="icon-mesh-add" viewBox="0 0 24 24"><path d="m8 3 6 3.5v7L8 17l-6-3.5v-7L8 3Z"/><path d="m2 6.5 6 3.5 6-3.5M8 10v7M18 14v7M14.5 17.5h7"/></symbol>
   <symbol id="icon-assets" viewBox="0 0 24 24"><path d="M4 7h5l2 2h9v11H4z"/><path d="M4 7V4h7l2 3M8 13h8M8 17h5"/></symbol>
   <symbol id="icon-inspector" viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h5M8 16h8"/></symbol>
+  <symbol id="icon-open-folder" viewBox="0 0 24 24"><path d="M3 18V5h6l2 2h9v4M3 18l4-7h15l-4 7H3Z"/></symbol>
+  <symbol id="icon-export" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 15v5h16v-5"/></symbol>
+  <symbol id="icon-disabled-folder" viewBox="0 0 24 24"><path d="M4 8V5h6l2 2h8v11h-2M4 12v6h10M3 3l18 18"/></symbol>
   <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="icon-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></symbol>
   <symbol id="icon-reset" viewBox="0 0 24 24"><path d="M4 9V4h5M4.6 4.6A9 9 0 1 1 3 14"/></symbol>
@@ -40,11 +43,10 @@
   <symbol id="icon-texture" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM7 16l3-4 2 2 2-3 3 5H7Z"/><circle cx="9" cy="9" r="1"/></symbol>
   <symbol id="icon-wireframe" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3ZM4 7.5l8 4.5 8-4.5M12 12v9"/></symbol>
   <symbol id="icon-outline" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/></symbol>
-  <symbol id="icon-ao" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M5 17 17 5M8 20h8M4 8v8"/></symbol>
+  <symbol id="icon-lighting" viewBox="0 0 24 24"><path d="M3 5h4m4 0h10M3 12h10m4 0h4M3 19h5m4 0h9"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="19" r="2"/></symbol>
   <symbol id="icon-glossy" viewBox="0 0 24 24"><path d="m12 3 1.8 6.2L20 11l-6.2 1.8L12 19l-1.8-6.2L4 11l6.2-1.8L12 3Z"/><path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z"/></symbol>
   <symbol id="icon-grid" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 10h16M4 16h16M10 4v16M16 4v16"/></symbol>
   <symbol id="icon-shading" viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16Z"/><path d="M12 4v16"/></symbol>
-  <symbol id="icon-toon" viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16Z"/><path d="M12 4a8 8 0 0 1 0 16Z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="icon-light" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></symbol>
   <symbol id="icon-appearance" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16Z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="icon-language" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.4 3.8 5.4 3.8 9s-1.3 6.6-3.8 9M12 3c-2.5 2.4-3.8 5.4-3.8 9s1.3 6.6 3.8 9"/></symbol>
@@ -78,17 +80,22 @@
   <span class="app-title" data-i18n="app.title">Mod Viewer</span>
   <span id="mod-path">No mod loaded</span>
   <span id="pending-indicator" class="pending-indicator" role="status" data-i18n="toolbar.edited">Edited</span>
-  <label class="open-disabled-toggle">
-    <input id="open-disabled-mod" type="checkbox" title="Open disabled mod"
-           aria-label="Open disabled mod" data-i18n-title="toolbar.openDisabledMod"
-           data-i18n-aria-label="toolbar.openDisabledMod">
-    <span data-i18n="toolbar.openDisabledMod">Open disabled mod</span>
-  </label>
+  <select id="package-character" class="package-character" hidden aria-label="Package mod character"
+          data-i18n-aria-label="package.character"></select>
+  <button id="clear-mod-btn" class="icon-btn" type="button" disabled
+          aria-label="Clear mod" data-i18n-aria-label="toolbar.clearMod" data-tip="Clear mod" data-i18n-tip="toolbar.clearMod">
+    <svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg>
+  </button>
   <div id="open-mod-control" class="open-mod-control">
-    <button id="open-btn" class="ui-button" disabled data-i18n="toolbar.openMod">Open Mod</button>
-    <button id="open-menu-btn" class="open-menu-btn" type="button"
+    <button id="open-btn" class="icon-btn" type="button" disabled
+            aria-label="Open Mod" data-i18n-aria-label="toolbar.openMod" data-tip="Open Mod" data-i18n-tip="toolbar.openMod">
+      <svg class="ui-icon" aria-hidden="true"><use href="#icon-open-folder"></use></svg>
+    </button>
+    <button id="open-menu-btn" class="icon-btn open-menu-btn" type="button"
             aria-label="Choose mod source" data-i18n-aria-label="toolbar.chooseModSource" aria-expanded="false"
-            aria-haspopup="menu" disabled>▾</button>
+            data-tip="Choose mod source" data-i18n-tip="toolbar.chooseModSource" aria-haspopup="menu" disabled>
+      <svg class="ui-icon" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>
+    </button>
     <div id="open-mod-menu" class="open-mod-menu" role="menu"
          aria-label="Open mod source" data-i18n-aria-label="toolbar.openSource" hidden>
       <button id="open-folder-choice" type="button" role="menuitem"
@@ -106,17 +113,26 @@
     </div>
   </div>
   <div class="ini-view-wrap toolbar-secondary">
-    <button id="ini-view-btn" class="ui-button" disabled data-i18n="toolbar.viewIni">View INI</button>
+    <button id="ini-view-btn" class="icon-btn" type="button" disabled
+            aria-label="View INI" data-i18n-aria-label="toolbar.viewIni" data-tip="View INI" data-i18n-tip="toolbar.viewIni">
+      <svg class="ui-icon" aria-hidden="true"><use href="#icon-inspector"></use></svg>
+    </button>
     <div id="ini-file-menu" class="ini-file-menu" role="menu"></div>
   </div>
-  <button id="health-btn" class="ui-button healthy toolbar-secondary" aria-label="Open INI diagnostics" data-i18n-aria-label="toolbar.openDiagnostics" disabled>
-    <svg class="ui-icon" aria-hidden="true"><use href="#icon-diagnostics"></use></svg><span class="health-label" data-i18n="toolbar.diagnostics">Diagnostics</span><span id="health-count" class="health-count">—</span>
+  <button id="health-btn" class="icon-btn healthy toolbar-secondary" type="button" aria-label="Open INI diagnostics"
+          data-i18n-aria-label="toolbar.openDiagnostics" data-tip="Open INI diagnostics" disabled>
+    <svg class="ui-icon" aria-hidden="true"><use href="#icon-diagnostics"></use></svg><span id="health-count" class="health-count" aria-hidden="true">—</span>
   </button>
   <div id="export-control" class="open-mod-control toolbar-secondary">
-    <button id="export-btn" class="ui-button ui-button-export" disabled data-i18n="toolbar.export">Export</button>
-    <button id="export-menu-btn" class="open-menu-btn" type="button" disabled
+    <button id="export-btn" class="icon-btn" type="button" disabled
+            aria-label="Export" data-i18n-aria-label="toolbar.export" data-tip="Export" data-i18n-tip="toolbar.export">
+      <svg class="ui-icon" aria-hidden="true"><use href="#icon-export"></use></svg>
+    </button>
+    <button id="export-menu-btn" class="icon-btn open-menu-btn" type="button" disabled
             aria-label="Choose export format" data-i18n-aria-label="toolbar.chooseExport"
-            aria-expanded="false" aria-haspopup="menu">▾</button>
+            data-tip="Choose export format" data-i18n-tip="toolbar.chooseExport" aria-expanded="false" aria-haspopup="menu">
+      <svg class="ui-icon" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>
+    </button>
     <div id="export-menu" class="open-mod-menu" role="menu" hidden
          aria-label="Export options" data-i18n-aria-label="toolbar.exportOptions">
       <button id="export-edits-choice" type="button" role="menuitem" disabled data-i18n="toolbar.exportEdits">Save Mod Edits</button>
@@ -125,22 +141,27 @@
     </div>
   </div>
   <button id="toolbar-more" class="icon-btn" type="button" aria-label="More toolbar actions" data-i18n-aria-label="toolbar.moreActions"
-          aria-expanded="false" aria-haspopup="menu"><svg class="ui-icon" aria-hidden="true"><use href="#icon-more"></use></svg></button>
+          data-tip="More toolbar actions" data-i18n-tip="toolbar.moreActions" aria-expanded="false" aria-haspopup="menu"><svg class="ui-icon" aria-hidden="true"><use href="#icon-more"></use></svg></button>
   <div id="toolbar-overflow" class="toolbar-overflow" role="menu" hidden>
     <button type="button" role="menuitem" data-toolbar-target="ini-view-btn" data-i18n="toolbar.viewIni">View INI</button>
     <button type="button" role="menuitem" data-toolbar-target="health-btn" data-i18n="toolbar.diagnostics">Diagnostics</button>
     <button type="button" role="menuitem" data-toolbar-target="export-btn" data-i18n="toolbar.export">Export</button>
     <button type="button" role="menuitem" data-toolbar-target="export-glb-choice" data-i18n="toolbar.exportGlb">Blender / glTF (.glb)…</button>
   </div>
+  <label class="icon-btn open-disabled-toggle">
+    <input id="open-disabled-mod" type="checkbox" data-tip="Open disabled mod" data-i18n-tip="toolbar.openDisabledMod"
+           aria-label="Open disabled mod" data-i18n-aria-label="toolbar.openDisabledMod">
+    <svg class="ui-icon" aria-hidden="true"><use href="#icon-disabled-folder"></use></svg>
+  </label>
   <button id="settings-btn" class="icon-btn header-setting-btn" type="button"
           aria-label="Settings" data-i18n-aria-label="settings.title"
-          title="Settings" data-i18n-title="settings.title" aria-haspopup="dialog"
+          data-tip="Settings" data-i18n-tip="settings.title" aria-haspopup="dialog"
           aria-expanded="false" aria-controls="settings-dialog">
     <svg class="ui-icon" aria-hidden="true"><use href="#icon-settings"></use></svg>
   </button>
   <button id="fullscreen-btn" class="icon-btn header-setting-btn" type="button"
           aria-label="Fullscreen (F11)" data-i18n-aria-label="toolbar.fullscreen"
-          title="Fullscreen (F11)" data-i18n-title="toolbar.fullscreen" aria-pressed="false">
+          data-tip="Fullscreen (F11)" data-i18n-tip="toolbar.fullscreen" aria-pressed="false">
     <svg class="ui-icon" aria-hidden="true"><use href="#icon-expand"></use></svg>
   </button>
 </div>
@@ -150,7 +171,7 @@
     <h2 data-i18n="renderer.webgpuUnavailable">WebGPU unavailable</h2>
     <p class="renderer-error-detail" data-i18n="renderer.webgpuRequired">WebGPU is required by this version of Mod Viewer.</p>
   </div>
-  <div id="view-gizmo" title="Drag to orbit · Click an axis to snap · Scroll to zoom" data-i18n-title="gizmo.title">
+  <div id="view-gizmo" data-tip="Drag to orbit · Click an axis to snap · Scroll to zoom" data-i18n-tip="gizmo.title">
     <svg viewBox="0 0 104 104" aria-label="Camera navigation gizmo" data-i18n-aria-label="gizmo.cameraNavigation">
       <circle class="gizmo-backdrop" cx="52" cy="52" r="46"/>
       <g class="gizmo-axis axis-x" data-axis="x" data-sign="-1" role="button" tabindex="0" aria-label="View from negative X"><line/><circle r="5"/></g>
@@ -175,15 +196,15 @@
 <div id="left-dock">
   <div id="left-dock-header">
   <nav id="left-dock-tabs" class="left-dock-tabs" role="tablist" aria-label="Viewer panels" data-i18n-aria-label="panels.viewer">
-    <button id="meshes-tab" class="dock-tab" data-i18n-title="panels.meshes" title="Meshes" data-left-tab="meshes" type="button" role="tab"
+    <button id="meshes-tab" class="dock-tab" data-i18n-tip="panels.meshes" data-tip="Meshes" data-left-tab="meshes" type="button" role="tab"
             aria-selected="false" aria-expanded="false" aria-controls="sidebar" aria-disabled="true">
       <svg class="ui-icon" aria-hidden="true"><use href="#icon-mesh"></use></svg><span class="dock-tab-label" data-i18n="panels.meshes">Meshes</span>
     </button>
-    <button id="mod-library-tab" class="dock-tab" data-i18n-title="panels.modLibrary" title="Mod Library" data-left-tab="mod-library" type="button" role="tab"
+    <button id="mod-library-tab" class="dock-tab" data-i18n-tip="panels.modLibrary" data-tip="Mod Library" data-left-tab="mod-library" type="button" role="tab"
             aria-selected="false" aria-expanded="false" aria-controls="mod-folder-panel">
       <svg class="ui-icon" aria-hidden="true"><use href="#icon-library"></use></svg><span class="dock-tab-label" data-i18n="panels.modLibrary">Mod Library</span>
     </button>
-    <button id="assets-tab" class="dock-tab" data-i18n-title="panels.assets" title="Assets" data-left-tab="assets" type="button" role="tab"
+    <button id="assets-tab" class="dock-tab" data-i18n-tip="panels.assets" data-tip="Assets" data-left-tab="assets" type="button" role="tab"
             aria-selected="false" aria-expanded="false" aria-controls="asset-folder-panel">
       <svg class="ui-icon" aria-hidden="true"><use href="#icon-assets"></use></svg><span class="dock-tab-label" data-i18n="panels.assets">Assets</span>
     </button>
@@ -197,7 +218,7 @@
         <h3 data-i18n="panels.modLibrary">Mod Library</h3>
         <div class="panel-hdr-actions">
           <button id="mod-folder-add" class="icon-btn" type="button"
-                  title="Add Mod Folder" aria-label="Add Mod Folder" data-i18n-title="folder.addModFolder" data-i18n-aria-label="folder.addModFolder"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"></use></svg></button>
+                  data-tip="Add Mod Folder" aria-label="Add Mod Folder" data-i18n-tip="folder.addModFolder" data-i18n-aria-label="folder.addModFolder"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"></use></svg></button>
         </div>
       </div>
       <div id="mod-folder-error" class="mod-folder-error" role="alert"></div>
@@ -215,7 +236,7 @@
         <h3 data-i18n="panels.assets">Assets</h3>
         <div class="panel-hdr-actions">
           <button id="asset-folder-add" class="icon-btn" type="button"
-                  title="Add Asset Folder" aria-label="Add Asset Folder" data-i18n-title="folder.addAssetFolder" data-i18n-aria-label="folder.addAssetFolder"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"></use></svg></button>
+                  data-tip="Add Asset Folder" aria-label="Add Asset Folder" data-i18n-tip="folder.addAssetFolder" data-i18n-aria-label="folder.addAssetFolder"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"></use></svg></button>
         </div>
       </div>
       <div id="asset-folder-error" class="asset-folder-error" role="alert"></div>
@@ -239,11 +260,11 @@
                  aria-controls="mesh-list"/>
         </label>
         <div class="panel-hdr-actions">
-          <button id="exit-isolation-btn" class="icon-btn" type="button" hidden title="Exit Isolation" aria-label="Exit Isolation" data-i18n-title="mesh.exitIsolation" data-i18n-aria-label="mesh.exitIsolation"><svg class="ui-icon" aria-hidden="true"><use href="#icon-exit-isolation"></use></svg></button>
+          <button id="exit-isolation-btn" class="icon-btn" type="button" hidden data-tip="Exit Isolation" aria-label="Exit Isolation" data-i18n-tip="mesh.exitIsolation" data-i18n-aria-label="mesh.exitIsolation"><svg class="ui-icon" aria-hidden="true"><use href="#icon-exit-isolation"></use></svg></button>
           <button id="asset-fill-btn" class="icon-btn asset-fill-btn" type="button" disabled
-                  title="Add original Asset components not handled by this mod."
-                  data-i18n-title="mesh.addOriginalParts" aria-label="Load missing parts" data-i18n-aria-label="mesh.loadMissingParts" aria-pressed="false" data-state="load"><svg class="ui-icon" aria-hidden="true"><use href="#icon-mesh-add"></use></svg></button>
-          <button id="reset-state-btn" class="icon-btn" title="Reset mesh visibility" data-i18n-title="mesh.resetVisibility" aria-label="Reset mesh visibility" data-i18n-aria-label="mesh.resetVisibility"><svg class="ui-icon" aria-hidden="true"><use href="#icon-reset"></use></svg></button>
+                  data-tip="Add original Asset components not handled by this mod."
+                  data-i18n-tip="mesh.addOriginalParts" aria-label="Load missing parts" data-i18n-aria-label="mesh.loadMissingParts" aria-pressed="false" data-state="load"><svg class="ui-icon" aria-hidden="true"><use href="#icon-mesh-add"></use></svg></button>
+          <button id="reset-state-btn" class="icon-btn" data-tip="Reset mesh visibility" data-i18n-tip="mesh.resetVisibility" aria-label="Reset mesh visibility" data-i18n-aria-label="mesh.resetVisibility"><svg class="ui-icon" aria-hidden="true"><use href="#icon-reset"></use></svg></button>
         </div>
       </div>
       <div class="mesh-filter-row">
@@ -270,15 +291,15 @@
       <h3 data-i18n="panels.orientation">Orientation</h3>
     </div>
     <div id="camera-buttons">
-      <button id="camera-reset-view-btn" class="camera-btn" title="Reset view" data-i18n-title="camera.resetView" aria-label="Reset view" data-i18n-aria-label="camera.resetView">
+      <button id="camera-reset-view-btn" class="camera-btn" data-tip="Reset view" data-i18n-tip="camera.resetView" aria-label="Reset view" data-i18n-aria-label="camera.resetView">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M4.6 4.6A9 9 0 1 1 3 14"/></svg>
         <span data-i18n="camera.reset">Reset</span>
       </button>
-      <button id="camera-flip-btn" class="camera-btn" title="Turn model 90 degrees" data-i18n-title="camera.turnModel" aria-label="Turn model 90 degrees" data-i18n-aria-label="camera.turnModel">
+      <button id="camera-flip-btn" class="camera-btn" data-tip="Turn model 90 degrees" data-i18n-tip="camera.turnModel" aria-label="Turn model 90 degrees" data-i18n-aria-label="camera.turnModel">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3M17 17H7l3 3M17 7a7 7 0 0 1 0 10M7 17A7 7 0 0 1 7 7"/></svg>
         <span data-i18n="camera.turn">Turn</span>
       </button>
-      <button id="camera-flip-horizontal-btn" class="camera-btn" title="Tilt model 90 degrees" data-i18n-title="camera.tiltModel" aria-label="Tilt model 90 degrees" data-i18n-aria-label="camera.tiltModel">
+      <button id="camera-flip-horizontal-btn" class="camera-btn" data-tip="Tilt model 90 degrees" data-i18n-tip="camera.tiltModel" aria-label="Tilt model 90 degrees" data-i18n-aria-label="camera.tiltModel">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/></svg>
         <span data-i18n="camera.tilt">Tilt</span>
       </button>
@@ -295,30 +316,30 @@
         <span class="animation-picker-meta"></span>
         <svg class="ui-icon animation-picker-chevron" aria-hidden="true"><use href="#icon-chevron-up"></use></svg>
       </button>
-      <button id="animation-previous" class="animation-icon-btn" type="button" title="Previous animation" aria-label="Previous animation" data-i18n-title="animation.previous" data-i18n-aria-label="animation.previous">
+      <button id="animation-previous" class="animation-icon-btn" type="button" data-tip="Previous animation" aria-label="Previous animation" data-i18n-tip="animation.previous" data-i18n-aria-label="animation.previous">
         <svg class="ui-icon" aria-hidden="true"><use href="#icon-skip-previous"></use></svg>
       </button>
-      <button id="animation-next" class="animation-icon-btn" type="button" title="Next animation" aria-label="Next animation" data-i18n-title="animation.next" data-i18n-aria-label="animation.next">
+      <button id="animation-next" class="animation-icon-btn" type="button" data-tip="Next animation" aria-label="Next animation" data-i18n-tip="animation.next" data-i18n-aria-label="animation.next">
         <svg class="ui-icon" aria-hidden="true"><use href="#icon-skip-next"></use></svg>
       </button>
     </div>
     <div id="animation-transport" class="animation-transport">
       <button id="animation-play-pause" class="tool-btn animation-play" type="button"
-              aria-label="Pause animation" title="Pause animation" hidden>
+              aria-label="Pause animation" data-tip="Pause animation" hidden>
         <svg class="ui-icon" aria-hidden="true"><use href="#icon-pause"></use></svg>
       </button>
-      <button id="animation-stop" class="animation-icon-btn" type="button" title="Stop" aria-label="Stop"
-              data-i18n-title="animation.stop" data-i18n-aria-label="animation.stop">
+      <button id="animation-stop" class="animation-icon-btn" type="button" data-tip="Stop" aria-label="Stop"
+              data-i18n-tip="animation.stop" data-i18n-aria-label="animation.stop">
         <svg class="ui-icon animation-stop-icon" aria-hidden="true"><use href="#icon-stop"></use></svg>
       </button>
       <button id="animation-props" class="animation-icon-btn animation-props-toggle" type="button" aria-pressed="true"
-              title="Show props" aria-label="Show props"
-              data-i18n-title="animation.showProps" data-i18n-aria-label="animation.showProps" hidden>
+              data-tip="Show props" aria-label="Show props"
+              data-i18n-tip="animation.showProps" data-i18n-aria-label="animation.showProps" hidden>
         <svg class="ui-icon" aria-hidden="true"><use href="#icon-mesh"></use></svg>
       </button>
       <button id="animation-still" class="animation-icon-btn animation-still-toggle" type="button" aria-pressed="true"
-              title="Hide still characters" aria-label="Hide still characters"
-              data-i18n-title="animation.hideStill" data-i18n-aria-label="animation.hideStill" hidden>
+              data-tip="Hide still characters" aria-label="Hide still characters"
+              data-i18n-tip="animation.hideStill" data-i18n-aria-label="animation.hideStill" hidden>
         <svg class="ui-icon" aria-hidden="true"><use href="#icon-visibility"></use></svg>
       </button>
       <div class="animation-timeline">
@@ -351,12 +372,12 @@
     <div id="viewport-camera-buttons" class="viewport-camera-buttons" aria-label="Viewport orientation"></div>
     <div id="tool-buttons">
       <div class="tool-group" role="group" aria-label="Display" data-i18n-aria-label="toolbar.groupDisplay">
-        <button id="wire-btn" class="tool-btn" title="Wireframe rendering: off" aria-label="Wireframe rendering: off" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="#icon-wireframe"></use></svg></button>
-        <button id="outline-btn" class="tool-btn" title="Silhouette outlines: off" aria-label="Silhouette outlines: off" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="#icon-outline"></use></svg></button>
-        <button id="shading-btn" class="tool-btn" title="Smooth shading: on" aria-label="Smooth shading: on" aria-pressed="true"><svg class="ui-icon" aria-hidden="true"><use href="#icon-shading"></use></svg></button>
-        <button id="texture-btn" class="tool-btn" title="Textures: all maps" aria-label="Textures: all maps"><svg class="ui-icon" aria-hidden="true"><use href="#icon-texture"></use></svg></button>
-        <button id="grid-btn" class="tool-btn" title="Grid visibility: on" aria-label="Grid visibility: on" aria-pressed="true"><svg class="ui-icon" aria-hidden="true"><use href="#icon-grid"></use></svg></button>
-        <button id="trackball-btn" class="tool-btn active" title="Toggle navigation gizmo: on" aria-label="Toggle navigation gizmo: on" aria-pressed="true">
+        <button id="wire-btn" class="tool-btn" data-tip="Wireframe rendering: off" aria-label="Wireframe rendering: off" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="#icon-wireframe"></use></svg></button>
+        <button id="outline-btn" class="tool-btn" data-tip="Silhouette outlines: off" aria-label="Silhouette outlines: off" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="#icon-outline"></use></svg></button>
+        <button id="shading-btn" class="tool-btn" data-tip="Smooth shading: on" aria-label="Smooth shading: on" aria-pressed="true"><svg class="ui-icon" aria-hidden="true"><use href="#icon-shading"></use></svg></button>
+        <button id="texture-btn" class="tool-btn" data-tip="Textures: all maps" aria-label="Textures: all maps"><svg class="ui-icon" aria-hidden="true"><use href="#icon-texture"></use></svg></button>
+        <button id="grid-btn" class="tool-btn" data-tip="Grid visibility: on" aria-label="Grid visibility: on" aria-pressed="true"><svg class="ui-icon" aria-hidden="true"><use href="#icon-grid"></use></svg></button>
+        <button id="trackball-btn" class="tool-btn active" data-tip="Toggle navigation gizmo: on" aria-label="Toggle navigation gizmo: on" aria-pressed="true">
           <svg class="nav-gizmo-icon" viewBox="0 0 24 24" aria-hidden="true">
             <path class="nav-x" d="M12 12L20 15"/><path class="nav-y" d="M12 12V3"/><path class="nav-z" d="M12 12L5 18"/>
             <circle class="nav-x" cx="20" cy="15" r="2"/><circle class="nav-y" cx="12" cy="3" r="2"/><circle class="nav-z" cx="5" cy="18" r="2"/>
@@ -364,26 +385,26 @@
         </button>
       </div>
       <div class="tool-group" role="group" aria-label="Lighting" data-i18n-aria-label="toolbar.groupLighting">
-        <button id="light-btn" class="tool-btn partial" title="Key light: 67%" aria-label="Key light: 67%"
+        <button id="light-btn" class="tool-btn partial" data-tip="Key light: 67%" aria-label="Key light: 67%"
                 aria-expanded="false" aria-controls="light-popover"><svg class="ui-icon" aria-hidden="true"><use href="#icon-light"></use></svg></button>
-        <button id="ao-btn" class="tool-btn" title="Ambient occlusion: 0%" aria-label="Ambient occlusion: 0%"
-                aria-expanded="false" aria-controls="ao-popover"><svg class="ui-icon" aria-hidden="true"><use href="#icon-ao"></use></svg></button>
-        <button id="glossy-btn" class="tool-btn off" title="Glossy materials: 0%" aria-label="Glossy materials: 0%"
+        <button id="lighting-btn" class="tool-btn" data-tip="Character lighting" aria-label="Character lighting"
+                data-i18n-tip="render.characterLighting" data-i18n-aria-label="render.characterLighting"
+                aria-expanded="false" aria-controls="lighting-popover"><svg class="ui-icon" aria-hidden="true"><use href="#icon-lighting"></use></svg></button>
+        <button id="glossy-btn" class="tool-btn off" data-tip="Glossy materials: 0%" aria-label="Glossy materials: 0%"
                 aria-expanded="false" aria-controls="glossy-popover"><svg class="ui-icon" aria-hidden="true"><use href="#icon-glossy"></use></svg></button>
-        <button id="toon-btn" class="tool-btn off" title="Toon shadows: off" aria-label="Toon shadows: off" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="#icon-toon"></use></svg></button>
-        <button id="bloom-btn" class="tool-btn off" title="Emission bloom: off" aria-label="Emission bloom: off" aria-pressed="false">B</button>
+        <button id="bloom-btn" class="tool-btn off" data-tip="Emission bloom: off" aria-label="Emission bloom: off" aria-pressed="false">B</button>
       </div>
     </div>
     <div id="panel-tools" class="viewport-animation-buttons">
       <button id="panel-autohide-btn" class="tool-btn" type="button" aria-pressed="false"
-              title="Hide panels" aria-label="Hide panels"
-              data-i18n-title="toolbar.hidePanels" data-i18n-aria-label="toolbar.hidePanels">
+              data-tip="Hide panels" aria-label="Hide panels"
+              data-i18n-tip="toolbar.hidePanels" data-i18n-aria-label="toolbar.hidePanels">
         <svg class="ui-icon" aria-hidden="true"><use href="#icon-panels"></use></svg>
       </button>
     </div>
     <div id="animation-tools" class="viewport-animation-buttons" hidden>
       <button id="animation-toggle-btn" class="tool-btn active" type="button" aria-pressed="true"
-              title="Hide animation controls" aria-label="Hide animation controls">
+              data-tip="Hide animation controls" aria-label="Hide animation controls">
         <svg class="ui-icon" aria-hidden="true"><use href="#icon-animation"></use></svg>
       </button>
     </div>
@@ -420,7 +441,7 @@
       <h3 data-i18n="panels.present">Present</h3>
       <span class="panel-actions present-key-actions">
         <button id="present-action-btn" class="icon-btn" type="button"
-                title="More PRESENT actions" aria-label="More PRESENT actions"
+                data-tip="More PRESENT actions" aria-label="More PRESENT actions"
                 aria-expanded="false" aria-haspopup="menu">
           <svg class="ui-icon" aria-hidden="true"><use href="#icon-more"></use></svg>
         </button>
@@ -438,8 +459,8 @@
     <div class="panel-hdr">
       <button type="button" class="group-toggle" aria-expanded="true"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chevron-down"></use></svg></button>
       <h3 data-i18n="panels.keyToggle">Key Toggle</h3>
-      <button id="toggle-add-btn" class="icon-btn" title="Add toggle" aria-label="Add toggle"
-              data-i18n-title="toggle.addTitle" data-i18n-aria-label="toggle.addTitle"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"></use></svg></button>
+      <button id="toggle-add-btn" class="icon-btn" data-tip="Add toggle" aria-label="Add toggle"
+              data-i18n-tip="toggle.addTitle" data-i18n-aria-label="toggle.addTitle"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"></use></svg></button>
     </div>
     <div id="toggle-list"></div>
   </div>
@@ -449,8 +470,8 @@
       <button type="button" class="group-toggle" aria-expanded="true"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chevron-down"></use></svg></button>
       <h3 data-i18n="panels.menuToggle">Menu Toggle</h3>
       <button id="menu-delete-btn" type="button" class="icon-btn" hidden
-              title="Delete menu toggles" aria-label="Delete menu toggles"
-              data-i18n-title="menu.delete" data-i18n-aria-label="menu.delete"><svg class="ui-icon" aria-hidden="true"><use href="#icon-delete"></use></svg></button>
+              data-tip="Delete menu toggles" aria-label="Delete menu toggles"
+              data-i18n-tip="menu.delete" data-i18n-aria-label="menu.delete"><svg class="ui-icon" aria-hidden="true"><use href="#icon-delete"></use></svg></button>
     </div>
     <div id="menu-list"></div>
   </div>
@@ -467,6 +488,10 @@
   </div>
   <input id="light-slider" class="range-control-slider" type="range"
          min="0" max="100" step="1" value="67"/>
+  <label class="range-control-check">
+    <input id="environment-light" type="checkbox"/>
+    <span data-i18n="render.environmentLight">Environment light</span>
+  </label>
 </div>
 <div id="glossy-popover" class="ui-popover tool-popover range-popover" role="dialog"
      aria-label="Glossy materials" data-i18n-aria-label="render.glossyLabel" hidden>
@@ -477,14 +502,13 @@
   <input id="glossy-slider" class="range-control-slider" type="range"
          min="0" max="100" step="1" value="0"/>
 </div>
-<div id="ao-popover" class="ui-popover tool-popover range-popover" role="dialog"
-     aria-label="Ambient occlusion" data-i18n-aria-label="render.ambientOcclusionLabel" hidden>
-  <div class="range-control-row">
-    <label for="ao-slider" data-i18n="render.ambientOcclusionLabel">Ambient occlusion</label>
-    <output id="ao-value" class="range-control-value" for="ao-slider">0%</output>
+<div id="lighting-popover" class="ui-popover tool-popover range-popover" role="dialog"
+     aria-labelledby="lighting-title" hidden>
+  <div class="lighting-heading">
+    <h3 id="lighting-title" data-i18n="render.characterLighting">Character lighting</h3>
+    <button type="button" id="lighting-reset" class="ui-button" data-i18n="common.reset">Reset</button>
   </div>
-  <input id="ao-slider" class="range-control-slider" type="range"
-         min="0" max="100" step="1" value="0"/>
+  <div id="lighting-controls"></div>
 </div>
 
 <div id="asset-extract-backdrop" class="modal-backdrop">
@@ -774,19 +798,20 @@
     <div class="settings-title-row">
       <h4 id="settings-title" data-i18n="settings.title">Settings</h4>
       <button id="settings-close" class="icon-btn" type="button" aria-label="Close" data-i18n-aria-label="common.close"
-              title="Close" data-i18n-title="common.close">
+              data-tip="Close" data-i18n-tip="common.close">
         <svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg>
       </button>
     </div>
-    <div class="settings-appearance">
+    <div class="settings-card settings-slider-card">
       <div class="range-control-row">
-        <label for="panel-opacity" data-i18n="toolbar.panelOpacity">Panel opacity</label>
+        <label class="settings-option-title" for="panel-opacity" data-i18n="toolbar.panelOpacity">Panel opacity</label>
         <output id="panel-opacity-value" class="range-control-value" for="panel-opacity">58%</output>
       </div>
       <input id="panel-opacity" class="range-control-slider" type="range" min="0" max="100" step="1" value="58"
              aria-label="Panel opacity" data-i18n-aria-label="toolbar.panelOpacity"/>
-      <label class="settings-language" for="app-language">
-        <span data-i18n="toolbar.language">Language</span>
+    </div>
+    <label class="settings-card settings-row settings-language" for="app-language">
+      <span class="settings-option-title" data-i18n="toolbar.language">Language</span>
       <select id="app-language" aria-label="Language" data-i18n-aria-label="toolbar.language">
         <option value="en">English</option>
         <option value="zh-CN">简体中文</option>
@@ -795,44 +820,59 @@
         <option value="es">Español</option>
         <option value="ru">Русский</option>
       </select>
-      </label>
-    </div>
-    <label class="settings-option" for="settings-auto-restore">
+    </label>
+    <label class="settings-card settings-row settings-option" for="settings-ambient-motion">
+      <span class="settings-option-copy">
+        <span id="settings-ambient-motion-label" class="settings-option-title" data-i18n="settings.ambientMotion">Ambient motion</span>
+        <span id="settings-ambient-motion-description" class="help-tip" tabindex="0" role="img" data-tip="Keep moving scenery such as grass and water in motion when no animation is playing. While such an environment is shown, the viewport redraws every frame." data-i18n-aria-label="settings.ambientMotionDescription" data-i18n-tip="settings.ambientMotionDescription">?</span>
+      </span>
+      <input id="settings-ambient-motion" type="checkbox" role="switch" aria-labelledby="settings-ambient-motion-label"
+             aria-describedby="settings-ambient-motion-description">
+    </label>
+    <label class="settings-card settings-row settings-option" for="settings-auto-restore">
       <span class="settings-option-copy">
         <span id="settings-auto-restore-label" class="settings-option-title" data-i18n="settings.autoRestore">Auto restore missing mod parts from assets</span>
-        <span id="settings-auto-restore-description" class="modal-field-hint" data-i18n="settings.autoRestoreDescription">After a mod loads, restore missing original parts from a matching asset in your Asset Library. Restored parts are preview-only.</span>
+        <span id="settings-auto-restore-description" class="help-tip" tabindex="0" role="img" data-tip="After a mod loads, restore missing original parts from a matching asset in your Asset Library. Restored parts are preview-only." data-i18n-aria-label="settings.autoRestoreDescription" data-i18n-tip="settings.autoRestoreDescription">?</span>
       </span>
       <input id="settings-auto-restore" type="checkbox" role="switch" aria-labelledby="settings-auto-restore-label"
              aria-describedby="settings-auto-restore-description">
     </label>
-    <section class="settings-auto-load" aria-labelledby="settings-auto-load-title" aria-describedby="settings-auto-load-description">
-      <h5 id="settings-auto-load-title" class="settings-option-title" data-i18n="settings.autoLoad">Auto load</h5>
-      <p id="settings-auto-load-description" class="modal-field-hint" data-i18n="settings.autoLoadDescription">After a model finishes loading, expand and load these Weight/Rig sections automatically. Animation also plays the default clip.</p>
-      <label class="settings-auto-load-option" for="settings-auto-load-weight">
-        <span id="settings-auto-load-weight-label" class="settings-option-title" data-i18n="settings.autoLoadWeight">Weight</span>
-        <input id="settings-auto-load-weight" type="checkbox" role="switch" aria-labelledby="settings-auto-load-weight-label">
-      </label>
-      <label class="settings-auto-load-option" for="settings-auto-load-rig">
-        <span id="settings-auto-load-rig-label" class="settings-option-title" data-i18n="settings.autoLoadRig">Rig</span>
-        <input id="settings-auto-load-rig" type="checkbox" role="switch" aria-labelledby="settings-auto-load-rig-label">
-      </label>
-      <label class="settings-auto-load-option" for="settings-auto-load-animation">
-        <span id="settings-auto-load-animation-label" class="settings-option-title" data-i18n="settings.autoLoadAnimation">Animation</span>
-        <input id="settings-auto-load-animation" type="checkbox" role="switch" aria-labelledby="settings-auto-load-animation-label">
-      </label>
+    <section class="settings-card settings-row settings-auto-load" aria-labelledby="settings-auto-load-title" aria-describedby="settings-auto-load-description">
+      <div class="settings-option-copy">
+        <h5 id="settings-auto-load-title" class="settings-option-title" data-i18n="settings.autoLoad">Auto load</h5>
+        <span id="settings-auto-load-description" class="help-tip" tabindex="0" role="img" data-tip="After a model finishes loading, expand and load these Weight/Rig sections automatically. Animation also plays the default clip." data-i18n-aria-label="settings.autoLoadDescription" data-i18n-tip="settings.autoLoadDescription">?</span>
+      </div>
+      <div class="settings-auto-load-options">
+        <label class="settings-auto-load-option" for="settings-auto-load-weight">
+          <span id="settings-auto-load-weight-label" class="settings-option-title" data-i18n="settings.autoLoadWeight">Weight</span>
+          <input id="settings-auto-load-weight" type="checkbox" role="switch" aria-labelledby="settings-auto-load-weight-label">
+        </label>
+        <label class="settings-auto-load-option" for="settings-auto-load-rig">
+          <span id="settings-auto-load-rig-label" class="settings-option-title" data-i18n="settings.autoLoadRig">Rig</span>
+          <input id="settings-auto-load-rig" type="checkbox" role="switch" aria-labelledby="settings-auto-load-rig-label">
+        </label>
+        <label class="settings-auto-load-option" for="settings-auto-load-animation">
+          <span id="settings-auto-load-animation-label" class="settings-option-title" data-i18n="settings.autoLoadAnimation">Animation</span>
+          <input id="settings-auto-load-animation" type="checkbox" role="switch" aria-labelledby="settings-auto-load-animation-label">
+        </label>
+      </div>
     </section>
-    <section class="settings-game-folders" aria-labelledby="settings-game-folders-title">
-      <h5 id="settings-game-folders-title" class="settings-option-title" data-i18n="settings.gameFolders">Game directory</h5>
-      <p class="modal-field-hint" data-i18n="settings.gameFoldersHint">Saved folders prefill the game folder when extracting.</p>
+    <section class="settings-card settings-game-folders" aria-labelledby="settings-game-folders-title" aria-describedby="settings-game-folders-description">
+      <div class="settings-option-copy settings-section-title">
+        <h5 id="settings-game-folders-title" class="settings-option-title" data-i18n="settings.gameFolders">Game directory</h5>
+        <span id="settings-game-folders-description" class="help-tip" tabindex="0" role="img" data-tip="Saved folders prefill the game folder when extracting." data-i18n-aria-label="settings.gameFoldersHint" data-i18n-tip="settings.gameFoldersHint">?</span>
+      </div>
       <div class="settings-game-rows"></div>
       <template class="settings-game-row-template">
         <div class="settings-game-row" data-game-kind="">
           <span class="settings-game-name"></span>
           <input class="settings-game-path" type="text" readonly aria-label="" placeholder="Not set">
-          <button class="ui-button settings-game-config" type="button" title="Game settings" aria-label="Game settings" data-i18n-title="settings.gameConfig" data-i18n-aria-label="settings.gameConfig"><svg class="ui-icon" aria-hidden="true"><use href="#icon-settings"></use></svg></button>
-          <button class="ui-button settings-game-index" type="button" hidden data-i18n-title="gameIndex.button" data-i18n-aria-label="gameIndex.button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-rebuild"></use></svg></button>
-          <button class="ui-button settings-game-select" type="button" title="Select folder" aria-label="Select folder" data-i18n-title="settings.selectFolder" data-i18n-aria-label="settings.selectFolder"><svg class="ui-icon" aria-hidden="true"><use href="#icon-library"></use></svg></button>
-          <button class="ui-button settings-game-clear" type="button" title="Clear" aria-label="Clear" data-i18n-title="settings.clearFolder" data-i18n-aria-label="settings.clearFolder" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg></button>
+          <div class="settings-game-actions">
+            <button class="ui-button settings-game-config" type="button" data-tip="Game settings" aria-label="Game settings" data-i18n-tip="settings.gameConfig" data-i18n-aria-label="settings.gameConfig"><svg class="ui-icon" aria-hidden="true"><use href="#icon-settings"></use></svg></button>
+            <button class="ui-button settings-game-index" type="button" hidden data-i18n-tip="gameIndex.button" data-i18n-aria-label="gameIndex.button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-rebuild"></use></svg></button>
+            <button class="ui-button settings-game-select" type="button" data-tip="Select folder" aria-label="Select folder" data-i18n-tip="settings.selectFolder" data-i18n-aria-label="settings.selectFolder"><svg class="ui-icon" aria-hidden="true"><use href="#icon-library"></use></svg></button>
+            <button class="ui-button settings-game-clear" type="button" data-tip="Clear" aria-label="Clear" data-i18n-tip="settings.clearFolder" data-i18n-aria-label="settings.clearFolder" hidden><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg></button>
+          </div>
         </div>
         <p class="settings-game-index-status modal-field-hint" data-game-kind="" role="status" hidden></p>
       </template>
@@ -865,7 +905,7 @@
     <label id="game-settings-default-animation-row" class="modal-field" for="game-settings-default-animation" hidden>
       <span class="modal-field-label">
         <span data-i18n="gameSettings.defaultAnimation">Default animation</span>
-        <span class="help-tip" tabindex="0" role="img" title="Animation names separated by ; in priority order, left to right. The first name that exactly matches an animation (case-insensitive) plays first. If none match, or the field is empty, the first animation plays." data-i18n-aria-label="gameSettings.defaultAnimationHint" data-i18n-title="gameSettings.defaultAnimationHint">?</span>
+        <span class="help-tip" tabindex="0" role="img" data-tip="Animation names separated by ; in priority order, left to right. The first name that exactly matches an animation (case-insensitive) plays first. If none match, or the field is empty, the first animation plays." data-i18n-aria-label="gameSettings.defaultAnimationHint" data-i18n-tip="gameSettings.defaultAnimationHint">?</span>
       </span>
       <input id="game-settings-default-animation" type="text" maxlength="500" autocomplete="off" spellcheck="false">
     </label>
@@ -909,7 +949,8 @@
     <span id="selected-mesh-status" aria-live="polite"></span>
   </div>
   <span id="app-version">v__APP_VERSION__</span>
-  <a id="github-link" href="__REPO_URL__" title="GitHub Repository" data-i18n-title="status.githubRepository" target="_blank" rel="noopener noreferrer">
+  <a id="github-link" href="__REPO_URL__" data-tip="GitHub Repository" data-i18n-tip="status.githubRepository"
+     aria-label="GitHub Repository" data-i18n-aria-label="status.githubRepository" target="_blank" rel="noopener noreferrer">
     <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
       <path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38
         0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01

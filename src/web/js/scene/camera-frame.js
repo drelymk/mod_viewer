@@ -43,6 +43,12 @@ export function createCameraFrame({
   onModelFit,
   onOrientationChanged,
 }) {
+  const initialPosition = camera.position.clone();
+  const initialTarget = controls.target.clone();
+  const initialNear = camera.near;
+  const initialFar = camera.far;
+  const initialGridPosition = grid.position.clone();
+  const initialGridScale = grid.scale.clone();
   let homeView = null;
   let clipNear = camera.near;
   let clipFar = camera.far;
@@ -234,6 +240,21 @@ export function createCameraFrame({
     clippingMeshes = [];
   }
 
+  function resetEmptyView() {
+    cancelViewSnap?.();
+    controls.target.copy(initialTarget);
+    camera.position.copy(initialPosition);
+    camera.up.copy(INITIAL_CAMERA_UP);
+    camera.zoom = 1;
+    camera.near = clipNear = initialNear;
+    camera.far = clipFar = initialFar;
+    grid.position.copy(initialGridPosition);
+    grid.scale.copy(initialGridScale);
+    camera.updateProjectionMatrix();
+    controls.update();
+    controls.saveState();
+  }
+
   function resetView() {
     if (!homeView) {
       return {
@@ -403,6 +424,7 @@ export function createCameraFrame({
     frameView,
     forgetModelMeshes,
     getModelTransformState,
+    resetEmptyView,
     resetModelOrientation,
     resetView,
     resize,

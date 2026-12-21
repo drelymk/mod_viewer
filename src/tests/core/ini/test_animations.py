@@ -823,3 +823,73 @@ def test_component_animation_stays_with_its_position_owner(tmp_path, source_kind
             assert geometry_values(built.geometry, animation["positions"]) == (
                 expected + tuple(1. if index % 3 == 2 else value
                                  for index, value in enumerate(expected)))
+
+
+def test_stream_out_window_animates_only_draws_inside_the_appended_stream(tmp_path):
+    """A vb0 bound after an earlier Draw owns only the vertices that follow it."""
+    static = [(float(index), 0., 0.) for index in range(3)]
+    tail = [(float(index), 1., 0.) for index in range(3)]
+    write_vertices(tmp_path / "static.buf", [*static, *tail])
+    frames = [[(x, y, float(frame + 1)) for x, y, _ in tail] for frame in range(2)]
+    for frame, points in enumerate(frames):
+        write_vertices(tmp_path / f"frame{frame}.buf", points)
+    (tmp_path / "texcoord.buf").write_bytes(b"\0" * 120)
+    (tmp_path / "index.buf").write_bytes(struct.pack("<6I", 0, 1, 2, 3, 4, 5))
+    ini = tmp_path / "source-01.ini"
+    ini.write_text("""
+[Constants]
+$fps = 30
+$start = 0
+$end = 1
+[Present]
+$frame = (time * $fps % ($end - $start + 1) + $start) // 1
+[TextureOverrideComponent01]
+vb1 = ResourceComponent01Texcoord
+ib = ResourceComponent01IB
+drawindexed = 3, 0, 0
+drawindexed = 3, 3, 0
+[TextureOverrideComponent01Blend]
+run = CommandListComponent01Blend
+[CommandListComponent01Blend]
+if DRAW_TYPE == 1
+vb0 = ResourceStatic
+Draw = 3, 0
+if $frame == 0
+vb0 = ResourceFrame0
+elif $frame == 1
+vb0 = ResourceFrame1
+endif
+Draw = 3, 0
+endif
+[ResourceStatic]
+filename = static.buf
+stride = 40
+[ResourceFrame0]
+filename = frame0.buf
+stride = 40
+[ResourceFrame1]
+filename = frame1.buf
+stride = 40
+[ResourceComponent01Texcoord]
+filename = texcoord.buf
+stride = 20
+[ResourceComponent01IB]
+filename = index.buf
+format = DXGI_FORMAT_R32_UINT
+""", encoding="utf-8")
+    parsed, built = load_mod(ini, tmp_path)
+    windows = {(item["resource"], item["stream_offset"], item.get("stream_count"))
+               for item in parsed.groups[0]["animation_vertex_bindings"]}
+    assert windows == {("ResourceFrame0", 3, 3), ("ResourceFrame1", 3, 3)}
+    animated = [entry for entry in built.meshes.values() if "animation_geometry" in entry]
+    static_entries = [entry for entry in built.meshes.values()
+                      if "animation_geometry" not in entry]
+    assert len(animated) == len(static_entries) == 1
+    assert geometry_values(built.geometry, static_entries[0]["pos"]) == tuple(
+        value for point in static for value in point)
+    animation = animated[0]["animation_geometry"]
+    assert animation["frames"] == 2
+    assert geometry_values(built.geometry, animated[0]["pos"]) == tuple(
+        value for point in frames[0] for value in point)
+    assert geometry_values(built.geometry, animation["positions"]) == tuple(
+        value for points in frames for point in points for value in point)

@@ -89,7 +89,7 @@ function render() {
     const label = document.createElement('span');
     label.className = 'texm-diffuse';
     label.textContent = textureDisplayLabel(opt.tex_key, opt.label);
-    label.title = opt.file || opt.tex_key;
+    label.dataset.tip = opt.file || opt.tex_key;
     row.appendChild(label);
     for (const [field, titleKey] of mapColumns) {
       const title = t(titleKey);
@@ -98,7 +98,7 @@ function render() {
       cell.className = 'texm-map-cell';
       const displayKey = field === 'normal_map' ? opt.normal_map || opt.normal_data : opt[field];
       const file = textureFile(displayKey);
-      cell.title = displayKey ? t('texture.replace', { title, file }) : t('texture.add', { title });
+      cell.dataset.tip = displayKey ? t('texture.replace', { title, file }) : t('texture.add', { title });
       const name = document.createElement('span');
       name.textContent = file ? textureDisplayLabel(displayKey) : `+ ${title}`;
       cell.appendChild(name);
@@ -107,7 +107,7 @@ function render() {
         const clear = document.createElement('span');
         clear.className = 'texm-map-clear';
         clear.appendChild(createIcon('close'));
-        clear.title = t('texture.remove', { title });
+        clear.dataset.tip = t('texture.remove', { title });
         clear.addEventListener('click', (evt) => {
           evt.stopPropagation();
           if (field === 'normal_map') {
@@ -133,7 +133,7 @@ function render() {
     const del = document.createElement('button');
     del.className = 'toggle-icon-btn';
     del.appendChild(createIcon('delete'));
-    del.title = t('texture.removeFromComponent');
+    del.dataset.tip = t('texture.removeFromComponent');
     del.setAttribute('aria-label', t('texture.removeFromComponent'));
     del.addEventListener('click', () => {
       const idx = currentPool.indexOf(opt);

@@ -17,9 +17,10 @@ import { clearDDSPreviews } from '../textures/dds-preview.js';
 import { requestRender } from '../scene/render-scheduler.js';
 import { oversizedTexture } from '../textures/gpu-limits.js';
 import { splitTextureKey } from '../textures/texture-key.js';
-import { CHARACTER_AO_LAYER } from '../scene/viewer-layers.js';
 import { blendFromPayload } from './blend-state.js';
-import { attachBlendLayers, isBlended } from './blend-layers.js';
+import { attachBlendLayers } from './blend-layers.js';
+import { irisKeys, irisSlots } from './iris.js';
+import { claimMeshMaterial, faceSdfKey, isMaterialShared, packedFeatures } from './material-sharing.js';
 
 // Textures arrive as data URIs or same-origin localhost URLs keyed by name;
 // loaders are cached so several meshes sharing a texture share one GPU upload.
@@ -312,6 +313,7 @@ function trackTextureUser(mesh, key) {
 }
 
 function primePendingTexture(mesh, role, texture) {
+  claimMeshMaterial(mesh);
   updateGameMaterialTextures(
     mesh,
     { [role]: texture },
@@ -363,7 +365,7 @@ export function isDDSUri(uri) {
   return typeof uri === 'string' && /\.dds(?:[?#]|$)/i.test(uri);
 }
 
-function getTexture(mesh, key) {
+function getTexture(mesh, key, { prime = true } = {}) {
   const parsed = splitTextureKey(key);
   if (!parsed || !registry[key]) return null;
   trackTextureUser(mesh, key);
@@ -416,7 +418,7 @@ function getTexture(mesh, key) {
       handleTextureReady(key, texture, uri);
     }
   }
-  if (!readyTextures.has(key) && loaders[key]) {
+  if (prime && !readyTextures.has(key) && loaders[key]) {
     const texture = loaders[key];
     const uri = registry[key];
     queueMicrotask(() => {
@@ -428,22 +430,51 @@ function getTexture(mesh, key) {
   return readyTextures.has(key) ? loaders[key] : null;
 }
 
+export function syncMaterialFeatures(mesh) {
+  const evidence = mesh.userData.materialEvidence;
+  const bindings = evidence?.bindings;
+  mesh.userData.materialFeatures =
+    bindings &&
+    (bindings.tex_key ?? null) === (mesh.userData.texKey ?? null) &&
+    (bindings.light_map_key ?? null) === (mesh.userData.lightMapKey ?? null) &&
+    (bindings.normal_map_key ?? null) === (mesh.userData.normalMapKey ?? null)
+      ? evidence
+      : null;
+}
+
 /** Bind whatever diffuse map the mesh currently wants, honouring the global
  * textures on/off switch. Falls back to the name-guessed flat colour, which is
  * also what an untextured mesh has always shown. */
 export function refreshMeshTexture(mesh, { render = true } = {}) {
+  syncMaterialFeatures(mesh);
+  claimMeshMaterial(mesh);
+  const requestTextures = mesh.visible !== false && mesh.userData.textureRequestsDeferred !== true;
+  // A hidden mesh requests nothing; it must not clear the maps its visible sharers show.
+  if (!requestTextures && isMaterialShared(mesh)) return false;
   const showDiffuse = textureMode !== 'none';
   const showMaterialMaps = textureMode === 'all';
   const showNormal = showMaterialMaps || textureMode === 'diffuse-normal';
   const gameMaterialSources = getGameMaterialSources(mesh.material);
   const usePackedSource = (role) => showMaterialMaps && gameMaterialSources.has(role);
   const normalSource = mesh.material?.userData?.gameMaterial?.normalSource || 'normal_map';
-  const requestTextures = mesh.visible !== false && mesh.userData.textureRequestsDeferred !== true;
-  const texture = (key) => (requestTextures ? getTexture(mesh, key) : null);
+  const texture = (key, auxiliaryKey) => {
+    if (!requestTextures) return null;
+    if (key) return getTexture(mesh, key);
+    return auxiliaryKey ? getTexture(mesh, auxiliaryKey, { prime: false }) : null;
+  };
   const map = showDiffuse ? texture(mesh.userData.texKey) : null;
+  // Hold alpha-dependent package sections out of the draw until the mask is ready.
+  // Keep mesh.visible intact so lazy requests, visibility and selection still work.
+  if (mesh.userData.pendingAlpha) {
+    const key = mesh.userData.texKey;
+    const waiting = showDiffuse && !map && !failedTextures.has(key) && mesh.userData.manualTexOverride === undefined;
+    mesh.geometry.setDrawRange(0, waiting ? 0 : Infinity);
+    if (map || failedTextures.has(key)) mesh.userData.pendingAlpha = false;
+  }
+  const packed = showMaterialMaps && map ? packedFeatures(mesh) : null;
   const normalMap =
     showNormal && normalSource === 'normal_map' && mesh.userData.normalMapEnabled !== false
-      ? texture(mesh.userData.normalMapKey)
+      ? texture(mesh.userData.normalMapKey, packed?.normalKey)
       : null;
   const normalData =
     usePackedSource('normal_data') ||
@@ -453,13 +484,27 @@ export function refreshMeshTexture(mesh, { render = true } = {}) {
   // A light-map see-through mask needs the light map whenever textures show, not only with material maps.
   const lightMap =
     usePackedSource('light_map') || (showDiffuse && usesLightMapMask(mesh.material))
-      ? texture(mesh.userData.lightMapKey)
+      ? texture(mesh.userData.lightMapKey, packed?.lightKey)
       : null;
   const materialMap = usePackedSource('material_map') ? texture(mesh.userData.materialMapKey) : null;
   const emissionMap = usePackedSource('emission_map') ? texture(mesh.userData.emissionMapKey) : null;
   // An effects mask is the part's own coverage, needed whenever textures show, not only with material maps.
   const opacityMap = showDiffuse && usesOpacityMask(mesh.material) ? texture(mesh.userData.opacityMapKey) : null;
+  // The SDF uses a linear light-map registration, but priming that role
+  // would overwrite the mesh's independent authored light map.
+  const faceKey = requestTextures && showMaterialMaps && map && faceSdfKey(mesh);
+  const iris = mesh.material?.userData?.gameMaterial?.iris;
+  const auxiliary = {};
+  if (iris) {
+    const keys = requestTextures && showMaterialMaps && map && irisKeys(mesh);
+    const ready = keys && Object.values(keys).every(hasTexture);
+    for (const slot of irisSlots(iris)) {
+      auxiliary[slot] = ready ? getTexture(mesh, keys[slot], { prime: false }) : null;
+    }
+  }
   const changed = updateGameMaterialTextures(mesh, {
+    ...auxiliary,
+    packed,
     diffuse: map,
     normal_map: normalMap,
     normal_data: normalData,
@@ -467,6 +512,7 @@ export function refreshMeshTexture(mesh, { render = true } = {}) {
     material_map: materialMap,
     emission_map: emissionMap,
     opacity_map: opacityMap,
+    face_sdf: faceKey ? getTexture(mesh, faceKey, { prime: false }) : null,
     normal_map_y_sign: mesh.userData.normalMapYSign ?? -1,
   });
   if (!changed) return false;
@@ -587,11 +633,14 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   // How the part is see-through (blend-state.js). A masked part's see-through mask is a channel of its own light
   // map or diffuse, so it has nothing of its own to load.
   const blend = blendFromPayload(data);
-  const mat = createGameMaterial(materialProfile, fallback, { hasUv: !!data.uv, blend });
+  const mat = createGameMaterial(materialProfile, fallback, {
+    hasUv: !!data.uv,
+    blend,
+    iris: data.material_features?.iris,
+    faceSdf: data.material_features?.features?.includes('face_sdf'),
+  });
 
   const mesh = new THREE.Mesh(geo, mat);
-  // The AO pre-pass packs normals into an opaque target, so blended parts stay out of it.
-  if (!isBlended(mesh)) mesh.layers.enable(CHARACTER_AO_LAYER);
   mesh.userData.basePositions = new Float32Array(geo.attributes.position.array);
   // Keep immutable rest positions for the primary geometry-fitted humanoid
   // control rig and its binding diagnostics.
@@ -599,6 +648,8 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.baseNormals = data.normal ? new Float32Array(geo.attributes.normal.array) : null;
   mesh.userData.hasAuthoredNormals = !!data.normal;
   mesh.userData.skinningAvailable = data.skinning_available === true;
+  mesh.userData.pendingAlpha =
+    data.texture_pending === true && (data.blend_mode === 'masked' || data.blend_mode === 'translucent');
   // Weightless Asset parts join only when an extracted rig proves their native weights.
   mesh.userData.rigAttachmentAvailable = data.rig_attachment_available === true;
   mesh.userData.shapeTargets = (data.shape_targets || []).map((target) => ({
@@ -621,6 +672,7 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.materialMapKey = data.material_map_key || null;
   mesh.userData.emissionMapKey = data.emission_map_key || null;
   mesh.userData.opacityMapKey = data.opacity_map_key || null;
+  mesh.userData.materialEvidence = data.material_features || null;
   mesh.userData.materialKind = data.material_kind || 'unknown';
   mesh.userData.materialKindReliable = data.material_kind_reliable === true;
   mesh.userData.materialKindReason = data.material_kind_reason || '';
@@ -642,6 +694,8 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.defaultOpacityMapKey = mesh.userData.opacityMapKey;
   mesh.userData.fallbackColor = fallback;
   mesh.userData.textureRequestsDeferred = options.deferTextureRequests === true;
+  // Model meshes with equal material inputs draw with one material (material-sharing.js).
+  mesh.userData.sharesMaterial = true;
   mesh.castShadow = mesh.receiveShadow = true;
   attachBlendLayers(mesh);
   refreshMeshTexture(mesh);

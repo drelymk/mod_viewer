@@ -14,10 +14,15 @@ const $ = (id) => document.getElementById(id);
 export function syncModelExportAvailability() {
   const assetMode = viewerState.currentSource?.kind === 'asset';
   const assetState = assetTextureExportState();
-  const busy = exporting || assetState.saving;
+  const busy = exporting || assetState.saving || viewerState.modEditsExporting;
+  $('clear-mod-btn').disabled = busy || viewerState.modTransitionInFlight || !viewerState.currentSource;
+  const exportButton = $('export-btn');
+  exportButton.dataset.i18nAriaLabel = assetMode ? 'toolbar.exportAssetTextures' : 'toolbar.export';
+  const label = t(exportButton.dataset.i18nAriaLabel);
+  exportButton.setAttribute('aria-label', label);
   if (assetMode) {
-    $('export-btn').disabled = !assetState.available || busy;
-    $('export-btn').title = t('toolbar.exportAssetTextures');
+    exportButton.disabled = !assetState.available || busy;
+    exportButton.dataset.tip = label;
     $('pending-indicator').classList.toggle('show', !!assetState.pending);
     $('pending-indicator').setAttribute('aria-hidden', String(!assetState.pending));
   }

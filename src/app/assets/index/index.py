@@ -343,9 +343,12 @@ def _merge_asset_records(records):
 _HASH_INDEX_PARSERS = {"gimi": gimi, "zzmi": zzmi}
 
 
-def build_index(asset_type, root, *, exclude_paths=(), allow_empty=False, characters=None):
+def build_index(asset_type, root, *, exclude_paths=(), allow_empty=False,
+                allow_empty_root=False, characters=None):
     """Validate a registered root and build a metadata-only index in memory.
 
+    ``allow_empty_root`` accepts a directory with no entries. ``allow_empty`` also
+    accepts a populated directory with no valid assets.
     ``characters`` replaces the stored game character list; None carries over the list of the
     saved index for this root, so rebuilds that do not re-read the game keep it."""
     spec = asset_spec(asset_type)
@@ -385,6 +388,9 @@ def build_index(asset_type, root, *, exclude_paths=(), allow_empty=False, charac
     warnings = [item for item in warnings
                 if not any(asset_folders.is_within(os.path.join(root, item["path"]), path)
                            for path in excluded)]
+    if allow_empty_root and not allow_empty and not children:
+        with os.scandir(root) as entries:
+            allow_empty = next(entries, None) is None
     if not children and not allow_empty:
         raise NoValidAssetsError(
             "Asset Folder must contain immediate child directories.")

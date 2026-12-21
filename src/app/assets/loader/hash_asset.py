@@ -8,13 +8,13 @@ from dataclasses import dataclass
 
 from core.geometry.identity import normalize_geometry_hash
 from core.geometry.migoto_dump import MigotoDumpError, pack_indices
-from core.textures import normalize_texture_role
 
 from app.assets import opacity as asset_opacity, paths as asset_paths
 from app.assets.dump_cache import read_index_dump, read_vertex_dump
 from core.games.registry import asset_capability
-from app.assets.metadata import entries as _entries, texture_role
+from app.assets.metadata import authored_roles, entries as _entries
 from app.assets.skinning import capture_attachment, capture_dump_skinning
+from app.assets.texture_rows import row_role
 from . import face_alignment as face_math
 from .models import (AssetAdapterResult, AssetLoadError, AssetMeshPart,
                      make_texture, part_filter_matches)
@@ -279,26 +279,28 @@ def _texture_records(entry, position, files, root, component, classification,
     result = {}
     candidates = {}
     for item in items:
-        if not isinstance(item, (list, tuple)) or len(item) < 3:
+        if not isinstance(item, list) or len(item) < 3:
             continue
-        role = texture_role(item[0])
+        role = row_role(item)
+        if len(item) > 3 and item[3] is None and not item[2]:
+            continue
         filename = (_metadata_file(root, metadata_path, item[3], files, texture=True, texture_root=asset_dir)
-                    if len(item) > 3 else _texture_file(
+                    if len(item) > 3 and item[3] is not None else _texture_file(
                         files, item[2], item[1], component, classification, role))
         if not filename:
             continue
-        texture = make_texture(
-            root, filename, normalize_texture_role(role) if role else None,
-            texture_source=texture_source)
+        texture = make_texture(root, filename, role, texture_source=texture_source)
         if texture:
             if role:
                 result[role] = texture
             else:
                 candidates[texture.key] = texture
     if not items and ib_candidates and ib_cache is not None:
-        result.update(_range_texture_records(
+        recovered = _range_texture_records(
             files, ib_candidates, first, count, vertex_count, ib_cache,
-            root, texture_source))
+            root, texture_source)
+        cleared = authored_roles(entry, position)
+        result.update((role, texture) for role, texture in recovered.items() if role not in cleared)
     return result, tuple(candidates.values())
 
 

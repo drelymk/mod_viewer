@@ -8,8 +8,9 @@ from threading import RLock
 import webview
 
 from core.geometry.mesh_builder import GeometryBlob
+from core.realpath_cache import with_realpath_scope
 
-from app.assets import folders as asset_folders
+from app.assets import folders as asset_folders, material_evidence
 from app.assets import index as asset_index
 from app.assets import loader as asset_loader
 from app.assets import paths as asset_paths
@@ -20,13 +21,22 @@ from app.assets.skinning import attachment_skinning, decode_captured_skinning
 from app.assets.rig import game_attachment, resolve_game_rig
 from app.assets.resolver import AssetComponentBinding
 from app.assets.composition import plan_missing_asset_parts
+from app.assets.enrichment import fill_replacement_draws
 from app.assets.loader.models import build_asset_fill_payload
+from app.mods.analysis import analyze_mod_inis
+from app.mods.loader import texture_rules
 from app.runtime import server
 from app.session import edit as edit_session
 from app.settings import config
+from core.geometry.texture_bindings import (
+    TextureRegistry, apply_draw_texture_bindings)
 from core.textures import split_texture_key
 from core.games.registry import game_for_asset_type
 from core.textures.profiles import texture_profile_for
+
+
+_LOAD_ERRORS = (PermissionError, asset_folders.AssetFolderError,
+                asset_index.AssetIndexError, asset_loader.AssetLoadError)
 
 
 class AssetPreview:
@@ -130,61 +140,140 @@ class AssetPreview:
                 "The selected folder is a category or is not present in the Asset index.")
         return requested, entry, index, record
 
+    @with_realpath_scope
     def load_asset(self, folder_path):
         """Load one exact indexed Asset without creating or editing an INI."""
         generation = self.clear_preview()
         self.clear_fill()
         try:
             selected, entry, _index, record = self._asset_selection(folder_path)
-            geometry = GeometryBlob()
-            publication = server.begin_texture_publication(selected)
-            try:
-                try:
-                    revision = texture_assignments.capture(entry["path"], record)
-                except (ValueError, UnicodeError, OSError):
-                    revision = None
-                loaded = asset_loader.load_asset(
-                    entry["type"], entry["path"], record, geometry=geometry,
-                    texture_source=publication.register)
-                payload = loaded.payload
-                with self._preview_lock:
-                    if generation != self._preview_generation:
-                        raise asset_loader.AssetLoadError("The Asset preview is no longer active.")
-                    server.publish_payload_geometry(payload, geometry)
-                    publication.commit()
-                    parts = getattr(loaded, "parts", ())
-                    weight_token = uuid.uuid4().hex
-                    self._weight_session = dict(token=weight_token, folder=selected, root=entry["path"],
-                        asset=record["path"], parts=tuple(parts), generation=generation, mesh_prefix="",
-                        urls=self._weight_geometry_urls, animations=self._animations)
-                    if parts:
-                        payload["metadata"]["asset"]["rig_session"] = weight_token
-                    if parts and revision is not None:
-                        token = uuid.uuid4().hex
-                        self._texture_session = dict(
-                            folder=selected, token=token, revision=revision,
-                            parts={p.key: p for p in parts},
-                            sections=asset_sections.capture(entry["path"], record, parts),
-                            textures={t.key: t.path for p in parts for t in (
-                                *p.texture_candidates, *p.textures.values())})
-                        payload["metadata"]["asset"]["texture_session"] = token
-                        payload["metadata"]["asset"]["sections"] = {
-                            source: {"parts": [p.key for p in parts if
-                                     asset_paths.relative_asset_path(section["directory"],
-                                         os.path.join(entry["path"], p.metadata_path)) is not None]}
-                            for source, section in self._texture_session["sections"].items()}
-                return payload
-            except Exception:
-                publication.discard()
-                raise
-        except (PermissionError, asset_folders.AssetFolderError,
-                asset_index.AssetIndexError, asset_loader.AssetLoadError) as error:
+            return self._load_selected(selected, entry["type"], entry["path"], record, generation)
+        except _LOAD_ERRORS as error:
             return {"error": str(error)}
         except Exception:
             traceback.print_exc()
             return {"error": "Could not load Asset. See the application log for details."}
 
-    def get_skinning_preview(self, token):
+    def load_built_asset(self, asset_type, root, record, *, original_root=None):
+        """Display an Asset the app built in a private folder, read-only.
+
+        ``original_root`` is the registered Asset Folder whose extracted original supplies the clips of a
+        built rig. There is no texture session: nothing in a built Asset is ever saved."""
+        generation = self.clear_preview()
+        self.clear_fill()
+        try:
+            selected = os.path.join(root, record["path"])
+            payload = self._load_selected(selected, asset_type, root, record, generation,
+                                          original_root=original_root, editable=False)
+            payload["metadata"].update(source_kind="game_package", source_read_only=True)
+            return payload
+        except _LOAD_ERRORS as error:
+            return {"error": str(error)}
+        except Exception:
+            traceback.print_exc()
+            return {"error": "Could not load the package mod. See the application log for details."}
+
+    def _load_selected(self, selected, asset_type, root, record, generation, *, original_root=None, editable=True):
+        geometry = GeometryBlob()
+        publication = server.begin_texture_publication(selected)
+        try:
+            revision = None
+            if editable:
+                try:
+                    revision = texture_assignments.capture(root, record)
+                except (ValueError, UnicodeError, OSError):
+                    revision = None
+            loaded = asset_loader.load_asset(
+                asset_type, root, record, geometry=geometry,
+                texture_source=publication.register)
+            payload = loaded.payload
+            with self._preview_lock:
+                if generation != self._preview_generation:
+                    raise asset_loader.AssetLoadError("The Asset preview is no longer active.")
+                server.publish_payload_geometry(payload, geometry)
+                publication.commit()
+                parts = getattr(loaded, "parts", ())
+                weight_token = uuid.uuid4().hex
+                self._weight_session = dict(token=weight_token, folder=selected, root=root,
+                    asset=record["path"], parts=tuple(parts), generation=generation, mesh_prefix="",
+                    urls=self._weight_geometry_urls, animations=self._animations, original_root=original_root)
+                if parts:
+                    payload["metadata"]["asset"]["rig_session"] = weight_token
+                if parts and revision is not None:
+                    token = uuid.uuid4().hex
+                    self._texture_session = dict(
+                        folder=selected, token=token, revision=revision,
+                        parts={p.key: p for p in parts},
+                        sections=asset_sections.capture(root, record, parts),
+                        textures={t.key: t.path for p in parts for t in (
+                            *p.texture_candidates, *p.textures.values())})
+                    payload["metadata"]["asset"]["texture_session"] = token
+                    payload["metadata"]["asset"]["sections"] = {
+                        source: {"parts": [p.key for p in parts if
+                                 asset_paths.relative_asset_path(section["directory"],
+                                     os.path.join(root, p.metadata_path)) is not None]}
+                        for source, section in self._texture_session["sections"].items()}
+            return payload
+        except Exception:
+            publication.discard()
+            raise
+
+    def install_direct_rig(self, generation, rig_data):
+        """Bind session-neutral native skin rows to this preview only, including late catalogs."""
+        with self._preview_lock:
+            if generation != self._preview_generation:
+                raise ValueError("The package preview is no longer active.")
+            if not rig_data["parts"]:
+                return None, []
+            session = self._weight_session
+            if not session or "direct" not in session:
+                session = dict(token=uuid.uuid4().hex, generation=generation, urls=self._weight_geometry_urls)
+                self._weight_session = session
+            session["direct"] = rig_data
+            return session["token"], list(rig_data["parts"])
+
+    def _direct_skinning(self, session, is_current, metadata_only):
+        from app.bridge.mod_preview import ModPreview
+
+        direct = session["direct"]
+        meshes, rigs, pieces, offset = {}, {}, [], 0
+        for key, part in direct["parts"].items():
+            if not is_current():
+                raise ValueError("The package preview is no longer active.")
+            entry = {}
+            if not metadata_only:
+                entry, data = ModPreview._skin_entry(part["decoded"], part["source"], offset)
+                pieces.append(data)
+                offset += len(data)
+            entry.update(game_rig_id=part["rig_id"], game_bone_map=part["bone_map"])
+            if "morph" in part:
+                entry["game_morph_binding"] = part["morph"]
+            meshes[key] = entry
+        for identifier, rig in direct["rigs"].items():
+            catalog = self._animations.direct_catalog(
+                rig, is_current, direct["libraries"].get(identifier),
+                direct["physics"].get(identifier, {}), direct["morphs"].get(identifier), direct["asset_type"])
+            rigs[identifier] = dict(id=identifier, version=rig["version"], bones=rig["bones"],
+                                    humanoid_controls=rig["humanoid_controls"], animation_source="asset", **catalog)
+        if metadata_only:
+            if not is_current():
+                raise ValueError("The package preview is no longer active.")
+            return {"status": "ok", "meshes": meshes, "game_rigs": rigs}
+        return self._publish_skinning(session, is_current, meshes, rigs, pieces)
+
+    def _publish_skinning(self, session, is_current, meshes, rigs, pieces):
+        if not pieces:
+            return {"status": "ok", "meshes": {}, "saved_bones": [], "game_rigs": {}}
+        blob = b"".join(pieces)
+        with self._preview_lock:
+            if not is_current():
+                raise ValueError("The preview is no longer active.")
+            url = server.publish_geometry(blob, replace=False)
+            session["urls"].add(url)
+        return {"status": "ok", "format_version": 1, "meshes": meshes, "game_rigs": rigs,
+                "saved_bones": [], "data": {"url": url, "length": len(blob)}}
+
+    def get_skinning_preview(self, token, *, metadata_only=False):
         from app.bridge.mod_preview import ModPreview
 
         try:
@@ -201,6 +290,8 @@ class AssetPreview:
                 if fill is not None:
                     return self._asset_fill_sessions.get(session["folder_key"]) is fill
                 return self._weight_session is session and self._preview_generation == session["generation"]
+            if "direct" in session:
+                return self._direct_skinning(session, is_current, metadata_only)
             meshes, rigs, cache, dumps, pieces, offset = {}, {}, {}, {}, [], 0
             for part in session["parts"]:
                 manifest = part.skinning or part.attachment
@@ -232,7 +323,8 @@ class AssetPreview:
                             "humanoid_controls": rig["humanoid_controls"],
                             "animation_source": "asset",
                             **session["animations"].catalog(
-                                session["root"], session["asset"], rig, is_current, part.asset_type)}
+                                session["root"], session["asset"], rig, is_current, part.asset_type,
+                                original_root=session.get("original_root"))}
                     entry.update(game_rig_id=rig["id"], game_bone_map=rig["bone_map"])
                     if rig["unmapped_bone_ids"]:
                         entry["game_unmapped_bone_ids"] = rig["unmapped_bone_ids"]
@@ -241,15 +333,7 @@ class AssetPreview:
                 meshes[session["mesh_prefix"] + part.key] = entry
                 pieces.append(data)
                 offset += len(data)
-            if not pieces:
-                return {"status": "ok", "meshes": {}, "saved_bones": [], "game_rigs": {}}
-            with self._preview_lock:
-                if not is_current():
-                    raise ValueError("The Asset preview is no longer active.")
-                url = server.publish_geometry(b"".join(pieces), replace=False)
-                session["urls"].add(url)
-            return {"status": "ok", "format_version": 1, "meshes": meshes, "game_rigs": rigs,
-                    "saved_bones": [], "data": {"url": url, "length": offset}}
+            return self._publish_skinning(session, is_current, meshes, rigs, pieces)
         except (OSError, ValueError, TypeError, KeyError) as error:
             return {"status": "error", "error": str(error), "meshes": {}}
 
@@ -382,6 +466,7 @@ class AssetPreview:
         except (PermissionError, ValueError, OSError) as error:
             return {"error": str(error)}
 
+    @with_realpath_scope
     def load_missing_asset_parts(self, folder_path, context):
         """Append original Asset parts not covered by the current mod INIs."""
         try:
@@ -397,15 +482,20 @@ class AssetPreview:
                 return summary
 
             geometry = GeometryBlob()
-            publication = server.begin_texture_publication(folder_path)
+            publication = server.begin_texture_publication(
+                folder_path, source=context.source)
             try:
                 loaded = asset_loader.load_asset_parts(
                     plan.asset_type, plan.root, plan.asset,
                     texture_source=publication.register,
                     part_filter=set(plan.missing_parts))
+                resolver = material_evidence.Resolver()
                 payload = build_asset_fill_payload(
                     plan.asset_type, plan.root, plan.asset, loaded.parts,
-                    geometry=geometry, warnings=loaded.warnings)
+                    geometry=geometry, warnings=loaded.warnings, texture_source=publication.register,
+                    resolver=resolver)
+                self._bind_fill_texture_rules(
+                    payload, loaded.parts, plan, context, publication, resolver)
                 server.publish_payload_geometry(
                     payload, geometry, replace=False)
                 publication.commit(replace=False)
@@ -434,6 +524,33 @@ class AssetPreview:
             traceback.print_exc()
             return {"status": "error",
                     "error": "Could not load missing Asset parts. See the application log for details."}
+
+    @staticmethod
+    def _bind_fill_texture_rules(payload, parts, plan, context, publication, resolver):
+        """Apply the mod's texture rules for original components to restored parts."""
+        # Reuse the rules the mod load analysed at this revision.
+        rules = edit_session.cached_texture_rules(
+            context.mod_dir, context.ini_paths)
+        if rules is None:
+            rules = texture_rules(analyze_mod_inis(context.ini))
+            edit_session.cache_texture_rules(
+                context.mod_dir, context.revision, context.ini_paths, rules)
+        texture_indexes, bindings = rules
+        draws = fill_replacement_draws(
+            parts, plan.root, texture_indexes, bindings)
+        if not draws:
+            return
+        profile = texture_profile_for(game_for_asset_type(plan.asset_type))
+        registry = TextureRegistry(
+            context.mod_dir, profile, texture_source=publication.register,
+            source=context.source)
+        by_key = {part.key: part for part in parts}
+        for key, draw in draws.items():
+            entry = payload["meshes"].get(f"asset-fill::{key}")
+            if entry is not None:
+                apply_draw_texture_bindings(entry, draw, registry=registry)
+                resolver.rebind_fill(entry, by_key[key], registry)
+        payload["textures"].update(registry.sources)
 
     def remove_missing_asset_parts(self, folder_path, fill_id=None):
         """Remove the current session-only original Asset fill."""

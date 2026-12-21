@@ -37,14 +37,14 @@ documentation, comments and tests; use portable fixtures instead.
 | --- | --- |
 | [trust-and-state.md](context/trust-and-state.md) | bridge authorization, server, config, Mod Folders, archives, load pipeline order |
 | [editing.md](context/editing.md) | INI edit session, Export, GLB export, toggles, menus delete, Record, mesh edits, Import Mod |
-| [parsing.md](context/parsing.md) | INI parsing, DNF, draw phases, menus/control flow, texture bindings and slots |
+| [parsing.md](context/parsing.md) | INI parsing, DNF, draw phases, menus/control flow, simulated toggle discovery, texture bindings and slots |
 | [geometry-textures.md](context/geometry-textures.md) | geometry decode, draws, shapes, texture keys/roles, candidate pools, DDS publication |
 | [mod-animation.md](context/mod-animation.md) | INI-driven baked/compute/sparse animation and its playback controls |
 | [assets.md](context/assets.md) | Asset index/preview, Asset texture saves, Asset Fill, legacy face alignment |
 | [asset-capture.md](context/asset-capture.md) | Add/Update Asset from frame dumps, capture texture roles, GIMI face placement, Manager captures |
 | [texture-save.md](context/texture-save.md) | color adjustment preview and Save to Texture |
-| [materials.md](context/materials.md) | renderer, TSL materials, game material channels, AO/shadows |
-| [game-profiles.md](context/game-profiles.md) | game profile JSON, registry, detection weights, per-game texture/material/geometry values, Asset type mapping |
+| [materials.md](context/materials.md) | renderer, TSL materials, game material channels, character lighting |
+| [game-profiles.md](context/game-profiles.md) | game profile JSON, registry, detection weights, per-game texture/material/geometry values, Asset type mapping, profile-selected pipeline modules |
 | [weight-rig.md](context/weight-rig.md) | Weight data, Rig.json, mod palette proofs, model rig, posing, Physics, humanoid controls |
 | [animation-playback.md](context/animation-playback.md) | game-clip catalogs, playback, sequences, root motion, secondary motion, shared libraries, props |
 | [game-extract.md](context/game-extract.md) | any game-folder extraction (shared runtime, trust, install rules) |
@@ -53,6 +53,7 @@ documentation, comments and tests; use portable fixtures instead.
 | [game-extract-gimi.md](context/game-extract-gimi.md) | Genshin reader, index, attachments, Mecanim motion, controller sequences, props, skill objects |
 | [game-extract-nte.md](context/game-extract-nte.md) | NTE user key and mappings, base-tier textures, character Assets, section exclusion, UE5 clip fields, physics layers |
 | [game-extract-archive.md](context/game-extract-archive.md) | profile-driven Unreal archive games (`asset.unreal_archive`), the helper `archive` mode, layout-driven companions |
+| [game-extract-nte-package-mods.md](context/game-extract-nte-package-mods.md) | NTE package mods: container detection, overlay mount, Asset link, rig reuse, build cache |
 | [frontend.md](context/frontend.md) | panels, selection, mesh-edit UI, UV inspection, environment, layout, i18n |
 | [builds-tests.md](context/builds-tests.md) | portable builds, native helper SDKs, features.ini, test infrastructure |
 

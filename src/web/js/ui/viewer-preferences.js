@@ -1,10 +1,13 @@
 // Persist viewer controls without serializing model or camera orientation.
 
-import { activeMeshes, toggleSmoothShading, toggleToonShading, toggleWireframe } from '../mesh/visibility.js';
+import { lightingControls, setCharacterLighting } from '../mesh/character-lighting.js';
+import { requestRender } from '../scene/render-scheduler.js';
+import { activeMeshes, toggleSmoothShading, toggleWireframe } from '../mesh/visibility.js';
 import {
   getBloomEnabled,
-  setAmbientOcclusionStrength,
+  setAmbientMotion,
   setBloomEnabled,
+  setEnvironmentLight,
   setKeyLightIntensity,
   toggleGrid,
   toggleTrackballGizmo,
@@ -25,7 +28,7 @@ export function initViewerPreferences({ applyEnvironmentPreset, syncToolControls
     button.classList.toggle('active', enabled);
     button.setAttribute('aria-pressed', String(enabled));
     const label = t('render.outlines', { state: enabled ? t('common.on') : t('common.off') });
-    button.title = label;
+    button.dataset.tip = label;
     button.setAttribute('aria-label', label);
     return enabled;
   };
@@ -39,13 +42,13 @@ export function initViewerPreferences({ applyEnvironmentPreset, syncToolControls
         syncBloomControl();
       },
     ],
-    toonShading: ['toon-btn', toggleToonShading],
     grid: ['grid-btn', toggleGrid],
     smoothShading: ['shading-btn', toggleSmoothShading],
     navigationGizmo: ['trackball-btn', toggleTrackballGizmo],
   };
   const readBoolean = (name) =>
     name === 'bloom' ? getBloomEnabled() : $(booleanTools[name][0]).getAttribute('aria-pressed') === 'true';
+  const ambientMotion = $('settings-ambient-motion');
   const persistence = createPreferencePersistence({
     getMethod: 'get_viewer_preferences',
     setMethod: 'set_viewer_preferences',
@@ -56,17 +59,26 @@ export function initViewerPreferences({ applyEnvironmentPreset, syncToolControls
         applyEnvironmentPreset(value);
       } else if (name === 'textureMode') {
         setTextureDisplayMode(value, activeMeshes);
-      } else if (name === 'ambientOcclusion') {
-        setAmbientOcclusionStrength(value);
+      } else if (Object.hasOwn(lightingControls, name)) {
+        setCharacterLighting(name, value);
+        requestRender();
         syncToolControls();
       } else if (name === 'keyLightIntensity') {
         setKeyLightIntensity(value);
+        syncToolControls();
+      } else if (name === 'environmentLight') {
+        if (typeof value !== 'boolean') return;
+        setEnvironmentLight(value);
         syncToolControls();
       } else if (name === 'glossy') {
         setGlossyLevel(value, activeMeshes);
         syncToolControls();
       } else if (name === 'panelAutoHide') {
         setPanelAutoHide(value);
+      } else if (name === 'ambientMotion') {
+        if (typeof value !== 'boolean') return;
+        ambientMotion.checked = value;
+        setAmbientMotion(value);
       } else if (name === 'leftDockWidth') {
         setDockWidth('left', value);
       } else if (name === 'rightDockWidth') {
@@ -80,12 +92,16 @@ export function initViewerPreferences({ applyEnvironmentPreset, syncToolControls
       persistence.change(name, readBoolean(name));
     });
   }
+  ambientMotion.addEventListener('change', () => {
+    setAmbientMotion(ambientMotion.checked);
+    persistence.change('ambientMotion', ambientMotion.checked);
+  });
   window.addEventListener(LANGUAGE_CHANGED, () => {
     const button = $('grid-btn');
     const label = t('render.grid', {
       state: readBoolean('grid') ? t('common.on') : t('common.off'),
     });
-    button.title = label;
+    button.dataset.tip = label;
     button.setAttribute('aria-label', label);
   });
   return { ...persistence, applyOutlines };

@@ -315,8 +315,19 @@ def test_lazy_skin_preview_publishes_verified_rig_without_remapping_weights(tmp_
     assert fallback["meshes"]["Mesh01"]["bone_ids"] == [7, 8]
     # Edited Blend content no longer matches the fingerprint; the component's own palette binds.
     assert len(fallback["game_rigs"]) == 1
-    assert fallback["meshes"]["Mesh01"]["game_bone_map"] == {"7": 1}
+    # The unproven ID follows the dominant mapped joint and is reported apart from the proven map.
+    assert fallback["meshes"]["Mesh01"]["game_bone_map"] == {"7": 1, "8": 1}
     assert fallback["meshes"]["Mesh01"]["game_unmapped_bone_ids"] == [8]
+    assert fallback["meshes"]["Mesh01"]["game_fallback_bone_ids"] == [8]
+
+
+def test_unmapped_joint_fallback_follows_dominant_mapped_joint():
+    from app.assets.rig import unmapped_joint_fallback
+
+    stats = {"1": {"total_weight": 5.0}, "2": {"total_weight": 5.0}, "9": {"total_weight": 50.0}}
+    assert unmapped_joint_fallback({"1": 4, "2": 6}, [9, 10], stats) == {"9": 4, "10": 4}
+    assert unmapped_joint_fallback({"1": 4, "2": 6}, [], stats) == {}
+    assert unmapped_joint_fallback({"1": 4}, [9], {"9": {"total_weight": 1.0}}) == {}
 
 
 @pytest.mark.parametrize("case", ["half", "float", "uv", "topology", "count", "missing", "no_uv", "invalid_uv", "truncated",

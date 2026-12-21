@@ -20,7 +20,7 @@
   BLAS; idle worker stacks inflate memory commitment).
 - Keep authored normals; reconstruct only as fallback and never weld for
   smoothing. Normalize winding independently of normal direction. Every consumer
-  uses `decode_normals`; large inputs use bounded batches with scalar-equivalent
+  uses `decode_normals`; all but tiny inputs use bounded batches with scalar-equivalent
   Float64 math, canonical Float32 bytes and unchanged whole-stream validity checks.
   Missing animation elements read as zero. Shared strided views validate layout
   only; attribute validation stays in each decoder.
@@ -115,10 +115,10 @@
   carrying that row's hash; no qualifying row leaves the binding unresolved.
   Captured Assets keep only mip 0, so hashes are close, not exact; never widen
   the runtime limit to accept a near miss.
-- The slot-proven WWMI diffuse is the primary-pass row (`TextureSlotNN`) carrying
-  the Diffuse role in the Asset Metadata row; its slot is the row's permanent label.
-  Variant and extra rows never prove a slot. TextureUsage mixes every pass and
-  never decides a slot; it stays diagnostics and candidate hashes.
+- For every Asset format, a primary-pass row (`TextureSlotNN`) carrying the
+  Diffuse role proves the slot when the exact draw's metadata gives one unique
+  diffuse slot. Variant and extra rows never prove a slot. TextureUsage mixes
+  every pass and stays diagnostics and candidate hashes.
 - Filename associations give choices, never roles. Selection (semantic, slot,
   conditional) runs once per draw in authored order, keeping no-mod-diffuse Asset
   eligibility and game-specific normal transport. Asset defaults pick unique files

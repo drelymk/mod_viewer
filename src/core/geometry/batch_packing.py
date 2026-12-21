@@ -7,7 +7,7 @@ from . import packing
 from .array_views import UnsupportedLayout, strided_view
 
 
-_MIN_BATCH_INDICES = 4096
+_MIN_BATCH_INDICES = 64
 _MAX_BATCH_INDICES = 1048576
 
 
@@ -50,7 +50,7 @@ def try_pack_draw_geometry(
     Selection remains per draw and uses source vertex IDs, never position-based
     welding. Array working sets are bounded by the authored index range.
     """
-    if group.get("_compute_animation"):
+    if group.get("_compute_animation") or draw.position_bias:
         return None
     if any(not isinstance(shape.get("stride"), int) or shape["stride"] < 12
            for shape in group.get("shape_sliders", ())):

@@ -1,5 +1,9 @@
 """Selection reaches the Inspector without changing staged source state."""
 
+import math
+
+import pytest
+
 from .payloads import append_stream, controlled_payload, model_payload, textured_payload
 from .support import bridge_calls, open_model, project_mesh_points, wait_loaded, widen_for_viewport_clicks
 
@@ -192,6 +196,64 @@ def test_key_light_drag_restores_controls_after_capture_loss_and_release(viewer)
         assert page.evaluate('window.__lightDrag.controls.enabled') == enabled
 
 
+def test_environment_light_follows_shown_preset_and_restores_manual_light(viewer):
+    page = viewer({'fixture-01': model_payload()})
+    open_model(page, 'fixture-01')
+    wait_loaded(page)
+    page.evaluate("""async () => {
+      const viewer = await import('./js/scene/scene.js');
+      const light = viewer.scene.children.find(object => object.isDirectionalLight && object.castShadow);
+      const handle = viewer.scene.children.find(object => object.isSprite && object.renderOrder === 1000);
+      light.position.copy(viewer.controls.target).addScalar(0.5);
+      window.readKey = () => ({
+        intensity: light.intensity,
+        position: light.position.toArray(),
+        direction: light.position.clone().sub(light.target.position).normalize().toArray(),
+        handleVisible: handle.visible,
+      });
+      window.currentPreset = viewer.getEnvironmentPreset;
+    }""")
+    button = page.locator('#light-btn')
+    slider = page.locator('#light-slider')
+    checkbox = page.get_by_role('checkbox', name='Environment light')
+    button.click()
+    slider.fill('40')
+    manual = page.evaluate('readKey()')
+    assert manual['handleVisible']
+    checkbox.check()
+    assert checkbox.is_checked()
+    assert slider.is_disabled()
+    assert slider.input_value() == '100'
+    assert page.locator('#light-value').inner_text() == '100%'
+    assert page.evaluate('readKey()') == {**manual, 'intensity': 1.5, 'handleVisible': False}
+    button.click()
+
+    for preset, direction in (
+        ('studio', None),
+        ('indoor', '[-0.51, 0.18, -1]'),
+        ('outdoor', 'currentPreset().atmosphere.sunDirection'),
+        ('sunset', 'currentPreset().atmosphere.sunDirection'),
+        ('night', 'currentPreset().backdrop.night.moonDirection'),
+        ('default', None),
+    ):
+        page.locator(f'#environment-tab-{preset}').click()
+        page.wait_for_function('id => currentPreset().id === id', arg=preset, timeout=30000)
+        shown = page.evaluate('readKey()')
+        assert shown['intensity'] == 1.5
+        assert not shown['handleVisible']
+        if direction is None:
+            assert shown['position'] == manual['position']
+        else:
+            vector = page.evaluate(direction)
+            assert shown['direction'] == pytest.approx([axis / math.hypot(*vector) for axis in vector])
+
+    button.click()
+    checkbox.uncheck()
+    assert slider.is_enabled()
+    assert slider.input_value() == '40'
+    assert page.evaluate('readKey()') == manual
+
+
 def test_selection_and_panel_navigation_preserve_loaded_geometry(viewer):
     payload = model_payload(3)
     payload['meshes']['mesh-01']['component'] = 'component-00'
@@ -269,7 +331,7 @@ def test_selection_and_panel_navigation_preserve_loaded_geometry(viewer):
     assert page.locator('.draw-item.selected').count() == 3
     assert page.locator('#controls-panel').is_visible()
 
-    page.locator('.group-name').first.click()
+    page.locator('.group-hdr .group-name').first.click()
     assert status.inner_text() == 'component-00'
     assert page.locator('.draw-item.selected').count() == 0
     assert page.locator('#controls-panel').is_visible()
@@ -283,7 +345,7 @@ def test_selection_and_panel_navigation_preserve_loaded_geometry(viewer):
     rows.nth(0).click()
     assert status.inner_text() == 'component-00 > mesh-00'
     assert page.locator('#inspector-content').is_visible()
-    page.locator('#inspector-tab').click()
+    page.locator('#controls-tab').click()
     assert page.locator('#inspector-panel').is_hidden()
     rows.nth(1).click(modifiers=['Control'])
     # A different hit prevents the preceding single-click from consuming this double-click.
@@ -361,7 +423,7 @@ def test_selection_and_panel_navigation_preserve_loaded_geometry(viewer):
     assert rows.nth(0).locator('.mesh-name').inner_text() == 'mesh-renamed'
     assert len(bridge_calls(page, 'names')) == 1
 
-    page.locator('.group-name').first.click()
+    page.locator('.group-hdr .group-name').first.click()
     view = page.evaluate('window.__view()')
     page.keyboard.press('f')
     assert page.evaluate('window.__view()') == view
@@ -373,7 +435,7 @@ def test_selection_and_panel_navigation_preserve_loaded_geometry(viewer):
     assert page.evaluate('window.__view()') == view
     assert page.evaluate('window.modViewer.activeMeshes.every((mesh, i) => mesh === window.__originalMeshes[i])')
     assert bridge_calls(page, 'export') == []
-    assert bridge_calls(page, 'load') == [['fixture-01', False]]
+    assert bridge_calls(page, 'load') == [['fixture-01', False, True]]
 
 
 def test_shift_click_ranges_follow_expanded_rows_and_preserve_selection_contract(viewer):
@@ -797,7 +859,7 @@ def test_toggle_row_steps_both_ways_and_actions_menu_yields_to_recording(viewer)
     def expect_value(expected):
         text = value.text_content()
         assert f'input01={expected}' in text
-        assert value.get_attribute('title') == text
+        assert value.get_attribute('data-tip') == text
 
     expect_value('0')
     three_row.locator('.toggle-step-btn').click()
@@ -1145,8 +1207,8 @@ def test_docks_and_toolbar_auto_hide_until_hovered(viewer):
     page.mouse.move(playback['x'] + playback['width'] / 2, playback['y'] + playback['height'] / 2)
     shown('tool-panel', True)
     shown('animation-playback', True)
-    page.locator('#ao-btn').click()
-    popover = page.locator('#ao-popover')
+    page.locator('#lighting-btn').click()
+    popover = page.locator('#lighting-popover')
     assert popover.is_visible()
     popover.hover()
     page.wait_for_timeout(900)
@@ -1190,6 +1252,7 @@ def test_fullscreen_auto_hides_header_and_footer_and_drops_dock_handles(viewer):
     page.wait_for_function("document.documentElement.classList.contains('app-fullscreen')")
     assert bridge_calls(page, 'fullscreen') == [[True]]
     assert button.get_attribute('aria-pressed') == 'true'
+    assert button.get_attribute('data-tip') == button.get_attribute('aria-label') == 'Exit fullscreen (F11)'
     page.mouse.move(640, 300)
     shown('toolbar', False)
     shown('footer', False)
@@ -1239,6 +1302,7 @@ def test_fullscreen_auto_hides_header_and_footer_and_drops_dock_handles(viewer):
     button.click()
     page.wait_for_function("!document.documentElement.classList.contains('app-fullscreen')")
     assert bridge_calls(page, 'fullscreen')[-1] == [False]
+    assert button.get_attribute('data-tip') == button.get_attribute('aria-label') == 'Fullscreen (F11)'
     shown('toolbar', True)
     shown('footer', True)
     assert page.locator('#toolbar-hotzone').is_hidden()
@@ -1318,6 +1382,72 @@ def test_hide_panels_toggle_docks_panels_by_default_and_persists(viewer):
     restored.wait_for_function("getComputedStyle(document.getElementById('left-dock')).opacity === '0'")
 
 
+def test_shared_tooltips_and_character_lighting_reset(viewer):
+    page = viewer({})
+    bubble = page.locator('.ui-tooltip')
+    page.locator('#settings-btn').click()
+    tip = page.locator('#settings-ambient-motion-description')
+    tip.hover()
+    bubble.wait_for(state='visible')
+    assert bubble.inner_text() == tip.get_attribute('data-tip')
+    page.locator('#settings-done').click()
+    assert page.get_by_role('link', name='GitHub Repository').count() == 1
+    lighting = page.get_by_role('button', name='Character lighting')
+    lighting.hover()
+    bubble.wait_for(state='visible')
+    assert bubble.inner_text() == 'Character lighting'
+    assert lighting.get_attribute('title') is None
+    lighting.click()
+    reset = page.locator('#lighting-reset')
+    assert reset.evaluate("el => el.classList.contains('ui-button')")
+    assert reset.is_disabled()
+    slider = page.locator('#lighting-controls input[type="range"]').first
+    original = slider.input_value()
+    slider.fill('0' if original != '0' else '1')
+    assert reset.is_enabled()
+    reset.click()
+    assert slider.input_value() == original
+    assert reset.is_disabled()
+
+
+def test_ambient_motion_setting_saves_and_restores_on_the_environment(viewer):
+    page = viewer({'fixture-01': model_payload()})
+    state = ("async () => (await import('./js/scene/scene.js'))"
+             ".getEnvironmentDebugState().ambientMotion.enabled")
+    page.locator('#settings-btn').click()
+    switch = page.locator('#settings-ambient-motion')
+    assert not switch.is_checked()
+    assert page.evaluate(state) is False
+    # Descriptions are "?" tips only (as Default animation's), and clicking one flips no switch.
+    assert page.evaluate("""() => {
+      const dialog = document.getElementById('settings-dialog');
+      const tips = [...dialog.querySelectorAll('.help-tip')];
+      return {
+        tips: tips.map(tip => tip.id),
+        described: tips.every(tip => tip.dataset.tip && !tip.title && tip.getAttribute('aria-label') === tip.dataset.tip),
+        // Status and error lines are not descriptions.
+        text: [...dialog.querySelectorAll('.modal-field-hint:not([role])')].filter(hint => hint.checkVisibility())
+          .map(hint => hint.textContent),
+      };
+    }""") == {
+        'tips': ['settings-ambient-motion-description', 'settings-auto-restore-description',
+                 'settings-auto-load-description', 'settings-game-folders-description'],
+        'described': True,
+        'text': ['Changes are saved automatically.'],
+    }
+    page.locator('#settings-ambient-motion-description').click()
+    assert not switch.is_checked()
+    assert bridge_calls(page, 'preferencesSave') == []
+    switch.check()
+    page.wait_for_function('window.__bridge.calls.some(call => call.name === "preferencesSave")')
+    assert bridge_calls(page, 'preferencesSave') == [[{'ambientMotion': True}]]
+    assert page.evaluate(state) is True
+
+    restored = viewer({'fixture-01': model_payload()}, preferences={'ambientMotion': True})
+    restored.wait_for_function("document.getElementById('settings-ambient-motion').checked")
+    assert restored.evaluate(state) is True
+
+
 def test_library_folder_context_menus_open_native_folders_without_loading(viewer):
     page = viewer({}, native={
         'folders': {'folders': [{'name': 'Library', 'path': 'root-01', 'exists': True}]},
@@ -1366,22 +1496,24 @@ def test_library_folder_context_menus_open_native_folders_without_loading(viewer
 def test_environment_and_tools_restore_and_save_without_orientation_or_source_edits(viewer):
     settings = {
         'environment': 'sunset', 'wireframe': True, 'outlines': True,
-        'ambientOcclusion': 0.4, 'bloom': True, 'glossy': 50,
-        'toonShading': True, 'grid': False, 'smoothShading': False,
-        'textureMode': 'diffuse', 'keyLightIntensity': 0.75,
-        'navigationGizmo': False,
+        'ambientFill': 40, 'bloom': True, 'glossy': 50,
+        'diffuseWrap': 0, 'grid': False, 'smoothShading': False,
+        'textureMode': 'diffuse', 'environmentLight': True,
+        'keyLightIntensity': 0.75, 'navigationGizmo': False,
     }
     page = viewer({'fixture-01': model_payload()}, preferences=settings)
     page.wait_for_function('window.modViewer.getEnvironmentPreset().id === "sunset"')
     sunset = page.locator('#environment-tab-sunset')
     assert sunset.inner_text() == 'Sunset' and sunset.get_attribute('aria-selected') == 'true'
     assert bridge_calls(page, 'preferencesSave') == []
-    for control in ['wire', 'outline', 'toon']:
+    for control in ['wire', 'outline']:
         assert page.locator(f'#{control}-btn').get_attribute('aria-pressed') == 'true'
     for control in ['grid', 'shading', 'trackball']:
         assert page.locator(f'#{control}-btn').get_attribute('aria-pressed') == 'false'
-    assert page.locator('#ao-slider').input_value() == '40'
-    assert page.locator('#light-slider').input_value() == '50'
+    assert page.locator('#lighting-ambientFill').input_value() == '40'
+    assert page.locator('#light-slider').input_value() == '100'
+    assert page.locator('#light-slider').is_disabled()
+    assert page.locator('#environment-light').is_checked()
     assert page.locator('#glossy-slider').input_value() == '50'
     assert 'diffuse-only' in page.locator('#texture-btn').get_attribute('class')
     assert page.locator('#bloom-btn').is_disabled()
@@ -1407,27 +1539,44 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
       window.dispatchEvent(new Event('mod-viewer-mesh-state-changed'));
     }""")
     assert page.locator('#bloom-btn').get_attribute('aria-pressed') == 'true'
-    for control in ['wire', 'outline', 'bloom', 'toon', 'grid', 'shading', 'trackball']:
+    for control in ['wire', 'outline', 'bloom', 'grid', 'shading', 'trackball']:
         page.locator(f'#{control}-btn').click()
     page.locator('#environment-tab-default').click()
     page.locator('#texture-btn').click()
     page.locator('#texture-popover button').first.click()
+    page.locator('#light-btn').click()
+    page.locator('#environment-light').uncheck()
+    assert page.locator('#light-slider').is_enabled()
+    assert page.locator('#light-slider').input_value() == '50'
+    page.locator('#light-btn').click()
+    page.locator('#lighting-btn').click()
+    lighting = page.get_by_role('dialog', name='Character lighting', exact=True)
+    assert lighting.locator('input').evaluate_all('els => els.map(e => e.valueAsNumber)') == [40, 100, 0, 100, 0, 100, 62]
+    lighting.get_by_label('Shadow tint', exact=True).fill('150')
+    assert lighting.locator('output').nth(3).inner_text() == '150%'
+    lighting.get_by_label('Warmth', exact=True).fill('100')
+    lighting.get_by_role('button', name='Reset').click()
+    assert lighting.locator('input').evaluate_all('els => els.map(e => e.valueAsNumber)') == [100, 100, 0, 100, 28, 100, 62]
+    assert lighting.get_by_role('button', name='Reset').is_disabled()
+    lighting.get_by_label('Ambient fill', exact=True).fill('0')
+    lighting.get_by_label('Warmth', exact=True).fill('65')
+    page.locator('#lighting-btn').click()
     page.evaluate("""() => {
-      for(const id of ['ao-slider','light-slider','glossy-slider']) {
+      for(const id of ['light-slider','glossy-slider']) {
         const slider=document.getElementById(id); slider.value='0';
         slider.dispatchEvent(new Event('input',{bubbles:true}));
         slider.dispatchEvent(new Event('change',{bubbles:true}));
       }
     }""")
     page.wait_for_function("""() => Object.keys(Object.assign({}, ...window.__bridge.calls
-      .filter(call => call.name === 'preferencesSave').map(call => call.args[0]))).length === 12""")
+      .filter(call => call.name === 'preferencesSave').map(call => call.args[0]))).length === 15""")
     patches = bridge_calls(page, 'preferencesSave')
     saved = {name: value for args in patches for name, value in args[0].items()}
     expected = {
         'environment': 'default', 'wireframe': False, 'outlines': False,
-        'ambientOcclusion': 0, 'bloom': False, 'glossy': 0,
-        'toonShading': False, 'grid': True, 'smoothShading': True,
-        'textureMode': 'all', 'keyLightIntensity': 0, 'navigationGizmo': True,
+        'ambientFill': 0, 'warmth': 65, 'shadowTint': 100, 'bloom': False, 'glossy': 0,
+        'diffuseWrap': 28, 'grid': True, 'smoothShading': True,
+        'textureMode': 'all', 'keyLightIntensity': 0, 'environmentLight': False, 'navigationGizmo': True,
     }
     assert saved == expected
     page.locator('#camera-flip-btn').click()
@@ -1442,8 +1591,11 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
     assert page.locator('#environment-tab-sunset').get_attribute('aria-selected') == 'false'
     assert page.locator('#grid-btn').get_attribute('aria-pressed') == 'true'
     assert page.locator('#wire-btn').get_attribute('aria-pressed') == 'false'
-    assert page.locator('#ao-slider').input_value() == '0'
+    assert page.locator('#lighting-ambientFill').input_value() == '0'
+    assert page.locator('#lighting-warmth').input_value() == '65'
     assert page.locator('#light-slider').input_value() == '0'
+    assert page.locator('#light-slider').is_enabled()
+    assert not page.locator('#environment-light').is_checked()
     assert page.locator('#glossy-slider').input_value() == '0'
     assert bridge_calls(page, 'preferencesSave') == []
     assert bridge_calls(page, 'load') == []
@@ -1477,18 +1629,36 @@ def test_toolbar_groups_environment_tabs_and_weight_rig_sections(viewer):
     page.wait_for_function('window.modViewer.getEnvironmentPreset().id === "indoor"')
     assert tabs.nth(2).get_attribute('aria-selected') == 'true'
 
-    page.locator('#ao-btn').click()
-    assert page.locator('#ao-popover').is_visible()
+    page.locator('#lighting-btn').click()
+    popover = page.locator('#lighting-popover')
+    assert popover.is_visible()
+    original_size = page.viewport_size
+    page.set_viewport_size({'width': 800, 'height': 360})
+    page.wait_for_function("""() => {
+      const panel = document.getElementById('lighting-popover');
+      const rect = panel.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight
+        && panel.scrollWidth <= panel.clientWidth;
+    }""")
+    popover.get_by_label('Self-shadow strength').scroll_into_view_if_needed()
+    page.set_viewport_size(original_size)
     page.keyboard.press('Escape')
-    assert page.locator('#ao-popover').is_hidden()
+    assert page.locator('#lighting-popover').is_hidden()
 
     label = page.locator('.open-disabled-toggle')
-    assert label.is_visible() and 'Open disabled mod' in label.inner_text()
-    checkbox = page.locator('#open-disabled-mod')
+    assert label.is_visible()
+    checkbox = page.get_by_role('checkbox', name='Open disabled mod')
+    clear = page.get_by_role('button', name='Clear mod')
+    assert clear.evaluate('button => button.nextElementSibling.id') == 'open-mod-control'
+    assert clear.bounding_box()['x'] < page.locator('#open-btn').bounding_box()['x']
+    assert page.locator('#export-control').bounding_box()['x'] < label.bounding_box()['x']
+    assert page.locator('#mod-path').bounding_box()['width'] == 210
+    assert page.locator('#toolbar button:visible').evaluate_all(
+        'buttons => buttons.every(button => button.querySelector("svg") && button.getAttribute("aria-label"))')
     before = checkbox.is_checked()
-    label.locator('span').click()
+    label.click()
     assert checkbox.is_checked() != before
-    label.locator('span').click()
+    label.click()
     assert checkbox.is_checked() == before
 
     if page.locator('#weight-rig-panel').is_hidden():
@@ -1591,13 +1761,13 @@ def test_loose_part_apply_requires_confirmation_and_stages_complete_partition(vi
     rows.nth(0).click(button='right')
     merge = page.locator('[data-i18n="mesh.mergeLooseParts"]')
     assert merge.is_disabled()
-    assert merge.get_attribute('title') == 'Select at least 2 parts from the same mesh'
+    assert merge.get_attribute('data-tip') == 'Select at least 2 parts from the same mesh'
     page.keyboard.press('Escape')
     rows.nth(0).click()
     rows.nth(1).click(modifiers=['Shift'])
     rows.nth(0).click(button='right')
     assert merge.is_enabled()
-    assert merge.get_attribute('title') == ''
+    assert merge.get_attribute('data-tip') == ''
     page.keyboard.press('Escape')
     # Check the same component menu as its edit availability changes.
     page.evaluate('window.__editComponent = window.modViewer.activeMeshes[0].userData.componentDescriptor')
@@ -1616,17 +1786,17 @@ def test_loose_part_apply_requires_confirmation_and_stages_complete_partition(vi
         for state, key in zip(tools, ('applyMeshChanges', 'cancelMeshChanges')):
             action = page.locator(f'[data-i18n="mesh.{key}"]')
             assert action.is_disabled() == state['disabled'] is True
-            assert action.get_attribute('title') == reason
+            assert action.get_attribute('data-tip') == reason
             header = page.locator(f'[data-mesh-header-action="{state["id"]}"]').first
             assert header.is_disabled() == state['disabled']
-            assert header.get_attribute('title').endswith(reason)
+            assert header.get_attribute('data-tip').endswith(reason)
         page.keyboard.press('Escape')
         page.evaluate('([field, value]) => {window.__editComponent[field] = value;}', [field, not value])
     page.locator('.group-name').first.click(button='right')
     for key in ('applyMeshChanges', 'cancelMeshChanges'):
         action = page.locator(f'[data-i18n="mesh.{key}"]')
         assert action.is_enabled()
-        assert action.get_attribute('title') == ''
+        assert action.get_attribute('data-tip') == ''
     page.keyboard.press('Escape')
     page.keyboard.press('h')
     assert page.evaluate('window.modViewer.activeMeshes[0].userData.looseParts.every(part => !part.visible)')
@@ -1774,7 +1944,7 @@ def test_face_selection_cancel_and_apply_preserve_complete_authored_partition(vi
         page.mouse.click(*point, button='right')
         apply = page.locator('[data-i18n="mesh.applySelection"]')
         assert apply.is_disabled()
-        assert apply.get_attribute('title') == 'Select one or more faces first'
+        assert apply.get_attribute('data-tip') == 'Select one or more faces first'
         page.keyboard.press('Escape')
         # Escape closes the context menu and ends face selection; start again.
         page.locator('.draw-item').first.click(button='right')
@@ -1792,7 +1962,7 @@ def test_face_selection_cancel_and_apply_preserve_complete_authored_partition(vi
         page.mouse.click(*point, button='right')
         assert page.locator('[data-i18n="mesh.applySelection"]').is_visible()
         assert apply.is_enabled()
-        assert apply.get_attribute('title') == ''
+        assert apply.get_attribute('data-tip') == ''
         assert page.locator('[data-i18n="mesh.cancelSelection"]').is_visible()
         assert header_apply.is_enabled()
         page.locator(f'.draw-item [data-mesh-header-action="{action}"]').click()
@@ -1842,7 +2012,7 @@ def test_face_selection_modes_combine_clicks_and_rectangles_only_while_editing(v
         '#icon-selection-set', '#icon-selection-extend', '#icon-selection-subtract',
         '#icon-selection-difference', '#icon-selection-intersect']
     assert all(buttons.nth(index).inner_text() == '' for index in range(5))
-    assert buttons.first.get_attribute('title') == 'Mode: Set'
+    assert buttons.first.get_attribute('data-tip') == 'Mode: Set'
     assert page.locator('.inspector-selection-mode').count() == 0
     page.locator('#controls-tab').click()
     assert page.locator('#inspector-panel').is_hidden()
@@ -2171,7 +2341,7 @@ def test_inspector_header_icons_and_isolation_menus_share_selection(viewer):
     rows.nth(3).locator('.mesh-state-btn').click()
     rows.nth(0).click()
     heading = page.locator('.inspector-heading')
-    assert heading.locator('h3').get_attribute('title') == label.strip()
+    assert heading.locator('h3').get_attribute('data-tip') == label.strip()
     assert heading.locator('[data-mesh-edit-action="isolate"]').count() == 0
     assert page.locator('.inspector-mesh-edit-section button').count() == 0
     rows.nth(1).click(modifiers=['Control'])
@@ -2234,8 +2404,8 @@ def test_inspector_header_icons_and_isolation_menus_share_selection(viewer):
         button = icons.nth(index)
         assert button.inner_text() == ''
         assert button.get_attribute('aria-label')
-        assert button.get_attribute('title').startswith(button.get_attribute('aria-label'))
-    assert 'Select one or more faces first' in icons.first.get_attribute('title')
+        assert button.get_attribute('data-tip').startswith(button.get_attribute('aria-label'))
+    assert 'Select one or more faces first' in icons.first.get_attribute('data-tip')
     for width in (1280, 960):
         page.set_viewport_size({'width': width, 'height': 900})
         bounds = heading.locator('button').evaluate_all("""buttons => buttons.map(button => {
@@ -2445,7 +2615,7 @@ def test_component_history_icons_and_shortcuts_respect_editing_context(viewer):
     assert cancel.get_attribute('aria-label') == 'Cancel Mesh Changes'
     assert undo.get_attribute('aria-keyshortcuts') == 'Control+Z'
     assert undo.get_attribute('aria-label') == 'Undo'
-    assert redo.get_attribute('title') == 'Redo (Ctrl+Y)'
+    assert redo.get_attribute('data-tip') == 'Redo (Ctrl+Y)'
     assert undo.locator('use').get_attribute('href') == '#icon-undo'
     assert redo.locator('use').get_attribute('href') == '#icon-redo'
     assert page.locator('.group-hdr').nth(1).locator('.mesh-history-actions').is_hidden()

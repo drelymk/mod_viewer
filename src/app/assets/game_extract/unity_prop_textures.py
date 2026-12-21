@@ -14,11 +14,13 @@ import json
 from pathlib import Path
 import zlib
 
+from app.assets.metadata import entries
+from app.assets.texture_rows import row_role
+
 from . import unity_dds, unity_index
 from .runtime import ExtractionCancelled, check_cancelled
 
-# Captured hash.json role names -> viewer texture roles extraction can prove byte-exactly.
-CAPTURED_ROLES = {"Diffuse": "diffuse", "LightMap": "light_map", "MaterialMap": "material_map"}
+CAPTURED_ROLES = frozenset({"diffuse", "light_map", "material_map"})
 MAX_TEXTURE_READS = 192
 MAX_RENDERERS = 8
 MAX_COPIES = 4
@@ -268,15 +270,16 @@ def _captured_payloads(asset, part):
     """Top-mip bytes digest -> viewer role for one captured part's DDS textures."""
     try:
         data = json.loads((asset / part["metadata_file"]).read_text(encoding="utf-8-sig"))
-        components = data["components"] if isinstance(data, dict) else data
-        groups = components[part["metadata_entry"]].get("texture_hashes") or []
+        component = entries(data)[part["metadata_entry"]]
+        groups = component.get("texture_hashes", component.get("textureHashes")) or []
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
         return {}
     folder = (asset / part["metadata_file"]).parent
     result = {}
     for group in groups if isinstance(groups, list) else []:
         for item in group if isinstance(group, list) else []:
-            if not isinstance(item, list) or len(item) != 4 or item[0] not in CAPTURED_ROLES or item[1] != ".dds":
+            role = row_role(item)
+            if role not in CAPTURED_ROLES or len(item) < 4 or item[1] != ".dds" or not isinstance(item[3], str):
                 continue
             try:
                 raw = (folder / Path(str(item[3])).name).read_bytes()
@@ -284,7 +287,7 @@ def _captured_payloads(asset, part):
                 continue
             payload = unity_dds.top_mip(raw)
             if payload is not None:
-                result[hashlib.sha256(payload).hexdigest()] = CAPTURED_ROLES[item[0]]
+                result[hashlib.sha256(payload).hexdigest()] = role
     return result
 
 

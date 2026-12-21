@@ -225,7 +225,7 @@ def test_present_state_does_not_build_geometry(
     context = snapshot_context(str(tmp_path), [str(ini_path)])
 
     monkeypatch.setattr(
-        "app.mods.controls.build_mesh_semantics",
+        "app.mods.load_modules.default.build_mesh_semantics",
         lambda *args, **kwargs: (_ for _ in ()).throw(
             AssertionError("PRESENT reads must not build mesh semantics")),
     )
@@ -266,7 +266,7 @@ def test_control_state_does_not_build_geometry(
             "var": "Input01", "value": "1", "negate": False,
         }]]}}
 
-    monkeypatch.setattr("app.mods.controls.build_mesh_semantics", build_semantics)
+    monkeypatch.setattr("app.mods.load_modules.default.build_mesh_semantics", build_semantics)
 
     result = load_control_state(
         context, active_mesh_keys={"Component01-1"},

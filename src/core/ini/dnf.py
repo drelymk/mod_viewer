@@ -202,10 +202,18 @@ def guard_fully_traceable(content, alias_map):
     return True
 
 
+def _clause_key(c):
+    """Hashable clause identity; equal exactly when the clause dicts are."""
+    return c["var"], c["value"], c["negate"]
+
+
 def dnf_or(a, b):
     out = list(a)
+    keys = {tuple(map(_clause_key, g)) for g in out}
     for g in b:
-        if g not in out:
+        key = tuple(map(_clause_key, g))
+        if key not in keys:
+            keys.add(key)
             out.append(g)
     return out if len(out) <= _MAX_DNF_GROUPS else DNF_TRUE
 
@@ -233,28 +241,69 @@ def _simplify_group(group):
 def dnf_and(a, b):
     if len(a) * len(b) > _MAX_DNF_GROUPS:
         return DNF_TRUE
+    # Hashable clause keys replace list membership on dicts; the merged
+    # groups, their order and the simplification are unchanged.
+    keys_b = [list(map(_clause_key, gb)) for gb in b]
     out: list = []
+    seen = set()
     for ga in a:
-        for gb in b:
+        keys_a = set(map(_clause_key, ga))
+        for gb, kb in zip(b, keys_b):
             merged = list(ga)
-            for c in gb:
-                if c not in merged:
+            present = set(keys_a)
+            for c, key in zip(gb, kb):
+                if key not in present:
+                    present.add(key)
                     merged.append(c)
             merged = _simplify_group(merged)
-            if merged not in out:
+            key = tuple(map(_clause_key, merged))
+            if key not in seen:
+                seen.add(key)
                 out.append(merged)
     return out
+
+
+def _dnf_not_extend(negated, groups):
+    """Continue ``dnf_not``'s fold: ``dnf_not(a + groups)`` equals
+    ``_dnf_not_extend(dnf_not(a), groups)``."""
+    result = negated
+    for group in groups:
+        neg_group = [[{"var": c["var"], "value": c["value"], "negate": not c["negate"]}]
+                     for c in group]
+        result = dnf_and(result, neg_group)
+    return result
 
 
 def dnf_not(dnf):
     """NOT of a DNF, via De Morgan: NOT(g1 OR g2) == NOT(g1) AND NOT(g2),
     and NOT(c1 AND c2) == (NOT c1) OR (NOT c2)."""
-    result = DNF_TRUE
-    for group in dnf:
-        neg_group = [[{"var": c["var"], "value": c["value"], "negate": not c["negate"]}]
-                     for c in group]
-        result = dnf_and(result, neg_group)
-    return result
+    return _dnf_not_extend(DNF_TRUE, dnf)
+
+
+def open_branch(branch):
+    """Start an ``if`` frame whose later branches negate earlier ones."""
+    return {"cur": branch, "seen": branch, "not_seen": None}
+
+
+def next_branch(frame, branch=None):
+    """Advance ``frame`` to an ``elif branch`` (or ``else`` without one).
+
+    The negation of the earlier branches is kept and extended, so an elif
+    chain costs one negation per branch instead of re-negating every earlier
+    branch. The result equals ``dnf_and(dnf_not(seen), branch)`` exactly.
+    """
+    not_seen = frame["not_seen"]
+    if not_seen is None:
+        not_seen = frame["not_seen"] = dnf_not(frame["seen"])
+    if branch is None:
+        frame["cur"] = not_seen
+        return
+    frame["cur"] = dnf_and(not_seen, branch)
+    seen = frame["seen"]
+    merged = dnf_or(seen, branch)
+    frame["not_seen"] = (dnf_not(merged) if merged is DNF_TRUE else
+                         _dnf_not_extend(not_seen, merged[len(seen):]))
+    frame["seen"] = merged
 
 
 def _atom_to_dnf(atom, alias_map):

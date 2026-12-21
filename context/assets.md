@@ -5,6 +5,8 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
 
 ## Index and previews
 
+- An empty registered Asset Folder has a ready index with zero Assets. It can
+  be edited or rebuilt before any Assets are added.
 - Index Assets from metadata only. Heavy geometry/textures load only for explicit
   indexed-Asset loading, the missing-original-parts action, or the saved opt-in to
   restore missing parts after a successful mod load. Read geometry-object metadata
@@ -48,14 +50,16 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
   There is no separate assignment JSON. Store metadata-relative image references
   and explicit role clears; keep captured native hashes for the same file, never
   copy a role's old hash to a new file and never fabricate hashes.
-- WWMI texture rows are `[slot_label, ext, hash, file(, role)]`: the permanent
+- Asset texture rows in `hash.json` and `Metadata.json` are
+  `[slot_label, ext, hash, file(, role)]`. The permanent
   slot label first (`TextureSlotNN`, `...VariantNNN` for other passes,
   `TextureExtraNN` for a chosen file never captured), the optional role last.
   Extraction sets a role only where it proves one; a save moves the role onto the
   row holding the chosen file (a unique primary-pass row, else an extra row that
   claims no slot) and never renames, reorders or drops a captured row. Authored
-  roles with no marker row are explicit clears. Read old role-first rows through
-  `texture_rows.canonical_rows`; GIMI/ZZMI rows keep role labels.
+  roles with no marker row are explicit clears. Legacy role-first rows remain
+  readable and are converted when their range is edited. Legacy hash Assets
+  keep unresolved slot identities and can still resolve hash-only references.
 - Only manual diffuse overrides and manually edited roles on independent
   texture-run owners are edits; inherited rendered changes, unavailable textures
   and rendered nulls never author metadata. Preserve unassigned images, geometry,
@@ -84,6 +88,12 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
   hashes never establish component identity. Once one Asset is uniquely selected,
   explicit skips also cover its matching ranges alongside auxiliary VB bindings,
   but those hashes cannot select a different Asset.
+- Restored parts take the mod's texture rules for their original component through the
+  exact-draw path: unconditional role bindings of a geometry-free override and every
+  INI's Asset-texture-hash (`this =`) overrides, authored outranking hash, conditions
+  kept as variants. Fill reuses the load's texture rules only at the same
+  edit-session revision and INI path list; otherwise it analyses again. Differing files for one role and a non-diffuse hash several
+  restored parts carry keep the Asset texture.
 - Filling needs one unique Asset, keeps component/range provenance and is
   session-only (removed on reload/switch). Asset fill in mods is preview-only;
   direct Asset previews never fill.
@@ -110,3 +120,19 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
   leave native Eyes untouched, use no character offsets. Selective loads may read
   alignment dependencies without emitting them. Eye-surface refinement may use a
   bounded spatial index but must equal exhaustive search.
+
+## Optional native material evidence
+
+GIMI game extraction stages `Materials.json` alongside the other transactional outputs. See
+`game_extract/gi_materials.py` and `material_evidence.py`. Require the proven avatar and
+component, agreement across matching mesh sections and routed renderers, and the same
+unique primary pass selection as opacity. Keep native property names, switches, texture
+fingerprints and unresolved slots, source identities, capture hashes and geometry evidence.
+Successful extraction with no usable records replaces old evidence with an empty table.
+The file is optional, bounded, versioned and contains no file authority. Missing or invalid
+evidence leaves the existing preview available. No capture-only inference from names.
+Asset Fill may retain a proven primary texture under a replacement key only when its
+registered DDS top mip matches the cached original format, dimensions and content.
+For proven replacement faces and irises, auxiliary textures must already be registered under
+the matched Asset metadata directory and match the native fingerprints. The mod's
+active primary bindings must independently pass the usual proof.

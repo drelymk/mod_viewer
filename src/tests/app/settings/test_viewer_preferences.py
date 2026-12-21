@@ -17,15 +17,18 @@ def test_viewer_preferences_explicit_lifecycle_preserves_other_config(tmp_path):
         "version": 1, "modFolders": [], "panelOpacity": 35, "language": "ja",
         "assetFolders": [{"name": "Library", "enabled": True}],
     }
-    filename.write_text(json.dumps(original), encoding="utf-8")
+    legacy = {**original, "viewerPreferences": {"ambientOcclusion": 0.5, "toonShading": True}}
+    filename.write_text(json.dumps(legacy), encoding="utf-8")
     assert viewer_preferences.load_preferences(filename) == {}
     settings = {
         "environment": "sunset", "wireframe": True, "outlines": True,
-        "ambientOcclusion": 0.4, "bloom": True, "glossy": 73,
-        "toonShading": True, "grid": False, "smoothShading": False,
+        "ambientFill": 40, "cameraFill": 50, "warmth": 65, "shadowTint": 130,
+        "diffuseWrap": 75, "selfShadow": 25, "bloom": True, "glossy": 73,
+        "highlightCompression": 200, "grid": False, "smoothShading": False,
+        "environmentLight": True,
         "textureMode": "diffuse", "keyLightIntensity": 0.75,
         "navigationGizmo": False, "autoRestoreMissingAssetParts": True,
-        "panelAutoHide": True, "panelOpacity": 0, "language": "es",
+        "panelAutoHide": True, "ambientMotion": True, "panelOpacity": 0, "language": "es",
         "autoLoadWeight": True, "autoLoadRig": False, "autoLoadAnimation": True,
         "leftDockWidth": 400, "rightDockWidth": 500,
     }
@@ -38,11 +41,12 @@ def test_viewer_preferences_explicit_lifecycle_preserves_other_config(tmp_path):
 
     defaults = {
         "environment": "default", "wireframe": False, "outlines": False,
-        "ambientOcclusion": 0, "bloom": False, "glossy": 0,
-        "toonShading": False, "grid": True, "smoothShading": True,
-        "textureMode": "all", "keyLightIntensity": 1,
+        "ambientFill": 100, "cameraFill": 100, "warmth": 0, "shadowTint": 100,
+        "diffuseWrap": 28, "selfShadow": 62, "bloom": False, "glossy": 0,
+        "highlightCompression": 100, "grid": True, "smoothShading": True,
+        "textureMode": "all", "keyLightIntensity": 1, "environmentLight": False,
         "navigationGizmo": True, "autoRestoreMissingAssetParts": False,
-        "panelAutoHide": False, "panelOpacity": 58, "language": "en",
+        "panelAutoHide": False, "ambientMotion": False, "panelOpacity": 58, "language": "en",
         "autoLoadWeight": False, "autoLoadRig": False, "autoLoadAnimation": False,
         "leftDockWidth": 338, "rightDockWidth": 316,
     }
@@ -111,10 +115,11 @@ def test_legacy_auto_load_weight_rig_migrates_to_split_preferences(tmp_path):
     {"autoLoadRig": "true"}, {"autoLoadRig": 1},
     {"autoLoadAnimation": "true"}, {"autoLoadAnimation": 1},
     {"environment": "unknown"}, {"textureMode": "unknown"},
-    {"ambientOcclusion": True}, {"ambientOcclusion": -0.1},
-    {"ambientOcclusion": 1.1}, {"keyLightIntensity": 1.6},
+    {"ambientFill": True}, {"diffuseWrap": -1}, {"shadowTint": 201},
+    {"warmth": 101}, {"selfShadow": 101}, {"cameraFill": 0.5}, {"keyLightIntensity": 1.6},
     {"keyLightIntensity": float("nan")}, {"keyLightIntensity": float("inf")},
     {"keyLightIntensity": 10 ** 1000},
+    {"environmentLight": 1}, {"environmentLight": "true"},
     {"glossy": -1}, {"glossy": 101}, {"glossy": float("nan")},
     {"leftDockWidth": 269}, {"leftDockWidth": 691}, {"leftDockWidth": 300.5},
     {"rightDockWidth": True}, {"rightDockWidth": "316"}, {"rightDockWidth": 259},

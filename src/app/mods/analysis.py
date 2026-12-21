@@ -4,6 +4,7 @@ import os
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import partial
 
 from core.geometry.semantics import deduplicate_draws
 from core.editing.present import SECTION_NAME as PRESENT_SECTION
@@ -12,6 +13,7 @@ from core.ini.document import IniDocument
 from core.ini.snapshot import IniRecord, ModIniSnapshot
 from core.ini.draw_scan import gating_var_names
 from core.ini.menu import extract_controller_toggles
+from core.ini.simulation import namespaced_initial_globals
 from core.ini.skeleton_programs import pixel_draw_lists
 from core.ini.sections import (canonical_var_names, extract_ini_namespace,
                                extract_resources, sections_from_document)
@@ -23,6 +25,8 @@ from core.games.formats import enabled_handlers, enabled_unformatted_blend
 from core.materials.game_profile import (
     GameDetection, collect_game_evidence, resolve_game_detection)
 from core.mod_source import DirectoryModSource
+
+from app.mods import load_modules
 
 
 _DIRECT_FORWARD_RE = re.compile(
@@ -50,6 +54,7 @@ class ParsedModAnalysis:
     animation_control_vars: set = field(default_factory=set)
     resource_files: list = field(default_factory=list)
     texture_override_indexes: list = field(default_factory=list)
+    component_texture_bindings: list = field(default_factory=list)
     draw_diagnostics: list = field(default_factory=list)
 
     def __iter__(self):
@@ -339,9 +344,47 @@ def _sibling_pixel_draw_lists(ini_records, namespace_targets):
     return frozenset(names)
 
 
+def _mod_globals(entries):
+    entries = list(entries)
+    counts = Counter((namespace or "").casefold() for namespace, _ in entries)
+    result = {}
+    for namespace, sections in entries:
+        if counts[(namespace or "").casefold()] == 1:
+            result.update(namespaced_initial_globals(namespace, sections))
+    return result
+
+
+def _detect_game(section_maps):
+    game_evidence, runtime_evidence, texture_api_evidence = [], [], []
+    for sections in section_maps:
+        game, runtime, texture_api = collect_game_evidence(sections)
+        game_evidence.extend(game)
+        runtime_evidence.extend(runtime)
+        texture_api_evidence.extend(texture_api)
+    return resolve_game_detection(game_evidence, runtime_evidence, texture_api_evidence)
+
+
+def _bind_toggle_discovery(detection, entries, module_id=None):
+    module = (load_modules.module("toggle_discovery", module_id) if module_id
+              else load_modules.resolve(detection, "toggle_discovery"))
+    return partial(module.discover, mod_globals=_mod_globals(entries))
+
+
+def toggle_discovery_for_documents(documents):
+    """Bind the detected game's discovery to the current staged globals."""
+    entries = [(extract_ini_namespace(document=doc), sections_from_document(doc))
+               for doc in documents]
+    detection = _detect_game(sections for _, sections in entries)
+    return _bind_toggle_discovery(detection, entries)
+
+
 def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
-                     documents=None, source=None):
-    """Aggregate separate INI records into one mod semantic model."""
+                     documents=None, source=None, toggle_discovery_id=None):
+    """Aggregate separate INI records into one mod semantic model.
+
+    ``toggle_discovery_id`` explicitly selects a toggle discovery module;
+    None uses the one the game profile selects.
+    """
     snapshot = (ini_paths if isinstance(ini_paths, ModIniSnapshot) else
                 build_mod_ini_snapshot(ini_paths, folder_path, documents,
                                        overrides, source))
@@ -354,6 +397,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
     animation_control_vars = set()
     resource_files = []
     texture_override_indexes = []
+    component_texture_bindings = []
     draw_diagnostics = []
     geometry_owners = {}
     ini_records = [{
@@ -417,15 +461,12 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
     seen_labels = {}
     # Detection runs once over every INI before any per-INI analysis, so the
     # enabled handlers are known before the first INI is analyzed.
-    game_evidence, runtime_evidence, texture_api_evidence = [], [], []
-    for record in ini_records:
-        game, runtime, texture_api = collect_game_evidence(record["sections"])
-        game_evidence.extend(game)
-        runtime_evidence.extend(runtime)
-        texture_api_evidence.extend(texture_api)
-    detection = resolve_game_detection(game_evidence, runtime_evidence, texture_api_evidence)
+    detection = _detect_game(record["sections"] for record in ini_records)
     handlers = enabled_handlers(detection)
     unformatted_blend = enabled_unformatted_blend(detection)
+    discovery = _bind_toggle_discovery(
+        detection, ((record["namespace"], record["sections"]) for record in ini_records),
+        toggle_discovery_id)
 
     for record in ini_records:
         ini_path = record["ini_path"]
@@ -441,7 +482,8 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
             qualified_vars=qualified_vars,
             canonical_vars=record["canonical_vars"], resource_source=resource_source,
             external_neutral=external_neutral, handlers=handlers,
-            unformatted_blend=unformatted_blend)
+            unformatted_blend=unformatted_blend,
+            toggle_discovery=discovery)
         compute = discover_compute_animations(
             secs, resources, mod_dir=folder_path, ini_path=ini_path,
             source=source, var_prefix=var_prefix,
@@ -472,6 +514,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
             info["filename"] for info in analysis.resources.values()
             if info.get("filename"))
         texture_override_indexes.append(analysis.texture_override_index)
+        component_texture_bindings.extend(analysis.component_texture_bindings)
         draw_diagnostics.extend(analysis.draw_diagnostics)
         ini_groups = analysis.draw_groups
         identity_source = _ini_rel(ini_path, folder_path, source=source)
@@ -667,6 +710,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
         animation_control_vars=animation_control_vars,
         resource_files=list(dict.fromkeys(resource_files)),
         texture_override_indexes=texture_override_indexes,
+        component_texture_bindings=component_texture_bindings,
         draw_diagnostics=draw_diagnostics,
     )
 

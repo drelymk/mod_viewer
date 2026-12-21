@@ -10,6 +10,7 @@ Rules every game backend follows. Per-game proof lives in
 - Extraction is an explicit action on an indexed Asset, kept off ordinary load and
   index paths. Native game-picker grants are opaque tokens independent of
   Mod/Asset folder access, carry the game kind and never cross games.
+- Try profile install candidates in order, then the selected directory itself for Unreal. Keep Unity block prefixes and NTE base/patch directory order in sync with the pinned native readers. Search roots only select candidates. Archive rules and object proofs stay in the adapters.
 - Pin and verify the native runtime and run it with argument arrays and hidden
   consoles. Helpers are built from pinned parser revisions with locked build
   dependencies and verified runtime file hashes; never download executable code,
@@ -45,6 +46,9 @@ Rules every game backend follows. Per-game proof lives in
 - Adapters own validation, native clients, indexing and package building; the
   shared bridge owns authorization, jobs and atomic installation.
 - Genshin and ZZZ share the Unity pipeline (`unity_*` modules); `zzz_*`/`gi_*` hold only game-specific layout, index rules and proofs.
+- Unreal games (WuWa, NTE) share `pipeline.build`; each game's `Layout` (`wuwa_layout`, `nte_layout`) holds its package roots,
+  flags and stage hooks (`physics_bones`, `extract_props`). The shared pipeline imports no game's stage module and has
+  no default layout. `backends._ADAPTERS` must equal core `ASSET_EXTRACTION_BACKENDS` (checked at import).
 - Unreal games (WuWa, NTE) reuse an original's clips for a skin whose mesh declares the original's Skeleton: its folder
   differs from the mesh's (`skin_reuse.borrows`). Such a skin installs its rig, morph targets and a pointer to the
   extracted original of the same Asset Folder (`skin_reuse.indexed_assets`), as in [game-extract-nte.md](game-extract-nte.md);

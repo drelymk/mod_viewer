@@ -5,7 +5,6 @@ import {
   controls,
   renderer,
   scene,
-  getAmbientOcclusionStrength,
   getBloomEnabled,
   getEnvironmentPreset,
   getRenderCount,
@@ -14,7 +13,6 @@ import {
   resetView,
   rotateModelHorizontalQuarterTurn,
   rotateModelQuarterTurn,
-  setAmbientOcclusionStrength,
   setBloomAvailable,
   setBloomEnabled,
   setBloomSuppressedByDebug,
@@ -40,6 +38,7 @@ import { alertDialog } from './ui/dialogs.js';
 import { LANGUAGE_CHANGED, t } from './i18n/index.js';
 import { getOutlineState as getMeshOutlineState, setOutlineSuppressedByDebug } from './scene/outline-renderer.js';
 import {
+  clearCurrentSource,
   displayMeshPayload as displayMeshPayloadFlow,
   exportChanges as exportChangesFlow,
   openMod as openModFlow,
@@ -65,6 +64,7 @@ import { initEnvironmentControl, initToolPopovers, initToolbarOverflow } from '.
 import { initPanelCollapse } from './ui/panel-utils.js';
 import { initViewerPreferences } from './ui/viewer-preferences.js';
 import { initSettingsDialog } from './ui/settings.js';
+import { initTooltips } from './ui/tooltip.js';
 import { initAnimationPlayback } from './ui/animation-playback.js';
 import { initPersistenceFeedback } from './ui/persistence-feedback.js';
 
@@ -325,12 +325,13 @@ function syncBloomControl() {
   const label = available
     ? t('render.emissionBloom', { state: enabled ? t('common.on') : t('common.off') })
     : t('render.bloomUnavailable');
-  button.title = label;
+  button.dataset.tip = label;
   button.setAttribute('aria-label', label);
   return enabled;
 }
 
 initToolbarOverflow();
+initTooltips();
 initSettingsDialog();
 initOpenModMenu();
 initExportMenu();
@@ -346,6 +347,7 @@ rendererReady.then(async (ready) => {
   }
 
   $('open-btn').addEventListener('click', openMod);
+  $('clear-mod-btn').addEventListener('click', clearCurrentSource);
   $('open-menu-btn').disabled = false;
   $('export-btn').addEventListener('click', exportChanges);
   $('asset-fill-btn').addEventListener('click', (event) => {
@@ -363,6 +365,7 @@ rendererReady.then(async (ready) => {
     'mod-viewer-mod-loaded',
     'mod-viewer-asset-load-started',
     'mod-viewer-asset-loaded',
+    'mod-viewer-source-cleared',
     'mod-viewer-mesh-state-changed',
   ]) {
     window.addEventListener(eventName, syncBloomControl);
@@ -409,6 +412,10 @@ rendererReady.then(async (ready) => {
     onRegistryChanged: updateEmptyFolderAction,
   });
   const assetFolderPanel = initAssetFolderPanel({ switchAsset, getCurrentSource: () => viewerState.currentSource });
+  window.addEventListener('mod-viewer-source-cleared', () => {
+    modFolderPanel.setActivePath(null);
+    assetFolderPanel.setActivePath(null);
+  });
   $('empty-open-btn').disabled = false;
   emptyFolderAction.disabled = false;
   $('empty-open-btn').addEventListener('click', openMod);
@@ -433,7 +440,6 @@ rendererReady.then(async (ready) => {
       profileId: mesh?.userData.materialProfileId,
       profile: mesh?.userData.materialProfile,
       materialIdDecoder: game?.profile?.material_id_decoder || null,
-      directShadowModel: game?.profile?.direct_shadow_model || null,
       directSpecularModel: game?.profile?.direct_specular_model || null,
       hasMaterialId: !!game?.hasMaterialId,
       hasSpecularArea: !!game?.hasSpecularArea,
@@ -482,12 +488,6 @@ rendererReady.then(async (ready) => {
     activeMeshes,
     setEnvironmentPreset: applyEnvironmentPreset,
     getEnvironmentPreset,
-    getAmbientOcclusionStrength,
-    setAmbientOcclusionStrength: (value) => {
-      const changed = setAmbientOcclusionStrength(value);
-      syncToolControls();
-      return changed;
-    },
     getBloomEnabled,
     setBloomEnabled: (value) => {
       const changed = setBloomEnabled(value);

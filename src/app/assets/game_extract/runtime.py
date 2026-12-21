@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 from stat import S_ISREG
 import subprocess
@@ -14,9 +15,11 @@ from .bundle import runtime_directory
 
 EXTRACTION = "wuwa"  # game-folder extraction id; also the persisted report `game`
 PARSER_COMMIT = "cb909733773daea9015a67f6955d6f2ec24d3629"
-VERSION = "direct-13-" + PARSER_COMMIT[:12]
+VERSION = "direct-15-" + PARSER_COMMIT[:12]
 # Helper changes that leave discovery metadata unchanged keep existing game indexes valid.
 INDEX_VERSION = "direct-4-" + PARSER_COMMIT[:12]
+# Every game's packages appear under this virtual prefix, whatever the archive mount root is.
+VIRTUAL_PREFIX = "Client/Content/"
 MAX_RESPONSE = 32 * 1024 * 1024
 MAX_EXPORT_BYTES = 160 * 1024 * 1024
 MAX_WORK_BYTES = 4 * 1024 ** 3
@@ -82,20 +85,32 @@ def ensure_runtime(cancel, bundle=None):
     return executable
 
 
-def find_paks(game_folder):
+def package_root(backend, key):
+    return VIRTUAL_PREFIX + extraction_profile(backend).asset.extraction_paths[key]
+
+
+def install_candidates(game_folder, paths):
+    """Try profile descendants in order, then the directly selected directory."""
     requested = Path(game_folder).absolute()
     root = requested.resolve()
     if requested != root:
         raise ValueError("The selected game folder changed. Choose it again through the native picker.")
-    candidates = [root / "Client" / "Content" / "Paks", root / "Content" / "Paks", root]
-    for candidate in candidates:
+    for path in (*paths, "."):
+        candidate = root / path
         if candidate.is_dir() and candidate.resolve().is_relative_to(root):
-            archives = [p for p in candidate.iterdir() if p.suffix.lower() in (".pak", ".utoc") and p.is_file()]
-            if any(not p.resolve().is_relative_to(root) for p in archives):
-                raise ValueError("Game archives must remain inside the selected game folder.")
-            if archives:
-                return candidate
-    raise ValueError(f"Choose the {extraction_profile(EXTRACTION).label} game folder containing Client/Content/Paks, or the Paks folder itself.")
+            yield root, candidate
+
+
+def find_paks(game_folder):
+    profile = extraction_profile(EXTRACTION)
+    paths = profile.asset.extraction_paths["paks_candidates"]
+    for root, candidate in install_candidates(game_folder, paths):
+        archives = [p for p in candidate.iterdir() if p.suffix.lower() in (".pak", ".utoc") and p.is_file()]
+        if any(not p.resolve().is_relative_to(root) for p in archives):
+            raise ValueError("Game archives must remain inside the selected game folder.")
+        if archives:
+            return candidate
+    raise ValueError(f"Choose the {profile.label} game folder containing {paths[0]}, or the Paks folder itself.")
 
 
 class Client:
@@ -125,17 +140,24 @@ class Client:
 
     def _check_output_budget(self):
         total = 0
-        for file in self.work.rglob("*"):
-            check_cancelled(self.cancel)
-            try:
-                info = file.stat()
-            except FileNotFoundError:
-                continue  # The helper atomically renames response files while running.
-            if S_ISREG(info.st_mode):
-                size = info.st_size
-                total += size
-                if size > MAX_EXPORT_BYTES or total > MAX_WORK_BYTES:
-                    raise ValueError("Native game exports exceeded the temporary output budget; existing Asset files were preserved.")
+        # Windows directory entries already carry file sizes. Read fresh entries on every poll.
+        pending = [os.fspath(self.work)]
+        while pending:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    check_cancelled(self.cancel)
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(entry.path)
+                            continue
+                        info = entry.stat()
+                    except FileNotFoundError:
+                        continue  # The helper atomically renames response files while running.
+                    if S_ISREG(info.st_mode):
+                        total += info.st_size
+                        if info.st_size > MAX_EXPORT_BYTES or total > MAX_WORK_BYTES:
+                            raise ValueError("Native game exports exceeded the temporary output budget; "
+                                             "existing Asset files were preserved.")
 
     def call(self, operation, *, timeout=600, **arguments):
         check_cancelled(self.cancel)
@@ -189,7 +211,7 @@ class Client:
         if result.get("truncated"):
             raise SearchTruncated("The game search is too broad. Use a more specific character name.")
         packages = [row["path"] for row in result.get("results", [])]
-        if any(not isinstance(package, str) or not package.startswith("Client/Content/") for package in packages):
+        if any(not isinstance(package, str) or not package.startswith(VIRTUAL_PREFIX) for package in packages):
             raise ValueError("The game search returned unsupported package identities.")
         return packages
 

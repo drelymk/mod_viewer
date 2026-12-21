@@ -26,15 +26,20 @@ import {
   tintHexFromRgb,
   tintRgbFromHex,
 } from './color-adjustment.js';
+import { lighting } from './character-lighting.js';
+import { bindIris, irisLighting } from './iris.js';
+import { headLightDirection } from './face-frame.js';
 import { SOLID_ALPHA, blendPlan, normalizeBlend } from './blend-state.js';
 import {
   abs,
+  cameraViewMatrix,
   clamp,
   color,
   diffuseColor,
   floor,
   float,
   Fn,
+  fwidth,
   ior,
   materialIOR,
   materialSpecularColor,
@@ -56,6 +61,7 @@ import {
   uniform,
   uv,
   userData,
+  vec2,
   vec3,
   vec4,
 } from 'three/tsl';
@@ -96,6 +102,13 @@ const NORMAL_PLACEHOLDER = createPlaceholder('normal', [128, 128, 255, 255], NoC
 const PACKED_PLACEHOLDER = createPlaceholder('packed', [0, 0, 0, 255], NoColorSpace);
 
 const PLACEHOLDERS = Object.freeze({
+  _EyeMaskWithMatcap: createPlaceholder('iris-mask', [0, 0, 0, 0], NoColorSpace),
+  ...Object.fromEntries(
+    ['_BaseMatcapTex', '_ParallaxLayer1Tex', '_ParallaxLayer2Tex', '_ParallaxLayer3Tex'].map((slot) => [
+      slot,
+      createPlaceholder(slot, [0, 0, 0, 0], SRGBColorSpace),
+    ]),
+  ),
   diffuse: DIFFUSE_PLACEHOLDER,
   normal_map: NORMAL_PLACEHOLDER,
   normal_data: PACKED_PLACEHOLDER,
@@ -103,6 +116,9 @@ const PLACEHOLDERS = Object.freeze({
   material_map: PACKED_PLACEHOLDER,
   emission_map: PACKED_PLACEHOLDER,
   opacity_map: PACKED_PLACEHOLDER,
+  // Keep the mirrored sampler distinct from other packed inputs even
+  // when the first shader build precedes the lazy texture request.
+  face_sdf: createPlaceholder('face-sdf', [0, 0, 0, 0], NoColorSpace),
 });
 
 function validRef(ref) {
@@ -228,12 +244,13 @@ function createSpecularResponseNode(profile, bindings) {
     : response;
 }
 
-function createMaterialIdNode(profile, bindings) {
+function createMaterialIdNode(profile, bindings, packed) {
   const ref = profile?.material_id;
   if (!validRef(ref) || profile?.material_id_decoder !== 'five_region_scalar') {
     return float(0);
   }
-  const raw = channelNode(ref, bindings);
+  const standard = channelNode(ref, bindings);
+  const raw = packed ? packed.normalId.select(bindings.normal_map.textureNode.b, standard) : standard;
   // The inclusive/exclusive comparisons mirror HoyoToon's sequential
   // assignments: later overlapping regions own the exact .40/.80 edges.
   return raw
@@ -248,7 +265,7 @@ function createSpecularAreaNode(profile, bindings) {
   return validRef(profile?.specular_area) ? enabledChannelNode(profile.specular_area, bindings, 1) : float(1);
 }
 
-function createProfileNormalNode(profile, bindings, normalScaleNode, fallbackNormal) {
+function createProfileNormalNode(profile, bindings, normalScaleNode, fallbackNormal, packed) {
   const xy = profileNormalXY(profile);
   let hasNormal;
   let mappedNormal;
@@ -268,7 +285,12 @@ function createProfileNormalNode(profile, bindings, normalScaleNode, fallbackNor
     // Both branches use the face direction. Initialize it before the normal
     // map branch so a disabled map cannot leave the fallback normal at zero.
     const geometryNormal = fallbackNormal.toVar();
-    return hasNormal.select(mappedNormal, geometryNormal);
+    const normal = hasNormal.select(mappedNormal, geometryNormal);
+    if (!packed) return normal;
+    // Keep steep strand slopes from turning subpixel edges into bright rim streaks.
+    const grazing = smoothstep(0.4, 1, normal.dot(geometryNormal).oneMinus());
+    const soften = packed.hair.mul(grazing.mul(0.28).add(0.6));
+    return mix(normal, geometryNormal, soften);
   })();
 }
 
@@ -467,7 +489,19 @@ function setStableMaterialNodes(material, state, fallbackColor) {
     // disabled or no-texture state must retain the viewer's flat fallback.
     const adjustedDiffuse = createColorAdjustmentNode(state, bindings.diffuse.textureNode.rgb);
     baseColor = bindings.diffuse.enabledNode.select(adjustedDiffuse, color(fallbackColor));
-    material.normalNode = createProfileNormalNode(profile, bindings, state.normalScaleNode, fallbackNormal);
+    material.normalNode = createProfileNormalNode(
+      profile,
+      bindings,
+      state.normalScaleNode,
+      fallbackNormal,
+      state.packed,
+    );
+    if (state.packed) {
+      // Mid-gray is neutral. Restrict the authored contact term to indirect
+      // light so the direct band and cast shadows aren't attenuated again.
+      const visibility = smoothstep(0, 0.5, state.packed.visibility);
+      material.aoNode = mix(float(1), visibility, state.packed.ao.mul(0.16));
+    }
   } else {
     baseColor = color(fallbackColor);
     material.normalNode = fallbackNormal;
@@ -495,15 +529,27 @@ function applyDebugOverride(state, result) {
 }
 
 // Environment-owned rim look shared by every material: a tint the silhouette
-// leans toward and a strength scale. Uniforms keep preset changes rebuild-free.
+// leans toward, a strength scale and the world direction toward the light the
+// rim wraps. Uniforms keep preset changes rebuild-free.
 const RIM_TINT_MIX = 0.45;
+// The rim is that light catching the edges: RIM_BACK where an edge turns toward
+// it with the eye looking into it (a backlight), RIM_FRONT where it is lit from
+// the eye's side, and RIM_FLOOR on edges turned away, so the whole outline still
+// reads for inspection. Downward-facing edges keep RIM_UNDER: the rim is sky
+// light, not floor light.
+const RIM_BACK = 2.4;
+const RIM_FRONT = 0.6;
+const RIM_FLOOR = 0.3;
+const RIM_UNDER = 0.45;
 const viewerRimTintNode = uniform(new Color(1, 1, 1));
 const viewerRimScaleNode = uniform(1);
+const viewerRimDirectionNode = uniform(new Vector3(0, 0, -1));
 
-/** Apply an environment preset's rim `{ color, strength }`. */
-export function setViewerRimLook({ color: tint, strength }) {
+/** Apply an environment preset's rim `{ color, strength, direction }` (direction toward the light, world space). */
+export function setViewerRimLook({ color: tint, strength, direction }) {
   viewerRimTintNode.value.set(tint);
   viewerRimScaleNode.value = strength;
+  viewerRimDirectionNode.value.fromArray(direction);
 }
 
 /** The active rim look, for diagnostics and tests. */
@@ -511,6 +557,7 @@ export function getViewerRimLook() {
   return {
     color: viewerRimTintNode.value.getHex(),
     strength: viewerRimScaleNode.value,
+    direction: viewerRimDirectionNode.value.toArray(),
   };
 }
 
@@ -520,19 +567,62 @@ function applyViewerRim(state, result) {
   }
   const facing = abs(normalView.dot(positionViewDirection)).clamp(0, 1);
   const edge = float(1).sub(facing);
+  const light = cameraViewMatrix.mul(vec4(viewerRimDirectionNode, 0)).xyz.normalize();
+  const up = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz;
+  // A light behind the model grazes its silhouette (normals across the light), so
+  // edges count as turned toward it well before they face it.
+  const turned = smoothstep(-0.45, 0.25, normalView.dot(light));
+  const into = smoothstep(-0.05, 0.85, positionViewDirection.dot(light).negate());
+  const lit = turned.mul(mix(float(RIM_FRONT), float(RIM_BACK), into));
+  const upward = smoothstep(-0.45, 0.35, normalView.dot(up));
+  // Geometry that turns through a large angle inside one pixel (hair strands,
+  // beads, chain links) would sparkle as it moves; the rim stays off it.
+  const calm = smoothstep(0.3, 0.95, fwidth(normalViewGeometry).length()).oneMinus().mul(0.92).add(0.08);
   const amount = edge
     .pow(state.rimPowerNode)
     .mul(state.rimStrengthNode)
     .mul(viewerRimScaleNode)
-    .mul(state.rimEnabledNode);
+    .mul(state.rimEnabledNode)
+    .mul(mix(float(RIM_FLOOR), float(1), lit))
+    .mul(mix(float(RIM_UNDER), float(1), upward))
+    .mul(calm);
   const tint = mix(diffuseColor.rgb, viewerRimTintNode, float(RIM_TINT_MIX));
   return vec4(result.rgb.add(tint.mul(amount)), result.a);
+}
+
+const faceKey = new Vector3(0, 0, 1);
+let faceKeyLight;
+
+export function setFaceKeyLight(light) {
+  faceKeyLight = light;
+}
+
+function faceIrradiance(state, lightData, factor) {
+  const { lightNode, lightColor } = lightData;
+  const binding = state.bindings.face_sdf;
+  const light = state.faceLight;
+  // Red rises first, then alpha. The fully front/back limits agree across
+  // both mirrors, including at the vertical pole where azimuth is undefined.
+  const field = binding.textureNode.r.add(binding.textureNode.a).mul(0.5);
+  const angle = TSL.atan(abs(light.x).max(0.0001), light.z).div(Math.PI);
+  const threshold = smoothstep(0.23, 0.77, angle);
+  const shadow = smoothstep(threshold.sub(0.1), threshold.add(0.1), field.mul(0.8).add(0.1));
+  const band = mix(smoothstep(-0.3, 0.3, light.z), shadow, smoothstep(0.05, 0.6, abs(light.x)));
+  // Shape the key alone. Ambient light, environment color and accents
+  // stay in the same lighting space as the adjacent skin.
+  const key = lightNode.baseColorNode
+    ? mix(lightNode.baseColorNode, lightColor, lighting.selfShadow.mul(0.35 / 0.62))
+    : lightColor;
+  const authored = key.mul(mix(tintedShade(0.25, vec3(0.28, 0.23, 0.25)), vec3(1.0), band));
+  const active = binding.enabledNode.and(state.bindings.diffuse.enabledNode);
+  const ordinary = characterLight(lightData).mul(factor);
+  return active.select(mix(ordinary, authored, 0.84), ordinary);
 }
 
 function applyViewerOutput(state, result) {
   // Rim and debug paths reuse RGB and alpha. Cache the lit result so those
   // reads cannot redeclare the physical lighting model's shader constants.
-  return applyDebugOverride(state, applyViewerRim(state, result.toVar()));
+  return applyDebugOverride(state, applyViewerRim(state, irisLighting(state, result.toVar())));
 }
 
 function createEmissionNode(profile, bindings, hasUv) {
@@ -552,174 +642,113 @@ function physicalLightingFlags(material) {
   ].map((value) => value === true);
 }
 
-function toonLightCoordinate(lightDirection) {
-  return normalView.dot(lightDirection).clamp(-1, 1).mul(0.5).add(0.5);
+// Thin painted shadow lines can be narrower than a pixel. Average G over
+// the pixel footprint, keeping all other channels (especially IDs) intact.
+function strandVisibility(binding, hair) {
+  return Fn(() => {
+    const map = binding.textureNode;
+    const value = map.g.toVar();
+    // This condition is uniform for the draw, including while textures load.
+    TSL.If(hair.greaterThan(0), () => {
+      const coord = uv();
+      const dx = TSL.dFdx(coord).mul(0.33);
+      const dy = TSL.dFdy(coord).mul(0.33);
+      const at = (offset) => map.sample(coord.add(offset)).setUpdateMatrix(true).g;
+      const a = dx.add(dy),
+        b = dx.sub(dy);
+      value.assign(at(a).add(at(a.negate())).add(at(b)).add(at(b.negate())).mul(0.25));
+    });
+    return value;
+  })();
 }
 
-function toonDiffuseFactor(state, lightDirection, boundary) {
-  const physicalFactor = normalView.dot(lightDirection).clamp(0, 1);
-  const band = smoothstep(
-    state.shadowThresholdNode.sub(state.shadowSoftnessNode),
-    state.shadowThresholdNode.add(state.shadowSoftnessNode),
-    boundary,
-  );
-  const toonFactor = mix(state.shadowLevelNode, float(1), band);
-  const effectiveInfluence = state.shadowInfluenceNode.mul(state.toonEnabledNode);
-  return mix(physicalFactor, toonFactor, effectiveInfluence);
+function tintedShade(neutral, tint) {
+  return mix(vec3(neutral), tint, lighting.shadowTint);
 }
 
-function replaceDirectDiffuse(reflectedLight, diffuseBefore, lightColor, irradianceFactor) {
-  const irradiance = lightColor.mul(irradianceFactor);
-  const toonDiffuse = irradiance.mul(BRDF_Lambert({ diffuseColor: diffuseContribution }));
-  reflectedLight.directDiffuse.assign(diffuseBefore.add(toonDiffuse));
+function wrappedDiffuse(direction) {
+  const wrap = lighting.diffuseWrap;
+  const facing = normalView.dot(direction).add(wrap).div(wrap.add(1)).clamp(0, 1);
+  return mix(tintedShade(0.08, vec3(0.06, 0.08, 0.13)), vec3(1), facing);
 }
 
-class ToonNdotLLightingModel extends ThreePhysicalLightingModel {
+function characterLight({ lightNode, lightColor }) {
+  // Leave the floor's shadow map and specular visibility alone.
+  return lightNode.baseColorNode ? mix(lightNode.baseColorNode, lightColor, lighting.selfShadow) : lightColor;
+}
+
+// Verified hair retains the painted strand band even in ordinary lighting.
+function hairDiffuse(state, direction, wrapped) {
+  const { bindings, packed, profile } = state;
+  const mask = bindings.light_map.enabledNode.select(packed.visibility, float(0.5));
+  const boundary = normalView.dot(direction).mul(0.5).add(0.5).add(mask.sub(0.5).mul(0.5));
+  const width = fwidth(boundary).mul(packed.hair).clamp(0.065, 0.2);
+  const threshold = float(profile.hair_shadow_threshold);
+  const band = smoothstep(threshold.sub(width), threshold.add(width), boundary);
+  const shade = tintedShade(0.204, vec3(0.17, 0.204, 0.29));
+  return mix(wrapped, mix(shade, vec3(1.42), band), packed.hair.mul(0.272));
+}
+
+class CharacterLightingModel extends ThreePhysicalLightingModel {
   constructor(material, state) {
     super(...physicalLightingFlags(material));
     this.gameMaterialState = state;
   }
 
-  direct(lightData, builder) {
-    const { lightDirection, lightColor, reflectedLight } = lightData;
-    const diffuseBefore = reflectedLight.directDiffuse.toVar('toonNdotlDirectDiffuseBefore');
-    super.direct(lightData, builder);
+  indirect(builder) {
+    const { irradiance, reflectedLight } = builder.context;
+    // A broad softbox above the camera. Lift dim ambient channels before
+    // Lambert and AO, keeping absent channels dark in single-color lighting.
+    const facing = normalView.dot(vec3(-0.32, 0.48, 0.82));
+    const base = tintedShade(0.94, vec3(0.85, 0.94, 1.18));
+    const front = tintedShade(1.32, vec3(1.32, 1.32, 1.34));
+    const camera = front
+      .sub(base)
+      .max(0)
+      .mul(smoothstep(-0.6, 1, facing))
+      .mul(lighting.cameraFill);
+    const fill = base.mul(lighting.ambientFill).add(camera);
+    irradiance.addAssign(fill.mul(smoothstep(0, 0.12, irradiance)));
+    super.indirect(builder);
 
-    const factor = toonDiffuseFactor(this.gameMaterialState, lightDirection, toonLightCoordinate(lightDirection));
-    replaceDirectDiffuse(reflectedLight, diffuseBefore, lightColor, factor);
-  }
-}
+    // Balance linear RGB around neutral luminance. Leave highlights and emission intact.
+    const warmth = mix(vec3(1), vec3(1.24, 0.97, 0.6), lighting.warmth);
+    reflectedLight.directDiffuse.mulAssign(warmth);
+    reflectedLight.indirectDiffuse.mulAssign(warmth);
 
-/**
- * `toon_shadow_mask`: the profile's shadow mask is a per-light toon-shadow mask. The lighting model
- * captures only the direct diffuse contribution produced by the current
- * light, leaving indirect terms untouched.
- */
-class ToonShadowMaskLightingModel extends ThreePhysicalLightingModel {
-  constructor(material, state) {
-    super(...physicalLightingFlags(material));
-    this.gameMaterialState = state;
+    // Roll off the combined highlight after all authored gates and sheen.
+    const specular = reflectedLight.directSpecular;
+    const peak = specular.r.max(specular.g).max(specular.b);
+    specular.divAssign(peak.mul(1.6).mul(lighting.highlightCompression).add(1));
   }
 
   direct(lightData, builder) {
     const { lightDirection, lightColor, reflectedLight } = lightData;
     const diffuseBefore = reflectedLight.directDiffuse.toVar('gameDirectDiffuseBefore');
-    const specularBefore = reflectedLight.directSpecular.toVar('gameDirectSpecularBefore');
     super.direct(lightData, builder);
 
-    const {
-      profile,
-      bindings,
-      shadowMaskStrengthNode,
-      specularAreaNode,
-      toonSpecularShininessNode,
-      toonSpecularThresholdBiasNode,
-      toonSpecularSoftnessNode,
-      toonSpecularMetalCutoffNode,
-      toonEnabledNode,
-    } = this.gameMaterialState;
-    const maskRef = profile.shadow_mask;
-    let boundary = toonLightCoordinate(lightDirection);
-    if (this.gameMaterialState.hasShadowMask && validRef(maskRef)) {
-      const authoredMask = enabledChannelNode(maskRef, bindings, 0.5);
-      boundary = boundary.add(authoredMask.sub(0.5).mul(shadowMaskStrengthNode));
+    const state = this.gameMaterialState;
+    const { bindings, packed, specularAreaNode } = state;
+    const wrapped = wrappedDiffuse(lightDirection);
+    const factor =
+      packed && state.profile.hair_shadow_threshold != null ? hairDiffuse(state, lightDirection, wrapped) : wrapped;
+    const irradiance =
+      bindings.face_sdf && lightData.lightNode.light === faceKeyLight
+        ? faceIrradiance(state, lightData, factor)
+        : characterLight(lightData).mul(factor);
+    const diffuse = irradiance.mul(BRDF_Lambert({ diffuseColor: diffuseContribution }));
+    reflectedLight.directDiffuse.assign(diffuseBefore.add(diffuse));
+
+    if (packed) {
+      // A broad sheen follows the strand normals. B controls the width of
+      // the brighter lobe, while G suppresses it in authored shadow.
+      const half = lightDirection.add(positionViewDirection).normalize();
+      const alignment = normalView.dot(half).clamp(0, 1);
+      const spread = alignment.pow(mix(float(14), float(6), specularAreaNode));
+      const visibility = smoothstep(0.08, 0.5, packed.visibility);
+      const sheen = spread.mul(visibility).mul(packed.hair).mul(0.17);
+      reflectedLight.directSpecular.addAssign(lightColor.mul(diffuseColor.rgb).mul(sheen));
     }
-    const factor = toonDiffuseFactor(this.gameMaterialState, lightDirection, boundary);
-    replaceDirectDiffuse(reflectedLight, diffuseBefore, lightColor, factor);
-
-    const areaRef = profile.specular_area;
-    let areaGate = float(1);
-    if (this.gameMaterialState.hasSpecularArea && validRef(areaRef)) {
-      const areaBinding = bindings[areaRef.source];
-      const threshold = toonSpecularThresholdBiasNode.sub(specularAreaNode);
-      const halfDirection = lightDirection.add(positionViewDirection).normalize();
-      const ndoth = normalView.dot(halfDirection).clamp(0, 1);
-      const term = ndoth.max(0.001).pow(toonSpecularShininessNode);
-      const softness = numericOr(profile.toon_specular_softness, 0);
-      const computedGate =
-        softness > 0
-          ? smoothstep(threshold.sub(toonSpecularSoftnessNode), threshold.add(toonSpecularSoftnessNode), term)
-          : step(threshold, term);
-      areaGate = areaBinding.enabledNode.select(computedGate, float(1));
-
-      const metalRef = validRef(profile.metalness) ? profile.metalness : profile.specular;
-      if (validRef(metalRef) && toonSpecularMetalCutoffNode) {
-        const metalBinding = bindings[metalRef.source];
-        const metalRaw = enabledChannelNode(metalRef, bindings, 0);
-        const metalRegion = metalBinding.enabledNode.select(step(toonSpecularMetalCutoffNode, metalRaw), float(0));
-        areaGate = mix(areaGate, float(1), metalRegion);
-      }
-    }
-    const specularContribution = reflectedLight.directSpecular.sub(specularBefore);
-    // The authored toon threshold can reject every highlight when B is zero.
-    // Apply it only in toon mode so the viewer's glossy physical response
-    // remains available with the LightMap enabled in ordinary shading.
-    const effectiveAreaGate = toonEnabledNode.select(areaGate, float(1));
-    reflectedLight.directSpecular.assign(specularBefore.add(specularContribution.mul(effectiveAreaGate)));
-  }
-}
-
-/**
- * `classified_shadow`: the profile's shadow mask is a packed shadow classification
- * over a direct-light N·L boundary.  Like the toon shadow-mask model, only the direct
- * diffuse contribution produced by this invocation is replaced, so multiple
- * directional lights remain additive and indirect terms are untouched.
- */
-class ClassifiedShadowLightingModel extends ThreePhysicalLightingModel {
-  constructor(material, state) {
-    super(...physicalLightingFlags(material));
-    this.gameMaterialState = state;
-  }
-
-  direct(lightData, builder) {
-    const { lightDirection, reflectedLight } = lightData;
-    const diffuseBefore = reflectedLight.directDiffuse.toVar('classifiedDirectDiffuseBefore');
-    super.direct(lightData, builder);
-
-    const {
-      profile,
-      bindings,
-      classifiedShadowProcessNode,
-      classifiedShadowFrontOffsetNode,
-      classifiedShadowWidthNode,
-      classifiedShadowMaskCutoffNode,
-      classifiedShadowMaskEndpointToleranceNode,
-      classifiedShadowInfluenceNode,
-      toonEnabledNode,
-    } = this.gameMaterialState;
-    const maskRef = profile.shadow_mask;
-    const maskBinding = validRef(maskRef) ? bindings[maskRef.source] : null;
-    const ndotl = normalView.dot(lightDirection);
-    const area = ndotl.add(classifiedShadowFrontOffsetNode);
-    const width = classifiedShadowWidthNode.add(0.25).clamp(0, 1);
-    const lightBoundary = smoothstep(classifiedShadowProcessNode, classifiedShadowProcessNode.add(width), area);
-    const authoredMask = maskBinding ? enabledChannelNode(maskRef, bindings, 1) : float(1);
-    // LightMap.G is a packed visibility classification, not a linear
-    // brightness value.  Multiplying by raw G can make a RabbitFX component
-    // nearly black in all-map mode when its valid authored values are below
-    // 0.5.
-    const classifiedVisibility = authoredMask
-      .greaterThanEqual(classifiedShadowMaskCutoffNode)
-      .select(float(1), float(0));
-    // A value at either endpoint is not a usable authored classification for
-    // every RabbitFX LightMap.  Treat it as an absent mask so binary/alternate
-    // packed maps do not erase the key light.  Midrange values retain the
-    // validated shadow behavior.
-    const endpointTolerance = classifiedShadowMaskEndpointToleranceNode;
-    const endpointInvalid = authoredMask
-      .lessThanEqual(endpointTolerance)
-      .select(float(1), authoredMask.greaterThanEqual(float(1).sub(endpointTolerance)).select(float(1), float(0)));
-    const endpointAwareVisibility = endpointInvalid.greaterThan(0).select(float(1), classifiedVisibility);
-    const authoredVisibility = endpointTolerance.greaterThan(0).select(endpointAwareVisibility, classifiedVisibility);
-    const shadowArea = lightBoundary.mul(authoredVisibility).clamp(0, 1);
-    const effectiveInfluence = classifiedShadowInfluenceNode.mul(toonEnabledNode);
-    const computedFactor = mix(float(1), shadowArea, effectiveInfluence);
-    // A missing Lightmap is an explicit no-mask case, not permission to
-    // borrow Diffuse.A or a Normalmap channel.
-    const factor = maskBinding ? maskBinding.enabledNode.select(computedFactor, float(1)) : float(1);
-
-    const diffuseContribution = reflectedLight.directDiffuse.sub(diffuseBefore);
-    reflectedLight.directDiffuse.assign(diffuseBefore.add(diffuseContribution.mul(factor)));
   }
 }
 
@@ -737,8 +766,7 @@ export function packedMetalRouteNode(a) {
   return float(1).sub(shaped).mul(19.899).add(0.1).mul(-999).add(1000).clamp(0, 1);
 }
 
-/** `packed_body_specular`: packed body specular response layered on top of the classified shadow model. */
-class ClassifiedBodyLightingModel extends ClassifiedShadowLightingModel {
+class PackedBodyLightingModel extends CharacterLightingModel {
   direct(lightData, builder) {
     const { reflectedLight } = lightData;
     const specularBefore = reflectedLight.directSpecular.toVar('classifiedBodyDirectSpecularBefore');
@@ -762,10 +790,6 @@ class ClassifiedBodyLightingModel extends ClassifiedShadowLightingModel {
     const maskGate = step(bodySpecularMaskCutoffNode, packedB);
     const exponent = mix(float(0.5), float(2.0), packedB);
     const responseColor = diffuseColor.rgb.clamp(0.001, 1).pow(exponent);
-    // LightMap.G is the validated direct-diffuse shadow mask applied by the
-    // classified shadow lighting model above. It must not zero the body's highlight:
-    // diffuse-only mode disables that map and otherwise changes the
-    // specular result merely by changing the viewer display mode.
     const toonSpecular = physicalSpecular.mul(responseColor).mul(shapeGate).mul(float(1).sub(packedA).clamp(0, 1));
     // A low B value means that this packed texture has no authored toon
     // highlight at the pixel. It must not erase the ordinary physical key
@@ -784,21 +808,10 @@ class ClassifiedBodyLightingModel extends ClassifiedShadowLightingModel {
 }
 
 function createGameLightingModel(material, state, { allowPackedSpecializations = true } = {}) {
-  switch (state?.profile?.direct_shadow_model) {
-    case 'toon_ndotl':
-      return new ToonNdotLLightingModel(material, state);
-    case 'toon_shadow_mask':
-      return new ToonShadowMaskLightingModel(material, state);
-    case 'classified_shadow':
-      if (allowPackedSpecializations) {
-        if (state.profile.direct_specular_model === 'packed_body_specular') {
-          return new ClassifiedBodyLightingModel(material, state);
-        }
-        return new ClassifiedShadowLightingModel(material, state);
-      }
-      break;
+  if (allowPackedSpecializations && state.profile.direct_specular_model === 'packed_body_specular') {
+    return new PackedBodyLightingModel(material, state);
   }
-  return new ThreePhysicalLightingModel(...physicalLightingFlags(material));
+  return new CharacterLightingModel(material, state);
 }
 
 class GamePhysicalNodeMaterial extends MeshPhysicalNodeMaterial {
@@ -866,13 +879,64 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
         specularIntensity: 1.0,
       })
     : new GameStandardNodeMaterial(materialOptions);
+  const iris = hasUv ? options.iris || null : null;
+  const faceSdf = hasUv && options.faceSdf === true;
   configureGameMaterial(material, profile, {
+    iris,
+    faceSdf,
     packedResponse,
     hasUv,
     fallbackColor,
     blend,
   });
+  // The construction inputs: equal inputs build the same node graph, so they let
+  // meshes share one material and let a sharer split off an equivalent copy.
+  material.userData.gameMaterialSource = { profile: profile || null, fallbackColor, hasUv, blend, faceSdf, iris };
   return material;
+}
+
+/** A new material with the same construction, viewer state and texture bindings. */
+export function cloneGameMaterial(material) {
+  const source = material?.userData?.gameMaterialSource;
+  const state = material?.userData?.gameMaterial;
+  if (!source || !state) return null;
+  const clone = createGameMaterial(source.profile, source.fallbackColor, {
+    hasUv: source.hasUv,
+    blend: source.blend,
+    faceSdf: source.faceSdf,
+    iris: source.iris,
+  });
+  restoreGameMaterialViewerState(clone, captureGameMaterialViewerState(material));
+  copyGameMaterialTextures(material, clone);
+  copyGameMaterialRenderModes(material, clone);
+  return clone;
+}
+
+/** Give `target` the viewer-wide render modes `source` shows (wireframe, shading, rim, debug view). */
+export function copyGameMaterialRenderModes(source, target) {
+  const from = source?.userData?.gameMaterial;
+  const to = target?.userData?.gameMaterial;
+  if (!from || !to) return;
+  if (target.flatShading !== source.flatShading) target.needsUpdate = true;
+  for (const field of ['wireframe', 'flatShading', 'roughness']) target[field] = source[field];
+  to.rimEnabledNode.value = from.rimEnabledNode.value;
+  to.debugModeNode.value = from.debugModeNode.value;
+}
+
+/** Bind `target` to the textures `source` shows (same roles; placeholders stay each material's own). */
+export function copyGameMaterialTextures(source, target) {
+  const from = source?.userData?.gameMaterial;
+  const to = target?.userData?.gameMaterial;
+  if (!from || !to) return;
+  for (const [role, binding] of Object.entries(from.bindings)) {
+    const next = to.bindings[role];
+    if (!next) continue;
+    next.textureNode.value =
+      binding.textureNode.value === binding.placeholder ? next.placeholder : binding.textureNode.value;
+    next.enabledNode.value = binding.enabledNode.value;
+  }
+  to.normalScaleNode.value.copy(from.normalScaleNode.value);
+  if (to.packed && from.packed) to.packed.flags.value.copy(from.packed.flags.value);
 }
 
 /** Attach stable profile-specific TSL nodes to a material. */
@@ -904,20 +968,6 @@ export function configureGameMaterial(material, profile, options = {}) {
     blend: normalizeBlend(options.blend, hasUv),
     bindings: createBindings(hasUv),
     normalScaleNode: uniform(new Vector2(1, -1)),
-    shadowThresholdNode: uniform(numericOr(profile?.shadow_threshold, 0.5)),
-    shadowSoftnessNode: uniform(numericOr(profile?.shadow_softness, 0.08)),
-    shadowLevelNode: uniform(numericOr(resolvedProfile?.shadow_level, 0)),
-    toonEnabledNode: uniform(false),
-    shadowMaskStrengthNode: uniform(numericOr(profile?.shadow_mask_strength, 0.5)),
-    shadowInfluenceNode: uniform(numericOr(profile?.shadow_influence, 1.0)),
-    classifiedShadowProcessNode: uniform(numericOr(profile?.classified_shadow_process, 0.55)),
-    classifiedShadowFrontOffsetNode: uniform(numericOr(profile?.classified_shadow_front_offset, 0.4)),
-    classifiedShadowWidthNode: uniform(numericOr(profile?.classified_shadow_width, 0.01)),
-    classifiedShadowMaskCutoffNode: uniform(numericOr(profile?.classified_shadow_mask_cutoff, 0.1)),
-    classifiedShadowMaskEndpointToleranceNode: uniform(
-      numericOr(profile?.classified_shadow_mask_endpoint_tolerance, 0.01),
-    ),
-    classifiedShadowInfluenceNode: uniform(numericOr(profile?.classified_shadow_influence, 1.0)),
     bodySpecularPowerNode: uniform(numericOr(profile?.body_specular_power, 1.0)),
     bodyToonSpecularCutoffNode: uniform(numericOr(profile?.body_toon_specular_cutoff, 0.1)),
     bodySpecularMaskCutoffNode: uniform(numericOr(profile?.body_specular_mask_cutoff, 0.5)),
@@ -926,12 +976,6 @@ export function configureGameMaterial(material, profile, options = {}) {
     shadowMaskNode: float(0),
     normalDataBNode: float(0),
     normalDataANode: float(0),
-    toonSpecularShininessNode: uniform(numericOr(profile?.toon_specular_shininess, 10.0)),
-    toonSpecularThresholdBiasNode: uniform(numericOr(profile?.toon_specular_threshold_bias, 1.015)),
-    toonSpecularSoftnessNode: uniform(numericOr(profile?.toon_specular_softness, 0.0)),
-    toonSpecularMetalCutoffNode: hasNumericValue(profile?.toon_specular_metal_cutoff)
-      ? uniform(Number(profile.toon_specular_metal_cutoff))
-      : null,
     debugModeNode: uniform(0),
     rimEnabledNode: uniform(true),
     rimStrengthNode: uniform(0.075),
@@ -959,7 +1003,19 @@ export function configureGameMaterial(material, profile, options = {}) {
   // stable for the lifetime of the material. Conservative no-UV materials
   // deliberately keep these as scalar fallbacks, so no packed texture node
   // can become reachable in that path.
-  state.materialIdNode = hasMaterialId ? createMaterialIdNode(resolvedProfile, state.bindings) : float(0);
+  if (hasUv && resolvedProfile.texture_api === 'gimi') {
+    const flags = uniform(new Vector3());
+    const light = state.bindings.light_map.enabledNode;
+    const hair = light.select(flags.x, float(0));
+    state.packed = {
+      flags,
+      hair,
+      visibility: strandVisibility(state.bindings.light_map, hair),
+      ao: light.select(flags.y, float(0)),
+      normalId: state.bindings.normal_map.enabledNode.and(flags.z.greaterThan(0)),
+    };
+  }
+  state.materialIdNode = hasMaterialId ? createMaterialIdNode(resolvedProfile, state.bindings, state.packed) : float(0);
   state.specularAreaNode = hasSpecularArea ? createSpecularAreaNode(resolvedProfile, state.bindings) : float(1);
   state.shadowMaskNode = hasShadowMask ? createRawChannelNode(resolvedProfile.shadow_mask, state.bindings) : float(0);
   state.normalDataBNode = hasNormalDataB
@@ -985,6 +1041,16 @@ export function configureGameMaterial(material, profile, options = {}) {
     emissionMap: state.bindings.emission_map,
     opacityMap: state.bindings.opacity_map,
   };
+  if (options.iris) bindIris(state, options.iris, createBinding);
+  if (options.faceSdf) {
+    const direction = uniform(new Vector3()).onObjectUpdate(({ object }) => {
+      if (faceKeyLight) faceKey.subVectors(faceKeyLight.position, faceKeyLight.target.position).normalize();
+      return headLightDirection(object, faceKey);
+    });
+    const lookup = vec2(mix(uv().x, uv().x.oneMinus(), step(0, direction.x)), uv().y);
+    state.bindings.face_sdf = createBinding('face_sdf', lookup);
+    state.faceLight = direction;
+  }
   material.userData.gameMaterial = state;
   setStableMaterialNodes(material, state, options.fallbackColor ?? material.color);
   return material;
@@ -1004,19 +1070,21 @@ export function updateGameMaterialTextures(mesh, maps = {}, options = {}) {
   const state = mesh.material?.userData?.gameMaterial;
   if (!state) return false;
   let changed = false;
-  const values = {
-    diffuse: maps.diffuse,
-    normal_map: maps.normal_map,
-    normal_data: maps.normal_data,
-    light_map: maps.light_map,
-    material_map: maps.material_map,
-    emission_map: maps.emission_map,
-    opacity_map: maps.opacity_map,
-  };
-  for (const [role, value] of Object.entries(values)) {
+  for (const [role, binding] of Object.entries(state.bindings)) {
     if (!Object.hasOwn(maps, role)) continue;
+    const value = maps[role];
     const pending = options.pending?.[role] === true;
-    changed = updateBinding(state.bindings[role], value, !pending) || changed;
+    changed = updateBinding(binding, value, !pending) || changed;
+  }
+  if (state.packed && Object.hasOwn(maps, 'packed')) {
+    const flags = state.packed.flags.value;
+    const hair = maps.packed?.hair ? 1 : 0;
+    const ao = maps.packed?.ao ? 1 : 0;
+    const id = maps.packed?.normalKey ? 1 : 0;
+    if (flags.x !== hair || flags.y !== ao || flags.z !== id) {
+      flags.set(hair, ao, id);
+      changed = true;
+    }
   }
   if (Object.hasOwn(maps, 'normal_map_y_sign')) {
     state.normalScaleNode.value.set(1, Number.isFinite(maps.normal_map_y_sign) ? maps.normal_map_y_sign : -1);
@@ -1073,6 +1141,7 @@ export function disposeGameMaterial(material) {
     binding.enabledNode.value = false;
   }
   delete material.userData.gameMaterial;
+  delete material.userData.gameMaterialSource;
 }
 
 /** Change developer visualization through stable uniforms only. */
@@ -1163,14 +1232,6 @@ export function restoreGameMaterialViewerState(material, viewerState = {}) {
 /** Toggle viewer rim lighting without rebuilding the material node graph. */
 export function setGameMaterialRimEnabled(material, enabled) {
   const node = material?.userData?.gameMaterial?.rimEnabledNode;
-  if (!node) return false;
-  node.value = enabled === true;
-  return true;
-}
-
-/** Toggle profile-driven toon direct diffuse without rebuilding the material. */
-export function setGameMaterialToonEnabled(material, enabled) {
-  const node = material?.userData?.gameMaterial?.toonEnabledNode;
   if (!node) return false;
   node.value = enabled === true;
   return true;

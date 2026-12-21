@@ -19,15 +19,27 @@ def _folder(root, relative):
     return root.joinpath(*relative.split("/"))
 
 
-def _archives(folder, recursive):
-    files = folder.rglob("*") if recursive else folder.iterdir()
-    found = []
-    for path in files:
-        if path.suffix.lower() in ARCHIVE_SUFFIXES and path.is_file():
-            found.append(path)
-            if len(found) > MAX_ARCHIVE_FILES:
-                raise ValueError("The game folder holds more archives than the extraction supports.")
-    return found
+def _archives(root, folder, recursive):
+    if not folder.is_dir():
+        return False
+    if not folder.resolve().is_relative_to(root):
+        raise ValueError("Game archives must remain inside the selected game folder.")
+    count = 0
+    mountable = False
+    for directory, _, _ in folder.walk():
+        for path in directory.iterdir():
+            if recursive and (path.is_symlink() or path.is_junction()) and path.is_dir():
+                raise ValueError("Game archive subfolders must not be links.")
+            if path.suffix.lower() in ARCHIVE_SUFFIXES and path.is_file():
+                if not path.resolve().is_relative_to(root):
+                    raise ValueError("Game archives must remain inside the selected game folder.")
+                count += 1
+                mountable |= path.suffix.lower() != ".ucas"
+                if count > MAX_ARCHIVE_FILES:
+                    raise ValueError("The game folder holds more archives than the extraction supports.")
+        if not recursive:
+            break
+    return mountable
 
 
 def find_root(game_folder, spec, label):
@@ -42,19 +54,13 @@ def find_root(game_folder, spec, label):
     candidates = [root]
     if root.is_dir():
         candidates += sorted(path for path in root.iterdir() if path.is_dir())[:MAX_CANDIDATE_FOLDERS]
-    matches = [candidate for candidate in candidates
-               if _folder(candidate, spec.archive_folders[0]).is_dir()
-               and _archives(_folder(candidate, spec.archive_folders[0]), spec.recursive_archives)]
+    matches = [candidate for candidate in candidates if candidate.resolve().is_relative_to(root)
+               and _archives(candidate.resolve(), _folder(candidate, spec.archive_folders[0]), spec.recursive_archives)]
     if len(matches) != 1:
         raise ValueError(f"Choose the {label} installation folder (the one containing {spec.archive_folders[0]}).")
-    found = matches[0]
-    for relative in spec.archive_folders:
-        folder = _folder(found, relative)
-        if not folder.is_dir():
-            continue
-        if not folder.resolve().is_relative_to(root) or any(
-                not path.resolve().is_relative_to(root) for path in _archives(folder, spec.recursive_archives)):
-            raise ValueError("Game archives must remain inside the selected game folder.")
+    found = matches[0].resolve()
+    for relative in spec.archive_folders[1:]:
+        _archives(found, _folder(found, relative), spec.recursive_archives)
     return found
 
 

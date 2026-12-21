@@ -24,6 +24,12 @@ WWMI sparse shape animation. Game-clip playback lives in
 - Detection compares published positions and decoded normals on drawn vertices
   only, in backend frame preparation; unused fields, unreferenced vertices and
   unpublished normals never activate playback.
+- A `vb0` bound after earlier non-indexed `Draw = n, 0` calls of the same pass owns
+  only the appended stream-out window `[total, total + count)`, tracked per branch
+  and unknown after a variable count or nonzero start. Only draws whose index span
+  lies wholly inside it animate, reading the frame at `index - window start`
+  (`DrawCall.position_bias`; texcoords keep the unshifted ID); others keep the
+  static stream. A leading binding keeps whole-stream semantics.
 - Joined buffer animations form one ordered sequence per authored draw. Resolve
   inherited bindings under the same guard; frame clauses never become visibility
   controls. Deduplicate whole sequences keeping occurrences and source guards.
@@ -60,3 +66,6 @@ WWMI sparse shape animation. Game-clip playback lives in
   in the viewport toolbar; hidden without visible, unsuspended active animation.
   Decide from clock/track metadata, never by scanning frame buffers. Visibility
   changes wake the existing runtime; tracks on one clock keep its phase.
+- With a loaded mod track and rig clips, Exclusive animation below Rest pose
+  stops the rig clip and uses ordinary mod playback controls. The picker remains
+  available while mod tracks are hidden, suspended or disabled by INI controls.

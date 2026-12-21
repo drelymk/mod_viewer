@@ -17,8 +17,8 @@ The geometry packer uses NumPy for bounded static vertex and index conversion.
 - Source: https://github.com/mrdoob/three.js
 - License: MIT; see `src/assets/LICENSE`
 
-This application vendors the WebGPU and TSL builds, controls, sky, SSAO,
-depth-aware blur, bloom, and GLTFExporter addons without modifying upstream files.
+This application vendors the WebGPU and TSL builds, controls, sky,
+bloom, and GLTFExporter addons without modifying upstream files.
 The viewer's deterministic soft PCF shadow filter is adapted from Three.js
 r185 under the same MIT license.
 

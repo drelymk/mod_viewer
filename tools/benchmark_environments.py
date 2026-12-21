@@ -53,7 +53,7 @@ SETUP = """async () => {
     new T.MeshStandardNodeMaterial({map:strands,alphaTest:0.5,side:T.DoubleSide,roughness:0.8}));
   hair.position.set(1.725,0.65,0.4); meshes.push(hair);
   for(const mesh of meshes) {
-    mesh.layers.enable(1); mesh.castShadow = true; mesh.receiveShadow = true; s.scene.add(mesh);
+    mesh.castShadow = true; mesh.receiveShadow = true; s.scene.add(mesh);
   }
   window.environmentMeshes = meshes;
   s.fitTo(meshes); s.setBloomAvailable(true); s.toggleGrid();
@@ -64,6 +64,7 @@ SETUP = """async () => {
 }"""
 
 BRIDGE = """window.pywebview = {api: {
+  get_game_profiles: async () => ({games:[]}),
   get_viewer_preferences: async () => ({value:{}}),
   get_mod_folders: async () => ({folders:[]}), get_asset_folders: async () => ({folders:[]}),
   consume_startup_request: async () => null,
@@ -157,9 +158,11 @@ def capture(
                 """
               const start=performance.now();
               if(!window.modViewer.setEnvironmentPreset(arg)) throw new Error(`Unsupported preset: ${arg}`);
-              while(s.getEnvironmentDebugState().preparationInFlight) await new Promise(r=>setTimeout(r,0));
+              while(s.getEnvironmentDebugState().preparationInFlight || s.getEnvironmentPreset().id!==arg)
+                await new Promise(r=>setTimeout(r,0));
               await frame();
-              const sky=s.scene.background, env=s.scene.environment;
+              const sky=s.scene.background;
+              const env=s.getEnvironmentDebugState().environmentTexture?s.scene.environmentNode.value:null;
               return {activationMs:performance.now()-start, skyTexelBytes:sky?.isCubeTexture?6*sky.image[0].width**2*8:0,
                 pmremTexelBytes:env?env.image.width*env.image.height*8:0};
             """,
@@ -169,13 +172,10 @@ def capture(
                 evaluate(page, "s.setKeyLightIntensity(arg); await frame();", intensity)
                 page.screenshot(path=str(output / f"{preset}-key-{intensity}.png"))
             data["environment"] = evaluate(page, "return s.getEnvironmentDebugState();")
-            for mode in (
-                ["direct"] if capture_only else ["direct", "ao", "bloom", "ao-bloom"]
-            ):
+            for mode in ["direct"] if capture_only else ["direct", "bloom"]:
                 evaluate(
                     page,
                     """
-                  s.setAmbientOcclusionStrength(arg.includes('ao')?0.5:0);
                   s.setBloomEnabled(arg.includes('bloom')); await frame();
                 """,
                     mode,
@@ -183,7 +183,7 @@ def capture(
                 page.screenshot(path=str(output / f"{preset}-{mode}.png"))
             evaluate(
                 page,
-                "s.setAmbientOcclusionStrength(0); s.setBloomEnabled(false); await frame();",
+                "s.setBloomEnabled(false); await frame();",
             )
             before = evaluate(
                 page,

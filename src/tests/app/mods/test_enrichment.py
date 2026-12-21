@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from app.mods.enrichment import enrich_mod_analysis
 from app.mods import loader
+from app.mods.load_modules import default as load_default
 from core.materials.game_profile import GameDetection
 from tests.support_snapshot import snapshot_context
 
@@ -68,14 +69,14 @@ def test_full_and_semantic_loads_share_enrichment_stage(tmp_path):
     enriched = ([], {"index_status": "unavailable"})
 
     with patch.object(loader, "analyze_mod_inis", return_value=parsed), \
-            patch.object(loader, "enrich_mod_analysis",
+            patch.object(load_default, "enrich_mod_analysis",
                          return_value=enriched) as enrich, \
-            patch.object(loader, "build_mesh_semantics",
+            patch.object(load_default, "build_mesh_semantics",
                          return_value={"Component01-1": {}}), \
-            patch.object(loader, "build_mesh_result",
+            patch.object(load_default, "build_mesh_result",
                          return_value=SimpleNamespace(
                              meshes={"Component01-1": {}}, textures={}, geometry=b"")), \
-            patch.object(loader, "_assign_material_profiles", return_value={}):
+            patch.object(load_default, "_assign_material_profiles", return_value={}):
         semantic_result = loader.load_mesh_semantics(context)
         assert semantic_result["meshes"] == {
             "Component01-1": {"material_kind_override": None}}

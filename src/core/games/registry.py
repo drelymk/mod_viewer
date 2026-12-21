@@ -14,13 +14,18 @@ import contextlib
 import dataclasses
 import math
 from pathlib import Path
-import re
 from types import MappingProxyType
 import typing
 
+from .asset_profiles import (
+    ASSET_ADD_FIELDS as ASSET_ADD_FIELDS, ASSET_CAPTURE_FAMILIES, ASSET_FOLDER_FIELDS as ASSET_FOLDER_FIELDS,
+    ASSET_INDEX_DIALECTS as ASSET_INDEX_DIALECTS, ASSET_LAYOUTS as ASSET_LAYOUTS,
+    GAME_SETTINGS_FIELDS as GAME_SETTINGS_FIELDS, ASSET_CAPABILITIES, AssetSpec, PackageModSpec, parse_asset)
+from .extraction import ASSET_EXTRACTION_BACKENDS
 from .formats import (
-    RESERVED_IDS, GameProfileError, _check_notes, _fail, _ID_RE, _is_int, _object,
+    RESERVED_IDS, GameProfileError, _check_notes, _fail, _ID_RE, _is_int, _object, _required,
     evidence_codes, format_profiles, iter_json_documents, use_format_directory)
+from .modules import DEFAULT_MODULES, parse_modules
 from ..textures.profiles import TextureProfile
 from ..geometry.conventions import GeometryConvention
 from ..materials.profiles import ChannelRef, MaterialInterpretation
@@ -28,45 +33,11 @@ from ..materials.kind import MATERIAL_KINDS
 
 
 PROFILE_DIRECTORY = Path(__file__).resolve().parent / "profiles"
-# Asset layouts are code (indexing, loading, enrichment); a profile names one of
-# these families and may reuse an existing family for its own Asset type.
-ASSET_LAYOUTS = frozenset({"hash_components", "component_metadata"})
-# Game-folder extraction adapters are per-game code; a profile names one by id
-# (ids are also the persisted `game` value of extraction reports). A profile with an
-# `unreal_archive` block instead names its own extraction id, served by the shared
-# profile-driven archive adapter; such an id must not be one of these.
-ASSET_EXTRACTION_BACKENDS = frozenset({"wuwa", "zzz", "gi", "nte"})
-# Frame-dump capture classifier families (app/assets/extractor/profiles modules);
-# ids also appear in persisted `inferred_<family>_pass_format_bindings` role confidences.
-ASSET_CAPTURE_FAMILIES = frozenset({"gimi", "zzz", "wwmi"})
-ASSET_INDEX_DIALECTS = frozenset({"gimi", "zzmi"})
-_ASSET_TYPE_RE = re.compile(r"[A-Z][A-Z0-9_]*")
-# Capabilities that only the hash-component family implements.
-_HASH_ONLY_CAPABILITIES = (
-    "face_alignment", "weightless_attachment", "merged_skeleton_layout")
-_ASSET_CAPABILITIES = _HASH_ONLY_CAPABILITIES + ("rig_rest_positions",)
-# Dialog fields a profile opts into; the frontend shows only the fields a profile lists,
-# so a field added later never changes an existing profile.
-ASSET_ADD_FIELDS = frozenset({"dump_folder", "character"})
-ASSET_FOLDER_FIELDS = frozenset({"game_folder", "aes_key", "mappings"})
-GAME_SETTINGS_FIELDS = frozenset({"default_animation", "aes_key", "mappings"})
 _VIEW_KEYS = frozenset({"upright_rotation", "initial_rotation_y_deg", "notes"})
-_ASSET_KEYS = frozenset({
-    "type", "layout", "index_dialect", "texture_api", "clip_label_pattern",
-    "extraction", "capture", "add_fields", "folder_fields", "settings_fields", "unreal_archive", "notes",
-    *_ASSET_CAPABILITIES})
-_ARCHIVE_KEYS = frozenset({
-    "engine", "content_root", "archive_folders", "recursive_archives", "character_roots", "character_meshes",
-    "exclude_meshes", "rig_mesh", "animation_root", "base_color_parameter", "opacity_scalar", "companion_rest", "notes"})
-_ARCHIVE_ENGINE_RE = re.compile(r"GAME_[A-Za-z0-9_]+")
-_ARCHIVE_SEGMENT_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
-_ARCHIVE_CHARACTER = "{character}"
-VIRTUAL_CONTENT = "Client/Content"
-ARCHIVE_COMPANION_REST = frozenset({"all", "skinned"})
-
 _TOP_LEVEL_KEYS = frozenset({
     "schema", "id", "label", "order", "asset", "view",
     "detection", "texture", "geometry", "materials", "notes", "formats",
+    "modules",
 })
 _RULE_KEYS = frozenset({"texture_apis", "material_kind", "id", "fields", "notes"})
 _CHANNEL_KEYS = frozenset({"source", "channel", "invert"})
@@ -92,52 +63,6 @@ class MaterialRule:
 
 
 @dataclasses.dataclass(frozen=True)
-class ArchiveSpec:
-    """How the profile-driven archive adapter reads one Unreal game (``asset.unreal_archive``).
-
-    Folders are '/'-separated paths of safe segments. ``archive_folders`` lie below the game folder (the
-    first must exist); package folders are virtual (``Client/Content/...``). Templates may hold
-    ``{character}`` as a whole segment: the character id (a folder name under a character root)."""
-
-    engine: str  # CUE4Parse game version name, e.g. GAME_UE5_4
-    content_root: str  # the game's own content mount point, exposed as Client/Content
-    archive_folders: tuple
-    recursive_archives: bool
-    character_roots: tuple  # virtual folders whose child folders are characters
-    character_meshes: str  # mesh folder below a character folder (template)
-    animation_root: str  # virtual folder searched for the character's clips (template)
-    base_color_parameter: str  # material texture parameter bound as the Diffuse
-    rig_mesh: re.Pattern  # searched in a mesh package name: picks the one rig mesh among the character's meshes
-    exclude_meshes: re.Pattern | None = None  # searched in a mesh package name: meshes never offered
-    opacity_scalar: str | None = None  # material scalar holding a section's opacity
-    companion_rest: str = "all"  # companion rest poses must equal the rig on all bones, or only on skinned ones
-
-    def folder(self, template, character):
-        return template.replace(_ARCHIVE_CHARACTER, character)
-
-
-@dataclasses.dataclass(frozen=True)
-class AssetSpec:
-    """Validated Asset Folder layout that a game profile declares."""
-
-    type: str  # persisted Asset Folder type id
-    layout: str  # one of ASSET_LAYOUTS
-    index_dialect: str | None  # "gimi" | "zzmi" for hash_components, else None
-    texture_api: str | None
-    face_alignment: bool = False
-    weightless_attachment: bool = False
-    merged_skeleton_layout: bool = False
-    rig_rest_positions: bool = False
-    clip_label_pattern: re.Pattern | None = None  # full match of a stored clip name; group 1 is its listed label
-    extraction: str | None = None
-    capture: str | None = None
-    add_fields: tuple = ()  # Add/Update Asset dialog fields (ASSET_ADD_FIELDS)
-    folder_fields: tuple = ()  # Add Asset Folder dialog fields (ASSET_FOLDER_FIELDS)
-    settings_fields: tuple = ()  # Game settings dialog fields (GAME_SETTINGS_FIELDS)
-    unreal_archive: ArchiveSpec | None = None  # profile-driven archive extraction settings
-
-
-@dataclasses.dataclass(frozen=True)
 class ViewSpec:
     """Initial viewer orientation that a game profile declares."""
 
@@ -159,17 +84,13 @@ class GameProfile:
     materials: tuple  # tuple[MaterialRule, ...]
     formats: tuple = ()  # format ids this game uses; validated against loaded formats
     view: ViewSpec = ViewSpec()
+    # pipeline -> slot -> module id, complete (omitted slots hold the default)
+    modules: MappingProxyType = DEFAULT_MODULES
 
     @property
     def asset_type(self):
         return self.asset.type if self.asset is not None else None
 
-
-
-def _required(data, source, key):
-    if key not in data:
-        _fail(source, key, "is required")
-    return data[key]
 
 
 def _field_specs():
@@ -283,158 +204,6 @@ def _parse_rule(item, source, path, profile_id):
         fields=MappingProxyType(parsed))
 
 
-def _archive_folder(value, source, path, *, virtual=False, template=False):
-    """A '/'-separated folder of safe segments (``{character}`` allowed as a whole segment in templates)."""
-    if not isinstance(value, str) or not 0 < len(value) <= 512:
-        _fail(source, path, "must be a folder path")
-    segments = value.split("/")
-    if not all(_ARCHIVE_SEGMENT_RE.fullmatch(part) or (template and part == _ARCHIVE_CHARACTER) for part in segments):
-        _fail(source, path, "must be '/'-separated segments of letters, digits, '_' or '-'"
-              + (" or {character}" if template else ""))
-    if virtual and not (value + "/").startswith(VIRTUAL_CONTENT + "/"):
-        _fail(source, path, f"must be a package folder under {VIRTUAL_CONTENT}")
-    return value
-
-
-def _archive_pattern(value):
-    try:
-        return re.compile(value) if isinstance(value, str) and value else None
-    except re.error:
-        return None
-
-
-def _parse_archive(value, source):
-    """Validate ``asset.unreal_archive`` and return an ``ArchiveSpec``."""
-    path = "asset.unreal_archive"
-    archive = _object(value, source, path, _ARCHIVE_KEYS)
-    _check_notes(archive.get("notes"), source, f"{path}.notes")
-    engine = archive.get("engine")
-    if not isinstance(engine, str) or not _ARCHIVE_ENGINE_RE.fullmatch(engine):
-        _fail(source, f"{path}.engine", "must be a parser game version name such as GAME_UE5_4")
-    for key in ("content_root", "archive_folders", "recursive_archives", "character_roots", "character_meshes",
-                "rig_mesh", "animation_root", "base_color_parameter"):
-        if key not in archive:
-            _fail(source, f"{path}.{key}", "is required")
-    lists = {}
-    for key, virtual in (("archive_folders", False), ("character_roots", True)):
-        items = archive[key]
-        if not isinstance(items, list) or not 0 < len(items) <= 8 or len(set(items)) != len(items):
-            _fail(source, f"{path}.{key}", "must be a list of one to eight distinct folders")
-        lists[key] = tuple(_archive_folder(item, source, f"{path}.{key}", virtual=virtual) for item in items)
-    if not isinstance(archive["recursive_archives"], bool):
-        _fail(source, f"{path}.recursive_archives", "must be a boolean")
-    templates = {key: _archive_folder(archive[key], source, f"{path}.{key}", virtual=key == "animation_root", template=True)
-                 for key in ("character_meshes", "animation_root")}
-    for key, template in templates.items():
-        if _ARCHIVE_CHARACTER not in template.split("/"):
-            _fail(source, f"{path}.{key}", "must contain {character}")
-    patterns = {}
-    for key in ("rig_mesh", "exclude_meshes"):
-        if key in archive:
-            patterns[key] = _archive_pattern(archive[key])
-            if patterns[key] is None:
-                _fail(source, f"{path}.{key}", "must be a non-empty regular expression")
-    names = {}
-    for key in ("base_color_parameter", "opacity_scalar"):
-        if key in archive and (not isinstance(archive[key], str) or not 0 < len(archive[key]) <= 128):
-            _fail(source, f"{path}.{key}", "must be a material parameter name")
-        names[key] = archive.get(key)
-    rest = archive.get("companion_rest", "all")
-    if rest not in ARCHIVE_COMPANION_REST:
-        _fail(source, f"{path}.companion_rest", f"must be one of {sorted(ARCHIVE_COMPANION_REST)}")
-    return ArchiveSpec(
-        engine=engine,
-        content_root=_archive_folder(archive["content_root"], source, f"{path}.content_root"),
-        recursive_archives=archive["recursive_archives"],
-        companion_rest=rest, **templates, **lists, **patterns, **names)
-
-
-def _parse_asset(value, source):
-    """Validate the optional ``asset`` object and return an ``AssetSpec`` or None."""
-    if value is None:
-        return None
-    asset = _object(value, source, "asset", _ASSET_KEYS)
-    _check_notes(asset.get("notes"), source, "asset.notes")
-
-    asset_type = _required(asset, source, "type")
-    if not isinstance(asset_type, str) or not _ASSET_TYPE_RE.fullmatch(asset_type):
-        _fail(source, "asset.type", "must match ^[A-Z][A-Z0-9_]*$")
-
-    layout = _required(asset, source, "layout")
-    if not isinstance(layout, str) or layout not in ASSET_LAYOUTS:
-        _fail(source, "asset.layout", f"must be one of {sorted(ASSET_LAYOUTS)}")
-
-    index_dialect = asset.get("index_dialect")
-    if layout == "hash_components":
-        if not isinstance(index_dialect, str) or index_dialect not in ASSET_INDEX_DIALECTS:
-            _fail(source, "asset.index_dialect",
-                  f"required for hash_components; must be one of {sorted(ASSET_INDEX_DIALECTS)}")
-    elif "index_dialect" in asset:
-        _fail(source, "asset.index_dialect", "only allowed with hash_components")
-
-    texture_api = asset.get("texture_api")
-    if texture_api is not None and (
-            not isinstance(texture_api, str) or not _ID_RE.fullmatch(texture_api)):
-        _fail(source, "asset.texture_api", "must be a texture API name")
-
-    values = {}
-    for name in _ASSET_CAPABILITIES:
-        if name not in asset:
-            continue
-        if not isinstance(asset[name], bool):
-            _fail(source, f"asset.{name}", "must be a boolean")
-        if name in _HASH_ONLY_CAPABILITIES and layout != "hash_components":
-            _fail(source, f"asset.{name}", "only allowed with hash_components")
-        values[name] = asset[name]
-
-    label_pattern = asset.get("clip_label_pattern")
-    if label_pattern is not None:
-        try:
-            label_pattern = re.compile(label_pattern) if isinstance(label_pattern, str) else None
-        except re.error:
-            label_pattern = None
-        if label_pattern is None or label_pattern.groups != 1:
-            _fail(source, "asset.clip_label_pattern", "must be null or a regular expression with exactly one group")
-
-    archive = None
-    if "unreal_archive" in asset:
-        archive = _parse_archive(asset["unreal_archive"], source)
-        extraction = asset.get("extraction")
-        if (not isinstance(extraction, str) or not _ID_RE.fullmatch(extraction)
-                or extraction in ASSET_EXTRACTION_BACKENDS or extraction in RESERVED_IDS):
-            _fail(source, "asset.extraction", "an unreal_archive profile names its own extraction id, "
-                  f"which must not be one of {sorted(ASSET_EXTRACTION_BACKENDS)}")
-        if layout != "component_metadata":
-            _fail(source, "asset.unreal_archive", "requires the component_metadata layout")
-    for name, allowed in (("extraction", ASSET_EXTRACTION_BACKENDS), ("capture", ASSET_CAPTURE_FAMILIES)):
-        if name == "extraction" and archive is not None:
-            continue
-        if name in asset and (not isinstance(asset[name], str) or asset[name] not in allowed):
-            _fail(source, f"asset.{name}", f"must be one of {sorted(allowed)}")
-
-    fields = {}
-    for name, allowed in (("add_fields", ASSET_ADD_FIELDS), ("folder_fields", ASSET_FOLDER_FIELDS),
-                          ("settings_fields", GAME_SETTINGS_FIELDS)):
-        listed = asset.get(name, [])
-        if (not isinstance(listed, list) or not all(isinstance(item, str) and item in allowed for item in listed)
-                or len(set(listed)) != len(listed)):
-            _fail(source, f"asset.{name}", f"must be a list of distinct values from {sorted(allowed)}")
-        fields[name] = tuple(listed)
-
-    return AssetSpec(
-        type=asset_type,
-        layout=layout,
-        index_dialect=index_dialect,
-        texture_api=texture_api,
-        clip_label_pattern=label_pattern,
-        extraction=asset.get("extraction"),
-        capture=asset.get("capture"),
-        unreal_archive=archive,
-        **fields,
-        **values,
-    )
-
-
 def _parse_view(value, source):
     """Validate the optional ``view`` object; absent means the defaults."""
     if value is None:
@@ -495,8 +264,13 @@ def parse_profile(data, source="<profile>", expected_id=None, *, formats=None):
     if not _is_int(order):
         _fail(source, "order", "must be an integer")
 
-    asset = _parse_asset(data.get("asset"), source)
+    asset = parse_asset(data.get("asset"), source)
     view = _parse_view(data.get("view"), source)
+    modules = parse_modules(data.get("modules"), source)
+    declares_package_mods = modules["load_package_mod"]["package_index"] != "none"
+    if declares_package_mods != (asset is not None and asset.package_mods is not None):
+        _fail(source, "modules.load_package_mod",
+              "package modules and asset.package_mods must be declared together")
 
     detection = _object(data.get("detection", {}), source, "detection", ("evidence",))
     evidence = detection.get("evidence", {})
@@ -554,6 +328,7 @@ def parse_profile(data, source="<profile>", expected_id=None, *, formats=None):
         materials=materials,
         formats=tuple(game_formats),
         view=view,
+        modules=modules,
     )
 
 
@@ -680,7 +455,7 @@ def is_hash_components(asset_type):
 
 def asset_capability(asset_type, name):
     """Whether an Asset type declares capability ``name``; False for unknown types."""
-    if name not in _ASSET_CAPABILITIES:
+    if name not in ASSET_CAPABILITIES:
         raise ValueError(f"unknown Asset capability {name!r}")
     spec = asset_spec(asset_type)
     return spec is not None and bool(getattr(spec, name))
@@ -690,6 +465,25 @@ def asset_type_for_game(game):
     """Return the Asset type of a game profile, or None."""
     profile = game_profile(game)
     return profile.asset_type if profile else None
+
+
+def pipeline_module(game, pipeline, slot):
+    """Return the module id a game selects for a pipeline slot.
+
+    ``game`` is a game id, detection object or metadata dict; a game without
+    a profile uses the slot's default module.
+    """
+    if slot not in DEFAULT_MODULES[pipeline]:
+        raise ValueError(f"unknown {pipeline} slot {slot!r}")
+    profile = game_profile(game)
+    modules = profile.modules if profile is not None else DEFAULT_MODULES
+    return modules[pipeline][slot]
+
+
+def package_mod_profiles():
+    """Profiles that open package mods, in ``(order, id)`` order."""
+    return tuple(profile for profile in game_profiles()
+                 if profile.modules["load_package_mod"]["package_index"] != "none")
 
 
 def asset_types():
@@ -704,6 +498,7 @@ __all__ = [
     "PROFILE_DIRECTORY",
     "asset_capability", "asset_spec", "asset_type_for_game", "asset_types",
     "extraction_profile", "game_for_asset_type", "game_profile",
+    "package_mod_profiles", "pipeline_module", "PackageModSpec",
     "game_profiles",
     "is_component_metadata", "is_hash_components", "load_profiles",
     "use_profile_directory",

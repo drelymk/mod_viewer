@@ -257,7 +257,10 @@ def _read_shared_clip(library, entry, rig, animation_dir=None):
     morph_data, tail = None, b""
     if names:
         raw["morphs"] = {**own, "names": names}
-        morph_data = read_morphs(animation_dir, raw["morphs"], full_validation=False)
+        if "native_morph_bytes" in library:
+            morph_data = library["native_morph_bytes"]
+        else:
+            morph_data = read_morphs(animation_dir, raw["morphs"], full_validation=False)
         # The weight columns follow the bone table (root motion is refused above).
         tail = data[raw["frame_count"] * raw["bone_count"] * 28:]
     keyed = animation_keys.bone_list(raw.get("keyed_bones"), raw["bone_count"])
@@ -272,11 +275,11 @@ def _read_shared_clip(library, entry, rig, animation_dir=None):
     held = sorted(mapping[bone] for bone in excluded or () if bone in mapping)
     if held:
         frames[:, held] = [[*rig["bones"][bone]["translation"], *rig["bones"][bone]["rotation"]] for bone in held]
+    keyed = {mapping[bone] for bone in keyed if bone in mapping}
     # A bone whose rest pose differs between the two meshes holds this rig's rest in clips that do not key it.
-    unkeyed = sorted(set(library.get("moved", ())) - set(keyed))
+    unkeyed = sorted(set(library.get("moved", ())) - keyed)
     if unkeyed:
         frames[:, unkeyed] = [[*rig["bones"][bone]["translation"], *rig["bones"][bone]["rotation"]] for bone in unkeyed]
-    keyed = {mapping[bone] for bone in keyed if bone in mapping}
     layer = entry.get("layer")
     if layer is not None:
         if layer["frame_count"] != raw["frame_count"] or not animation_dir:
@@ -408,7 +411,7 @@ def _original_props(library):
         tracks = {shared_animations.catalog_id(library["name"], clip): track
                   for clip, track in prop.get("tracks", {}).items() if clip in shown}
         socket = prop.get("socket")
-        if not tracks or (socket is not None and (socket not in library["mapping"] or socket in library.get("moved", ()))):
+        if not tracks or (socket is not None and (socket not in library["mapping"] or library["mapping"][socket] in library.get("moved", ()))):
             continue
         key = f"{library['name']}-{prop['id']}"
         result[key] = dict(prop, id=key, tracks=tracks, directory=library["directory"],
@@ -632,13 +635,35 @@ class AnimationSessions:
             entries[key] = dict(entry)
         return animation_dir, entries, raw
 
-    def catalog(self, root, asset, rig, is_current, asset_type=None):
+    def catalog(self, root, asset, rig, is_current, asset_type=None, *, original_root=None):
         """Issue opaque clip IDs only after the caller proved its loaded rig.
 
-        ``asset_type`` only affects the names listed for the Asset's own clips (see ``_listed_name``)."""
+        ``asset_type`` only affects the names listed for the Asset's own clips (see ``_listed_name``).
+        ``original_root`` is the registered Asset Folder holding the original a skin's pointer names, for an
+        Asset built outside any registered folder (a package mod view); it defaults to *root*."""
+        return self._catalog(root, asset, rig, is_current, asset_type, original_root)
+
+    def direct_catalog(self, rig, is_current, library, physics, morphs, asset_type):
+        """Attach a verified original library to a native preview without a preview manifest."""
+        return self._catalog(None, None, rig, is_current, asset_type, None, direct=(library, physics, morphs))
+
+    def _catalog(self, root, asset, rig, is_current, asset_type, original_root, *, direct=None):
         empty = {"animations": [], "animation_session": None, "animation_sequences": []}
         try:
-            animation_dir, entries, raw = self._asset_catalog(root, asset, rig)
+            if direct is None:
+                animation_dir, entries, raw = self._asset_catalog(root, asset, rig)
+                libraries = shared_animations.discover(root, rig)
+                origin = shared_animations.from_original(original_root or root, raw.get("original"), rig) if raw else None
+            else:
+                library, physics_fields, morphs = direct
+                if not library:
+                    return empty
+                # Keep all session-specific additions off the cacheable library.
+                origin = dict(library)
+                animation_dir, entries, raw, libraries = None, {}, dict(physics_fields), []
+                if morphs:
+                    raw["morph_targets"] = {"components": morphs["components"]}
+                    origin["native_morph_bytes"] = morphs["data"]
             runtime = animation_keys.bone_list(raw.get("runtime_bones"), len(rig["bones"])) if raw else None
             # The game's own physics chains (NTE physics layers) replace the key-statistics guess and
             # simulate over the clip pose even where a clip keys them, as the game's layer does.
@@ -651,10 +676,6 @@ class AnimationSessions:
             layers = _shared_layers(raw, len(rig["bones"])) if raw else {}
             layer_bones = (animation_keys.bone_list(raw.get("layer_bones"), len(rig["bones"])) or []) if raw else []
             props = _props(raw) if raw else {}
-            # Game-wide libraries at the Asset Folder root follow the Asset's own clips.
-            libraries = shared_animations.discover(root, rig)
-            # A skin on another Asset's Skeleton plays that Asset's own clips in place, listed first.
-            origin = shared_animations.from_original(root, raw.get("original"), rig) if raw else None
             if origin:
                 # The skin's own mesh carries the face targets (see ``_read_shared_clip``).
                 origin["skin_morphs"] = raw.get("morph_targets")

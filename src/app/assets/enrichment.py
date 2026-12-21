@@ -11,12 +11,14 @@ from core.geometry.texture_bindings import TextureRegistry
 from core.ini.parser import (TextureOverrideIndex, _condition_difference,
                              _condition_group_is_consistent)
 from core.ini.dnf import DNF_TRUE, dnf_and, dnf_or
+from core.textures import split_texture_key
 from core.textures.dhash import match_filter
 
 from . import paths as asset_paths
 from . import textures as asset_textures
 from .package_format import FORMAT, is_viewer_metadata
 from core.games.registry import asset_type_for_game, is_component_metadata
+from .resolver import AssetComponentBinding
 from .metadata import entries as _entries, texture_role, authored_range, authored_role
 from .texture_rows import canonical_rows, row_role, row_slot
 
@@ -139,7 +141,7 @@ def _texture_records(binding, raw):
         for item in row:
             if not isinstance(item, list) or len(item) < 3:
                 continue
-            native_role = row_role(item) if component_metadata else texture_role(item[0])
+            native_role = row_role(item)
             authored = authored_role(entry, position, native_role)
             if native_component and not compact and not authored:
                 continue
@@ -147,7 +149,7 @@ def _texture_records(binding, raw):
             texture_hash = normalize_geometry_hash(item[2])
             extension = item[1] if isinstance(item[1], str) else None
             file_reference = None
-            if (compact or authored) and len(item) > 3:
+            if (compact or authored) and len(item) > 3 and (component_metadata or item[3] is not None):
                 relative = item[3]
                 file_reference = (asset_paths.safe_asset_path(
                     binding.root, os.path.join(os.path.dirname(binding.metadata), relative))
@@ -162,7 +164,7 @@ def _texture_records(binding, raw):
                     role, texture_hash or "", extension,
                     component_name=component_name,
                     classification=classification, file_reference=file_reference, authored=authored,
-                    slot=row_slot(item) if native_component else None))
+                    slot=row_slot(item)))
         if records:
             return records
     return records
@@ -405,6 +407,77 @@ def _apply_hash_replacements(draw, evidence, texture_index, allowed=None):
                     replacement.original_hash)
         draw.texture_provenance.setdefault(item.role, "mod_texture_hash")
 
+
+def fill_replacement_draws(parts, root, texture_indexes, bindings=(),
+                           metadata_cache=None):
+    """Return ``{part.key: DrawCall}`` carrying the mod's texture rules for fill parts.
+
+    A restored original part draws with the textures the game binds, so it takes
+    the mod's geometry-free role ``bindings`` and its Asset-texture-hash
+    (``this =``) overrides like an exactly matched mod draw: same evidence, rules
+    and precedence as ``apply`` (authored bindings outrank hash recovery). The
+    draw seeds its Asset defaults from the part's own textures; only parts that
+    gained a rule are returned. A non-diffuse hash that several fill parts carry
+    stays unattributed, and so does a role bound to differing files.
+    """
+    merged = {}
+    for index in texture_indexes:
+        if isinstance(index, TextureOverrideIndex):
+            for texture_hash, items in index.replacements_by_hash.items():
+                merged[texture_hash] = (*merged.get(texture_hash, ()), *items)
+    if not merged and not bindings:
+        return {}
+    index = TextureOverrideIndex(replacements_by_hash=merged)
+    metadata_cache = metadata_cache if metadata_cache is not None else {}
+    evidence_by_part = {}
+    owners = {}
+    for part in parts:
+        if not merged or not getattr(part, "metadata_path", None):
+            continue
+        binding = AssetComponentBinding(
+            "exact", "exact", "exact", asset_type=part.asset_type,
+            asset=part.asset_path, root=root, geometry_hash=part.geometry_hash,
+            component_name=part.component_name,
+            classification=part.classification,
+            component_ordinal=part.component_ordinal,
+            first_index=part.first_index, index_count=part.index_count,
+            metadata=part.metadata_path)
+        evidence = [item for item in _hash_evidence(binding, metadata_cache)
+                    if item.role and item.texture_hash in merged]
+        evidence_by_part[part.key] = evidence
+        for item in evidence:
+            if item.role != "diffuse":
+                owners.setdefault((item.role, item.texture_hash), set()).add(part.key)
+    result = {}
+    for part in parts:
+        evidence = [item for item in evidence_by_part.get(part.key, ())
+                    if item.role == "diffuse"
+                    or len(owners[(item.role, item.texture_hash)]) == 1]
+        files = {}
+        for item in bindings:
+            if item.matches(part.geometry_hash, part.first_index):
+                for role, filename in item.roles:
+                    files.setdefault(role, set()).add(filename)
+        files = {role: next(iter(names)) for role, names in files.items()
+                 if len(names) == 1}
+        if not evidence and not files:
+            continue
+        draw = DrawCall()
+        for role, texture in part.textures.items():
+            draw.asset_texture_defaults[role] = {
+                "path": texture.path,
+                "key": split_texture_key(texture.key, role)[1]}
+        for role, filename in files.items():
+            draw.texture_rules(role).append({"conditions": [], "file": filename})
+            draw.set_texture_default(role, filename)
+        _apply_hash_replacements(draw, evidence, index)
+        # An unconditional mod texture replaces the Asset's default outright.
+        for role in [role for role in draw.asset_texture_defaults
+                     if role in draw._TEXTURE_PREFIX and draw.texture_default(role)]:
+            del draw.asset_texture_defaults[role]
+        if any(draw.texture_rules(role) for role in draw._TEXTURE_PREFIX):
+            result[part.key] = draw
+    return result
 
 def _filter_slot_bindings(draw, evidence):
     """Resolve ``ps-t[Filter]`` bindings onto the exact component's Asset slots.

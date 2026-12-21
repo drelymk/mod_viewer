@@ -8,7 +8,8 @@
 - Keep three separate boundaries and never merge or duplicate their rules:
   picker/root authorization, `core.resource_paths.safe_resource_path()` for mod
   resources (rejects absolute/drive paths and excessive traversal), and the
-  server's static-root join.
+  server's static-root join. `core.realpath_cache` may memoize `realpath` only
+  within one load scope; never cache resolutions across operations.
 - Serve the privileged UI from ephemeral `127.0.0.1`: no `NavigateToString`,
   runtime CDN or third-party scripts. Publish geometry through one shared
   localhost blob, with no base64 round trip or internal builder keys in payloads.
@@ -49,6 +50,7 @@
 - Mod Folder browsing lists immediate children deterministically and skips
   symlink escapes. Navigation never loads/validates mods, discovers INIs or shows
   root Edit/Delete on ordinary children.
+- Package mods (game archive containers in a Mod Folder) are read-only directory sources: containers come only from an authorized Mod Folder path, the helper receives Python-validated absolute container paths, the build lives in an app-owned cache and the original's Asset Folder is chosen from the registry, never by the browser. Nothing is written to the mod, game or Asset folders.
 - ZIP, 7z and RAR mods are virtual, read-only `ModSource`s: normalize member
   paths, reject traversal and case-ambiguous members, keep resource lookup inside
   the archive. Preview and diagnostics may read them; Export, metadata mutation,

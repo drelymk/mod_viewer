@@ -16,6 +16,20 @@ PARSER_COMMIT = "76234e9f6f5a839504f41f9612719529fe2309a5"
 VERSION = "zzz-17-" + PARSER_COMMIT[:12]
 
 
+def block_directories(root, paths):
+    """Reject linked components before enumerating either block tree."""
+    for name in paths:
+        directory = root / name
+        if not directory.exists():
+            continue
+        for member in (directory, *directory.parents):
+            if member.is_symlink() or member.is_junction():
+                raise ValueError("Game archives must not use linked directories.")
+            if member == root:
+                break
+        yield directory
+
+
 def ensure_runtime(cancel, bundle=None):
     root = Path(bundle) if bundle else runtime_directory("zzz-extract", cancel)
     runtime.check_cancelled(cancel)

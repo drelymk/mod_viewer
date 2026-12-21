@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 from types import MappingProxyType
 
+from .detection_rules import parse_rules, rule_codes, rule_conditions
 from .evidence import FIXED_EVIDENCE_CODES, NAMESPACE_EVIDENCE_SUFFIXES
 from .handlers import HANDLER_IDS
 
@@ -70,6 +71,8 @@ class FormatProfile:
     handlers: frozenset = frozenset()
     # Blend stride -> skinning encoding for a Blend buffer without a format.
     unformatted_blend: MappingProxyType = MappingProxyType({})
+    # Composite detection rules (core.games.detection_rules), in file order.
+    detection_rules: tuple = ()
 
 
 def _fail(source, path, message):
@@ -78,6 +81,12 @@ def _fail(source, path, message):
 
 def _is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _required(data, source, key):
+    if key not in data:
+        _fail(source, key, "is required")
+    return data[key]
 
 
 def _object(value, source, path, allowed):
@@ -257,7 +266,10 @@ def parse_format(data, source="<format>", expected_id=None):
     markers = _parse_markers(data.get("runtime_markers", []), source)
 
     detection = _object(data.get("detection", {}), source, "detection",
-                        ("runtime", "texture_api"))
+                        ("runtime", "texture_api", "rules"))
+    detection_rules = parse_rules(
+        detection.get("rules", []), source, "detection.rules", _fail, _object,
+        _check_notes)
     runtime_evidence = _parse_evidence(
         detection.get("runtime", {}), source, "detection.runtime")
     texture_api_evidence = _parse_evidence(
@@ -302,6 +314,7 @@ def parse_format(data, source="<format>", expected_id=None):
         bone_offset_variable=_parse_variable(vocabulary, "bone_offset_variable", source),
         shapekey_id_variable=shape_id,
         shapekey_value_variable=shape_value,
+        detection_rules=detection_rules,
     )
 
 
@@ -316,7 +329,25 @@ def evidence_codes(formats=None):
             codes.update(f"{namespace}_{suffix}" for suffix in NAMESPACE_EVIDENCE_SUFFIXES)
         if fmt.runtime_markers:
             codes.add(f"{fmt.id}_runtime_marker")
+        codes.update(rule_codes(fmt.detection_rules))
     return frozenset(codes)
+
+
+def _check_rule_references(name, fmt, formats):
+    """A rule may only name loaded marker formats and declared namespaces."""
+    markers = {other.id for other in formats if other.runtime_markers}
+    namespaces = {other.texture_namespace.name.casefold() for other in formats
+                  if other.texture_namespace is not None}
+    for index, rule in enumerate(fmt.detection_rules):
+        for condition in rule_conditions(rule):
+            if (condition.kind == "runtime_marker"
+                    and condition.param("format") not in markers):
+                _fail(name, f"detection.rules[{index}]",
+                      f"no format {condition.param('format')!r} with runtime markers")
+            if (condition.kind == "namespace_texture"
+                    and condition.param("namespace") not in namespaces):
+                _fail(name, f"detection.rules[{index}]",
+                      f"unknown texture namespace {condition.param('namespace')!r}")
 
 
 def load_formats(directory):
@@ -327,6 +358,7 @@ def load_formats(directory):
     vocabulary = evidence_codes([fmt for _name, fmt in loaded])
     ids, namespaces = {}, {}
     for name, fmt in loaded:
+        _check_rule_references(name, fmt, [other for _other, other in loaded])
         if fmt.id in ids:
             raise GameProfileError(f"{ids[fmt.id]} and {name}: duplicate id {fmt.id!r}")
         ids[fmt.id] = name

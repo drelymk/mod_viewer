@@ -6,7 +6,8 @@ import re
 
 from ..games.formats import has_emission_role, texture_namespaces
 from ..geometry.identity import normalize_geometry_hash
-from .dnf import DNF_TRUE, dnf_and, dnf_not, dnf_or, normalize_dnf, parse_condition_dnf
+from .dnf import (DNF_TRUE, dnf_and, dnf_not, next_branch, normalize_dnf,
+                  open_branch, parse_condition_dnf)
 from .sections import ResourceTable
 from .command_phases import parse_command_line
 from ..textures.dhash import DEFAULT_CONFIDENCE, filter_format_name, parse_dhash
@@ -43,6 +44,23 @@ class TextureReplacement:
     @property
     def dnf(self):
         return _thaw_dnf(self.conditions)
+
+
+@dataclass(frozen=True, slots=True)
+class ComponentTextureBinding:
+    """Unconditional semantic roles a geometry-free override binds to a component.
+
+    ``roles`` pairs a role with the authored resource's mod-relative file. A
+    missing first index covers every range of the hash.
+    """
+
+    geometry_hash: str
+    first_index: int | None
+    roles: tuple[tuple[str, str], ...]
+
+    def matches(self, geometry_hash, first_index):
+        return (geometry_hash == self.geometry_hash
+                and (self.first_index is None or first_index == self.first_index))
 
 
 @dataclass(slots=True)
@@ -129,18 +147,15 @@ def _collect_texture_override_index(sections, toggle_vars, alias_map,
                     frame = cond_stack[-1]
                     branch = parse_condition_dnf(
                         match.group(1).strip(), alias_map)
-                    frame["cur"] = dnf_and(
-                        dnf_not(frame["seen"]), branch)
-                    frame["seen"] = dnf_or(frame["seen"], branch)
+                    next_branch(frame, branch)
                 continue
             if line.lower().startswith("if "):
                 branch = parse_condition_dnf(line[3:].strip(), alias_map)
-                cond_stack.append({"cur": branch, "seen": branch})
+                cond_stack.append(open_branch(branch))
                 continue
             if line.lower() == "else":
                 if cond_stack:
-                    cond_stack[-1]["cur"] = dnf_not(
-                        cond_stack[-1]["seen"])
+                    next_branch(cond_stack[-1])
                 continue
             if line.lower() == "endif":
                 if cond_stack:
@@ -345,5 +360,5 @@ def _effective_role_assignments(assignments):
 
 
 __all__ = [
-    "TextureReplacement", "TextureOverrideIndex",
+    "ComponentTextureBinding", "TextureReplacement", "TextureOverrideIndex",
 ]

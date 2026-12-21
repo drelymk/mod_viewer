@@ -92,7 +92,7 @@ def test_profile_drives_character_listing_asset_build_and_rig_layout(adapter, tm
     assert (layout.game, layout.search_root, layout.character_root(body)) == ("synthetic_archive", HEROES, folder)
     assert layout.animation_root(body + "_Skeleton") == "Client/Content/Synthetic/Anim/Hero01"
     assert layout.companions(folder) == ("", folder) and layout.companion_rest == "skinned"
-    assert not (layout.props or layout.shared_layers or layout.structural_fallback or layout.physics_layers or layout.spawn_props)
+    assert not (layout.extract_props or layout.shared_layers or layout.structural_fallback or layout.physics_bones or layout.spawn_props)
 
     meshes[folder].append(_mesh("Hero01", "Extra_Body02"))
     with pytest.raises(ValueError, match="rig mesh"):
@@ -123,6 +123,8 @@ def test_archive_session_finds_the_install_and_sends_layout_then_key_over_stdin(
         archive_runtime.find_root(launcher / "Tools", spec, "Synthetic Game")
     second = launcher / "Second Install" / "Synthetic" / "Content" / "Paks"
     second.mkdir(parents=True)
+    (second / "other.ucas").write_bytes(b"payload without a container index")
+    assert archive_runtime.find_root(launcher, spec, "Synthetic Game") == install
     (second / "other.pak").write_bytes(b"pak")
     with pytest.raises(ValueError, match="installation folder"):
         archive_runtime.find_root(launcher, spec, "Synthetic Game")  # two installs: never guessed

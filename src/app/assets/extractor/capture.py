@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 from .core import Resource, Call, Context, Unsupported
 from .memory_capture import MemoryCapture
+from .profiles import capture_family as resolve_capture_family
 
 FILE = re.compile(r"^(\d{6})-((?:[a-z]+-)?(?:vb|ib|t|cb|u|o)\d*)(?:=(?:!.!=)?([a-f0-9]{8})(?:\([a-f0-9]{8}\))?)?(?=[-.])")
 API = re.compile(r"^(\d{6}) ([A-Za-z][A-Za-z0-9]*)\((.*)\)(.*)$")
@@ -28,6 +29,7 @@ class Inventory:
         self.targets = {}
         self.formats = {}
         self.capture_family = capture_family
+        resolve_capture_family(capture_family)  # reject unknown family ids at construction
         self.logical_bytes = 0
         if not self.root.is_dir():
             raise ValueError("Choose an existing frame-dump directory")
@@ -42,6 +44,11 @@ class Inventory:
         for name, p in sorted(self.files.items()):
             if m := FILE.match(name):
                 self.entries[m[1]][(m[2], m[3] or "", p.suffix.lower())].append(name)
+
+    @property
+    def family(self):
+        """The registered CaptureFamily for ``capture_family``; read per access so the id stays authoritative."""
+        return resolve_capture_family(self.capture_family)
 
     def path(self, name):
         seen = set()

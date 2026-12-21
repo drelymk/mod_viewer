@@ -15,14 +15,14 @@ def test_cancel_switch_then_export_and_switch(viewer):
     open_model(page, 'fixture-02')
     page.locator('#dialog-backdrop.show').wait_for()
     page.locator('#dialog-cancel').click()
-    assert bridge_calls(page, 'load') == [['fixture-01', False]]
+    assert bridge_calls(page, 'load') == [['fixture-01', False, True]]
     assert bridge_calls(page, 'discard') == []
     assert page.evaluate('window.__bridge.pending["fixture-01"]')
     assert page.evaluate('window.modViewer.getCurrentSource().path') == 'fixture-01'
     page.locator('#export-btn').click()
     page.wait_for_function('!window.__bridge.pending["fixture-01"]')
     assert bridge_calls(page, 'export') == [['fixture-01']]
-    assert bridge_calls(page, 'load') == [['fixture-01', False]]
+    assert bridge_calls(page, 'load') == [['fixture-01', False, True]]
     open_model(page, 'fixture-02')
     wait_loaded(page, 2)
     assert page.evaluate('window.modViewer.getCurrentSource().path') == 'fixture-02'
@@ -90,7 +90,7 @@ def test_failed_export_keeps_changes_pending_until_successful_retry(viewer):
     page.wait_for_function('!window.__bridge.pending["fixture-01"]')
     page.wait_for_function('!document.querySelector("#pending-indicator").classList.contains("show")')
     assert bridge_calls(page, 'export') == [['fixture-01'], ['fixture-01']]
-    assert bridge_calls(page, 'load') == [['fixture-01', False]]
+    assert bridge_calls(page, 'load') == [['fixture-01', False, True]]
 
 
 def test_picker_cancellation_preserves_source_and_pending_edits(viewer):
@@ -101,7 +101,7 @@ def test_picker_cancellation_preserves_source_and_pending_edits(viewer):
     page.locator('#open-btn').click()
     page.wait_for_function('window.__bridge.calls.filter(call => call.name === "pick").length === 2 && !document.querySelector("#open-btn").disabled')
     assert page.evaluate('window.modViewer.activeMeshes[0] === window.__before')
-    assert bridge_calls(page, 'load') == [['fixture-01', False]]
+    assert bridge_calls(page, 'load') == [['fixture-01', False, True]]
     assert bridge_calls(page, 'discard') == []
     assert page.evaluate('window.__bridge.pending["fixture-01"]')
 
@@ -118,7 +118,7 @@ def test_archive_picker_routes_to_read_only_preview(viewer, extension):
     wait_loaded(page)
     assert bridge_calls(page, 'archivePick') == [[]]
     assert bridge_calls(page, 'pick') == []
-    assert bridge_calls(page, 'load') == [[path, False]]
+    assert bridge_calls(page, 'load') == [[path, False, True]]
     assert page.evaluate('window.modViewer.getCurrentSource().readOnly')
     assert page.locator('#export-btn').is_disabled()
     assert page.locator('#export-menu-btn').is_disabled()
@@ -203,7 +203,7 @@ def test_startup_request_is_consumed_once_and_viewer_remains_usable(viewer, star
         open_model(page, 'fixture-01')
     wait_loaded(page)
     assert bridge_calls(page, 'startup') == [[]]
-    assert bridge_calls(page, 'load') == [['fixture-01', 'error' not in startup]]
+    assert bridge_calls(page, 'load') == [['fixture-01', 'error' not in startup, True]]
 
 
 @pytest.mark.parametrize('failure', ['missing', 'truncated'])
@@ -261,6 +261,47 @@ def test_confirmed_switch_discards_only_the_previous_pending_session(viewer):
     assert page.evaluate('window.modViewer.getCurrentSource().path') == 'fixture-02'
 
 
+def test_clear_mod_confirms_pending_edits_and_restores_empty_view(viewer):
+    page = viewer({'fixture-01': model_payload(), 'fixture-02': model_payload(2)},
+                  pending={'fixture-01': True})
+    clear = page.get_by_role('button', name='Clear mod')
+    checkbox = page.get_by_role('checkbox', name='Open disabled mod')
+    assert clear.is_disabled()
+    checkbox.check()
+    open_model(page, 'fixture-01')
+    wait_loaded(page)
+
+    clear.click()
+    page.locator('#dialog-backdrop.show').wait_for()
+    page.locator('#dialog-cancel').click()
+    page.wait_for_function('!document.getElementById("clear-mod-btn").disabled')
+    assert bridge_calls(page, 'discard') == []
+    assert page.evaluate('window.modViewer.getCurrentSource().path') == 'fixture-01'
+    assert checkbox.is_checked()
+
+    clear.click()
+    page.locator('#dialog-backdrop.show').wait_for()
+    page.locator('#dialog-ok').click()
+    page.locator('#empty-actions').wait_for()
+    assert page.locator('#hint').is_visible()
+    assert page.locator('#mod-path').inner_text() == 'No mod loaded'
+    assert page.evaluate('window.modViewer.activeMeshes.length') == 0
+    assert page.evaluate('window.modViewer.getCurrentSource()') is None
+    assert page.locator('#pending-indicator').is_hidden()
+    for control in ('#ini-view-btn', '#health-btn', '#export-btn', '#export-menu-btn', '#clear-mod-btn'):
+        assert page.locator(control).is_disabled()
+    assert not checkbox.is_checked()
+    assert bridge_calls(page, 'discard') == [['fixture-01']]
+    assert bridge_calls(page, 'export') == []
+
+    open_model(page, 'fixture-02')
+    wait_loaded(page, 2)
+    clear.click()
+    page.locator('#empty-actions').wait_for()
+    assert page.locator('#dialog-backdrop').is_hidden()
+    assert bridge_calls(page, 'discard') == [['fixture-01']]
+
+
 def test_in_flight_load_blocks_competing_transitions(viewer):
     page = viewer({'fixture-01': model_payload(), 'fixture-02': model_payload(2)})
     page.evaluate('window.__bridge.blocked.load = true')
@@ -268,7 +309,7 @@ def test_in_flight_load_blocks_competing_transitions(viewer):
     page.wait_for_function('window.__bridge.calls.some(call => call.name === "load")')
     assert page.locator('#open-btn').is_disabled()
     assert page.evaluate("window.modViewer.switchMod('fixture-02')") is False
-    assert bridge_calls(page, 'load') == [['fixture-01', False]]
+    assert bridge_calls(page, 'load') == [['fixture-01', False, True]]
     page.evaluate('window.__bridge.release("load")')
     wait_loaded(page)
     open_model(page, 'fixture-02')
@@ -478,11 +519,11 @@ def test_forwarded_launch_request_uses_the_startup_switch_flow(viewer):
     page.locator('#dialog-backdrop.show').wait_for()
     page.locator('#dialog-cancel').click()
     assert page.evaluate('window.modViewer.getCurrentSource().path') == 'fixture-01'
-    assert bridge_calls(page, 'load') == [['fixture-01', False]]
+    assert bridge_calls(page, 'load') == [['fixture-01', False, True]]
 
     page.evaluate('window.__bridge.pending["fixture-01"] = false')
     forward_launch(page, 'fixture-02', True)
     wait_loaded(page, 2)
     assert page.evaluate('window.modViewer.getCurrentSource().path') == 'fixture-02'
     assert page.locator('#open-disabled-mod').is_checked()
-    assert bridge_calls(page, 'load') == [['fixture-01', False], ['fixture-02', True]]
+    assert bridge_calls(page, 'load') == [['fixture-01', False, True], ['fixture-02', True, True]]

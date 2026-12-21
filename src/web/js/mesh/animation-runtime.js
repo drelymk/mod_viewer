@@ -8,6 +8,7 @@ import { requestRender } from '../scene/render-scheduler.js';
 import { createAnimationGpu } from './animation-gpu.js';
 
 const tracks = new Map();
+let hasModAnimation = false;
 let rafId = null;
 let paused = false;
 let playbackNow = 0;
@@ -573,6 +574,7 @@ function sharedBakedClock() {
 export function getAnimationPlaybackState() {
   const shared = sharedBakedClock();
   return {
+    hasModAnimation,
     available: [...tracks.values()].some(playbackAvailable),
     canSeek: shared !== null,
     paused,
@@ -822,6 +824,7 @@ function registerGimiMesh(mesh, animationId, geometry) {
     mesh.userData.animationState = meshState;
     meshState.gpu = createAnimationGpu(mesh, meshState, (snapshot) => applyGimiPose(mesh, meshState, snapshot, true));
     installAnimationBounds(mesh, geometry.bounds);
+    hasModAnimation = true;
     schedule();
     return true;
   } catch {
@@ -910,6 +913,7 @@ export function registerAnimatedMesh(mesh, animationId, geometry, animationClock
   state.meshesByMesh.set(mesh, meshState);
   mesh.userData.animationState = meshState;
   installAnimationBounds(mesh, geometry.bounds);
+  hasModAnimation ||= frameCount > 1;
   schedule();
   return true;
 }
@@ -923,6 +927,7 @@ export function resetAnimationRuntime() {
     for (const meshState of state.meshesByMesh.values()) meshState.gpu?.dispose();
   }
   tracks.clear();
+  hasModAnimation = false;
   paused = false;
   playbackNow = 0;
   lastTickNow = null;

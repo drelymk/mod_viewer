@@ -1,0 +1,95 @@
+"""Linking the characters a package mod replaces to extracted Assets by recorded source."""
+
+import json
+
+import pytest
+
+from app.mods import package_modules
+from app.mods.package_modules import extraction_source
+from app.mods.package_modules.models import PackageContainer, PackageSet
+
+ROOT = "Client/Content/Characters/Player"
+
+
+def _write_asset(root, name, character, meshes):
+    geometry = []
+    for number, mesh in enumerate(meshes):
+        folder = root / name / f"object{number}"
+        folder.mkdir(parents=True)
+        (folder / "Metadata.json").write_text(json.dumps(
+            {"source": {"game": "nte", "character": character, "mesh": mesh}}), encoding="utf-8")
+        geometry.append({"hash": f"{number:08x}", "metadata": f"{name}/object{number}/Metadata.json"})
+    return {"path": name, "geometry": geometry}
+
+
+@pytest.fixture
+def registry(tmp_path, monkeypatch):
+    folders = {}
+
+    def register(root, records, enabled=True, characters=None):
+        folders[str(root)] = {"type": "NTE", "path": str(root), "enabled": enabled}
+        monkeypatch.setitem(indexes, str(root), {"assets": records, **({"characters": characters} if characters else {})})
+
+    indexes = {}
+    monkeypatch.setattr(extraction_source.asset_folders, "load_registry", lambda: list(folders.values()))
+    monkeypatch.setattr(extraction_source.asset_index, "load_index", lambda _type, root: indexes[root])
+    extraction_source._sources.clear()
+    return register
+
+
+def _package_set(*packages, enabled=True):
+    container = PackageContainer("mod_P.utoc", None, None, enabled, tuple(packages))
+    return PackageSet((container,), ())
+
+
+def _link(package_set):
+    return package_modules.resolve("nte", "asset_link").link(package_set, "nte")
+
+
+def test_characters_link_by_recorded_source_and_stay_visible_when_unproven(tmp_path, registry):
+    root = tmp_path / "assets"
+    hero_mesh = f"{ROOT}/Hero/Mesh/Hero_skin"
+    registry(root, [
+        _write_asset(root, "Hero", "Hero", [hero_mesh]),
+        _write_asset(root, "Cloth", "Cloth", [f"{ROOT}/Cloth/Mesh/Cloth_skin"]),
+    ])
+    plan = _link(_package_set(
+        f"{ROOT}/Hero/Mesh/hero_SKIN",           # replaces Hero's mesh (path case differs)
+        f"{ROOT}/Cloth/Materials/Skin",          # texture-only change of an extracted character
+        f"{ROOT}/Stranger/Mesh/Stranger_skin",   # no extracted Asset
+        "Client/Content/Common_ter/Thing"))      # outside the player roots selects nothing
+
+    assert [(item.id, item.replaced_mesh, item.asset and item.asset.path) for item in plan.characters] == [
+        ("Hero", True, "Hero"), ("Cloth", False, "Cloth"), ("Stranger", False, None)]
+    assert plan.characters[0].asset.root == str(root) and plan.characters[0].asset.asset_type == "NTE"
+    assert plan.characters[2].warnings == ({"code": "no_asset", "character": "Stranger"},)
+
+
+def test_two_matching_assets_are_ambiguous_and_disabled_folders_are_ignored(tmp_path, registry):
+    first, second, off = tmp_path / "a", tmp_path / "b", tmp_path / "off"
+    mesh = f"{ROOT}/Hero/Mesh/Hero_skin"
+    # A character list that does not name Hero never hides a character that Assets do name.
+    registry(first, [_write_asset(first, "Hero", "Hero", [mesh])], characters=[{"id": "other"}])
+    registry(second, [_write_asset(second, "Hero2", "Hero", [mesh])])
+    registry(off, [_write_asset(off, "Hero3", "Hero", [mesh])], enabled=False)
+
+    plan = _link(_package_set(mesh))
+
+    assert [item.id for item in plan.characters] == ["Hero"] and plan.characters[0].asset is None
+    assert plan.characters[0].warnings == ({"code": "ambiguous_link", "character": "Hero"},)
+
+
+def test_disabled_containers_select_no_characters(tmp_path, registry):
+    registry(tmp_path / "assets", [])
+    assert _link(_package_set(f"{ROOT}/Hero/Mesh/Hero_skin", enabled=False)).characters == ()
+
+
+def test_non_character_folders_are_dropped_only_when_the_game_list_is_known(tmp_path, registry):
+    root = tmp_path / "assets"
+    packages = (f"{ROOT}/Hero/Mesh/Hero_skin", f"{ROOT}/Variant/Hero_Down")
+    registry(root, [], characters=[{"id": "hero", "meshes": [packages[0]]}])
+    assert [item.id for item in _link(_package_set(*packages)).characters] == ["Hero"]
+
+    # Without the game's character list nothing can be told apart, so every candidate stays.
+    registry(root, [])
+    assert [item.id for item in _link(_package_set(*packages)).characters] == ["Hero", "Variant"]

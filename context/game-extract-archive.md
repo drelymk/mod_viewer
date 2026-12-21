@@ -12,7 +12,8 @@
   appears on the command line. Prefer an engine value that matches the archives' actual cipher: a game-named
   CUE4Parse profile can apply a custom decryption that does not match a given release.
 - Install folder: the picked folder or exactly one child holding archives in the first `archive_folders` entry;
-  two candidates are refused, never guessed. Archives in every listed folder must resolve inside the picked folder.
+  two candidates are refused, never guessed. Archives in every listed folder must resolve inside the installation
+  directory. Recursive discovery rejects linked subdirectories.
 - Mappings: optional per profile. The bridge requires one only when the profile's `folder_fields` lists
   `mappings`; versioned (unversioned-property-free) packages need none.
 - Characters: folder names under `character_roots` whose `character_meshes` folder (direct children only) holds

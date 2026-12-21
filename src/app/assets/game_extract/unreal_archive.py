@@ -1,6 +1,6 @@
 """Profile-driven adapter for Unreal games whose Assets are built straight from their archives.
 
-A game profile with an ``asset.unreal_archive`` block (``core.games.registry.ArchiveSpec``) gets
+A game profile with an ``asset.unreal_archive`` block (``core.games.archive_extraction.ArchiveSpec``) gets
 this adapter for its own extraction id: the archive layout, where characters and their meshes and
 clips live, which mesh carries the rig and which material parameters to read all come from that
 block. Nothing here names a game. Like NTE, the game folder and AES key (and a mappings file when
@@ -128,7 +128,7 @@ class Adapter:
         return pipeline.Layout(
             game=self.EXTRACTION, search_root=spec.character_roots[0], extra_search_roots=spec.character_roots[1:],
             character_root=lambda mesh: mesh.rsplit("/", 1)[0], animation_root=lambda skeleton: animation_root,
-            props=False, shared_layers=False, structural_fallback=False,
+            shared_layers=False, structural_fallback=False,
             # Leftover parts are proven against the other meshes of the rig mesh's own folder.
             companions=lambda folder: ("", folder), companion_rest=spec.companion_rest)
 

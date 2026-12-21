@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.assets import index as asset_index, shared_animations
-from app.assets.game_extract import game_index, pipeline, runtime
+from app.assets.game_extract import game_index, pipeline, runtime, wuwa_layout
 from app.assets.game_extract.runtime import SearchTruncated
 from app.bridge.rig_extraction import RigExtraction
 from app.settings import game_folders, paths
@@ -83,7 +83,7 @@ def test_index_replaces_native_mesh_lookup_without_changing_the_result(tmp_path)
     original = client.search
     client.search = lambda query, kind, under: searched.append(kind) or original(query, kind, under)
     index = game_index.GameIndex({MESH: [[3, 3]], MESH + "Decoy": [[9, 9]]})
-    result, _ = pipeline.build(client, str(root), record, tmp_path / "output", "Unrelated Name", lambda *_: None, threading.Event(), index)
+    result, _ = pipeline.build(client, str(root), record, tmp_path / "output", "Unrelated Name", lambda *_: None, threading.Event(), index, layout=wuwa_layout.LAYOUT)
     assert result["bones"] == 2 and result["unmatched_components"] == 0
     assert "SkeletalMesh" not in searched
 
@@ -129,7 +129,7 @@ def test_incomplete_index_never_becomes_ready_and_preserves_native_discovery(tmp
     assert game_index.status(game)["state"] == "missing"
     # Extraction's existing no-index path still proves meshes omitted by the failed scan.
     client.search = search
-    result, _ = pipeline.build(client, str(root), record, tmp_path / "output", "", lambda *_: None, threading.Event())
+    result, _ = pipeline.build(client, str(root), record, tmp_path / "output", "", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert result["bones"] == 2 and result["unmatched_components"] == 0
 
 

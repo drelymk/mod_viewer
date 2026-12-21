@@ -9,7 +9,7 @@ at runtime goes through here so that difference is stated exactly once.
 import os
 import sys
 
-APP_VERSION = "4.0.0"
+APP_VERSION = "4.1.0"
 
 
 def app_root():
@@ -64,8 +64,6 @@ def has_vendored_three():
         os.path.join("addons", "controls", "ArcballControls.js"),
         os.path.join("addons", "controls", "TransformControls.js"),
         os.path.join("addons", "objects", "SkyMesh.js"),
-        os.path.join("addons", "tsl", "display", "SSAONode.js"),
-        os.path.join("addons", "tsl", "display", "depthAwareBlur.js"),
         os.path.join("addons", "tsl", "display", "BloomNode.js"),
         "LICENSE",
     )

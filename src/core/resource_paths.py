@@ -3,13 +3,15 @@
 import ntpath
 import os
 
+from .realpath_cache import realpath
+
 
 _MAX_ESCAPE_DEPTH = 1
 
 
 def _canonical(path):
     """Return the normalized filesystem identity for a path."""
-    return os.path.normcase(os.path.realpath(os.path.abspath(path)))
+    return os.path.normcase(realpath(os.path.abspath(path)))
 
 
 def _within(target, root):

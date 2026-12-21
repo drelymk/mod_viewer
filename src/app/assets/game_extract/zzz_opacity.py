@@ -14,12 +14,14 @@ may differ between copies. The renderer and extra-pass rules are shared (:mod:`u
 
 import json
 
-from . import unity_opacity
+from . import unity_opacity, zzz_runtime
 from .unity_index import identity
 
 # UnityEngine.Rendering.BlendMode values.
 ZERO, ONE, ONE_MINUS_SRC_ALPHA = 0.0, 1.0, 10.0
-SRC, DST, DEPTH_WRITE = "_SrcBlend", "_DstBlend", "_ZWrite"
+SRC = zzz_runtime.MATERIALS["blend_source"]
+DST = zzz_runtime.MATERIALS["blend_destination"]
+DEPTH_WRITE = zzz_runtime.MATERIALS["depth_write"]
 
 
 def material_facts(floats):

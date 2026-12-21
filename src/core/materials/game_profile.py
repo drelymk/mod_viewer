@@ -6,9 +6,10 @@ raw files: comments, filenames and folder names must not be able to identify a
 game.  Runtime, game and texture API are separate axes because WWMI and
 RabbitFX, for example, commonly appear together but describe different
 layers.  Weights for all three axes come from the bundled game and format
-profiles in ``core.games``.  The composite structural rules (draw-type routing,
-classic GIMI routing, and the SRMI suppression of the draw-type rule) stay
-here, and every observation is structural.
+profiles in ``core.games``, and so do the composite structural rules (format
+``detection.rules``, see ``core.games.detection_rules``).  This module is the
+one engine every game uses: it evaluates the declared conditions, and every
+observation is structural.
 """
 
 from collections import defaultdict
@@ -60,10 +61,7 @@ _RESOURCE_ASSIGN_RE = re.compile(
 _COMMAND_TEXTURE_RE = re.compile(r"settextures", re.I)
 _SET_TEXTURES_RUN_RE = re.compile(
     r"^run\s*=\s*commandlist[\\/]([^\\/]+)[\\/]settextures\b", re.I)
-_DRAW_TYPE_ROUTE_RE = re.compile(
-    r"\$?draw_type\s*==\s*(?:2|4)\b", re.I)
-_VB_RE = re.compile(r"^vb([012])\s*=\s*(?:ref\s+)?(\S+)", re.I)
-_CHECK_IB_RE = re.compile(r"^checktextureoverride\s*=\s*ib\b", re.I)
+_VB_RE = re.compile(r"^vb(\d+)\s*=\s*(?:ref\s+)?(\S+)", re.I)
 _DIRECT_TEXTURE_RE = re.compile(r"^ps-t\d+\s*=\s*(?:ref\s+)?(\S+)", re.I)
 
 
@@ -177,21 +175,97 @@ def _legacy_direct_texture_item(items, sections):
     return None
 
 
-def _zzmi_texture_item(items):
-    """Return one real ZZMI texture/API observation, if present."""
+def _namespace_texture_item(items, namespace):
+    """Return one real texture/API observation through ``namespace``, if present."""
     for section, line, text in items:
-        if _command_texture_namespace(section) == "zzmi":
+        if _command_texture_namespace(section) == namespace:
             return section, line, text
         run_match = _SET_TEXTURES_RUN_RE.match(text)
-        if run_match and run_match.group(1).lower() == "zzmi":
+        if run_match and run_match.group(1).lower() == namespace:
             return section, line, text
-        if (_resource_namespace(section) == "zzmi"
-                or _resource_namespace(text, _RESOURCE_ASSIGN_RE) == "zzmi"):
+        if (_resource_namespace(section) == namespace
+                or _resource_namespace(text, _RESOURCE_ASSIGN_RE) == namespace):
             return section, line, text
         direct_match = _DIRECT_TEXTURE_RE.match(text)
-        if direct_match and _resource_namespace(direct_match.group(1)) == "zzmi":
+        if direct_match and _resource_namespace(direct_match.group(1)) == namespace:
             return section, line, text
     return None
+
+
+def _line_item(scan, condition):
+    pattern = condition.param("pattern")
+    return next((item for item in scan.items if pattern.search(item[2])), None)
+
+
+def _blend_binding_item(scan, condition):
+    slot = str(condition.param("slot"))
+    found = None
+    for section, line, text in scan.items:
+        match = _VB_RE.match(text)
+        if (match and match.group(1) == slot
+                and _binding_is_blend(section, match.group(2), scan.sections)):
+            found = (section, line, text)
+    return found
+
+
+def _section_token_item(scan, condition):
+    token = condition.param("token")
+    return next((item for item in scan.items if _section_is(item[0], token)), None)
+
+
+def _legacy_direct_texture_condition(scan, _condition):
+    item = _legacy_direct_texture_item(scan.items, scan.sections)
+    return (*item, None) if item else None
+
+
+# Condition kind -> evaluator returning the matching (section, line, text) or None.
+# Keys equal ``core.games.detection_rules.CONDITION_KINDS``.
+CONDITION_EVALUATORS = {
+    "line": _line_item,
+    "blend_binding": _blend_binding_item,
+    "section_token": _section_token_item,
+    "namespace_texture": lambda scan, condition: _namespace_texture_item(
+        scan.items, condition.param("namespace")),
+    "legacy_direct_texture": _legacy_direct_texture_condition,
+    "runtime_marker": lambda scan, condition: scan.marker_items.get(
+        condition.param("format")),
+}
+
+
+@dataclass
+class _Scan:
+    """One INI's statements and the observations shared by every rule."""
+
+    sections: dict
+    items: list
+    marker_items: dict
+    cache: dict
+
+    def match(self, condition):
+        if condition not in self.cache:
+            self.cache[condition] = CONDITION_EVALUATORS[condition.kind](
+                self, condition)
+        return self.cache[condition]
+
+
+def _apply_rules(axes, scan):
+    """Evaluate every format's composite rules in format order."""
+    for fmt in format_profiles():
+        for rule in fmt.detection_rules:
+            if any(scan.match(condition) for condition in rule.unless):
+                continue
+            found = {}
+            for name, condition in rule.require:
+                found[name] = scan.match(condition)
+                if not found[name]:
+                    break
+            else:
+                for name, condition in rule.optional:
+                    found[name] = scan.match(condition)
+                for code, at in rule.emit:
+                    if found[at]:
+                        section, line, _text = found[at]
+                        _observe(axes, code, section, line)
 
 
 def collect_game_evidence(sections, resources=None):
@@ -227,60 +301,9 @@ def collect_game_evidence(sections, resources=None):
             section, line, _text = item
             _observe(axes, f"{fmt.id}_runtime_marker", section, line)
 
-    draw_type_route_item = next(
-        (item for item in items if _DRAW_TYPE_ROUTE_RE.search(item[2])), None)
-    has_vb2_blend = False
-    has_vb1_blend = False
-    vb2_item = None
-    vb1_item = None
-    for section, line, text in items:
-        match = _VB_RE.match(text)
-        if not match:
-            continue
-        index, value = match.groups()
-        if index == "2" and _binding_is_blend(section, value, sections):
-            has_vb2_blend = True
-            vb2_item = (section, line, text)
-        if index == "1" and _binding_is_blend(section, value, sections):
-            has_vb1_blend = True
-            vb1_item = (section, line, text)
-
-    check_ib_item = next(
-        (item for item in items if _CHECK_IB_RE.match(item[2])), None)
-
-    # DRAW_TYPE + vb2=Blend is shared by SRMI and other modern templates. A
-    # ZZZ classification needs its 2/4 route plus the other ZZMI-specific
-    # structure, including checktextureoverride and a ZZMI texture binding.
-    # The SRMI runtime marker suppresses this draw-type route rule.
-    zzmi_texture_item = _zzmi_texture_item(items)
-    if ("srmi" not in marker_items and draw_type_route_item and has_vb2_blend
-            and check_ib_item and zzmi_texture_item):
-        section, line, _text = draw_type_route_item
-        _observe(axes, "zzz_draw_type_vb2_blend", section, line)
-        if vb2_item:
-            _observe(axes, "zzmi_vb2_blend_binding", vb2_item[0], vb2_item[1])
-        _observe(axes, "zzz_draw_type_checktextureoverride",
-                 check_ib_item[0], check_ib_item[1])
-
-    # Classic GIMI routing is the combination, not any one resource name:
-    # Position/Blend/Texcoord sections with the blend buffer on vb1.
-    has_position_section = any(_section_is(section, "position")
-                               for section, _line, _text in items)
-    has_blend_section = any(_section_is(section, "blend")
-                            for section, _line, _text in items)
-    has_texcoord_section = any(_section_is(section, "texcoord")
-                               for section, _line, _text in items)
-    classic_gimi_routing = (
-        has_position_section and has_blend_section and has_texcoord_section
-        and has_vb1_blend)
-    if classic_gimi_routing:
-        section, line, _text = vb1_item
-        _observe(axes, "gimi_position_blend_texcoord", section, line)
-
-        legacy_texture_item = _legacy_direct_texture_item(items, sections)
-        if legacy_texture_item:
-            _observe(axes, "gimi_classic_direct_textures",
-                     legacy_texture_item[0], legacy_texture_item[1])
+    # Composite rules (format ``detection.rules``) combine structure that no
+    # single line proves, such as a draw route with its blend binding.
+    _apply_rules(axes, _Scan(sections or {}, items, marker_items, {}))
 
     # SetTextures sections are useful API evidence.  A command-list API is
     # stronger than a bare Resource namespace, but still does not use a

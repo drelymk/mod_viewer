@@ -111,6 +111,37 @@ export function setWeightRigAssetContext(context) {
   assetRigContext = context || null;
 }
 
+// Weight may already own an active pose when the package's optional library arrives.
+// Refresh the rig metadata without installing the skin buffers a second time.
+export async function refreshPackageRig(token) {
+  const current = () => assetRigContext?.token === token;
+  if (!current() || (!modelWeightState.loaded && !modelWeightState.loading)) return;
+  await weightModelSession.ensureLoaded();
+  if (!current() || !modelWeightState.loaded) return;
+  const api = await bridgeReady();
+  if (!current()) return;
+  const preview = await api.get_asset_skinning_preview(token, true);
+  if (!current()) return;
+  if (preview.error) throw new Error(preview.error);
+  const rigs = new Map(Object.values(preview.game_rigs || {}).map((rig) => [rig.id, rig]));
+  function enrich(rig) {
+    const updated = rig && rigs.get(rig.id);
+    if (updated) Object.assign(rig, updated, { boneMap: rig.boneMap });
+  }
+  for (const mesh of knownMeshes) {
+    const state = states.get(mesh);
+    const entry = preview.meshes?.[mesh.userData.semanticKey];
+    if (!state?.gameRig || !entry) continue;
+    enrich(state.gameRig);
+    state.gameMorphBinding = entry.game_morph_binding || null;
+  }
+  for (const source of sourceSkinningRigs.values()) enrich(source.gameRig);
+  enrich(modelSkinningRig?.gameRig);
+  animationBindingGeneration = -1;
+  notifyModelWeightChanged();
+  notifyModelRigChanged();
+}
+
 function invalidateHumanoidDetection() {
   humanoidControlRigCacheKey = '';
   humanoidControlRigSnapshotCache = null;
@@ -477,6 +508,8 @@ function manualPose(action) {
 }
 
 export const weightRigApi = Object.freeze({
+  hasManualPose: () =>
+    !!modelSkinningRig?.poseRotationByJointId.size || Object.keys(modelRigState.humanoidPose || {}).length > 0,
   getRigAnimationState: rigAnimation.snapshot,
   // `onlyIfPublished` rebuilds a library the Animation section already published
   // (after new parts) instead of publishing one.

@@ -1,4 +1,4 @@
-"""WWMI Metadata texture rows: a permanent slot label first, an optional role last.
+"""Asset texture rows: a permanent slot label first, an optional role last.
 
 A row is ``[slot_label, extension, hash, file]`` or the same plus a trailing role
 label. The slot label names the captured shader slot (``TextureSlot02``), another
@@ -7,7 +7,7 @@ captured (``TextureExtra01``). It never changes once written. Only the trailing
 role moves: extraction sets it where it proves a role, and a saved choice moves
 it onto the row holding the chosen file.
 
-Older Metadata used the role as the first element. ``canonical_rows`` reads that
+Older metadata used the role as the first element. ``canonical_rows`` reads that
 shape too, so old Assets keep loading without a manual migration.
 """
 
@@ -28,11 +28,6 @@ def slot_label(slot):
     return f"TextureSlot{slot:02d}"
 
 
-def role_label(role):
-    """The label a role takes in WWMI metadata (normal data is a NormalMap)."""
-    return ROLE_LABELS["normal_map" if role == "normal_data" else role]
-
-
 def row_slot(item):
     """Shader slot of a primary-pass row, else None (variants and extras have none)."""
     match = _CAPTURED.fullmatch(_label(item) or "")
@@ -44,8 +39,13 @@ def is_extra(item):
 
 
 def row_role(item):
-    """Role key carried by a new-shape row's trailing label, else None."""
-    return texture_role(item[4]) if isinstance(item, list) and len(item) > 4 else None
+    """Role from a slot-first row or a legacy role-first row."""
+    label = _label(item)
+    if label is None or len(item) < 3:
+        return None
+    if _CAPTURED.fullmatch(label) or _EXTRA.fullmatch(label):
+        return texture_role(item[4]) if len(item) > 4 else None
+    return texture_role(label)
 
 
 def labelled_slots(row):
@@ -59,7 +59,8 @@ def labelled_slots(row):
     named = {index: slot for index, item in enumerate(row) if (slot := row_slot(item)) is not None}
     slots = {}
     for index, item in enumerate(row):
-        if index in named or _label(item) is None:
+        label = _label(item)
+        if label is None or not (texture_role(label) or label.casefold() == "texturecandidate"):
             continue
         before = max((i for i in named if i < index), default=None)
         after = min((i for i in named if i > index), default=None)
@@ -76,12 +77,12 @@ def captured_row(texture, extension, reference):
         return [label, extension, texture["hash"], reference]
     row = [slot_label(texture["slot"]), extension, texture["hash"], reference]
     role = texture_role(label)
-    return [*row, role_label(role)] if role else row
+    return [*row, ROLE_LABELS[role]] if role else row
 
 
 def _row(label, item, role):
     row = [label, item[1], item[2], item[3] if len(item) > 3 else None]
-    return [*row, role_label(role)] if role else row
+    return [*row, ROLE_LABELS[role]] if role else row
 
 
 def _order(row):
@@ -95,13 +96,12 @@ def _same_hash(left, right):
 
 def set_role(rows, target, role):
     """Move ``role`` onto ``target``, taking it from any row that held it."""
-    key = texture_role(role_label(role))
     for item in rows:
-        if row_role(item) == key:
+        if row_role(item) == role:
             del item[4:]
     if target is not None:
         del target[4:]
-        target.append(role_label(role))
+        target.append(ROLE_LABELS[role])
 
 
 def next_extra_label(rows):
@@ -109,7 +109,7 @@ def next_extra_label(rows):
     return f"TextureExtra{next(n for n in range(1, len(used) + 2) if n not in used):02d}"
 
 
-def canonical_rows(rows):
+def canonical_rows(rows, *, component_metadata=True):
     """Return ``rows`` in the slot-first shape, reading either shape.
 
     A role row at a proven position takes that slot. A role row with no slot is a
@@ -118,17 +118,19 @@ def canonical_rows(rows):
     clears, recorded by the authored roles instead.
     """
     rows = rows if isinstance(rows, list) else []
-    proven = labelled_slots(rows)
+    proven = labelled_slots(rows) if component_metadata else {}
     result, chosen = [], []
     for index, item in enumerate(rows):
         label = _label(item)
         if label is None or len(item) < 3:
             continue
-        if _CAPTURED.fullmatch(label) or _EXTRA.fullmatch(label):
-            result.append(_row(label, item, row_role(item)))
-            continue
         candidate = label.casefold() == "texturecandidate"
-        role = row_role(item) if candidate else texture_role(label)
+        role = texture_role(item[4]) if candidate and len(item) > 4 else row_role(item)
+        if component_metadata and role == "normal_data":
+            role = "normal_map"
+        if _CAPTURED.fullmatch(label) or _EXTRA.fullmatch(label):
+            result.append(_row(label, item, role))
+            continue
         slot = proven.get(index)
         if slot is not None:
             held = next((row for row in result if row[0] == slot_label(slot)), None)
@@ -143,13 +145,16 @@ def canonical_rows(rows):
             # A record without a role or a provable slot stays as hash evidence.
             result.append(_row(label, item, None))
     for role, item in chosen:
-        matches = [row for row in result if row_slot(row) is not None and _same_hash(row[2], item[2])]
+        reference = item[3] if len(item) > 3 else None
+        matches = [row for row in result if row_slot(row) is not None and _same_hash(row[2], item[2])
+                   and (reference is None or row[3] == reference)]
         if len(matches) == 1 and (len(matches[0]) < 5 or row_role(matches[0]) == role):
             set_role(result, matches[0], role)
         else:
             extra = _row(next_extra_label(result), item, None)
             result.append(extra)
             set_role(result, extra, role)
-    # Primary slots ascend, then other passes, then chosen files; ties keep order.
-    result.sort(key=_order)
+    if component_metadata and (proven or chosen):
+        # Order newly converted legacy roles with the corresponding slots.
+        result.sort(key=_order)
     return result

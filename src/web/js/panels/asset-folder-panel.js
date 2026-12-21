@@ -192,7 +192,7 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
           name: baseName(entry.path),
         }),
       );
-      toggle.title = enabled ? t('folder.includeAssetMatching') : t('folder.excludeAssetMatching');
+      toggle.dataset.tip = enabled ? t('folder.includeAssetMatching') : t('folder.excludeAssetMatching');
       toggle.addEventListener('click', async (event) => {
         event.stopPropagation();
         if (toggle.disabled) return;
@@ -222,7 +222,7 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
       rebuild.type = 'button';
       rebuild.className = 'asset-folder-rebuild';
       rebuild.appendChild(createIcon('rebuild'));
-      rebuild.title = t('folder.rebuildAssetIndex');
+      rebuild.dataset.tip = t('folder.rebuildAssetIndex');
       rebuild.setAttribute(
         'aria-label',
         t('folder.rebuildAssetIndexFor', {

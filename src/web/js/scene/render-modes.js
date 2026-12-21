@@ -1,16 +1,15 @@
 // Viewer-only material display modes and their toolbar state.
 
 import { refreshMeshTexture, setTextureMode } from '../mesh/mesh-factory.js';
-import { setGameMaterialRimEnabled, setGameMaterialToonEnabled } from '../mesh/material-profile.js';
+import { setGameMaterialRimEnabled } from '../mesh/material-profile.js';
 import { setOutlineSuppressedByWireframe } from './outline-renderer.js';
 import { requestRender } from './render-scheduler.js';
-import { setAmbientOcclusionSuppressedByWireframe, setBloomSuppressedByWireframe } from './scene.js';
+import { setBloomSuppressedByWireframe } from './scene.js';
 import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
 
 let wireframe = false;
 let smoothShading = true;
 let glossyLevel = 0;
-let toonShading = false;
 const DEFAULT_ROUGHNESS = 1.0;
 const GLOSSY_ROUGHNESS = 0.2;
 const textureModes = ['all', 'diffuse-normal', 'diffuse', 'none'];
@@ -24,32 +23,26 @@ function updateRenderModeLabels() {
   const wireButton = document.getElementById('wire-btn');
   if (wireButton) {
     const label = t('render.wireframe', { state: stateWord(wireframe) });
-    wireButton.title = label;
+    wireButton.dataset.tip = label;
     wireButton.setAttribute('aria-label', label);
   }
   const outlineButton = document.getElementById('outline-btn');
   if (outlineButton) {
     const label = t('render.outlines', { state: stateWord(outlineButton.getAttribute('aria-pressed') === 'true') });
-    outlineButton.title = label;
+    outlineButton.dataset.tip = label;
     outlineButton.setAttribute('aria-label', label);
-  }
-  const toonButton = document.getElementById('toon-btn');
-  if (toonButton) {
-    const label = t('render.toon', { state: stateWord(toonShading) });
-    toonButton.title = label;
-    toonButton.setAttribute('aria-label', label);
   }
   const shadingButton = document.getElementById('shading-btn');
   if (shadingButton) {
     const label = t('render.shading', { state: stateWord(smoothShading) });
-    shadingButton.title = label;
+    shadingButton.dataset.tip = label;
     shadingButton.setAttribute('aria-label', label);
   }
   const textureButton = document.getElementById('texture-btn');
   if (textureButton) {
     const mode = textureModes[textureModeIndex];
     const label = t(`render.textureMode.${mode}`);
-    textureButton.title = label;
+    textureButton.dataset.tip = label;
     textureButton.setAttribute('aria-label', label);
   }
 }
@@ -74,20 +67,18 @@ export function initializeMeshRenderModes(mesh) {
   const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
   materials.forEach((material) => {
     setGameMaterialRimEnabled(material, !wireframe);
-    setGameMaterialToonEnabled(material, toonShading);
   });
 }
 
 export function toggleWireframeMode(meshes) {
   wireframe = !wireframe;
   setOutlineSuppressedByWireframe(wireframe);
-  setAmbientOcclusionSuppressedByWireframe(wireframe);
   setBloomSuppressedByWireframe(wireframe);
   const button = document.getElementById('wire-btn');
   button.classList.toggle('active', wireframe);
   button.setAttribute('aria-pressed', String(wireframe));
   const label = t('render.wireframe', { state: stateWord(wireframe) });
-  button.title = label;
+  button.dataset.tip = label;
   button.setAttribute('aria-label', label);
   meshes.forEach((mesh) => {
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -105,7 +96,7 @@ export function toggleSmoothShadingMode(meshes) {
   button.classList.toggle('off', !smoothShading);
   button.setAttribute('aria-pressed', String(smoothShading));
   const label = t('render.shading', { state: stateWord(smoothShading) });
-  button.title = label;
+  button.dataset.tip = label;
   button.setAttribute('aria-label', label);
   meshes.forEach((mesh) => {
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -129,22 +120,6 @@ export function setGlossyLevel(value, meshes) {
   return glossyLevel;
 }
 
-export function toggleToonShadingMode(meshes) {
-  toonShading = !toonShading;
-  const button = document.getElementById('toon-btn');
-  button.classList.toggle('active', toonShading);
-  button.classList.toggle('off', !toonShading);
-  const label = t('render.toon', { state: stateWord(toonShading) });
-  button.title = label;
-  button.setAttribute('aria-label', label);
-  button.setAttribute('aria-pressed', String(toonShading));
-  meshes.forEach((mesh) => {
-    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    materials.forEach((material) => setGameMaterialToonEnabled(material, toonShading));
-  });
-  requestRender();
-}
-
 export function toggleTextureDisplayMode(meshes) {
   const mode = textureModes[(textureModeIndex + 1) % textureModes.length];
   setTextureDisplayMode(mode, meshes);
@@ -163,7 +138,7 @@ export function setTextureDisplayMode(mode, meshes) {
   button.classList.toggle('diffuse-only', mode === 'diffuse');
   button.classList.toggle('off', mode === 'none');
   const label = t(`render.textureMode.${mode}`);
-  button.title = label;
+  button.dataset.tip = label;
   button.setAttribute('aria-label', label);
   setTextureMode(mode);
   meshes.forEach(refreshMeshTexture);

@@ -11,13 +11,53 @@
     "settings_fields": ["default_animation", "aes_key", "mappings"],
     "layout": "component_metadata",
     "extraction": "nte",
+    "extraction_materials": {
+      "opacity_scalar": "Opacity",
+      "diffuse_parameter": "BaseColor"
+    },
+    "notes": "Character and prop materials use BaseColor for the diffuse texture. Character sections read the instance Opacity scalar.",
+    "extraction_paths": {
+      "content_candidates": [
+        "Client/WindowsNoEditor/HT/Content",
+        "WindowsNoEditor/HT/Content",
+        "HT/Content"
+      ],
+      "archive_dirs": [
+        "Paks",
+        "PatchPaks"
+      ],
+      "player_roots": [
+        "Characters/Player",
+        "Maps_4N/Characters/Player"
+      ],
+      "physics_root": "Characters/AnimInterface/Physics",
+      "weapon_root": "Blueprints/Weapon/Player",
+      "blueprint_root": "Blueprints/Character/Player"
+    },
     "rig_rest_positions": true,
-    "clip_label_pattern": "char_[^_]+_(.+)"
+    "clip_label_pattern": "char_[^_]+_(.+)",
+    "package_mods": {
+      "content_root": "HT/Content/",
+      "notes": "IoStore mount root of the game's own packages; the helper maps it to the shared virtual Client/Content/ namespace."
+    }
   },
   "view": {
     "upright_rotation": true,
     "initial_rotation_y_deg": 180,
     "notes": "Unreal Engine skeletal meshes share the Z-up, opposite-facing convention of the other Unreal game."
+  },
+  "modules": {
+    "load_mod": {
+      "mesh_build": "buffer_draws",
+      "asset_enrichment": "asset_folders",
+      "material_profiles": "material_kind_rules",
+      "controls": "ini_controls"
+    },
+    "load_package_mod": {
+      "package_index": "unreal_iostore",
+      "asset_link": "extraction_source",
+      "model_build": "direct_overlay"
+    }
   },
   "texture": {
     "normal_y_sign": -1,

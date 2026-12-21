@@ -2,15 +2,16 @@
 
 Adapters are registered by extraction id, and a game profile's ``asset.extraction``
 selects one.  Register an adapter here when another game's verified extraction is
-available.  A profile with an ``asset.unreal_archive`` block needs no code: its own
-extraction id is served by the profile-driven ``unreal_archive.Adapter``.  Folder grants, background jobs and atomic sidecar installation stay in
-the bridge.  Each adapter module implements only its game's archive/layout contract.
+available, and add its id to core ASSET_EXTRACTION_BACKENDS (checked on import).
+Profiles with an asset.unreal_archive block use the shared Unreal archive adapter.
+Folder grants, background jobs and atomic sidecar installation stay in the bridge.
+Each adapter module implements only its game's archive/layout contract.
 """
 
 from pathlib import Path
 
 from app.settings.game_folders import GAME_KINDS
-from core.games.registry import asset_spec
+from core.games.registry import ASSET_EXTRACTION_BACKENDS, asset_spec
 from . import gi, nte, unreal_archive, wwmi, zzz
 
 
@@ -20,6 +21,8 @@ class UnsupportedGame(ValueError):
 
 
 _ADAPTERS = {adapter.EXTRACTION: adapter for adapter in (wwmi, zzz, gi, nte)}
+if set(_ADAPTERS) != ASSET_EXTRACTION_BACKENDS:
+    raise RuntimeError("Extraction adapter registry and core ASSET_EXTRACTION_BACKENDS disagree")
 
 
 def backend_for(kind):

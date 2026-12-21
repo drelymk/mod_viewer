@@ -146,7 +146,7 @@ function buildItem(item, { applySelection = false } = {}) {
   const cycle = document.createElement('button');
   cycle.className = 'toggle-cycle-btn';
   cycle.appendChild(createIcon('cycle'));
-  cycle.title = t('present.cycle');
+  cycle.dataset.tip = t('present.cycle');
   cycle.setAttribute('aria-label', t('present.cycleAria'));
   cycle.disabled = !synchronized;
   const name = document.createElement('span');
@@ -190,7 +190,7 @@ function buildItem(item, { applySelection = false } = {}) {
   const add = document.createElement('button');
   add.textContent = t('present.new');
   add.disabled = item.count >= MAX_PRESENTS || !(item.capture_vars || []).length;
-  add.title =
+  add.dataset.tip =
     item.count >= MAX_PRESENTS
       ? t('present.limit', { count: MAX_PRESENTS })
       : add.disabled
@@ -212,7 +212,7 @@ function buildItem(item, { applySelection = false } = {}) {
   const replace = document.createElement('button');
   replace.textContent = t('present.update');
   replace.disabled = !(item.capture_vars || []).length;
-  replace.title = replace.disabled ? t('present.noCapture') : t('present.replace');
+  replace.dataset.tip = replace.disabled ? t('present.noCapture') : t('present.replace');
   replace.addEventListener('click', async () => {
     const chosen = await inputConfirmDialog(
       t('present.replacePrompt', { name: presentName(item, position) }),
@@ -231,7 +231,7 @@ function buildItem(item, { applySelection = false } = {}) {
   const remove = document.createElement('button');
   remove.textContent = t('present.delete');
   remove.disabled = item.count <= 1;
-  remove.title = remove.disabled ? t('present.only') : '';
+  remove.dataset.tip = remove.disabled ? t('present.only') : '';
   remove.addEventListener('click', async () => {
     const label = presentName(item, position);
     if (!(await confirmDialog(t('present.deletePosition', { name: label })))) return;
@@ -281,8 +281,8 @@ export function buildPresentPanel(present, context = {}) {
   const editKey = $('present-key-edit');
   const removeKeyButton = $('present-key-remove');
   action.replaceChildren(createIcon('more'));
-  action.title = t('present.moreActions');
-  action.setAttribute('aria-label', action.title);
+  action.dataset.tip = t('present.moreActions');
+  action.setAttribute('aria-label', action.dataset.tip);
   action.disabled = false;
   addKey.hidden = !!item;
   addKey.disabled = !canAdd;

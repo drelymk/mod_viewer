@@ -17,7 +17,7 @@ from ..games.formats import (
 from ..geometry.draw_call import AuthoredDrawCall, SlotTextureBinding
 from ..geometry.identity import (DrawOccurrence, GeometryMatch,
                                   normalize_geometry_hash)
-from .dnf import (DNF_TRUE, build_bool_alias_map, dnf_and, dnf_not, dnf_or,
+from .dnf import (DNF_TRUE, build_bool_alias_map, dnf_and, next_branch, open_branch,
                   guard_fully_traceable, normalize_dnf, parse_condition_dnf)
 from .menu import extract_menu_var_names
 from .path_values import PathValues
@@ -196,6 +196,53 @@ def _buffer_resource_at_draw(history, conditions, fallback):
 def _branch_scope(cond_stack):
     """Identify the open branch of every enclosing conditional frame."""
     return tuple((frame["seq"], len(frame["branches"])) for frame in cond_stack)
+
+
+def _stream_out_enter(info, frame):
+    """Remember the stream-out vertex total at the entry of an ``if`` chain."""
+    frame["so_entry"] = info.get("_so_total", 0)
+    frame["so_outs"] = []
+    frame["so_else"] = False
+
+
+def _stream_out_branch(info, frame, is_else):
+    """Start a sibling branch from the chain's entry total."""
+    frame["so_outs"].append(info.get("_so_total"))
+    info["_so_total"] = frame["so_entry"]
+    frame["so_else"] = frame["so_else"] or is_else
+
+
+def _stream_out_close(info, frame):
+    """Join branch totals; disagreeing branches leave the total unknown."""
+    outs = [*frame["so_outs"], info.get("_so_total")]
+    if not frame["so_else"]:
+        outs.append(frame["so_entry"])
+    info["_so_total"] = outs[0] if all(value == outs[0] for value in outs) else None
+
+
+def _stream_out_draw(info, line, cond_stack):
+    """Account one non-indexed ``Draw = count, 0`` of the vertex-shader pass.
+
+    Such draws append to the stream-out vertex space, so a ``vb0`` bound before
+    a draw covers the window ``[total before, total before + count)``. Anything
+    else (variables, a nonzero start) makes the total unknown.
+    """
+    match = re.fullmatch(r"draw\s*=\s*(\d+)\s*,\s*(\d+)", line, re.I)
+    total = info.get("_so_total", 0)
+    if match is None or int(match[2]) or total is None:
+        info["_so_total"] = None
+        info["_so_pending"] = []
+        return
+    count = int(match[1])
+    scope = _branch_scope(cond_stack)
+    remaining = []
+    for item in info.get("_so_pending", ()):
+        if all(left == right for left, right in zip(item["scope"], scope)):
+            item["binding"]["stream_count"] = count
+        else:
+            remaining.append(item)
+    info["_so_pending"] = remaining
+    info["_so_total"] = total + count
 
 
 _NATIVE_GUARD_RE = re.compile(r"(ib|first_index|index_count)\s*==\s*(\d+)", re.I)
@@ -443,12 +490,31 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
     resource_texture_hashes = texture_override_index.hashes_by_resource
     structural_slot_roles = _collect_structural_slot_role_hints(sections)
     seq_counter = [0]
+    condition_cache = {}
+
+    def stack_condition(cond_stack):
+        """AND of every open branch, cached per prefix of branch states.
+
+        Each entry keeps its branch DNFs alive, so their ids in the key stay
+        unique; a changed branch is a new object and starts a new prefix.
+        """
+        combined, key, refs = DNF_TRUE, (), ()
+        for frame in cond_stack:
+            cur = frame["cur"]
+            key += (id(cur),)
+            refs += (cur,)
+            hit = condition_cache.get(key)
+            if hit is None:
+                combined = dnf_and(combined, cur)
+                condition_cache[key] = (refs, combined)
+            else:
+                combined = hit[1]
+        return combined
+
     scope_legacy_resource_roles = {}
 
     def record_texture_checks(info, slots, cond_stack):
-        combined = DNF_TRUE
-        for frame in cond_stack:
-            combined = dnf_and(combined, frame["cur"])
+        combined = stack_condition(cond_stack)
         conditions = normalize_dnf(
             combined, tracked_vars, var_prefix, qualified_vars)
         info["_texture_checks_seen"] = True
@@ -516,9 +582,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
         return result
 
     def record_texture_assignment(info, role, res, cond_stack, *, source):
-        combined = DNF_TRUE
-        for frame in cond_stack:
-            combined = dnf_and(combined, frame["cur"])
+        combined = stack_condition(cond_stack)
         cond = normalize_dnf(
             combined, toggle_vars, var_prefix, qualified_vars)
         if role == "diffuse":
@@ -628,9 +692,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
         if arguments is None:
             info["unresolved_draws"] = True
             return
-        combined = DNF_TRUE
-        for frame in cond_stack:
-            combined = dnf_and(combined, frame["cur"])
+        combined = stack_condition(cond_stack)
         conditions = normalize_dnf(
             combined, tracked_vars, var_prefix, qualified_vars)
         public_animation_vars = {
@@ -712,41 +774,47 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     frame = cond_stack[-1]
                     branch = parse_condition_dnf(
                         match_elif.group(1).strip(), alias_map)
-                    frame["cur"] = dnf_and(dnf_not(frame["seen"]), branch)
-                    frame["seen"] = dnf_or(frame["seen"], branch)
+                    next_branch(frame, branch)
                     frame["traceable"] = frame["traceable"] and guard_fully_traceable(
                         match_elif.group(1).strip(), alias_map)
                     frame["branches"].append(line)
                     frame["guard"] = match_elif.group(1)
+                    _stream_out_branch(info, frame, False)
                     values.next_branch(frame, match_elif.group(1).strip())
                 continue
             if low.startswith("if "):
                 branch = parse_condition_dnf(line[3:].strip(), alias_map)
                 seq_counter[0] += 1
-                frame = {"cur": branch, "seen": branch, "seq": seq_counter[0],
+                frame = {**open_branch(branch), "seq": seq_counter[0],
                          "traceable": guard_fully_traceable(line[3:].strip(), alias_map),
                          "branches": [line], "guard": line[3:],
                          "ib_rebound": "_cur_ib" in info}
                 values.open(frame, cond_stack, line[3:].strip())
+                _stream_out_enter(info, frame)
                 cond_stack.append(frame)
                 continue
             if low == "else":
                 if cond_stack:
                     frame = cond_stack[-1]
-                    frame["cur"] = dnf_not(frame["seen"])
+                    next_branch(frame)
                     frame["branches"].append(line)
                     frame["guard"] = ""
+                    _stream_out_branch(info, frame, True)
                     values.next_branch(frame)
                 continue
             if low == "endif":
                 if cond_stack:
-                    values.close(cond_stack.pop())
+                    closed = cond_stack.pop()
+                    _stream_out_close(info, closed)
+                    values.close(closed)
                 continue
             # A branch proven dead by values this path already assigned never
             # executes: it contributes no state, calls or draws.
             if not values.active(cond_stack):
                 continue
             values.assign(line)
+            if re.match(r"draw\s*=", line, re.I):
+                _stream_out_draw(info, line, cond_stack)
             note_helper_assignment(info["_helper_args"], line)
             bone_offset = assignment_re(bone_offset_variables(), r"(\d+)").match(line)
             if bone_offset:
@@ -770,9 +838,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             if match:
                 slot = int(match.group(1))
                 resource = match.group(2)
-                combined = DNF_TRUE
-                for frame in cond_stack:
-                    combined = dnf_and(combined, frame["cur"])
+                combined = stack_condition(cond_stack)
                 conditions = normalize_dnf(
                     combined, tracked_vars, var_prefix, qualified_vars)
                 history = info["_slot_texture_history"].setdefault(slot, [])
@@ -811,9 +877,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             if target:
                 name, resource, selector, role = target
                 null = resource.lower() == "null"
-                combined = DNF_TRUE
-                for frame in cond_stack:
-                    combined = dnf_and(combined, frame["cur"])
+                combined = stack_condition(cond_stack)
                 conditions = normalize_dnf(
                     combined, tracked_vars, var_prefix, qualified_vars)
                 history = info["_filter_texture_history"]
@@ -885,13 +949,19 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                         _split_animation_conditions(
                             conditions, public_animation_vars)
                     if animation_conditions:
-                        info["animation_vertex_bindings"].append({
+                        binding = {
                             "slot": slot,
                             "resource": value,
                             "conditions": conditions,
                             "animation_conditions": animation_conditions,
                             "source": line_source(raw),
-                        })
+                            "stream_offset": info.get("_so_total"),
+                        }
+                        info["animation_vertex_bindings"].append(binding)
+                        if binding["stream_offset"] is not None:
+                            info.setdefault("_so_pending", []).append({
+                                "binding": binding,
+                                "scope": _branch_scope(cond_stack)})
                 if slot <= 2 and value and not info[f"vb{slot}"]:
                     info[f"vb{slot}"] = value
                 info["_cur_vertex_resources"][slot] = value
@@ -901,9 +971,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     info["ib"] = match.group(1)
                 info["_cur_ib"] = match.group(1)
                 info["_cur_ib_scope"] = (phase, _branch_scope(cond_stack))
-                combined = DNF_TRUE
-                for frame in cond_stack:
-                    combined = dnf_and(combined, frame["cur"])
+                combined = stack_condition(cond_stack)
                 info["index_binding_history"].append({
                     "resource": match.group(1),
                     "phase": phase, "conditional": bool(cond_stack),
@@ -943,9 +1011,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                         and info["_slot_texture_history"].get(EFFECTS_MASK_SLOT)):
                     # A library that may consume the mask slot ran here; the
                     # draw it issues below is covered by the same call.
-                    combined = DNF_TRUE
-                    for frame in cond_stack:
-                        combined = dnf_and(combined, frame["cur"])
+                    combined = stack_condition(cond_stack)
                     info["_mask_calls"].append((
                         phase, _branch_scope(cond_stack),
                         call_conditions(combined, bool(cond_stack), all(
@@ -1024,6 +1090,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
         mask_consumed = False
         for phase in ("pre", "post"):
             info["_helper_args"].clear()
+            info["_so_total"] = 0
+            info["_so_pending"] = []
             info["_mask_calls"].clear()
             info["_mask_write"] = None
             scan(info, [], {name}, name, phase)
@@ -1042,6 +1110,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
         info.pop("_cur_blend_opacity", None)
         info.pop("_cur_ib_scope", None)
         info.pop("_join_cache", None)
+        info.pop("_so_total", None)
+        info.pop("_so_pending", None)
         info.pop("_path_values", None)
         info["diffuse_variants_at_end"] = _effective_role_assignments(
             info.get("_cur_diffuse_variants") or [])

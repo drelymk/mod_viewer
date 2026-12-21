@@ -141,13 +141,8 @@ def _merged_palette(raw, palettes):
     return result
 
 
-def validate_rig(raw):
-    """Normalize a bounded, topologically ordered skeleton and local palettes."""
-    if (not isinstance(raw, dict) or raw.get("format") != "mod-viewer-rig"
-            or type(raw.get("version")) is not int or raw["version"] not in (1, 2)
-            or raw.get("coordinate_space") != "asset"):
-        raise ValueError("Unsupported rig format.")
-    bones = raw.get("bones")
+def normalize_skeleton(bones, version):
+    """Validate reference transforms independently of Asset storage and palette evidence."""
     if not isinstance(bones, list) or not 1 <= len(bones) <= _MAX_BONES:
         raise ValueError("Invalid rig skeleton.")
     normalized = []
@@ -166,7 +161,7 @@ def validate_rig(raw):
         # Game skeletons carry float noise (up to ~1e-3) on otherwise uniform scales, and mirrored
         # bones use a uniform negative scale (for example -1 on every axis).
         if (min(abs(value) for value in scale) < 1e-6
-                or (raw["version"] == 1 and any(abs(value - scale[0]) > 2e-3 * abs(scale[0]) for value in scale))):
+                or (version == 1 and any(abs(value - scale[0]) > 2e-3 * abs(scale[0]) for value in scale))):
             raise ValueError("Reference bone scales must be uniform with a magnitude of at least 0.000001.")
         rotation = _vector(bone.get("rotation"), 4)
         length = math.sqrt(sum(v * v for v in rotation))
@@ -178,6 +173,16 @@ def validate_rig(raw):
             rotation = [v / length for v in rotation]
         normalized.append(dict(name=name, parent=parent, translation=translation,
                                rotation=rotation, scale=scale))
+    return normalized
+
+
+def validate_rig(raw):
+    """Normalize a bounded, topologically ordered skeleton and local palettes."""
+    if (not isinstance(raw, dict) or raw.get("format") != "mod-viewer-rig"
+            or type(raw.get("version")) is not int or raw["version"] not in (1, 2)
+            or raw.get("coordinate_space") != "asset"):
+        raise ValueError("Unsupported rig format.")
+    normalized = normalize_skeleton(raw.get("bones"), raw["version"])
     components = raw.get("components")
     if not isinstance(components, list) or not 1 <= len(components) <= 4096:
         raise ValueError("Invalid rig palettes.")
@@ -206,7 +211,7 @@ def validate_rig(raw):
             raise ValueError("Duplicate rig palette.")
         identities.add(identity)
         mapping = component.get("bone_map")
-        mapping = _bone_mapping(mapping, len(bones), sparse=raw["version"] == 2)
+        mapping = _bone_mapping(mapping, len(normalized), sparse=raw["version"] == 2)
         if "attachment" in component:
             _validate_attachment(component["attachment"], mapping, raw["version"])
         for field in ("vertex_sha256", "index_sha256"):
@@ -227,7 +232,7 @@ def validate_rig(raw):
                 or encoding not in ("wwmi_u8_4", "wwmi_u8_8", "gimi_f32_u32_4", "rigid_u32_1")
                 or (digest, encoding) in profile_keys):
             raise ValueError("Invalid or duplicate skin binding.")
-        mapping = _bone_mapping(mapping, len(bones), sparse=raw["version"] == 2,
+        mapping = _bone_mapping(mapping, len(normalized), sparse=raw["version"] == 2,
                                 maximum=256 if encoding.startswith("wwmi_") else _MAX_BONES, unique=False)
         profile_keys.add((digest, encoding))
         profiles.append(dict(sha256=digest, encoding=encoding, bone_map=mapping))
@@ -243,9 +248,12 @@ def validate_rig(raw):
     # Saved control mappings belong to the skeleton and its semantic controls.
     identity = {key: value for key, value in document.items()
                 if key not in ("components", "skin_bindings", "wwmi_merged_palette")}
-    fingerprint = hashlib.sha256(json.dumps(
+    return {**document, "id": skeleton_id(identity)}
+
+
+def skeleton_id(identity):
+    return hashlib.sha256(json.dumps(
         identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    return {**document, "id": fingerprint}
 
 
 def _json(path):
@@ -452,6 +460,21 @@ def _game_bone_mapping(bone_map, bone_ids, offset=0):
     items = bone_map.items() if isinstance(bone_map, dict) else enumerate(bone_map)
     mapping = {str(int(index) + offset): joint for index, joint in items}
     return mapping, sorted({int(bone) for bone in bone_ids if str(bone) not in mapping})
+
+
+def unmapped_joint_fallback(bone_map, unmapped_ids, weight_stats):
+    """Unproven fallback joint for IDs a proven palette lacks, as ``{str(id): joint}``.
+
+    Every such ID follows the joint of the mapped ID carrying the most total weight in
+    the mesh (lowest ID on ties), so its weight moves with the mesh instead of holding
+    the bind pose. Empty when no mapped ID has weight.
+    """
+    ranked = [(stats.get("total_weight", 0), -int(bone)) for bone, stats in weight_stats.items()
+              if bone in bone_map and stats.get("total_weight", 0) > 0]
+    if not unmapped_ids or not ranked:
+        return {}
+    joint = bone_map[str(-max(ranked)[1])]
+    return {str(bone): joint for bone in unmapped_ids}
 
 
 def _merged_family_bone_map(rig, family):

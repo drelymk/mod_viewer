@@ -6,7 +6,9 @@
   full `sources` list; edits fan out to all authored sources. Draw labels are
   unique across active INIs and distinct from UI display names.
 - Recognize `elif` and `else if`. Draw DNF keeps contradictions and treats empty
-  DNF as true; only state-rule DNF may drop contradictory groups.
+  DNF as true; only state-rule DNF may drop contradictory groups. Branch frames
+  extend the earlier branches' negation (`next_branch`) and must stay exactly
+  equal to re-negating them; never re-negate per `elif`.
 - Guards on untracked variables do not hide draws, except where the root's own
   execution already assigned finite values (`core.ini.path_values`): branches no
   combination of them reaches execute nothing, guards narrow values inside their
@@ -93,6 +95,29 @@
   two guards can hold together; the draws then repeat per file under that guard
   (any variable name). Otherwise the section is dropped and reported as
   `ambiguous_vertex_streams` (`draw_diagnostics`); never guess a pairing.
+
+## Simulated toggle discovery
+
+- `toggle_discovery: xxmi_simulation` (`core.ini.simulation`) presses each key in
+  a simulated XXMI frame: firing draws (pre, post), `[Present]` pre, the key, then
+  `[Present]` post. Draws fire only for TextureOverrides sharing a hash with the
+  mod's own geometry. The first condition in each override can supply a
+  namespaced variant value when the recognized guards agree.
+  XXMI parse rules decide which commands exist (dropped unterminated `if`, ignored
+  stray `endif`, undeclared reads fail to parse, `sscanf` values, last list entry
+  repeats). Draw variables are conditions enclosing a draw/geometry/texture
+  command in firing draws.
+- A toggle is a proven loop of at least two draw-variable tuples; single-preset
+  keys only set fixed values and are dropped; anything undecided (UNKNOWN draw
+  value, hold/toggle type, budget, other INI's state) keeps the static entry; a
+  loop equal to the static entry keeps that (editable) entry. Retain constant
+  reset columns in aligned cycles. Reserved PRESENT bypasses simulation and
+  remains available to its own editor.
+- Speedups must stay exact: section memo on read/write values, slicing to the
+  closure of draw variables and key inputs, frame counters made UNKNOWN, branch
+  joins over the write set, and pruning by dependency reach. Tests disable them
+  and compare outcomes. No disk reads: sections and sibling globals come from
+  the analysis snapshot.
 
 ## Texture bindings and slots
 

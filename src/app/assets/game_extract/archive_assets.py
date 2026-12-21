@@ -110,7 +110,7 @@ class _State:
     def __init__(self, client, character, cancel, game, base_color, opacity_scalar):
         self.client, self.character, self.cancel = client, character, cancel
         self.game, self.base_color = game, base_color
-        self.work = client.work / "archive-asset"
+        self.work = client.work / f"{game}-asset"
         self.textures = {}
         self.reader = MaterialReader(self.rows, self.work, opacity_scalar)
         self.skipped, self.texture_warnings, self.meshes = [], [], []
@@ -141,9 +141,9 @@ class _State:
         return entry
 
 
-def _sections(state, package, mesh, folder):
+def _sections(state, package, mesh, metadata):
     """The mesh's drawn sections as (first, count, material package, base color package, blend mode, opacity), recording skips."""
-    sections, slots = mesh_sections(state.rows(package, folder / "meta"))
+    sections, slots = mesh_sections(metadata)
     kept = []
     for first, count in mesh["sections"]:
         material = section_material(sections, slots, first)
@@ -158,6 +158,8 @@ def _sections(state, package, mesh, folder):
             if facts["blend"] == MASKED_BLEND and base:
                 texture = state.texture(base)
             reason = skip_reason(facts["blend"], facts["clip"], texture)
+        except ExtractionCancelled:
+            raise
         except ValueError as error:
             state.texture_warnings.append(dict(texture=base, reason=str(error)))
         if reason:
@@ -173,7 +175,7 @@ def _write_object(state, package, payload):
     vb0 = hashlib.sha256(package.encode("utf-8")).hexdigest()[:8]
     folder = state.work / vb0
     mesh = read_mesh(state.client.export("mesh", package, folder / "mesh")[0], normals=True)
-    kept = _sections(state, package, mesh, folder)
+    kept = _sections(state, package, mesh, state.rows(package, folder / "meta"))
     if not kept:
         return None
     parts = []

@@ -10,7 +10,7 @@ from app.assets import animation_keys, opacity as opacity_sidecar
 from app.assets.animation_morphs import idle_blink
 from app.assets.animations import read_clip
 from core.games.registry import extraction_profile
-from . import (animator_sequences, gi_animation, gi_index, gi_opacity, gi_props, gi_runtime, gi_skill_objects, twin_parts, unity_index,
+from . import (animator_sequences, gi_animation, gi_index, gi_materials, gi_opacity, gi_props, gi_runtime, gi_skill_objects, twin_parts, unity_index,
                unity_morphs, unity_native, unity_props, unity_rig)
 from .mecanim import HumanSolver
 from .pipeline import (MAX_LIBRARY_BYTES, clip_id, document, manifest_props, preserve_library, report_props, rest_worlds, reusable_clip_key,
@@ -359,6 +359,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     write_document(library / "manifest.json", manifest, 1024 * 1024)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
     opacity_sidecar.write(output, opacity_objects)
+    material_report = gi_materials.extract(client, index, chosen, captured, routed, output, cancel)
     report = dict(format="mod-viewer-rig-extraction", version=1, game=gi_runtime.EXTRACTION, skeleton_id=rig["id"], skeleton=chosen["source"],
                   meshes=chosen["meshes"], proven_components=len(chosen["matched"]),
                   attachments=sum(1 for palette in chosen["matched"].values() if "attachment" in palette),
@@ -378,5 +379,6 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                   **({"prop_error": prop_error} if prop_error else {}),
                   **({"skill_object_error": object_error} if object_error else {}),
                   **({"posed_bones": chosen["posed"]} if chosen["posed"] else {}))
+    report.update(material_report)
     write_document(output / "RigExtraction.json", report, 4 * 1024 * 1024)
     return report, fingerprints

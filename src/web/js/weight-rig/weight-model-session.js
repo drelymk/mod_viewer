@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { bridgeReady } from '../app/bridge.js';
+import { takeModelSkinningPreview } from '../app/model-skinning-prefetch.js';
 import { createWeightPickController } from '../scene/weight-pick-controller.js';
 import { computeModelBounds } from '../scene/model-bounds.js';
 import { sampleSkinningAtIntersection } from './weight-selection.js';
@@ -225,7 +226,7 @@ export function createWeightModelSession({
           ? [
               (assetContext
                 ? api.get_asset_skinning_preview(assetContext.token)
-                : api.get_model_skinning_preview(editableMeshes[0].userData.modPath)
+                : takeModelSkinningPreview(api, editableMeshes[0].userData.modPath)
               ).then((preview) => [editableMeshes, preview]),
             ]
           : []),

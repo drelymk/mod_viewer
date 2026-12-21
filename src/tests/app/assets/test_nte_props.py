@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from app.assets.game_extract import nte_props, pipeline, wuwa_blueprint_props
+from app.assets.game_extract import nte_layout, nte_props, pipeline, wuwa_blueprint_props, wuwa_layout
 
 from .test_game_extraction import psa
 
@@ -319,7 +319,7 @@ def test_spawned_props_follow_their_socket_for_the_notify_window(tmp_path, monke
 
 
 def test_nte_layout_enables_spawn_props_only_for_nte():
-    assert pipeline.NTE_LAYOUT.spawn_props and not pipeline.WUWA_LAYOUT.spawn_props
+    assert nte_layout.LAYOUT.spawn_props and not wuwa_layout.LAYOUT.spawn_props
 
 
 def test_blueprint_material_overrides_replace_the_mesh_materials_by_slot():

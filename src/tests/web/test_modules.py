@@ -323,7 +323,12 @@ export const RendererUtils = {
       const controller = create();
       await controller.prepare();
       const cold = environmentProbe.generators;
-      controller.setPreset('outdoor'); await controller.prepare();
+      controller.setPreset('outdoor');
+      // The shown preset changes only once the requested one is prepared, faded meanwhile.
+      const waiting = controller.getPreset().id === 'default' && controller.getDebugState().requested === 'outdoor'
+        && controller.getDebugState().mirror.shown && controller.getDebugState().loadingFade;
+      await controller.prepare();
+      const unfaded = !controller.getDebugState().loadingFade;
       const outdoor = scene.backgroundNode;
       const sun = controller.getDebugState().atmosphere.sunDirection;
       const direction = lightTarget.children[0].position.clone().normalize().toArray();
@@ -344,7 +349,7 @@ export const RendererUtils = {
       let roomDisposals = 0;
       for(const id of ['studio','indoor']) {
         controller.setPreset(id); await controller.prepare();
-        rooms[id] = {node:scene.backgroundNode, texture:scene.environment};
+        rooms[id] = {node:scene.backgroundNode, texture:controller.getDebugState().environmentTexture};
         scene.backgroundNode.addEventListener('dispose', () => roomDisposals++);
       }
       const roomLighting = environmentProbe.rooms.every(capture => {
@@ -358,12 +363,13 @@ export const RendererUtils = {
         controller.setPreset('default');
         for(const id of ['studio','indoor','outdoor']) {
           controller.setPreset(id); await controller.prepare();
-          if(rooms[id]) roomReuse &&= scene.backgroundNode === rooms[id].node && scene.environment === rooms[id].texture;
+          if(rooms[id]) roomReuse &&= scene.backgroundNode === rooms[id].node
+            && controller.getDebugState().environmentTexture === rooms[id].texture;
         }
       }
       const reused = scene.backgroundNode === outdoor && controller.getDebugState().totalPmremGenerationCount === 4;
       controller.dispose(); controller.dispose();
-      const restored = scene.background === original && !scene.backgroundNode && scene.environment === null
+      const restored = scene.background === original && !scene.backgroundNode && !scene.environmentNode
         && ambientLight.intensity === 0.55 && hemisphereLight.intensity === 0.35 && lightTarget.children.length === 0;
       const balanced = environmentProbe.targets.every(target => target.disposed === 1);
       const rejected = !controller.setPreset('outdoor');
@@ -391,7 +397,7 @@ export const RendererUtils = {
       await new Promise(r => setTimeout(r,0));
       const stateFailure = unexpected.getDebugState().resources.outdoor.error === 'renderer state failed';
       unexpected.dispose();
-      return {cold, consistent, placed, grounded, derived, smallReflections:environmentProbe.captures.every(c => c.size === 256), skipped, sunset, reused, restored,
+      return {cold, waiting, unfaded, consistent, placed, grounded, derived, smallReflections:environmentProbe.captures.every(c => c.size === 256), skipped, sunset, reused, restored,
         roomLighting, roomReuse, roomDisposals,
         balanced, rejected, captures:environmentProbe.captures.length, notifications,
         failure:!failure.environmentActive && !!failure.resources.outdoor.error,
@@ -401,10 +407,10 @@ export const RendererUtils = {
         stateFailure, unhandled};
     }""")
     assert result == {
-        'cold': 0, 'consistent': True, 'placed': True, 'grounded': True, 'derived': True,
+        'cold': 0, 'waiting': True, 'unfaded': True, 'consistent': True, 'placed': True, 'grounded': True, 'derived': True,
         'smallReflections': True, 'skipped': True, 'sunset': True,
         'reused': True, 'restored': True, 'balanced': True, 'rejected': True,
-        'captures': 4, 'notifications': 5, 'failure': True, 'allDisposed': True,
+        'captures': 4, 'notifications': 36, 'failure': True, 'allDisposed': True,
         'roomLighting': True, 'roomReuse': True, 'roomDisposals': 2,
         'generators': 2, 'disposed': 6, 'rendererRestored': True,
         'passive': True, 'recovered': True, 'cachedRecovery': True,
@@ -530,6 +536,222 @@ def test_payload_meshes_consume_identity_for_mod_and_asset_choices(module_page):
         ], 'rejected': True, 'built': 2}
 
 
+def test_face_frame_tracks_palette_and_resets_without_reading_geometry(module_page):
+    module_page.evaluate("""async () => {
+      const T = await import('three/webgpu');
+      const {updateFaceFrame,headLightDirection} = await import('./js/mesh/face-frame.js');
+      const {faceSdfKey} = await import('./js/mesh/material-sharing.js');
+      const {createGameMaterial,disposeGameMaterial} = await import('./js/mesh/material-profile.js');
+      const {attachBlendLayers,detachBlendLayers} = await import('./js/mesh/blend-layers.js');
+      const mesh = new T.Object3D();
+      const material = createGameMaterial(null,0xffffff,{blend:{effectsMask:true}});
+      mesh.material = material;
+      attachBlendLayers(mesh);
+      const layer = mesh.userData.blendLayers.layer;
+      const proof = {features:['face_sdf'],textures:{_FaceSdfMap:'light_map::01.dds'}};
+      Object.assign(mesh.userData,{materialProfile:{texture_api:"gimi"},materialKind:'face',materialEvidence:proof,materialFeatures:proof});
+      const key = new T.Vector3(0,0,1);
+      function check(x,z) {
+        for (const object of [mesh, layer]) {
+          if (headLightDirection(object,key).distanceTo(new T.Vector3(x,0,z)) > 1e-5) throw Error('head direction');
+        }
+      }
+      check(0,1);
+      const state = {baselinePositions:new Float32Array([-1,0,0,1,0,0,0,-1,0,0,1,0]),
+        indices:new Uint32Array(4), weights:new Float32Array(4).fill(1), influenceCount:1};
+      updateFaceFrame(mesh,state,new Map([[0,new T.Matrix4().makeRotationY(Math.PI/2)]]));
+      check(-1,0);
+      mesh.rotation.y=-Math.PI/2; mesh.updateMatrixWorld();
+      check(0,1);
+      updateFaceFrame(mesh);
+      check(1,0);
+      if (faceSdfKey(mesh)!==proof.textures._FaceSdfMap) throw Error('missing key');
+      mesh.userData.materialKindOverride='hair';
+      if (faceSdfKey(mesh)) throw Error('incompatible override');
+      mesh.userData.materialKindOverride=null;
+      mesh.userData.materialFeatures=null;
+      if (faceSdfKey(mesh)) throw Error('stale proof');
+      const {irisKeys} = await import('./js/mesh/iris.js');
+      const textures = {_EyeMaskWithMatcap:'light_map::02.dds',_BaseMatcapTex:'diffuse::03.dds',
+        _ParallaxLayer1Tex:'diffuse::04.dds',_ParallaxLayer2Tex:'diffuse::05.dds'};
+      const iris = {layers:[{slot:'_ParallaxLayer2Tex'}]};
+      const eye = {textures,features:['layered_iris'],iris};
+      Object.assign(mesh.userData,{materialKind:'eye',materialFeatures:eye,materialEvidence:eye});
+      updateFaceFrame(mesh,state,new Map([[0,new T.Matrix4().makeRotationY(Math.PI/2)]]));
+      check(0,1);
+      if (Object.keys(irisKeys(mesh)).length!==3 || irisKeys(mesh)._ParallaxLayer1Tex)
+        throw Error('unused layer');
+      mesh.userData.materialKindOverride='face';
+      if (irisKeys(mesh)) throw Error('incompatible eye override');
+      mesh.userData.materialKindOverride=null;
+      textures._EyeMaskWithMatcap='diffuse::02.dds';
+      if (irisKeys(mesh)) throw Error('nonlinear mask');
+      textures._EyeMaskWithMatcap='light_map::02.dds';
+      detachBlendLayers(mesh);
+      disposeGameMaterial(material); material.dispose();
+      const {packedFeatures} = await import('./js/mesh/material-sharing.js');
+      eye.features.push('normal_b_id');
+      textures._BumpMap='normal_map::07.dds';
+      mesh.userData.materialKindOverride='eye';
+      if (!packedFeatures(mesh)?.normalKey) throw Error('matching eye override lost material ID');
+      mesh.userData.materialKindOverride=null;
+      const packed = {features:['hair_map','normal_b_id','light_map_ao'],
+        textures:{_LightMapTex:'light_map::06.dds',_BumpMap:'normal_map::07.dds'}};
+      Object.assign(mesh.userData,{materialKind:'hair',materialFeatures:packed});
+      if (!packedFeatures(mesh)?.hair) throw Error('missing hair lighting');
+      mesh.userData.materialKindOverride='face';
+      if (packedFeatures(mesh)) throw Error('conflicting override');
+      mesh.userData.materialKindOverride=null;
+      delete packed.textures._LightMapTex;
+      const remaining = packedFeatures(mesh);
+      if (remaining.ao || remaining.hair || !remaining.normalKey) throw Error('dependent ID');
+      mesh.userData.materialProfile={texture_api:'zzmi'};
+      if (packedFeatures(mesh)) throw Error('wrong texture API');
+    }""")
+
+
+def test_equal_mesh_inputs_share_one_material_and_split_or_rejoin_on_change(module_page):
+    # Render modes reach the renderer's scene; material replacement only needs a no-op here.
+    module_page.route('**/js/scene/render-modes.js', lambda route: route.fulfill(
+        content_type='text/javascript', body='export const initializeMeshRenderModes = () => {};'))
+    result = module_page.evaluate("""async () => {
+      const T = await import('three/webgpu');
+      const {createGameMaterial, getGameMaterialTexture, updateGameMaterialTextures} =
+        await import('./js/mesh/material-profile.js');
+      const sharing = await import('./js/mesh/material-sharing.js');
+      const {refreshMeshTexture, setMeshTextureState} = await import('./js/mesh/mesh-factory.js');
+      const {setMeshColorAdjustment} = await import('./js/mesh/mesh-color-session.js');
+      const {replaceMeshMaterial} = await import('./js/mesh/mesh-material-state.js');
+      const disposed = new Set(), seen = new Set();
+      const track = material => {
+        if (!seen.has(material)) { seen.add(material); material.addEventListener('dispose', () => disposed.add(material)); }
+        return material;
+      };
+      const profile = {id: 'profile-01'};
+      const geometry = new T.BufferGeometry();
+      geometry.setAttribute('position', new T.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3));
+      geometry.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
+      const base = {diffuse: 'diffuse::Textures/Part01.dds', light_map: 'light_map::Textures/Part01_Light.dds'};
+      const alternate = {...base, diffuse: 'diffuse::Textures/Part01_Alt.dds'};
+      const make = () => {
+        const mesh = new T.Mesh(geometry, track(createGameMaterial(profile, 0xcccccc, {hasUv: true})));
+        Object.assign(mesh.userData, {sharesMaterial: true, materialProfile: profile, fallbackColor: 0xcccccc});
+        setMeshTextureState(mesh, base, {render: false});
+        return mesh;
+      };
+      const [a, b, c] = [make(), make(), make()];
+      const evidence = {features:['hair_map'], bindings:{tex_key:base.diffuse,light_map_key:base.light_map}};
+      a.userData.materialEvidence = evidence;
+      refreshMeshTexture(a,{render:false});
+      if (a.userData.materialFeatures !== evidence || b.userData.materialFeatures) throw Error('shared evidence');
+      const shared = track(a.material);
+      const built = {oneMaterial: b.material === shared && c.material === shared, duplicatesDisposed: disposed.size};
+      setMeshTextureState(a, alternate, {render: false});
+      if (a.userData.materialFeatures) throw Error('stale material features');
+      const variant = track(a.material);
+      setMeshTextureState(b, alternate, {render: false});
+      const variantGroup = {split: variant !== shared && c.material === shared, joined: b.material === variant};
+      setMeshTextureState(a, base, {render: false});
+      setMeshTextureState(b, base, {render: false});
+      if (a.userData.materialFeatures !== evidence) throw Error('missing restored features');
+      const rejoined = a.material === shared && b.material === shared && !disposed.has(variant);
+      setMeshColorAdjustment(c, {brightness: 0.5}, {render: false});
+      const adjusted = track(c.material);
+      const brightness = material => material.userData.gameMaterial.colorBrightnessNode.value;
+      const color = {own: adjusted !== shared, values: [brightness(shared), brightness(adjusted)]};
+      const texture = new T.Texture();
+      updateGameMaterialTextures(a, {diffuse: texture});
+      b.visible = false;
+      const hidden = {skipped: refreshMeshTexture(b, {render: false}) === false,
+        kept: getGameMaterialTexture(shared, 'diffuse') === texture};
+      const materials = sharing.getMaterialSharingStats().materials;
+      replaceMeshMaterial(c, profile, {}, {render: false});
+      const replaced = {sameGroup: c.material === adjusted, groupKept: !disposed.has(adjusted),
+        noNewMaterial: sharing.getMaterialSharingStats().materials === materials};
+      sharing.releaseMeshMaterial(a);
+      sharing.releaseMeshMaterial(b);
+      const released = !disposed.has(shared);
+      sharing.disposeSharedMaterials();
+      return {built, variantGroup, rejoined, color, hidden, replaced, released,
+        finallyDisposed: [shared, variant, adjusted].every(material => disposed.has(material)),
+        stats: sharing.getMaterialSharingStats()};
+    }""")
+    assert result == {
+        'built': {'oneMaterial': True, 'duplicatesDisposed': 2},
+        'variantGroup': {'split': True, 'joined': True},
+        'rejoined': True,
+        'color': {'own': True, 'values': [1, 0.5]},
+        'hidden': {'skipped': True, 'kept': True},
+        # The replacement built for an equal group is dropped in favour of that group.
+        'replaced': {'sameGroup': True, 'groupKept': True, 'noNewMaterial': True},
+        'released': True,
+        'finallyDisposed': True,
+        'stats': {'groups': 0, 'materials': 0, 'users': 0},
+    }
+
+
+def test_mirror_hold_counts_releases_once_per_hold(module_page):
+    result = module_page.evaluate("""async () => {
+      const T = await import('three/webgpu');
+      const {createEnvironmentController} = await import('./js/scene/environment.js');
+      const renderer = {getRenderTarget: () => null, getMRT: () => null, setMRT: () => {}, setRenderTarget: () => {}};
+      const controller = createEnvironmentController({renderer, scene: new T.Scene(),
+        ambientLight: new T.AmbientLight(), hemisphereLight: new T.HemisphereLight(), lightTarget: new T.Object3D()});
+      const held = () => controller.getDebugState().mirror.held;
+      const first = controller.holdReflection(), second = controller.holdReflection();
+      const states = [held()];
+      first(); first();
+      states.push(held());
+      second();
+      states.push(held());
+      controller.dispose();
+      return states;
+    }""")
+    assert result == [True, True, False]
+
+
+def test_model_skinning_prefetch_is_taken_once_for_its_path(module_page):
+    module_page.route('**/js/ui/settings.js', lambda route: route.fulfill(
+        content_type='text/javascript',
+        body='export const getAutoLoadSections = async () => window.autoSections;'))
+    result = module_page.evaluate("""async () => {
+      const calls = [];
+      const api = {get_model_skinning_preview: async path => {
+        calls.push(path);
+        if (window.failNext) { window.failNext = false; throw new Error('preview failed'); }
+        return {path, call: calls.length};
+      }};
+      window.pywebview = {api};
+      const prefetch = await import('./js/app/model-skinning-prefetch.js');
+      window.autoSections = {animation: true, rig: false};
+      prefetch.prefetchModelSkinning('mod-01');
+      const taken = await prefetch.takeModelSkinningPreview(api, 'mod-01');
+      const again = await prefetch.takeModelSkinningPreview(api, 'mod-01');
+      prefetch.prefetchModelSkinning('mod-01');
+      const otherPath = await prefetch.takeModelSkinningPreview(api, 'mod-02');
+      prefetch.clearModelSkinningPrefetch();
+      const cleared = await prefetch.takeModelSkinningPreview(api, 'mod-01');
+      window.autoSections = {animation: false};
+      prefetch.prefetchModelSkinning('mod-01');
+      const skipped = await prefetch.takeModelSkinningPreview(api, 'mod-01');
+      window.autoSections = {animation: true};
+      window.failNext = true;
+      prefetch.prefetchModelSkinning('mod-01');
+      const recovered = await prefetch.takeModelSkinningPreview(api, 'mod-01');
+      return {taken, again, otherPath, cleared, skipped, recovered, calls};
+    }""")
+    assert result == {
+        'taken': {'path': 'mod-01', 'call': 1},
+        'again': {'path': 'mod-01', 'call': 2},
+        # mod-02 asks itself; the unclaimed mod-01 prefetch (call 4) is dropped.
+        'otherPath': {'path': 'mod-02', 'call': 3},
+        'cleared': {'path': 'mod-01', 'call': 5},
+        'skipped': {'path': 'mod-01', 'call': 6},
+        'recovered': {'path': 'mod-01', 'call': 8},
+        'calls': ['mod-01', 'mod-01', 'mod-02'] + ['mod-01'] * 5,
+    }
+
+
 def test_condition_table_expands_shared_variant_conditions_at_the_bridge_boundary(module_page):
     result = module_page.evaluate("""async () => {
       const {expandConditionTable} = await import('./js/app/condition-table.js');
@@ -632,7 +854,7 @@ export function clearDDSPreviews() {}
     columns = "getComputedStyle(document.querySelector('#menu-list')).gridTemplateColumns.split(' ').length"
     assert module_page.evaluate(columns) == 4
     assert module_page.locator('.menu-item .ui-icon').count() == 5
-    module_page.locator('.menu-item button').first.click()
+    module_page.get_by_role('button', name='Cycle $option0 (menu slot 0)').click()
     assert module_page.locator('.menu-value').first.inner_text() == '1'
 
     module_page.set_viewport_size({"width": 800, "height": 600})
@@ -732,6 +954,47 @@ def test_render_holds_keep_requests_until_every_hold_is_released(module_page):
       return {held, stillHeld, released: renders - settled};
     }""")
     assert result == {'held': 0, 'stillHeld': 0, 'released': 1}
+
+
+def test_kept_rendering_paces_idle_frames_adds_none_to_playback_and_holds_still_pause_it(module_page):
+    result = module_page.evaluate("""async () => {
+      const {holdRendering, keepRendering, requestRender, setRenderCallback} =
+        await import('./js/scene/render-scheduler.js?keep');
+      let renders = 0;
+      setRenderCallback(() => { renders += 1; });
+      // Frames drawn over `ms`; with `playback`, frames requested up to 60 a second, as rig playback does.
+      const run = (ms, playback = false) => new Promise((resolve) => {
+        const before = renders;
+        const end = performance.now() + ms;
+        let last = -Infinity, requests = 0;
+        const step = (now) => {
+          if (playback && now - last >= 1000 / 60 - 2) { last = now; requests += 1; requestRender(); }
+          if (now < end) requestAnimationFrame(step);
+          else resolve({drawn: renders - before, requests});
+        };
+        requestAnimationFrame(step);
+      });
+      await run(100);
+      const release = keepRendering();
+      const idle = (await run(1000)).drawn;
+      const playback = await run(1000, true);
+      const hold = holdRendering();
+      const held = (await run(200)).drawn;
+      hold();
+      const resumed = (await run(500)).drawn;
+      release();
+      release();
+      await run(100);
+      const stopped = (await run(300)).drawn;
+      return {
+        idle: idle >= 24 && idle <= 31 || idle,
+        // One frame either way at the run's edges (the idle lease's last, playback's last).
+        playback: Math.abs(playback.drawn - playback.requests) <= 1 || playback,
+        held, resumed: resumed >= 10 || resumed, stopped,
+      };
+    }""")
+    # About 30 frames a second alone, none beyond playback's own, none while held.
+    assert result == {'idle': True, 'playback': True, 'held': 0, 'resumed': True, 'stopped': 0}
 
 
 def test_detached_outline_emits_dispose_so_renderer_cache_releases_geometry(module_page):
@@ -1385,10 +1648,10 @@ def test_panel_opacity_preserves_functional_feedback_and_fades_only_surfaces(mod
       const toolStates = [
         ['wire-btn','active',''], ['outline-btn','active',''],
         ['bloom-btn','active',''], ['grid-btn','','off'],
-        ['shading-btn','','off'], ['toon-btn','','off'],
+        ['shading-btn','','off'],
         ['texture-btn','','off'], ['texture-btn','diffuse-normal','off'],
-        ['texture-btn','diffuse-only','off'], ['ao-btn','active',''],
-        ['ao-btn','partial',''], ['glossy-btn','active','off'],
+        ['texture-btn','diffuse-only','off'], ['lighting-btn','active',''],
+        ['glossy-btn','active','off'],
         ['glossy-btn','partial','off'], ['light-btn','active','off'],
         ['light-btn','partial','off'], ['trackball-btn','active','off'],
       ];
@@ -1965,7 +2228,6 @@ export function invalidateCharacterShadowVisibility() {}
 export function forgetModelMeshes() {}
 export function resetCharacterShadows() {}
 export function resetModelOrientation() {}
-export function setAmbientOcclusionSuppressedByWireframe() {}
 export function setBloomSuppressedByWireframe() {}
 """))
 
@@ -3246,7 +3508,8 @@ def test_baked_playback_pause_seek_controls_and_ownership_lifecycle(module_page)
         frames:1,positions:append(new Float32Array([0,0,0,1,0,0,0,1,0]))},
         {'clock-01':clock});
       window.__frame(1000);
-      const staticHidden = !runtime.getAnimationPlaybackState().available && window.__pendingFrames() === 0;
+      const stationaryState = runtime.getAnimationPlaybackState();
+      const staticHidden = !stationaryState.hasModAnimation && !stationaryState.available && window.__pendingFrames() === 0;
       runtime.registerAnimatedMesh(mesh,'clock-01',geometry,{'clock-01':clock});
       runtime.registerAnimatedMesh(other,'clock-01',geometry,{'clock-01':clock});
       const decoded = mesh.userData.animationState.positions;
@@ -3274,8 +3537,8 @@ def test_baked_playback_pause_seek_controls_and_ownership_lifecycle(module_page)
       window.__frame(30000);
       const released = [...positions.array];
       controls.setControlValue('input01','0'); runtime.wakeAnimationRuntime(); window.__frame(30010);
-      const disabled = [...positions.array], inactive = !runtime.getAnimationPlaybackState().available &&
-        runtime.getAnimationPlaybackState().frame === null;
+      const disabled = [...positions.array], disabledState = runtime.getAnimationPlaybackState();
+      const inactive = disabledState.hasModAnimation && !disabledState.available && disabledState.frame === null;
       controls.setControlValue('input01','1'); runtime.wakeAnimationRuntime(); window.__frame(30020);
       const activated = runtime.getAnimationPlaybackState();
       const late = new T.Mesh(mesh.geometry.clone());
@@ -3307,7 +3570,8 @@ def test_baked_playback_pause_seek_controls_and_ownership_lifecycle(module_page)
     def frame(z):
         return [0, 0, z, 1, 0, z, 0, 1, z]
     assert result['before'] == {
-        'available': True, 'canSeek': True, 'paused': False, 'frameStart': 10, 'frameEnd': 12, 'frame': 11}
+        'hasModAnimation': True, 'available': True, 'canSeek': True, 'paused': False,
+        'frameStart': 10, 'frameEnd': 12, 'frame': 11}
     assert result['staticHidden'] and result['shared'] and result['hidden']
     assert result['sleeping'] and result['noControlWrites'] and result['stable']
     assert result['frozen'] == result['resumed'] == result['selected'] == result['seekResumed'] == frame(1)
@@ -3318,7 +3582,8 @@ def test_baked_playback_pause_seek_controls_and_ownership_lifecycle(module_page)
     assert result['inactive'] and result['activated']['frame'] == 10
     assert result['ambiguous']['available'] and not result['ambiguous']['canSeek'] and result['refused']
     assert result['cleared'] == {
-        'available': False, 'canSeek': False, 'paused': False, 'frameStart': None, 'frameEnd': None, 'frame': None}
+        'hasModAnimation': False, 'available': False, 'canSeek': False, 'paused': False,
+        'frameStart': None, 'frameEnd': None, 'frame': None}
     assert result['automatic']
 
 

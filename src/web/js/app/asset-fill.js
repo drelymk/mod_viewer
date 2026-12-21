@@ -80,7 +80,7 @@ export function updateAssetFillButton() {
   button.setAttribute('aria-label', label);
   button.setAttribute('aria-pressed', String(assetFill.loaded));
   button.replaceChildren(createIcon(state === 'remove' ? 'close' : 'mesh-add'));
-  button.title = assetFill.loaded ? t('mesh.removeOriginalParts') : t('mesh.addOriginalParts');
+  button.dataset.tip = assetFill.loaded ? t('mesh.removeOriginalParts') : t('mesh.addOriginalParts');
 }
 
 window.addEventListener(LANGUAGE_CHANGED, updateAssetFillButton);

@@ -107,13 +107,27 @@ def _animation_family(families, *, frame_var, draw, signature, candidates):
     return family
 
 
-def _frame_source_draw(draw, binding):
+def _stream_window(binding):
+    """Return the ``(first vertex, count)`` a bound stream appends, if proven.
+
+    Only a binding after earlier ``Draw`` calls owns a window of the shared
+    stream-out vertex space; a leading binding keeps whole-stream semantics.
+    """
+    offset = binding.get("stream_offset")
+    count = binding.get("stream_count")
+    if offset and count:
+        return offset, count
+    return None
+
+
+def _frame_source_draw(draw, binding, bias=0):
     """Clone a static draw with one conditional position stream selected."""
     position_file = binding.get("file")
     if not position_file:
         return None
     result = copy(draw)
     result.position_file = position_file
+    result.position_bias = bias
     result.position_stride = (binding.get("stride")
                               or draw.position_stride)
     normal = draw.normal_source
@@ -126,8 +140,12 @@ def _frame_source_draw(draw, binding):
     return result
 
 
-def _animation_families(draws, clocks, group=None):
-    """Group geometry tracks independently from their playback clocks."""
+def _animation_families(draws, clocks, group=None, vertex_range=None):
+    """Group geometry tracks independently from their playback clocks.
+
+    ``vertex_range(draw)`` returns a draw's inclusive source vertex span; a
+    windowed binding animates only draws proven to lie inside its window.
+    """
     by_var = {}
     for clock in clocks:
         animation_id, value = _animation_clock_dict(clock)
@@ -212,7 +230,15 @@ def _animation_families(draws, clocks, group=None):
             ]
             if not ranged_candidates:
                 continue
-            frame_draw = _frame_source_draw(draw, binding)
+            window = _stream_window(binding)
+            bias = 0
+            if window is not None:
+                span = vertex_range(draw) if vertex_range is not None else None
+                if (span is None or span[0] < window[0]
+                        or span[1] >= window[0] + window[1]):
+                    continue
+                bias = window[0]
+            frame_draw = _frame_source_draw(draw, binding, bias)
             if frame_draw is None:
                 continue
             if signature is None:
@@ -263,10 +289,10 @@ def _prepared_topology(prepared):
     return indices, tuple(uvs)
 
 
-def animation_draws(draws, clocks, group=None):
+def animation_draws(draws, clocks, group=None, vertex_range=None):
     """Select one canonical draw for each baked family."""
     family_by_draw = {}
-    for family in _animation_families(draws, clocks, group):
+    for family in _animation_families(draws, clocks, group, vertex_range):
         for draw in family["alternatives"]:
             family_by_draw.setdefault(id(draw), family)
     processed = set()
@@ -303,6 +329,8 @@ def _static_position_records(family, canonical, *, mod_dir, buffers, source):
     """Prove identical drawn attributes without decoding unused record fields."""
     used = canonical.used_vertices
     if not used or used[-1] - used[0] + 1 != len(used):
+        return False
+    if any(draw.position_bias for draw in family["draws"].values()):
         return False
     stride = canonical.streams.position_stride
     columns = set(range(12))

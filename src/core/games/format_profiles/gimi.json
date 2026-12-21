@@ -23,7 +23,26 @@
       "gimi_resource_assignment": 18,
       "gimi_classic_direct_textures": 32,
       "gimi_direct_binding": 18
-    }
+    },
+    "rules": [
+      {
+        "id": "classic_routing",
+        "require": {
+          "position": {"kind": "section_token", "token": "position"},
+          "blend_section": {"kind": "section_token", "token": "blend"},
+          "texcoord": {"kind": "section_token", "token": "texcoord"},
+          "blend": {"kind": "blend_binding", "slot": 1}
+        },
+        "optional": {
+          "textures": {"kind": "legacy_direct_texture"}
+        },
+        "emit": [
+          {"code": "gimi_position_blend_texcoord", "at": "blend"},
+          {"code": "gimi_classic_direct_textures", "at": "textures"}
+        ],
+        "notes": "Classic GIMI routing is the combination, not any one resource name: Position/Blend/Texcoord sections with the blend buffer on vb1. Its classic direct texture bindings count only with that routing."
+      }
+    ]
   },
   "notes": "Older ZZMI exports keep the classic Position/Blend/Texcoord routing that detects as GIMI, yet prove their palette through a Blend pass binding history, so GIMI keeps the binding-history proof."
 }

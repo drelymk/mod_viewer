@@ -8,6 +8,7 @@ from PIL import Image
 
 from app.bridge.api import ModViewerAPI
 from app.mods import loader
+from app.mods.load_modules import default as load_default
 from app.session import edit
 from core.geometry import mesh_builder
 from core.geometry import batch_packing
@@ -63,7 +64,7 @@ def test_geometry_precedes_assets_and_final_draws_reuse_one_packing(
         assert pack.call_count == 1
         return []
 
-    original_enrich = loader.enrich_mod_analysis
+    original_enrich = load_default.enrich_mod_analysis
     original_bind = mesh_builder.apply_draw_texture_bindings
 
     def bind(*args, **kwargs):
@@ -83,7 +84,7 @@ def test_geometry_precedes_assets_and_final_draws_reuse_one_packing(
         return [], {"index_status": "ready", "configured_roots": 1}
 
     monkeypatch.setattr("app.bridge.mod_preview.asset_folders.load_registry", registry)
-    monkeypatch.setattr(loader, "enrich_mod_analysis", enrich)
+    monkeypatch.setattr(load_default, "enrich_mod_analysis", enrich)
     monkeypatch.setattr(mesh_builder, "apply_draw_texture_bindings", bind)
     try:
         with patch.object(loader, "analyze_mod_inis", wraps=loader.analyze_mod_inis) as analyze, \
@@ -119,7 +120,7 @@ def test_geometry_first_animation_reuses_packed_bytes(
     reference_geometry = GeometryBlob()
     context = loader._resolve_context(str(root_path))
     parsed = loader.analyze_mod_inis(context.ini)
-    loader.enrich_mod_analysis(parsed, context)
+    load_default.enrich_mod_analysis(parsed, context)
     reference = mesh_builder.build_mesh_result(
         parsed.groups, str(root_path), geometry=reference_geometry,
         game_profile=parsed.game.game, source=context.source,
@@ -136,13 +137,13 @@ def test_geometry_first_animation_reuses_packed_bytes(
                 patch.object(mesh_builder, "_prepare_gimi_geometry",
                              wraps=mesh_builder._prepare_gimi_geometry) as compute:
             captured = {}
-            original_enrich = loader.enrich_mod_analysis
+            original_enrich = load_default.enrich_mod_analysis
 
             def enrich(parsed, context):
                 captured["calls"] = (pack.call_count, baked.call_count, compute.call_count)
                 return original_enrich(parsed, context)
 
-            monkeypatch.setattr(loader, "enrich_mod_analysis", enrich)
+            monkeypatch.setattr(load_default, "enrich_mod_analysis", enrich)
             geometry = GeometryBlob()
             with patch("app.bridge.mod_preview.GeometryBlob", return_value=geometry):
                 final = api.load_mod(root)
@@ -184,7 +185,7 @@ format = DXGI_FORMAT_R32_UINT
 """, encoding="utf-8")
     for number in range(2):
         Image.new("RGB", (4, 4), (number * 200, 50, 100)).save(tmp_path / f"asset-{number}.png")
-    original_enrich = loader.enrich_mod_analysis
+    original_enrich = load_default.enrich_mod_analysis
 
     def enrich(parsed, context):
         result = original_enrich(parsed, context)
@@ -195,7 +196,7 @@ format = DXGI_FORMAT_R32_UINT
                     "path": str(tmp_path / filename), "key": "asset/" + filename}
         return result
 
-    monkeypatch.setattr(loader, "enrich_mod_analysis", enrich)
+    monkeypatch.setattr(load_default, "enrich_mod_analysis", enrich)
     context = loader._resolve_context(str(tmp_path))
     parsed = loader.analyze_mod_inis(context.ini)
     enrich(parsed, context)

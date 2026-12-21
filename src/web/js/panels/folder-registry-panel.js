@@ -220,7 +220,7 @@ export function createFolderRegistryPanel({
     select.type = 'button';
     select.className = className('select');
     appendLabel(select, entry, isRoot);
-    select.title = entry.path;
+    select.dataset.tip = entry.path;
     select.addEventListener('click', (event) => {
       event.stopPropagation();
       const callback = isRoot ? onRootSelected : onChildSelected;
@@ -241,7 +241,7 @@ export function createFolderRegistryPanel({
       more.type = 'button';
       more.className = className('more');
       more.appendChild(createIcon('more'));
-      more.title = t('folder.moreActions');
+      more.dataset.tip = t('folder.moreActions');
       more.setAttribute(
         'aria-label',
         t('folder.moreActionsFor', {

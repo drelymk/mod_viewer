@@ -35,7 +35,7 @@ export function showMeshContextMenu(event, actions) {
     button.textContent = t(action.key);
     button.hidden = !!action.hidden;
     button.disabled = !!action.disabled;
-    button.title = action.reason ? t(action.reason) : '';
+    button.dataset.tip = action.reason ? t(action.reason) : '';
     button.addEventListener('click', () => {
       closeMeshContextMenu();
       void action.run();

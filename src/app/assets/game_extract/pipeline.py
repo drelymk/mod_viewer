@@ -11,13 +11,14 @@ from typing import Callable, Optional
 
 from app.assets.animation_conversion import (ReferencePoseMismatch, convert_clip, convert_partial_clip, inverse_order, merge_reference_layer,
                                              partial_skeleton, reference_layer_timing, reference_pose_bones)
+from core.games.registry import extraction_profile
 from app.assets import animation_keys, opacity as opacity_sidecar
 from app.assets.animations import read_clip
 from app.assets.rig import validate_rig
-from . import component_textures, montage_sequences, nte_physics, nte_runtime, runtime, shared_layers, skin_reuse
+from . import component_textures, montage_sequences, shared_layers, skin_reuse
 from .materials import MaterialReader, blend_mode, mesh_sections, section_material
 from .native import capture, float_noise_bound, make_rig, match_components, read_mesh, read_limited
-from .runtime import ExtractionCancelled, check_cancelled, list_packages
+from .runtime import EXTRACTION, ExtractionCancelled, check_cancelled, list_packages, package_root
 from .morphs import export_morphs, sample_curves
 
 
@@ -621,22 +622,9 @@ def reusable_clip_key(entries, existing, package, name, hashes):
     return None
 
 
-ROLE_ROOT = "Client/Content/Aki/Character/Role"
-BODY_FOLDERS = ("FemaleM", "FemaleMS", "FemaleS", "FemaleXL", "MaleM", "MaleMS", "MaleS", "MaleXL")
-
-
-def _wuwa_character_root(mesh_package):
-    parts = mesh_package.split("/")
-    role = parts.index("Role")
-    return "/".join(parts[:role + 3])
-
-
-def _nte_character_root(mesh_package):
-    return mesh_package.rsplit("/", 1)[0]
-
-
-def _nte_animation_root(skeleton):
-    return skeleton.rsplit("/", 1)[0] + "/animation"
+ROLE_ROOT = package_root(EXTRACTION, "role_root")
+CHARACTER_ROOT = package_root(EXTRACTION, "character_root")
+BODY_FOLDERS = extraction_profile(EXTRACTION).asset.extraction_paths["body_folders"]
 
 
 @dataclass(frozen=True)
@@ -647,11 +635,12 @@ class Layout:
     character_root: Callable[[str], str]
     # Skeleton package -> animation folder; None means the character folder.
     animation_root: Optional[Callable[[str], str]]
-    props: bool
     shared_layers: bool
     structural_fallback: bool
-    # The outfit's own physics anim layer names the bones the game simulates (see nte_physics).
-    physics_layers: bool = False
+    # Reads the bones a game's outfit physics simulates: (client, skeleton, rig, cancel) -> found | None.
+    physics_bones: Optional[Callable] = None
+    # Reads the game's props from build's keyword arguments (see build): returns (props, skipped_props).
+    extract_props: Optional[Callable] = None
     # Props the game spawns on a socket from a clip notify (NTE; see nte_props).
     spawn_props: bool = False
     # Further folders searched like search_root when there is no game index (NTE ships outfits in a second tree).
@@ -672,18 +661,6 @@ class Layout:
     companions: Optional[Callable[[str], tuple]] = None
     # Whether a companion's rest pose must equal the rig's on all its bones ("all") or on its skinned bones ("skinned").
     companion_rest: str = "all"
-
-
-WUWA_LAYOUT = Layout(game=runtime.EXTRACTION, search_root=ROLE_ROOT, character_root=_wuwa_character_root,
-                     animation_root=None, props=True, shared_layers=True, structural_fallback=True,
-                     opacity_scalar="OpacityIntensity", diffuse_parameter="MainTex",
-                     companions=lambda root: (root.rsplit("/", 1)[-1], "Client/Content/Aki/Character"),
-                     translucent_switch="UseTranslucent", translucent_mask_parameter="TypeMask")
-NTE_LAYOUT = Layout(game=nte_runtime.EXTRACTION, search_root="Client/Content/Characters/Player",
-                    extra_search_roots=("Client/Content/Maps_4N/Characters/Player",),
-                    character_root=_nte_character_root, animation_root=_nte_animation_root,
-                    props=False, shared_layers=False, structural_fallback=False, physics_layers=True, spawn_props=True,
-                    morph_normals=False)
 
 
 def section_shapes(file):
@@ -860,15 +837,14 @@ def skinned_bones(mesh):
     return {bone for vertex in mesh["weights"] for bone, weight in vertex if weight}
 
 
-def adopt_companions(client, captured, primary, primary_package, proven, character_root, cancel, layout=None):
+def adopt_companions(client, captured, primary, primary_package, proven, character_root, cancel, layout):
     """Prove leftover components (props) against compatible sub-skeletons of the primary rig.
 
-    Companion meshes come from ``layout.companions`` (WuWa's when no layout is given); with
+    Companion meshes come from ``layout.companions``; with
     ``layout.companion_rest`` ``skinned``, a companion's rest pose must equal the rig's only on the bones it
     skins. A component is adopted only when exactly one companion mesh proves it; its palette is remapped
     to primary bones.
     """
-    layout = layout or WUWA_LAYOUT
     remaining = [index for index in range(len(captured)) if index not in proven]
     if not remaining or layout.companions is None:
         return {}
@@ -1025,12 +1001,13 @@ def _physics_fields(physics):
     return dict(physics_bones=bones, **({"physics_settings": settings} if settings else {}))
 
 
-def _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics, export_targets, name):
+def _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics, export_targets, name,
+                    by_name=False):
     """Install a skin's rig and a pointer to the extracted original on its Skeleton; the clips stay there.
 
     The face morph weights come with the original's clips, but a skin is its own mesh with its own capture, so
     its morph targets are extracted from that mesh (``export_targets(directory)``) and bind to its own vertices."""
-    link, offered = skin_reuse.find_original(root, originals(), skeleton, rig, name)
+    link, offered = skin_reuse.find_original(root, originals(), skeleton, rig, name, by_name=by_name)
     output.mkdir(parents=True, exist_ok=True)
     library = output / "Animation"
     library.mkdir()
@@ -1056,7 +1033,12 @@ def _reuse_original(root, asset, output, rig, previous, validated_morphs, skelet
     return report
 
 
-def build(client, root, record, output, query, progress, cancel, index=None, *, layout=WUWA_LAYOUT, originals=None):
+def build(client, root, record, output, query, progress, cancel, index=None, *, layout, originals=None,
+          originals_root=None, always_reuse=False):
+    """Rig and animations for the Asset *record* of *root*.
+
+    ``originals_root`` is the Asset Folder holding the extracted originals (default *root*); ``always_reuse`` plays
+    the original's clips even for a mesh on its own Skeleton (a modded original mesh converts nothing)."""
     validated_morphs = set()
     asset = Path(root) / record["path"]
     captured, fingerprints = capture(root, record)
@@ -1112,9 +1094,9 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                 skeleton=skeleton, skeleton_id=rig["id"], proven_components=len(proven), unmatched_components=len(captured) - len(proven),
                 companion_meshes=sorted({package for package, _ in companions.values()}))
     physics = None
-    if layout.physics_layers:
+    if layout.physics_bones:
         try:
-            found = nte_physics.physics_bones(client, skeleton, rig, cancel)
+            found = layout.physics_bones(client, skeleton, rig, cancel)
         except ExtractionCancelled:
             raise
         except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:
@@ -1148,10 +1130,10 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                              normals=layout.morph_normals)
 
     # A game that offers extracted originals reuses them for a mesh on another character folder's Skeleton.
-    if originals is not None and skin_reuse.borrows(skeleton, mesh_package):
+    if originals is not None and (always_reuse or skin_reuse.borrows(skeleton, mesh_package)):
         # Named for the character whose Skeleton it is: the Skeleton's own folder may be a generic "Model".
-        return _reuse_original(root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics,
-                               export_targets, layout.character_root(skeleton).rsplit("/", 1)[-1]), fingerprints
+        return _reuse_original(originals_root or root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics,
+                               export_targets, layout.character_root(skeleton).rsplit("/", 1)[-1], by_name=always_reuse), fingerprints
     anim_root = character_root if layout.animation_root is None else layout.animation_root(skeleton)
     packages = list_packages(client, "AnimSequence", anim_root, cancel)
     if not packages:
@@ -1473,7 +1455,6 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
         if merged:
             clip_windows[item["id"]] = merged
     # Props the capture never drew, shown only while the clips that attach and time them play.
-    from . import wuwa_props
     props, skipped_props, prop_error = [], [], None
     # The Asset's own clips by source name (a skin folder may convert a name again), for
     # props whose animations pair with them.
@@ -1481,18 +1462,8 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     for item in provenance:
         own_clips[item["source"].rsplit("/", 1)[-1]].append(
             (item["id"], existing[item["id"]]["frame_count"], entries[item["id"]]["duration"]))
-    if layout.props:
-        try:
-            props, skipped_props = wuwa_props.extract(
-                client, Path(root), record, captured, {index: palette_by_component[index] for index in proven if index not in companions},
-                mesh_package, mesh_document, rig, own_clips, clip_effects, library, cancel, shown=clip_shown,
-                placed=clip_placed, windows=clip_windows)
-        except ExtractionCancelled:
-            raise
-        except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
-            prop_error = str(error) if isinstance(error, ValueError) else "The props could not be extracted."
-    elif layout.spawn_props:
-        from . import nte_props
+    clip_spawns, clip_weapon = {}, {}
+    if layout.spawn_props:
         # The clips' own spawn notifies plus those of the single-clip montages that play them.
         clip_spawns = {item["id"]: (entries[item["id"]]["duration"],
                                     [dict(spawn, source=item["source"]) for spawn in bases[item["source"]].get("Spawns") or []]
@@ -1500,15 +1471,22 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                        for item in provenance}
         # The equipped weapon: each clip's weapon notifies (their own plus their montages'); a clip without
         # any cannot show it.
-        clip_weapon = {}
         for item in provenance:
             facts = ([dict(fact, source=item["source"]) for fact in bases[item["source"]].get("Weapon") or []]
                      + montage_weapon_lists.get(item["id"], []))
             if facts:
                 clip_weapon[item["id"]] = (entries[item["id"]]["duration"], facts)
+    if layout.extract_props:
         try:
-            props, skipped_props = nte_props.extract(client, rig, skeleton, clip_spawns, library, cancel,
-                                                     weapon=(clip_weapon, unmapped_weapon))
+            # palettes: components the capture proved that have no companion mesh. clip_spawns and
+            # weapon stay empty unless the layout spawns props.
+            props, skipped_props = layout.extract_props(
+                client=client, root=Path(root), record=record, captured=captured,
+                palettes={index: palette_by_component[index] for index in proven if index not in companions},
+                mesh_package=mesh_package, mesh_document=mesh_document, rig=rig, skeleton=skeleton,
+                own_clips=own_clips, clip_effects=clip_effects, library=library, cancel=cancel,
+                shown=clip_shown, placed=clip_placed, windows=clip_windows,
+                clip_spawns=clip_spawns, weapon=(clip_weapon, unmapped_weapon))
         except ExtractionCancelled:
             raise
         except (ValueError, KeyError, TypeError, IndexError, OSError) as error:

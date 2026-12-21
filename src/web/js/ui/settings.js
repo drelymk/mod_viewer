@@ -29,16 +29,20 @@ function initGameFolders(root) {
       const button = row.querySelector('.settings-game-index');
       const status = root.querySelector(`.settings-game-index-status[data-game-kind="${kind}"]`);
       const state = indexStates.get(kind);
-      button.hidden = !path;
+      // Games that read their files directly have nothing to index, so the control is omitted.
+      const direct = capability?.extraction && !capability.index;
+      button.hidden = !path || direct;
       button.disabled = !capability?.index;
       status.hidden = false;
       status.textContent = !capability
         ? t(supportFailed ? 'gameExtract.supportFailed' : 'common.loading')
-        : !capability.index
+        : !capability.extraction
           ? t('gameExtract.unavailable')
-          : state && path
-            ? t('gameIndex.status.' + state.state, state)
-            : t('gameExtract.available');
+          : direct
+            ? t('gameExtract.noIndexNeeded')
+            : state && path
+              ? t('gameIndex.status.' + state.state, state)
+              : t('gameExtract.available');
     }
   };
   const refreshIndex = async (kind) => {
@@ -63,7 +67,7 @@ function initGameFolders(root) {
       const path = current[kind] || '';
       const input = row.querySelector('.settings-game-path');
       input.value = path;
-      input.title = path;
+      input.dataset.tip = path;
       input.placeholder = t('settings.notSet');
       input.setAttribute('aria-label', t('settings.gameDirectoryFor', { game: kind }));
       row.querySelector('.settings-game-clear').hidden = !path;
@@ -204,6 +208,8 @@ export function initSettingsDialog() {
   $('settings-done').addEventListener('click', close);
   backdrop.addEventListener('click', (event) => {
     if (event.target === backdrop) close();
+    // A description tip inside a switch's row label must not flip the switch.
+    if (event.target.closest?.('.help-tip')) event.preventDefault();
   });
   document.addEventListener(
     'keydown',
@@ -219,7 +225,7 @@ export function initSettingsDialog() {
         close();
       } else if (event.key === 'Tab') {
         const controls = [
-          ...backdrop.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled)'),
+          ...backdrop.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), .help-tip'),
         ];
         const index = controls.indexOf(document.activeElement);
         const next = (index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length;

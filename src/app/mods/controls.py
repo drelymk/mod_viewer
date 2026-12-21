@@ -8,7 +8,7 @@ from core.ini.state import control_dependencies
 from core.resource_paths import safe_resource_path
 
 from app.mods.analysis import _ini_rel, analyze_mod_inis
-from app.mods.enrichment import enrich_mod_analysis
+from app.mods import load_modules
 
 
 _VARIANT_FIELDS = (
@@ -181,15 +181,14 @@ def _control_semantic_projection(parsed, context, pending_new_sections=None,
             source=context.source)
     gating_vars = set(gating_vars or ())
     gating_vars.update(getattr(parsed, "animation_control_vars", ()))
+    panels = load_modules.resolve(parsed.game, "controls").build(
+        parsed, context, gating_vars=gating_vars,
+        pending_new_sections=pending_new_sections,
+        menu_image_source=menu_image_source)
     return {
         "controls": {
-            "toggles": build_toggle_panel(
-                parsed.toggles, parsed.defaults, gating_vars,
-                context.mod_dir, pending_new_sections,
-                state_rules=parsed.state_rules),
-            "menu": build_menu_panel(
-                parsed.menu, parsed.defaults, context.mod_dir,
-                source=context.source, image_source=menu_image_source),
+            "toggles": panels["toggles"],
+            "menu": panels["menu"],
             "present": parsed.present,
         },
         "state": {
@@ -220,12 +219,17 @@ def load_control_state(context, pending_new_sections=None,
                        active_mesh_keys=None, *, menu_image_source=None):
     """Read control semantics without constructing mesh geometry."""
     parsed = analyze_mod_inis(context.ini)
+    detected = parsed.game
     # Asset hash recovery can turn an otherwise unreferenced toggle variable
     # into a draw's conditional texture binding, just as on the full load path.
-    enrich_mod_analysis(parsed, context)
-    gating_vars = _gating_vars_from_groups(
-                parsed.groups, context.mod_dir, parsed.game.game, active_mesh_keys,
-                source=context.source)
+    load_modules.resolve(detected, "asset_enrichment").enrich(parsed, context)
+    if active_mesh_keys is not None:
+        semantics = load_modules.resolve(detected, "mesh_build").semantics(
+            parsed, context)
+        gating_vars = _gating_vars_from_mesh_semantics(
+            semantics, active_mesh_keys)
+    else:
+        gating_vars = _gating_vars_from_groups(parsed.groups)
     return _control_semantic_projection(
         parsed, context, pending_new_sections, gating_vars=gating_vars,
         menu_image_source=menu_image_source)

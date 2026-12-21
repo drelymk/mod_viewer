@@ -41,7 +41,7 @@ def _report(asset):
     return report if isinstance(report, dict) else {}
 
 
-def find_original(root, candidates, skeleton, rig, name):
+def find_original(root, candidates, skeleton, rig, name, *, by_name=False):
     """``(pointer, library)`` of an extracted original on *skeleton* that can play on *rig*.
 
     An original is an Asset below *root* whose own extraction matched a mesh in the Skeleton's folder;
@@ -59,7 +59,7 @@ def find_original(root, candidates, skeleton, rig, name):
         if report.get("skeleton") != skeleton or str(report.get("mesh", "")).rsplit("/", 1)[0] != folder or relative == ".":
             continue
         matched = True
-        link = dict(asset=relative, label=Path(asset).name[:64])
+        link = dict(asset=relative, label=Path(asset).name[:64], **({"by_name": True} if by_name else {}))
         library = shared_animations.from_original(str(root), link, rig)
         if library:
             return link, library

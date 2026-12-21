@@ -33,20 +33,18 @@ export function getLocale() {
   return activeLocale;
 }
 
+const TRANSLATABLE = '[data-i18n], [data-i18n-tip], [data-i18n-aria-label], [data-i18n-placeholder]';
+
 export function applyTranslations(root) {
   const target = root || (typeof document !== 'undefined' ? document : null);
   if (!target) return root;
   const scope = target?.querySelectorAll ? target : document;
   const elements = [];
-  if (target?.matches?.('[data-i18n], [data-i18n-title], [data-i18n-aria-label], [data-i18n-placeholder]')) {
-    elements.push(target);
-  }
-  elements.push(
-    ...scope.querySelectorAll('[data-i18n], [data-i18n-title], [data-i18n-aria-label], [data-i18n-placeholder]'),
-  );
+  if (target?.matches?.(TRANSLATABLE)) elements.push(target);
+  elements.push(...scope.querySelectorAll(TRANSLATABLE));
   for (const element of elements) {
     if (element.dataset.i18n) element.textContent = t(element.dataset.i18n);
-    if (element.dataset.i18nTitle) element.title = t(element.dataset.i18nTitle);
+    if (element.dataset.i18nTip) element.dataset.tip = t(element.dataset.i18nTip);
     if (element.dataset.i18nAriaLabel) {
       element.setAttribute('aria-label', t(element.dataset.i18nAriaLabel));
     }

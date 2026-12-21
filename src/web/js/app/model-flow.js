@@ -16,14 +16,21 @@ import {
   updateAssetFillButton,
 } from './asset-fill.js';
 import { getAutoLoadSections, shouldAutoRestoreMissingAssetParts } from '../ui/settings.js';
-import { fitTo, isRendererAvailable, setBloomSuppressedByDebug, warmModelShaders } from '../scene/scene.js';
+import {
+  fitTo,
+  isRendererAvailable,
+  resetEmptyViewport,
+  setBloomSuppressedByDebug,
+  warmModelShaders,
+} from '../scene/scene.js';
 import { requestRender } from '../scene/render-scheduler.js';
 import { setRightDockEnabled } from '../panels/right-dock.js';
-import { clearSelection } from '../scene/selection.js';
+import { clearSelection, resetMeshEditState } from '../scene/selection.js';
 import { clearInspector } from '../panels/inspector-panel.js';
 import { activeMeshes, refreshAll, removeMesh, reset, setStateRules } from '../mesh/visibility.js';
 import { activateMeshTextures, setTextures, waitForModelTextures } from '../mesh/mesh-factory.js';
 import { buildPayloadMeshes } from '../mesh/mesh-model-builder.js';
+import { clearModelSkinningPrefetch, prefetchModelSkinning } from './model-skinning-prefetch.js';
 import { resetAnimationRuntime } from '../mesh/animation-runtime.js';
 import { buildMeshPanel, hasUnappliedMeshChanges, removeMeshPanelMeshes } from '../panels/mesh-panel.js';
 import { setMeshesAvailable } from '../panels/left-dock.js';
@@ -45,6 +52,14 @@ import { beginLoadBenchmark, finishLoadBenchmark, measureAsyncLoadStage, measure
 import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
 import { findDefaultAnimationId, gameKindFromPayload } from './default-animation.js';
 import { gameProfile } from './game-profiles.js';
+import { announceLoadMessage, hidePackageCharacters, isPackagePayload, showPackageMod } from './package-mod.js';
+import {
+  cancelPackagePreview,
+  clearPackagePreview,
+  preparePackagePreview,
+  displayPackageUpdates,
+  recordPackageFrame,
+} from './package-preview.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -63,7 +78,7 @@ function syncSourceLabelLanguage() {
   const source = viewerState.currentSource;
   if (!source) {
     element.textContent = t('toolbar.noModLoaded');
-    element.title = '';
+    element.dataset.tip = '';
     return;
   }
   if (source.kind === 'asset') {
@@ -71,7 +86,7 @@ function syncSourceLabelLanguage() {
     element.textContent = t('model.assetPreviewSeparator', {
       name: sourceName(path),
     });
-    element.title = path;
+    element.dataset.tip = path;
   } else if (source.kind === 'mod') {
     element.textContent = source.imported
       ? t('model.importedMod', { name: sourceName(source.path) })
@@ -113,7 +128,7 @@ export async function refreshPendingState(path = viewerState.currentModPath, gua
   const blocked = imported || unapplied || (pending && hasUnwiredToggle());
   const readOnlySource = viewerState.currentSource?.kind === 'mod' && viewerState.currentSource?.readOnly === true;
   $('export-btn').disabled = readOnlySource || !pending || blocked;
-  $('export-btn').title = imported
+  $('export-btn').dataset.tip = imported
     ? t('model.importExportUnavailable')
     : unapplied
       ? t('errors.exportBlocked', { detail: t('mesh.unappliedChangesDetail') })
@@ -121,7 +136,7 @@ export async function refreshPendingState(path = viewerState.currentModPath, gua
         ? t('errors.exportBlocked', { detail: t('model.exportCompressedDetail') })
         : blocked
           ? t('errors.exportBlocked', { detail: t('model.unwiredToggleDetail') })
-          : '';
+          : t('toolbar.export');
   window.dispatchEvent(new CustomEvent('mod-viewer-pending-state-changed'));
 }
 
@@ -130,6 +145,7 @@ window.addEventListener('mod-viewer-mesh-edit-state', () => {
 });
 
 export function clearScene({ preserveModelOrientation = false } = {}) {
+  clearPackagePreview();
   resetAnimationRuntime();
   clearSelection();
   clearInspector();
@@ -161,14 +177,14 @@ export function clearScene({ preserveModelOrientation = false } = {}) {
 function clearPendingState() {
   $('pending-indicator').classList.remove('show');
   $('export-btn').disabled = true;
-  $('export-btn').title = '';
+  $('export-btn').dataset.tip = t('toolbar.export');
   syncModelExportAvailability();
 }
 
 function setSourceUi(kind) {
   const asset = kind === 'asset';
   document.body.classList.toggle('asset-preview-mode', asset);
-  if (asset) {
+  if (kind !== 'mod') {
     setHealthLoader(null);
     setHealthReport(null, null);
     setIniEditorContext(null, null);
@@ -185,10 +201,12 @@ function beginModLoad(path, message, { preserveModelOrientation = false, onReloa
   viewerState.assetFill.epoch += 1;
   viewerState.currentModPath = path;
   viewerState.currentSource = { kind: 'mod', path, readOnly: false };
+  hidePackageCharacters();
   setSourceUi('mod');
   viewerState.semanticRefreshEpoch += 1;
   clearScene({ preserveModelOrientation });
   clearPendingState();
+  clearModelSkinningPrefetch();
   window.dispatchEvent(
     new CustomEvent('mod-viewer-mod-load-started', {
       detail: { path },
@@ -197,7 +215,7 @@ function beginModLoad(path, message, { preserveModelOrientation = false, onReloa
   $('hint').style.display = 'none';
   $('empty-actions').style.display = 'none';
   $('mod-path').textContent = path;
-  $('mod-path').title = path;
+  $('mod-path').dataset.tip = path;
   setHealthReport(null);
   setHealthLoader(() => window.pywebview.api.get_diagnostics(path));
   setIniEditorContext(path, onReload || reloadCurrentMod);
@@ -212,6 +230,7 @@ function beginAssetLoad(path, entry, message = t('status.loadingAsset'), { prese
     path,
     assetType: entry?.asset_type || null,
   };
+  hidePackageCharacters();
   viewerState.semanticRefreshEpoch += 1;
   clearScene({ preserveModelOrientation });
   clearPendingState();
@@ -224,7 +243,7 @@ function beginAssetLoad(path, entry, message = t('status.loadingAsset'), { prese
   $('hint').style.display = 'none';
   $('empty-actions').style.display = 'none';
   $('mod-path').textContent = t('model.assetPreviewSeparator', { name: path });
-  $('mod-path').title = path;
+  $('mod-path').dataset.tip = path;
   setAssetResolution(null);
   showLoading(true, message);
 }
@@ -257,6 +276,10 @@ export async function displayMeshPayload(
   const controls = payload.controls || {};
   const state = payload.state || {};
   const meshes = payload.meshes || {};
+  // Both package builders produce a read-only source with no writable folder state.
+  const packageMode = isPackagePayload(payload);
+  const direct = packageMode && payload.metadata.package_mod?.direct;
+  if (direct) preparePackagePreview(payload);
   const assetMode = viewerState.currentSource?.kind === 'asset' || payload.metadata?.source_kind === 'asset';
   const sourceReadOnly = !assetMode && payload.metadata?.source_read_only === true;
   if (!assetMode && viewerState.currentSource?.kind === 'mod') {
@@ -276,12 +299,14 @@ export async function displayMeshPayload(
     };
     setSourceUi('asset');
   }
-  const modelPath = assetMode ? null : viewerState.currentModPath;
+  const modelPath = assetMode || packageMode ? null : viewerState.currentModPath;
   setWeightRigAssetContext(
-    assetMode && payload.metadata?.asset?.rig_session ? { token: payload.metadata.asset.rig_session } : null,
+    (assetMode || packageMode) && payload.metadata?.asset?.rig_session
+      ? { token: payload.metadata.asset.rig_session }
+      : null,
   );
-  setPendingRigMetadata(assetMode ? null : payload.metadata?.rig);
-  setPendingHumanoidRigMetadata(assetMode ? null : payload.metadata?.rig);
+  setPendingRigMetadata(assetMode || packageMode ? null : payload.metadata?.rig);
+  setPendingHumanoidRigMetadata(assetMode || packageMode ? null : payload.metadata?.rig);
   viewerState.lastToggles = controls.toggles || {};
   setStateRules(state.rules || [], state.defaults || {}, {
     toggles: controls.toggles || {},
@@ -383,11 +408,14 @@ export async function displayMeshPayload(
   syncModelExportAvailability();
   void warmed.then(() => {
     // A newer load owns the overlay.
-    if (viewerState.currentSource === warmingSource) showLoading(false);
+    if (viewerState.currentSource === warmingSource) {
+      showLoading(false);
+      if (packageMode) recordPackageFrame(warmingSource, direct);
+    }
   });
 }
 
-async function loadModAt(path, disabledIni, handlers = {}, importing = false) {
+async function loadModAt(path, disabledIni, handlers = {}, importing = false, character = null) {
   const preserveViewerPose = samePath(viewerState.displayedModPath, path);
   beginModLoad(path, t('status.loadingModel'), {
     preserveModelOrientation: preserveViewerPose,
@@ -399,9 +427,9 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false) {
     data = await measureAsyncLoadStage('bridge_load_mod', () =>
       importing
         ? window.pywebview.api.import_mod(path, disabledIni === true)
-        : disabledIni === undefined
-          ? window.pywebview.api.load_mod(path)
-          : window.pywebview.api.load_mod(path, disabledIni),
+        : character
+          ? window.pywebview.api.load_package_mod_character(path, character, disabledIni === true, true)
+          : window.pywebview.api.load_mod(path, disabledIni === true, true),
     );
   } catch (error) {
     finishLoadBenchmark({ success: false, error: error?.message || String(error) });
@@ -415,12 +443,23 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false) {
     await alertDialog(t('errors.loadMod', { detail: data.error }));
     return false;
   }
+  // Mirrors the weight session's eligible meshes; it reads the preview by `modPath`.
+  const skinned = Object.values(data?.meshes || {}).some(
+    (entry) =>
+      entry?.asset_fill !== true && (entry?.skinning_available === true || entry?.rig_attachment_available === true),
+  );
+  const packageMod = isPackagePayload(data);
+  const direct = packageMod && data.metadata.package_mod?.direct;
+  if (skinned && !packageMod && samePath(viewerState.currentModPath, path)) {
+    prefetchModelSkinning(viewerState.currentModPath);
+  }
   try {
     await displayMeshPayload(data, {
       preserveCamera: preserveViewerPose,
       ...handlers,
     });
   } catch (error) {
+    if (direct) cancelPackagePreview(direct.session);
     clearScene({ preserveModelOrientation: preserveViewerPose });
     clearPendingState();
     showLoading(false);
@@ -436,7 +475,7 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false) {
   $('mod-path').textContent = viewerState.currentSource?.imported
     ? t('model.importedMod', { name: folderName })
     : folderName;
-  $('mod-path').title = path;
+  $('mod-path').dataset.tip = path;
   viewerState.displayedModPath = path;
   viewerState.displayedSource = { ...viewerState.currentSource };
   window.dispatchEvent(
@@ -444,10 +483,17 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false) {
       detail: { path },
     }),
   );
-  // Diagnostics are independent of geometry rendering. Start them after the
-  // mod is visible so the toolbar badge is populated without requiring a
-  // click on the Diagnostics button.
-  void refreshHealthReport();
+  if (packageMod) {
+    // Its report is the bridge's warnings; there are no INI diagnostics to compute.
+    showPackageMod(data, (selected) => {
+      void runModTransition(() => loadModAt(path, disabledIni, handlers, false, selected));
+    });
+  } else {
+    // Diagnostics are independent of geometry rendering. Start them after the
+    // mod is visible so the toolbar badge is populated without requiring a
+    // click on the Diagnostics button.
+    void refreshHealthReport();
+  }
   finishLoadBenchmark({
     success: true,
     active_meshes: activeMeshes.length,
@@ -457,6 +503,10 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false) {
   // preference read still belongs to this load, including same-path reloads.
   const assetFillEpoch = viewerState.assetFill.epoch;
   const source = viewerState.currentSource;
+  if (direct) {
+    void displayPackageUpdates(data.metadata.package_mod, source, autoLoadWeightRig);
+    return true;
+  }
   void shouldAutoRestoreMissingAssetParts().then(async (enabled) => {
     if (
       enabled &&
@@ -502,7 +552,7 @@ async function loadAssetAt(path, entry = {}, handlers = {}) {
   }
   const folderName = path.replace(/\\/g, '/').split('/').filter(Boolean).at(-1);
   $('mod-path').textContent = t('model.assetPreviewSeparator', { name: folderName });
-  $('mod-path').title = path;
+  $('mod-path').dataset.tip = path;
   viewerState.displayedModPath = null;
   viewerState.displayedSource = { ...viewerState.currentSource };
   window.dispatchEvent(
@@ -535,8 +585,11 @@ async function autoLoadWeightRig(source) {
         .catch((error) => console.error('Automatic Weight/Rig loading failed:', error));
     }
     if (auto.animation) {
-      const { animation, stale } = await feature.expandWeightRigSections(['animation']);
-      if (isCurrent() && !stale && animation?.clips?.length && !animation.selected) {
+      const { stale } = await feature.expandWeightRigSections(['animation']);
+      if (!isCurrent() || stale) return;
+      // A manual early open can have cached an empty Animation branch before the catalog arrived.
+      const animation = feature.getRigAnimationState();
+      if (animation.clips?.length && !animation.selected && !feature.hasManualPose()) {
         await feature.selectRigAnimation(findDefaultAnimationId(animation) ?? animation.clips[0].id);
       }
     }
@@ -564,7 +617,7 @@ async function performModSwitch(path, handlers = {}, importing = false) {
   return await loadModAt(path, disabledIni, handlers, importing);
 }
 
-async function confirmLeaveCurrentModIfDirty() {
+async function confirmLeaveCurrentModIfDirty(message = 'confirm.unsavedAsset') {
   if (viewerState.currentSource?.kind === 'asset') {
     return !assetTextureExportState().pending || (await confirmDialog(t('confirm.unsavedAssetTextures')));
   }
@@ -572,10 +625,48 @@ async function confirmLeaveCurrentModIfDirty() {
   if (!hasUnappliedMeshChanges() && !(await window.pywebview.api.has_pending_changes(viewerState.currentModPath))) {
     return true;
   }
-  const proceed = await confirmDialog(t('confirm.unsavedAsset'));
+  const proceed = await confirmDialog(t(message));
   if (!proceed) return false;
-  await window.pywebview.api.discard_changes(viewerState.currentModPath);
+  const result = await window.pywebview.api.discard_changes(viewerState.currentModPath);
+  if (result?.error) throw new Error(result.error);
   return true;
+}
+
+export async function clearCurrentSource() {
+  if ($('clear-mod-btn').disabled) return false;
+  return await runModTransition(async () => {
+    try {
+      if (!(await confirmLeaveCurrentModIfDirty('confirm.unsavedClear'))) return false;
+      viewerState.currentModPath = null;
+      viewerState.currentSource = null;
+      viewerState.displayedModPath = null;
+      viewerState.displayedSource = null;
+      viewerState.gameKind = null;
+      viewerState.assetFill.epoch += 1;
+      viewerState.semanticRefreshEpoch += 1;
+      clearModelSkinningPrefetch();
+      setWeightRigAssetContext(null);
+      setPendingRigMetadata(null);
+      setPendingHumanoidRigMetadata(null);
+      resetMeshEditState();
+      clearScene();
+      resetEmptyViewport();
+      initializeAssetTextureExport();
+      hidePackageCharacters();
+      setSourceUi(null);
+      clearPendingState();
+      syncSourceLabelLanguage();
+      $('open-disabled-mod').checked = false;
+      $('hint').style.display = '';
+      $('empty-actions').style.display = '';
+      showLoading(false);
+      window.dispatchEvent(new CustomEvent('mod-viewer-source-cleared'));
+      return true;
+    } catch (error) {
+      await alertDialog(t('errors.unexpected', { detail: error.message || String(error) }));
+      return false;
+    }
+  });
 }
 
 export async function switchAsset(path, entry = {}, handlers = {}) {
@@ -683,10 +774,13 @@ async function removeModIni(source, handlers) {
 }
 
 export async function exportChanges() {
+  if (viewerState.modEditsExporting || viewerState.modTransitionInFlight) return;
   if (viewerState.currentSource?.kind === 'asset') return exportAssetTextures();
   if (!viewerState.currentModPath) return;
   const button = $('export-btn');
   button.disabled = true;
+  viewerState.modEditsExporting = true;
+  syncModelExportAvailability();
   try {
     const result = await window.pywebview.api.export_changes(viewerState.currentModPath);
     if (result.error) {
@@ -721,5 +815,10 @@ export async function exportChanges() {
   } catch (error) {
     await alertDialog(t('errors.export', { detail: error }));
     await refreshPendingState();
+  } finally {
+    viewerState.modEditsExporting = false;
+    syncModelExportAvailability();
   }
 }
+
+window.addEventListener('mod-viewer-load-message', (event) => announceLoadMessage(event.detail, showLoading));

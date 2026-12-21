@@ -13,7 +13,9 @@ from core.ini.health import _normalized_key_chord as _binding_identity
 from core.editing import record as record_editor
 from core.editing import toggle as te
 from core.editing import menu as menu_editor
-from app.mods.analysis import build_mod_ini_snapshot, analyze_mod_inis
+from core.ini.sections import sections_from_document
+from app.mods.analysis import (
+    analyze_mod_inis, build_mod_ini_snapshot, toggle_discovery_for_documents)
 from app.mods import loader as mod_loader
 from app.session import edit as edit_session
 
@@ -124,6 +126,15 @@ def next_toggle_key(mod_dir):
     return {"key": ""}
 
 
+def _require_editable(mod_dir, doc, section_name):
+    documents = (edit_session.peek(mod_dir, path)
+                 for path in edit_session.document_paths(mod_dir))
+    discover = toggle_discovery_for_documents(documents)
+    for entry in discover(sections_from_document(doc)).values():
+        if entry["section"].casefold() == section_name.casefold() and entry.get("readonly"):
+            raise te.ToggleEditError("This toggle is read-only")
+
+
 def get_toggle_details(mod_dir, ini_rel, section_name):
     """Read toggle details from staged state when available; otherwise read from disk."""
     try:
@@ -140,7 +151,7 @@ def get_toggle_details(mod_dir, ini_rel, section_name):
         return _unexpected_error()
 
 
-def _run(mod_dir, ini_rel, fn, on_commit=None):
+def _run(mod_dir, ini_rel, fn, on_commit=None, section_name=None):
     """Run one mutation in a session transaction.
 
     Roll back on errors and update new-toggle tracking only after commit.
@@ -149,6 +160,8 @@ def _run(mod_dir, ini_rel, fn, on_commit=None):
         path = _ini_path(mod_dir, ini_rel)
         with edit_session.transaction(mod_dir, [path]) as transaction:
             doc = transaction.document(path)
+            if section_name:
+                _require_editable(mod_dir, doc, section_name)
             result = fn(doc)
         if on_commit is not None:
             on_commit(path, result)
@@ -195,6 +208,7 @@ def edit_toggle(mod_dir, ini_rel, section_name, changes=None):
         back_combo=changes.get("back_combo"),
         var_values=changes.get("var_values"),
         allow_value_conflicts=bool(changes.get("allow_value_conflicts"))),
+        section_name=section_name,
         on_commit=lambda path, result: edit_session.rename_added(mod_dir, path, section_name, result))
 
 
@@ -203,7 +217,7 @@ def delete_toggle(mod_dir, ini_rel, section_name):
         for removed in result["sections_removed"]:
             edit_session.mark_removed(mod_dir, path, removed)
     return _run(mod_dir, ini_rel, lambda doc: te.delete_toggle(doc, section_name),
-                on_commit=on_commit)
+                on_commit=on_commit, section_name=section_name)
 
 
 def delete_menu_toggles(mod_dir):
@@ -284,6 +298,7 @@ def get_record_positions(mod_dir, ini_rel, section_name):
     try:
         path = _ini_path(mod_dir, ini_rel)
         doc = edit_session.peek(mod_dir, path)
+        _require_editable(mod_dir, doc, section_name)
         writable, positions = record_editor.writable_cycle_vars(doc, section_name)
         return {"ok": True, "positions": positions, "vars": sorted(writable)}
     except te.ToggleEditError as e:
@@ -298,6 +313,7 @@ def record_toggle(mod_dir, ini_rel, section_name, position_lines, target_lines):
         path = _ini_path(mod_dir, ini_rel)
         with edit_session.transaction(mod_dir, [path]) as transaction:
             doc = transaction.document(path)
+            _require_editable(mod_dir, doc, section_name)
             result = _record_and_verify(
                 path, doc, ini_rel, section_name, position_lines, target_lines)
         return {"ok": True, "result": result, "pending": True}

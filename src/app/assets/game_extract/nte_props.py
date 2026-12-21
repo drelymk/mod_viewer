@@ -40,10 +40,9 @@ from app.assets.animation_conversion import keys_hold_pose
 from app.assets.animations import MAX_PROP_BONES
 from . import wuwa_effect_settings as transforms
 from .native import read_limited, read_mesh
-from .archive_assets import _State
-from .nte_assets import BASE_COLOR, OPACITY_SCALAR
-from .nte_runtime import EXTRACTION
+from .nte_assets import DIFFUSE_PARAMETER, _State
 from .pipeline import MAX_ANIMATION_BYTES, document, exported_file, package_name, rest_worlds
+from . import nte_runtime, runtime
 from .runtime import ExtractionCancelled, check_cancelled, list_packages
 from .wuwa_blueprint_props import _identity, _still_sets, in_component_space, prepare, sequence_items, skeleton_of, write_tracks
 from .wuwa_effect_props import ClipPoses
@@ -52,8 +51,8 @@ from .wuwa_props import Writer, _dds, _geometry, mesh_parts
 MAX_USES = 512
 MAX_BLUEPRINT_DEPTH = 4
 MAX_MONTAGES = 8
-WEAPON_FOLDER = "Client/Content/Blueprints/Weapon/Player/"
-CHARACTER_BLUEPRINTS = "Client/Content/Blueprints/Character/Player/"
+WEAPON_FOLDER = runtime.package_root(nte_runtime.EXTRACTION, "weapon_root") + "/"
+CHARACTER_BLUEPRINTS = runtime.package_root(nte_runtime.EXTRACTION, "blueprint_root") + "/"
 SOCKET_ROW = "SkeletalMeshSocket"
 COMPONENTS = ("SkeletalMeshComponent", "StaticMeshComponent")
 VARIABLE_SUFFIX = "_GEN_VARIABLE"
@@ -286,7 +285,7 @@ def weapon_package(names):
     parse), so its name table keeps the weapon's package path and class name. A class ``<name>_C`` counts when the
     table also holds ``/Game/<weapon folder>/<name>``, or that path without a trailing ``_<number>`` (Unreal stores
     an FName's number apart from its string, so ``Weapon_Player_Mint_2`` is ``Weapon_Player_Mint`` plus 2)."""
-    folder = "/Game/" + WEAPON_FOLDER.removeprefix("Client/Content/")
+    folder = "/Game/" + WEAPON_FOLDER.removeprefix(runtime.VIRTUAL_PREFIX)
     paths = {name[len(folder):].casefold() for name in names if name.startswith(folder) and "/" not in name[len(folder):]}
     found = set()
     for name in names:
@@ -611,14 +610,14 @@ def static_parts(client, package, world):
 
 def _attach_textures(client, library, props, cancel):
     """Give each written (entry, material) its ``BaseColor`` as the diffuse role, or a ``texture_error``."""
-    state = _State(client, "props", cancel, EXTRACTION, BASE_COLOR, OPACITY_SCALAR)
+    state = _State(client, "props", cancel)
     for entry, material in props:
         try:
             if not material:
                 raise ValueError("The prop material is unavailable.")
-            base = state.material(material)["params"].get(BASE_COLOR)
+            base = state.material(material)["params"].get(DIFFUSE_PARAMETER)
             if not base:
-                raise ValueError("The prop material has no BaseColor texture.")
+                raise ValueError(f"The prop material has no {DIFFUSE_PARAMETER} texture.")
             info = state.texture(base)
             data = _dds(info, info["srgb"])
             digest = hashlib.sha256(data).hexdigest()

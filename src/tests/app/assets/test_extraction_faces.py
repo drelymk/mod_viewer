@@ -48,7 +48,7 @@ def _discs(centers, radius=0.1, *, annular=False, native=False):
 
 def _mesh(number, centers, *, annular=False, native=False, radius=0.1):
     positions, indices = _discs(centers, radius, annular=annular, native=native)
-    textures = [dict(role=role, hash=f"{i + 6:08x}", sha256=str(i + 6) * 64, auxiliary=False)
+    textures = [dict(role=role, slot=i, hash=f"{i + 6:08x}", sha256=str(i + 6) * 64, auxiliary=False)
                 for i, role in enumerate(("Diffuse", "LightMap"))]
     sources = {role: dict(hash=f"{number * 16 + i:08x}",
                          resource=dict(address=f"buffer-{number}-{i}", version=0))

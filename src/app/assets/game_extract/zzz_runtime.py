@@ -8,7 +8,10 @@ from . import unity_runtime
 EXTRACTION = "zzz"  # game-folder extraction id; also the persisted report `game`
 # Runtime clip decoding can change without changing cached discovery metadata.
 INDEX_VERSION = "zzz-4-" + unity_runtime.PARSER_COMMIT[:12]
-BLOCK_DIRS = ("ZenlessZoneZero_Data/StreamingAssets/Blocks", "ZenlessZoneZero_Data/Persistent/Blocks")
+_ASSET = extraction_profile(EXTRACTION).asset
+PATHS = _ASSET.extraction_paths
+MATERIALS = _ASSET.extraction_materials
+BLOCK_DIRS = PATHS["block_dirs"]
 
 
 def label():
@@ -27,15 +30,7 @@ def validate_folder(folder):
 def archives(root):
     root = Path(root).resolve()
     files = []
-    for name in BLOCK_DIRS:
-        directory = root / name
-        if not directory.exists():
-            continue
-        for member in (directory, *directory.parents):
-            if member.is_symlink() or member.is_junction():
-                raise ValueError("Game archives must not use linked directories.")
-            if member == root:
-                break
+    for directory in unity_runtime.block_directories(root, BLOCK_DIRS):
         for file in directory.glob("*.blk"):
             if file.is_symlink() or not file.resolve().is_relative_to(root) or not file.is_file():
                 raise ValueError("Game archives must remain inside the selected game folder.")

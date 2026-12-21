@@ -78,6 +78,23 @@ def snapshots(a_hat="0", a_coat="0", b_hat="1", b_coat="1"):
     }
 
 
+def test_capturable_variables_follow_the_selected_toggle_discovery():
+    from core.ini.document import IniDocument
+
+    doc = IniDocument.from_string(INI, path="a.ini")
+    static = present_editor.capturable_variables(doc)
+    assert "Input41" in static
+
+    def fake_discovery(sections):
+        return {"fake::KeyFake": {"section": "KeyFake",
+                                  "vars": {"FakeVar": ["0", "1"]}}}
+
+    selected = present_editor.capturable_variables(
+        doc, toggle_discovery=fake_discovery)
+    assert "FakeVar" in selected
+    assert "Input41" not in selected
+
+
 @pytest.fixture
 def present_pair(api_root):
     folder = api_root
@@ -311,3 +328,32 @@ def test_discard_restores_present_names_with_staged_position_delete(single_prese
           {"0": "A", "1": "Bee", "2": "C"}), ("discard restores the exported PRESENT name mapping")
     doc = edit_session.peek(folder, path)
     assert (present_editor.details(doc)["count"] == 3), ("discard reloads the matching three-position INI baseline")
+
+
+def test_present_captures_simulated_key_with_staged_sibling_guard(api_root, monkeypatch):
+    from pathlib import Path
+
+    from app.mods import load_modules
+
+    monkeypatch.setattr(load_modules, "pipeline_module",
+                        lambda game, pipeline, slot: "xxmi_simulation")
+    master = Path(api_root) / "master.ini"
+    part = Path(api_root) / "part.ini"
+    master.write_text("namespace = Pack\n[Constants]\nglobal $enabled = 0\n", encoding="utf-8")
+    part.write_text(
+        "[Constants]\nglobal $Part = 0\nglobal $pulse = 0\n"
+        "[KeyPart]\nkey = k\ncondition = $\\Pack\\enabled == 1\n$pulse = 1\n"
+        "[Present]\nif $pulse\n$part = 1 - $part\n$pulse = 0\nendif\n"
+        "[TextureOverridePart]\nhash = 12345678\nif $part\ndraw = 3,0\nendif\n",
+        encoding="utf-8")
+    paths = [str(master), str(part)]
+    edit_session.load_documents(api_root, paths)
+    with edit_session.transaction(api_root, [str(master)]) as transaction:
+        doc = transaction.document(str(master))
+        doc.replace_lines(2, 3, ["global $enabled = 1"])
+    result = present_api.add_present(api_root, "p", "", {"part.ini": {"Part": "1"}})
+    assert result["ok"], result
+    details = present_editor.details(edit_session.peek(api_root, str(part)))
+    assert details["vars"] == {"Part": ["1"]}
+    assert "enabled = 0" in master.read_text(encoding="utf-8")
+    assert SECTION_NAME not in part.read_text(encoding="utf-8")

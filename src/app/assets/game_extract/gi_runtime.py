@@ -6,8 +6,11 @@ from core.games.registry import extraction_profile
 from . import unity_runtime
 
 EXTRACTION = "gi"  # game-folder extraction id; also the persisted report `game`
-DATA = "GenshinImpact_Data"
-BLOCK_DIRS = (DATA + "/StreamingAssets/AssetBundles/blocks", DATA + "/Persistent/AssetBundles/blocks")
+_ASSET = extraction_profile(EXTRACTION).asset
+PATHS = _ASSET.extraction_paths
+MATERIALS = _ASSET.extraction_materials
+BLOCK_DIRS = PATHS["block_dirs"]
+DATA = BLOCK_DIRS[0].split("/", 1)[0]
 # Discovery metadata has its own version; clip-only helper changes keep a ready index.
 # gi-2 adds SkinnedMeshRenderer routes for facial curves; gi-3 keeps only character
 # data plus the material and texture files their renderers lead to; gi-4 also keeps
@@ -29,7 +32,7 @@ def validate_folder(folder):
     if root != requested:
         raise ValueError(f"Choose the {label()} game folder containing {BLOCK_DIRS[0]}.")
     if not (root / BLOCK_DIRS[0]).is_dir():
-        if (root / "YuanShen_Data").is_dir():
+        if (root / PATHS["unsupported_data"]).is_dir():
             raise ValueError(f"Only the global {label()} client layout ({DATA}) is supported.")
         raise ValueError(f"Choose the {label()} game folder containing {BLOCK_DIRS[0]}.")
     archives(root)
@@ -39,15 +42,7 @@ def validate_folder(folder):
 def archives(root):
     root = Path(root).resolve()
     effective = {}
-    for name in BLOCK_DIRS:
-        directory = root / name
-        if not directory.exists():
-            continue
-        for member in (directory, *directory.parents):
-            if member.is_symlink() or member.is_junction():
-                raise ValueError("Game archives must not use linked directories.")
-            if member == root:
-                break
+    for directory in unity_runtime.block_directories(root, BLOCK_DIRS):
         for sub in sorted(directory.iterdir()):
             if not sub.is_dir():
                 continue

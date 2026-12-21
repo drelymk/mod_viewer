@@ -9,15 +9,15 @@ from . import archive_assets, nte_runtime
 # Re-exported: the section rules are shared with every archive game.
 from .archive_assets import alpha_block, bc3_reaches, skip_reason  # noqa: F401
 from .materials import blend_mode  # noqa: F401
-from .pipeline import NTE_LAYOUT
+from .nte_layout import LAYOUT
 from .runtime import check_cancelled
 
 
-PLAYER_ROOT = NTE_LAYOUT.search_root
+PLAYER_ROOT = LAYOUT.search_root
 # Character folders live under either root (many outfits ship in the second); a folder name is the character id.
-PLAYER_ROOTS = (PLAYER_ROOT, *NTE_LAYOUT.extra_search_roots)
-BASE_COLOR = "BaseColor"
-OPACITY_SCALAR = "Opacity"
+PLAYER_ROOTS = (PLAYER_ROOT, *LAYOUT.extra_search_roots)
+DIFFUSE_PARAMETER = nte_runtime.MATERIALS["diffuse_parameter"]
+OPACITY_SCALAR = nte_runtime.MATERIALS["opacity_scalar"]
 
 
 def _skin_meshes(client, under):
@@ -60,6 +60,12 @@ def list_characters(client, cancel):
             characters.append({"id": name, "meshes": meshes})
     return sorted(characters, key=lambda item: item["id"])[:MAX_CHARACTERS]
 
+class _State(archive_assets._State):
+    """Shared builder state configured for NTE's package previews and props."""
+
+    def __init__(self, client, character, cancel):
+        super().__init__(client, character, cancel, nte_runtime.EXTRACTION, DIFFUSE_PARAMETER, OPACITY_SCALAR)
+
 
 def build_asset(client, character, payload_dir, cancel):
     """Write one object folder per skeletal mesh of *character* into *payload_dir* (the Asset root).
@@ -69,4 +75,4 @@ def build_asset(client, character, payload_dir, cancel):
         raise ValueError("Choose a character from the game list.")
     return archive_assets.build_asset(client, character, _character_meshes(client, character), payload_dir, cancel,
                                       game=nte_runtime.EXTRACTION, report_format="mod-viewer-nte-asset",
-                                      base_color=BASE_COLOR, opacity_scalar=OPACITY_SCALAR)
+                                      base_color=DIFFUSE_PARAMETER, opacity_scalar=OPACITY_SCALAR)

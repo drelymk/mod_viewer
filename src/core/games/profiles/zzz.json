@@ -15,6 +15,18 @@
     "rig_rest_positions": true,
     "clip_label_pattern": ".*?_Ani_(.+)",
     "extraction": "zzz",
+    "extraction_materials": {
+      "blend_source": "_SrcBlend",
+      "blend_destination": "_DstBlend",
+      "depth_write": "_ZWrite"
+    },
+    "notes": "Character renderer materials expose blend factors and depth writes. Translucent parts use diffuse alpha without a scalar.",
+    "extraction_paths": {
+      "block_dirs": [
+        "ZenlessZoneZero_Data/StreamingAssets/Blocks",
+        "ZenlessZoneZero_Data/Persistent/Blocks"
+      ]
+    },
     "capture": "zzz"
   },
   "view": {"upright_rotation": true},
@@ -24,6 +36,15 @@
       "zzmi_settextures": 45,
       "zzmi_resource_namespace": 8,
       "zzmi_resource_assignment": 8
+    }
+  },
+  "modules": {
+    "load_mod": {
+      "toggle_discovery": "xxmi_simulation",
+      "mesh_build": "buffer_draws",
+      "asset_enrichment": "asset_folders",
+      "material_profiles": "material_kind_rules",
+      "controls": "ini_controls"
     }
   },
   "texture": {
@@ -47,15 +68,10 @@
         ],
         "material_id": "material_map.r",
         "metalness": "light_map.g",
-        "specular": "material_map.b",
-        "shadow_threshold": 0.5,
-        "shadow_softness": 0.04,
-        "shadow_level": 0.35,
-        "shadow_influence": 0.45,
-        "direct_shadow_model": "toon_ndotl"
+        "specular": "material_map.b"
       },
       "notes": [
-        "ZZZ toon diffuse uses N.L only. LightMap.G is the validated metallic input and must not be reused as a shadow mask without new evidence."
+        "LightMap.G is the validated metallic input and must not be reused as a shadow mask without new evidence."
       ]
     }
   ]

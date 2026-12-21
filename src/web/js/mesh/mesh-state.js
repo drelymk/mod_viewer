@@ -9,7 +9,7 @@ import {
   resetModelOrientation,
 } from '../scene/scene.js';
 import { dnfSatisfied, getControlValue } from '../editing/control-state.js';
-import { disposeGameMaterial } from './material-profile.js';
+import { disposeSharedMaterials, releaseMeshMaterial } from './material-sharing.js';
 import { refreshMeshTexture, setMeshTextureState, updateGeometryNormals } from './mesh-factory.js';
 import { replaceMeshMaterial, updateMeshMaterialMetadata } from './mesh-material-state.js';
 import {
@@ -205,11 +205,9 @@ export function resetMeshes({ preserveModelOrientation = false } = {}) {
     scene.remove(mesh);
     mesh.geometry.dispose();
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    materials.forEach((material) => {
-      disposeGameMaterial(material);
-      material.dispose();
-    });
+    materials.forEach((material) => releaseMeshMaterial(mesh, material));
   });
+  disposeSharedMaterials();
   activeMeshes.length = 0;
   clearTextureRunGroups();
   resetModelOrientation({ preserveRotation: preserveModelOrientation });
@@ -255,10 +253,7 @@ export function removeMesh(mesh) {
   scene.remove(mesh);
   mesh.geometry?.dispose?.();
   const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-  materials.forEach((material) => {
-    disposeGameMaterial(material);
-    material?.dispose?.();
-  });
+  materials.forEach((material) => releaseMeshMaterial(mesh, material));
   activeMeshes.splice(index, 1);
   forgetSceneModelMeshes([mesh]);
   return true;
@@ -299,6 +294,8 @@ const SEMANTIC_SNAPSHOT_FIELDS = [
   'identity',
   ...TEXTURE_ROLE_FIELDS.flatMap(({ variants, default: defaultField, current }) => [variants, defaultField, current]),
   'assetEntry',
+  'materialEvidence',
+  'materialFeatures',
   'materialKind',
   'materialKindReliable',
   'materialKindReason',
@@ -349,7 +346,13 @@ export function updateMeshSemantics(semantics, { materialProfiles = {} } = {}) {
       semantic,
       material: {
         profile,
-        changed: mesh.userData.materialProfileId !== profileId,
+        changed:
+          mesh.userData.materialProfileId !== profileId ||
+          (Object.hasOwn(semantic, 'material_features') &&
+            (JSON.stringify(semantic.material_features?.iris) !==
+              JSON.stringify(mesh.userData.materialEvidence?.iris) ||
+              !!semantic.material_features?.features?.includes('face_sdf') !==
+                !!mesh.userData.materialEvidence?.features?.includes('face_sdf'))),
       },
     };
   });
@@ -359,6 +362,7 @@ export function updateMeshSemantics(semantics, { materialProfiles = {} } = {}) {
 
   const snapshots = semanticMeshes.map(snapshotMeshSemantics);
   const materialChangedMeshes = [];
+  const rebind = [];
   const replacements = [];
   try {
     updates.forEach(({ mesh, semantic, material }) => {
@@ -401,6 +405,7 @@ export function updateMeshSemantics(semantics, { materialProfiles = {} } = {}) {
         });
         materialChangedMeshes.push(mesh);
       } else if (material && updateMeshMaterialMetadata(mesh, semantic, material.profile)) {
+        rebind.push(mesh);
         materialChangedMeshes.push(mesh);
       }
       invalidateControlDependencies(mesh);
@@ -411,8 +416,7 @@ export function updateMeshSemantics(semantics, { materialProfiles = {} } = {}) {
       const currentMaterial = getSkinningBaseMaterial(mesh);
       const materialToDispose = currentMaterial === oldMaterial ? newMaterial : currentMaterial;
       if (materialToDispose && materialToDispose !== oldMaterial) {
-        disposeGameMaterial(materialToDispose);
-        materialToDispose.dispose();
+        releaseMeshMaterial(mesh, materialToDispose);
       }
       withSkinningBaseMaterial(mesh, () => {
         mesh.material = oldMaterial;
@@ -423,10 +427,12 @@ export function updateMeshSemantics(semantics, { materialProfiles = {} } = {}) {
     snapshots.forEach(restoreMeshSemantics);
     return { success: false, materialChangedMeshes: [] };
   }
-  replacements.forEach(({ oldMaterial }) => {
-    disposeGameMaterial(oldMaterial);
-    oldMaterial.dispose();
-  });
+  replacements.forEach(({ mesh, oldMaterial }) => releaseMeshMaterial(mesh, oldMaterial));
+  // Same-profile evidence can change the packed inputs without a new graph.
+  // Wait until every metadata update succeeded so rollback keeps the old bindings.
+  for (const mesh of rebind) {
+    withSkinningBaseMaterial(mesh, () => refreshMeshTexture(mesh, { render: false }));
+  }
   return { success: true, materialChangedMeshes };
 }
 

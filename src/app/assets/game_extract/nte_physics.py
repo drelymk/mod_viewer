@@ -26,10 +26,11 @@ import json
 from pathlib import Path
 
 from app.assets import animation_keys
+from . import nte_runtime, runtime
 from .runtime import check_cancelled, list_packages
 
 
-PHYSICS_ROOT = "Client/Content/Characters/AnimInterface/Physics"
+PHYSICS_ROOT = runtime.package_root(nte_runtime.EXTRACTION, "physics_root")
 LAYER_CLASS = "AnimBlueprintGeneratedClass"
 NODE_PREFIX = "AnimGraphNode_KawaiiPhysics"
 PLATFORM_VARIANTS = frozenset(("mobile", "ui"))

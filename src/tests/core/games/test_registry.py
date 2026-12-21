@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from core.games.detection_rules import CONDITION_KINDS
 from core.games.formats import enabled_handlers, enabled_unformatted_blend, format_profile, format_profiles, load_formats
 from core.games.handlers import HANDLER_IDS
 from core.games.registry import (
@@ -24,7 +25,7 @@ from core.ini.parser import extract_resources
 from core.ini.shapes import extract_shape_sliders
 from core.ini.sections import parse_sections
 from core.ini.texture_roles import _semantic_texture_role
-from core.materials.game_profile import detect_game
+from core.materials.game_profile import CONDITION_EVALUATORS, detect_game
 from core.materials.profiles import material_profile_for
 from core.textures.profiles import texture_profile_for
 
@@ -193,6 +194,65 @@ def test_new_format_and_game_work_without_code(tmp_path):
     assert format_profile("exfmt") is None
 
 
+def test_every_condition_kind_has_an_evaluator():
+    assert CONDITION_EVALUATORS.keys() == CONDITION_KINDS.keys()
+
+
+def test_new_format_declares_a_composite_detection_rule(tmp_path):
+    game_dir = tmp_path / "games"
+    format_dir = tmp_path / "format_profiles"
+    game_dir.mkdir()
+    format_dir.mkdir()
+    for path in PROFILE_DIRECTORY.glob("*.json"):
+        shutil.copy(path, game_dir / path.name)
+    for path in FORMAT_DIRECTORY.glob("*.json"):
+        shutil.copy(path, format_dir / path.name)
+    (format_dir / "exfmt.json").write_text(json.dumps({
+        "schema": 1, "id": "exfmt", "label": "Example Format", "order": 70,
+        "texture_namespace": {"name": "ExampleNS"},
+        "detection": {"rules": [{
+            "id": "example_route",
+            "require": {
+                "route": {"kind": "line", "pattern": r"^\$example_route\s*=\s*1\b"},
+                "blend": {"kind": "blend_binding", "slot": 3},
+                "texture": {"kind": "namespace_texture", "namespace": "ExampleNS"},
+            },
+            "optional": {"textures": {"kind": "legacy_direct_texture"}},
+            "unless": [{"kind": "runtime_marker", "format": "srmi"}],
+            "emit": [{"code": "exfmt_route", "at": "route"},
+                     {"code": "exfmt_route_textures", "at": "textures"}],
+        }]},
+    }), encoding="utf-8")
+    (game_dir / "examplegame.json").write_text(json.dumps({
+        "schema": 1, "id": "examplegame", "label": "Example Game", "order": 50,
+        "formats": ["exfmt"], "detection": {"evidence": {"exfmt_route": 80}},
+    }), encoding="utf-8")
+    mod = {
+        "TextureOverrideBody": [r"$example_route = 1",
+                                "vb3 = ResourceBodyBlend",
+                                r"run = CommandList\ExampleNS\SetTextures"],
+        "ResourceBodyBlend": ["filename = body.buf"],
+    }
+
+    def codes(sections):
+        detection = detect_game(sections)
+        return detection.game, {item.code for item in detection.evidence}
+
+    with use_profile_directory(game_dir, format_dir):
+        game, found = codes(mod)
+        assert game == "examplegame"
+        assert "exfmt_route" in found
+        # An optional condition that did not match emits nothing.
+        assert "exfmt_route_textures" not in found
+        # Every required condition must hold.
+        game, found = codes({**mod, "TextureOverrideBody": [
+            r"$example_route = 1", r"run = CommandList\ExampleNS\SetTextures"]})
+        assert (game, "exfmt_route" in found) == ("unknown", False)
+        # A matching ``unless`` condition suppresses the rule.
+        game, found = codes({**mod, "Constants": ["namespace = SRMI"]})
+        assert "exfmt_route" not in found
+
+
 def test_new_profile_works_without_code(tmp_path):
     for path in PROFILE_DIRECTORY.glob("*.json"):
         shutil.copy(path, tmp_path / path.name)
@@ -263,6 +323,12 @@ def _archive_asset(change):
     return asset
 
 
+def _extraction_fields(backend):
+    spec = extraction_profile(backend).asset
+    return dict(extraction=backend, extraction_paths=dict(spec.extraction_paths),
+                extraction_materials=dict(spec.extraction_materials))
+
+
 @pytest.mark.parametrize("mutate, fragment", [
     pytest.param(lambda d: d.update(bogus=1), "bogus", id="unknown-top-level-key"),
     pytest.param(lambda d: d.update(schema=2), "schema", id="schema-not-one"),
@@ -304,6 +370,8 @@ def _archive_asset(change):
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
                                            "clip_label_pattern": "("}),
                  "asset.clip_label_pattern", id="invalid-clip-label-pattern"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata", "extraction": "zzz"}),
+                 "asset.extraction_paths", id="missing-extraction-paths"),
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
                                            "extraction": "unknown"}),
                  "asset.extraction", id="unknown-extraction-backend"),
@@ -331,6 +399,8 @@ def _archive_asset(change):
           ("archive-missing-engine", {"engine": None}, "asset.unreal_archive.engine"),
           ("archive-bad-engine", {"engine": "UE5"}, "asset.unreal_archive.engine"),
           ("archive-missing-folders", {"archive_folders": None}, "asset.unreal_archive.archive_folders"),
+          ("archive-malformed-folder", {"archive_folders": [{}]}, "asset.unreal_archive.archive_folders"),
+          ("archive-duplicate-folder", {"archive_folders": ["Paks", "paks"]}, "asset.unreal_archive.archive_folders"),
           ("archive-escaping-folder", {"archive_folders": ["../Paks"]}, "asset.unreal_archive.archive_folders"),
           ("archive-absolute-folder", {"archive_folders": ["C:/Paks"]}, "asset.unreal_archive.archive_folders"),
           ("archive-non-virtual-root", {"character_roots": ["Game/Characters"]}, "asset.unreal_archive.character_roots"),
@@ -342,6 +412,7 @@ def _archive_asset(change):
           ("archive-bad-rig-pattern", {"rig_mesh": "("}, "asset.unreal_archive.rig_mesh"),
           ("archive-not-boolean-recursion", {"recursive_archives": "yes"}, "asset.unreal_archive.recursive_archives"),
           ("archive-unknown-companion-rest", {"companion_rest": "some"}, "asset.unreal_archive.companion_rest"),
+          ("archive-malformed-companion-rest", {"companion_rest": []}, "asset.unreal_archive.companion_rest"),
           ("archive-code-extraction-id", {"extraction": "nte"}, "asset.extraction"),
           ("archive-missing-extraction", {"extraction": None}, "asset.extraction"),
           ("archive-hash-layout", {"layout": "hash_components", "index_dialect": "gimi"}, "asset.unreal_archive"),
@@ -365,10 +436,46 @@ def _archive_asset(change):
         {"texture_apis": ["rabbitfx"], "material_kind": "cape", "fields": {}}]),
         "material_kind", id="unknown-material-kind"),
     pytest.param(lambda d: d.update(materials=[
-        {"texture_apis": ["rabbitfx"], "fields": {"direct_shadow_model": "made_up"}}]),
-        "made_up", id="unknown-shadow-model"),
+        {"texture_apis": ["rabbitfx"], "fields": {"direct_specular_model": "made_up"}}]),
+        "made_up", id="unknown-specular-model"),
     pytest.param(lambda d: d.update(materials=[
         {"texture_apis": [], "fields": {}}]), "texture_apis", id="empty-texture-apis"),
+    pytest.param(lambda d: d.update(modules=[]), "modules", id="modules-not-object"),
+    pytest.param(lambda d: d.update(modules={"export": {}}), "modules.export",
+                 id="unknown-pipeline"),
+    pytest.param(lambda d: d.update(modules={"load_mod": {"skinning": "buffer_draws"}}),
+                 "modules.load_mod.skinning", id="unknown-slot"),
+    pytest.param(lambda d: d.update(modules={"load_mod": {"controls": "buffer_draws"}}),
+                 "unknown controls module", id="module-from-another-slot"),
+    pytest.param(lambda d: d.update(modules={"load_mod": {"controls": 3}}),
+                 "modules.load_mod.controls", id="module-id-not-text"),
+    pytest.param(lambda d: d.update(modules={"load_mod": {"toggle_discovery": "made_up"}}),
+                 "unknown toggle_discovery module", id="unknown-toggle-discovery-module"),
+    pytest.param(lambda d: d.update(modules={"load_package_mod": {"package_index": "made_up"}}),
+                 "unknown package_index module", id="unknown-package-module"),
+    pytest.param(lambda d: d.update(modules={"load_package_mod": {"package_index": "unreal_iostore"}}),
+                 "modules.load_package_mod", id="package-module-without-package-mods"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           **_extraction_fields("nte"),
+                                           "package_mods": {"content_root": "AB/Content/"}}),
+                 "modules.load_package_mod", id="package-mods-without-package-module"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           "package_mods": {"content_root": "AB/Content/"}}),
+                 "asset.package_mods", id="package-mods-without-extraction"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "hash_components",
+                                           "index_dialect": "gimi", "extraction": "gi",
+                                           "package_mods": {"content_root": "AB/Content/"}}),
+                 "asset.package_mods", id="package-mods-on-hash-layout"),
+    pytest.param(lambda d: d.update(
+        asset={"type": "XMI", "layout": "component_metadata", "extraction": "nte",
+               "package_mods": {"content_root": "../Content/"}},
+        modules={"load_package_mod": {"package_index": "unreal_iostore"}}),
+        "asset.package_mods.content_root", id="package-mods-bad-content-root"),
+    pytest.param(lambda d: d.update(
+        asset={"type": "XMI", "layout": "component_metadata", "extraction": "nte",
+               "package_mods": {"content_root": "AB/Content/", "bogus": 1}},
+        modules={"load_package_mod": {"package_index": "unreal_iostore"}}),
+        "asset.package_mods.bogus", id="package-mods-unknown-key"),
 ])
 def test_invalid_profiles_are_rejected(tmp_path, mutate, fragment):
     data = dict(_MINIMAL)
@@ -383,6 +490,59 @@ def test_invalid_profiles_are_rejected(tmp_path, mutate, fragment):
     assert fragment in message
 
 
+@pytest.mark.parametrize("backend, changes", [
+    (None, {}),
+    ("wuwa", {"unknown": "Directory"}),
+    ("wuwa", {"body_folders": ["Nested/Body"]}),
+    ("wuwa", {"body_folders": ["Body", "body"]}),
+    ("wuwa", {"role_root": "Client/Content/Role"}),
+    ("wuwa", {"role_root": ["Role"]}),
+    ("wuwa", {"paks_candidates": []}),
+    ("wuwa", {"paks_candidates": ["Root", "root"]}),
+    ("nte", {"archive_dirs": ["PatchPaks", "Paks"]}),
+    ("nte", {"player_roots": "Player"}),
+    ("gi", {"block_dirs": ["Base"]}),
+    ("zzz", {"unsupported_data": "Other"}),
+    *(("wuwa", {"paks_candidates": [value]}) for value in (
+        None, 3, "", ".", "..", "../root", "a/../b", "/a", "a//b", "a/", "a/./b", "C:/a",
+        "C:a", "a/b:c", r"a\b", r"\\server\share", "a/NUL", "a. ", "a\n",
+    )),
+])
+def test_extraction_paths_are_backend_specific_and_relative(tmp_path, backend, changes):
+    paths = dict(extraction_profile(backend or "wuwa").asset.extraction_paths)
+    asset = {"type": "XMI", "layout": "component_metadata", "extraction_paths": {**paths, **changes}}
+    if backend:
+        asset["extraction"] = backend
+    (tmp_path / "examplegame.json").write_text(json.dumps(dict(_MINIMAL, asset=asset)), encoding="utf-8")
+    with pytest.raises(GameProfileError, match=r"examplegame.json.*asset.extraction_paths"):
+        load_profiles(tmp_path)
+
+
+@pytest.mark.parametrize("backend, changes", [
+    (None, {}),
+    ("gi", None),
+    ("gi", {"blend_source": None}),
+    ("gi", {"blend_destination": "_SrcBlendMode"}),
+    ("zzz", {"opacity_scalar": "Unexpected"}),
+    ("zzz", {"depth_write": 1}),
+    ("nte", {"diffuse_parameter": "Bad/Name"}),
+    ("nte", {"opacity_scalar": ""}),
+    ("wuwa", {"translucent_switch": "1Switch"}),
+    ("wuwa", {"translucent_mask_parameter": ["Mask"]}),
+])
+def test_extraction_materials_require_the_adapters_parameter_names(tmp_path, backend, changes):
+    asset = {"type": "XMI", "layout": "component_metadata"}
+    if backend:
+        asset.update(_extraction_fields(backend))
+    if changes is None:
+        del asset["extraction_materials"]
+    else:
+        asset.setdefault("extraction_materials", {}).update(changes)
+    (tmp_path / "examplegame.json").write_text(json.dumps(dict(_MINIMAL, asset=asset)), encoding="utf-8")
+    with pytest.raises(GameProfileError, match=r"examplegame.json.*asset.extraction_materials"):
+        load_profiles(tmp_path)
+
+
 @pytest.mark.parametrize("assets, fragment", [
     ([{"type": "GIMI"}, {"type": "GIMI"}], "duplicate asset type"),
     ([{"type": "GIMI", "extraction": "gi"}, {"type": "ZZMI", "extraction": "gi"}],
@@ -390,6 +550,8 @@ def test_invalid_profiles_are_rejected(tmp_path, mutate, fragment):
 ])
 def test_duplicate_asset_values_name_both_files(tmp_path, assets, fragment):
     for stem, asset in zip(("alpha", "beta"), assets):
+        if "extraction" in asset:
+            asset = dict(asset, **_extraction_fields(asset["extraction"]))
         data = {"schema": 1, "id": stem, "label": stem.title(), "formats": [],
                 "asset": {"layout": "component_metadata", **asset}}
         (tmp_path / f"{stem}.json").write_text(json.dumps(data), encoding="utf-8")
@@ -403,6 +565,13 @@ def test_duplicate_asset_values_name_both_files(tmp_path, assets, fragment):
 
 
 _MINIMAL_FORMAT = {"schema": 1, "id": "exfmt", "label": "Example Format"}
+
+
+def _rule(kind="line", at="a", unless=(), **params):
+    """One composite rule with a single required condition ``a``."""
+    condition = {"kind": kind, **({"pattern": "x"} if kind == "line" else {}), **params}
+    return {"id": "r", "require": {"a": condition}, "unless": list(unless),
+            "emit": [{"code": "exfmt_rule", "at": at}]}
 
 
 @pytest.mark.parametrize("mutate, fragment", [
@@ -425,6 +594,22 @@ _MINIMAL_FORMAT = {"schema": 1, "id": "exfmt", "label": "Example Format"}
                  "Blend stride", id="blend-stride-not-numeric"),
     pytest.param(lambda d: d.update(skinning={"layouts": {}}), "layouts",
                  id="unknown-skinning-key"),
+    pytest.param(lambda d: d.update(detection={"rules": [_rule(kind="made_up")]}),
+                 "unknown condition kind", id="rule-unknown-condition-kind"),
+    pytest.param(lambda d: d.update(detection={"rules": [_rule(pattern="(")]}),
+                 "invalid regex", id="rule-bad-regex"),
+    pytest.param(lambda d: d.update(detection={"rules": [_rule(kind="blend_binding")]}),
+                 "slot", id="rule-condition-missing-parameter"),
+    pytest.param(lambda d: d.update(detection={"rules": [_rule(at="missing")]}),
+                 "unknown condition name", id="rule-emit-at-unknown-name"),
+    pytest.param(lambda d: d.update(detection={"rules": [_rule(), _rule()]}),
+                 "duplicate rule id", id="rule-duplicate-id"),
+    pytest.param(lambda d: d.update(detection={"rules": [_rule(
+        unless=[{"kind": "runtime_marker", "format": "srmi"}])]}),
+        "no format 'srmi'", id="rule-unknown-marker-format"),
+    pytest.param(lambda d: d.update(detection={"rules": [_rule(
+        kind="namespace_texture", namespace="missing")]}),
+        "unknown texture namespace", id="rule-unknown-namespace"),
 ])
 def test_invalid_formats_are_rejected(tmp_path, mutate, fragment):
     data = dict(_MINIMAL_FORMAT)
@@ -481,3 +666,35 @@ def test_duplicate_texture_namespace_names_both_formats(tmp_path):
 
     message = str(excinfo.value)
     assert "alpha.json" in message and "beta.json" in message
+
+
+def test_toggle_discovery_slot_defaults_to_static_and_accepts_simulation():
+    from core.games import modules as game_modules
+
+    assert game_modules.LOAD_MOD_SLOTS[0] == "toggle_discovery"
+    assert tuple(game_modules.DEFAULT_MODULES["load_mod"]) == game_modules.LOAD_MOD_SLOTS
+    assert game_modules.parse_modules(None, "examplegame.json")[
+        "load_mod"]["toggle_discovery"] == "static_patterns"
+    selected = game_modules.parse_modules(
+        {"load_mod": {"toggle_discovery": "xxmi_simulation"}}, "examplegame.json")
+    assert selected["load_mod"]["toggle_discovery"] == "xxmi_simulation"
+    assert selected["load_mod"]["mesh_build"] == "buffer_draws"
+
+
+def test_package_mod_pipeline_defaults_to_none_and_nte_declares_its_modules():
+    from core.games import modules as game_modules
+    from core.games.registry import package_mod_profiles
+
+    defaults = game_modules.DEFAULT_MODULES["load_package_mod"]
+    assert tuple(defaults) == game_modules.LOAD_PACKAGE_MOD_SLOTS
+    assert set(defaults.values()) == {"none"}
+    assert [profile.id for profile in package_mod_profiles()] == ["nte"]
+    nte = game_profile("nte")
+    assert dict(nte.modules["load_package_mod"]) == {
+        "package_index": "unreal_iostore", "asset_link": "extraction_source",
+        "model_build": "direct_overlay"}
+    assert nte.asset.package_mods.content_root == "HT/Content/"
+    for profile in game_profiles():
+        if profile.id != "nte":
+            assert dict(profile.modules["load_package_mod"]) == dict(defaults)
+            assert profile.asset is None or profile.asset.package_mods is None

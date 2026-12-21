@@ -2,12 +2,14 @@
 
 import * as THREE from 'three/webgpu';
 import { ArcballControls } from 'three/addons/controls/ArcballControls.js';
+import { createBackdropPrecompiler } from './backdrop-precompile.js';
+import { deferBackgroundDraw } from './background-order.js';
 import { createCameraFrame } from './camera-frame.js';
 import { createCharacterShadowController } from './character-shadow-controller.js';
 import { createEnvironmentController } from './environment.js';
 import { createKeyLightController } from './key-light-controller.js';
 import { resetOutlineProjectionReference, updateOutlineProjectionScale } from './outline-renderer.js';
-import { holdRendering, requestRender, setRenderCallback } from './render-scheduler.js';
+import { holdRendering, keepRendering, requestRender, setRenderCallback } from './render-scheduler.js';
 import { setCharacterShadowGeometryInvalidator, setCharacterShadowMapInvalidator } from './shadow-invalidation.js';
 import { createViewportRenderPipeline } from './viewport-render-pipeline.js';
 import { createViewGizmoController } from './view-gizmo-controller.js';
@@ -17,7 +19,7 @@ import { t } from '../i18n/index.js';
 import { setMaxTextureDimension } from '../textures/gpu-limits.js';
 import { waitForModelTextures } from '../mesh/mesh-factory.js';
 import { setAnimationComputeRenderer, withAnimationGpuAccess } from '../mesh/deformation-gpu.js';
-import { setViewerRimLook } from '../mesh/material-profile.js';
+import { setFaceKeyLight, setViewerRimLook } from '../mesh/material-profile.js';
 
 const container = document.getElementById('canvas-container');
 const openButton = document.getElementById('open-btn');
@@ -122,10 +124,11 @@ const ambientLight = new THREE.AmbientLight(0xffffff, 0.55);
 const hemisphereLight = new THREE.HemisphereLight(0xffffff, 0x30343f, 0.35);
 scene.add(ambientLight, hemisphereLight);
 
-// The movable key light remains independent from environment-owned lighting.
+// Manual and environment lighting share the directional key and its shadow.
 const keyLight = new THREE.DirectionalLight(0xffffff, 1);
 keyLight.position.set(5, 10, 7);
 scene.add(keyLight, keyLight.target);
+setFaceKeyLight(keyLight);
 
 const grid = createViewerGrid();
 scene.add(grid);
@@ -155,6 +158,19 @@ export function setPhysicsInteractionEnabled(enabled) {
   return physicsDragController.setEnabled(enabled);
 }
 
+// Fired on window whenever the shown environment preset (or its capture) changes;
+// a selected preset shows only once it is prepared.
+export const ENVIRONMENT_APPLIED_EVENT = 'mod-viewer-environment-applied';
+// Before the environment, whose lawn shows the model's shadow as the floor does.
+const characterShadowController = createCharacterShadowController({
+  renderer,
+  scene,
+  light: keyLight,
+  camera,
+  grid,
+  onGroundChange: (frame) => environmentController.setGround(frame),
+});
+const backdropPrecompiler = createBackdropPrecompiler({ renderer, camera });
 const environmentController = createEnvironmentController({
   renderer,
   scene,
@@ -162,10 +178,22 @@ const environmentController = createEnvironmentController({
   hemisphereLight,
   lightTarget: keyLight.target,
   onVisualChange: requestRender,
+  onPresetApplied: () => {
+    applyEnvironmentLook();
+    window.dispatchEvent(new Event(ENVIRONMENT_APPLIED_EVENT));
+  },
+  keepRendering,
+  // The outdoor presets' lawn builds its shaders before it first shows.
+  precompile: precompileObject,
+  precompileBackdrop: backdropPrecompiler.backdrop,
+  precompileCapture: backdropPrecompiler.capture,
+  precompileMirror: warmMirrorPass,
+  receiverShade: characterShadowController.receiverShade,
 });
-setViewerRimLook(environmentController.getPreset().rim);
 window.addEventListener('pagehide', (event) => {
-  if (!event.persisted) environmentController.dispose();
+  if (event.persisted) return;
+  environmentController.dispose();
+  backdropPrecompiler.dispose();
 });
 const keyLightController = createKeyLightController({
   scene,
@@ -175,14 +203,17 @@ const keyLightController = createKeyLightController({
   light: keyLight,
   onChange: requestRender,
 });
-const characterShadowController = createCharacterShadowController({
-  renderer,
-  scene,
-  light: keyLight,
-  camera,
-  grid,
-  onGroundChange: environmentController.setGround,
-});
+
+// Update the key alongside the shown backdrop and floor shadow.
+function applyEnvironmentLook() {
+  const preset = environmentController.getPreset();
+  setViewerRimLook(preset.rim);
+  keyLight.color.setRGB(...preset.keyColor);
+  if (isEnvironmentLightEnabled()) setEnvironmentLight(true);
+  characterShadowController.setShade(preset.shadowShade);
+}
+applyEnvironmentLook();
+
 const viewportRenderPipeline = createViewportRenderPipeline({
   renderer,
   scene,
@@ -194,7 +225,6 @@ setCharacterShadowMapInvalidator(({ request = true } = {}) => {
 });
 setCharacterShadowGeometryInvalidator(({ request = true } = {}) => {
   characterShadowController.invalidateGeometry();
-  viewportRenderPipeline.invalidateGeometry();
   if (request) requestRender();
 });
 const viewGizmoController = createViewGizmoController({
@@ -249,6 +279,8 @@ export const rendererReady = initializeRenderer()
     if (!isRendererAvailable()) {
       throw new Error('The renderer is not using the required WebGPU core backend.');
     }
+    // Before the first frame, so the backdrop's pipeline is built depth-tested.
+    deferBackgroundDraw(renderer, scene);
     // Deferred GPU deformations bind their buffers after the requesting frame.
     setAnimationComputeRenderer(renderer, {
       onFlush: () => invalidateCharacterShadowGeometry(),
@@ -267,17 +299,22 @@ export const rendererReady = initializeRenderer()
     return false;
   });
 
+/**
+ * Select an environment preset; false for an unknown one. It shows (with its look)
+ * at once when prepared, otherwise once it is prepared in the background.
+ */
 export function setEnvironmentPreset(id) {
-  const changed = environmentController.setPreset(id);
-  if (changed) {
-    setViewerRimLook(environmentController.getPreset().rim);
-    requestRender();
-  }
-  return changed;
+  return environmentController.setPreset(id);
 }
 
+/** The shown environment preset. */
 export function getEnvironmentPreset() {
   return environmentController.getPreset();
+}
+
+/** Keep moving environment scenery (lawn, water) in motion when nothing else draws frames. */
+export function setAmbientMotion(enabled) {
+  environmentController.setAmbientMotion(enabled);
 }
 
 export function getEnvironmentDebugState() {
@@ -307,6 +344,14 @@ export function getKeyLightIntensity() {
   return keyLightController.getIntensity();
 }
 
+export function isEnvironmentLightEnabled() {
+  return keyLightController.isEnvironmentLightEnabled();
+}
+
+export function setEnvironmentLight(enabled) {
+  keyLightController.setEnvironmentLight(enabled, getEnvironmentPreset().keyDirection);
+}
+
 export function frameView(meshes = [], direction = null, targetYOffset = 0) {
   cameraFrame.frameView(meshes, direction, targetYOffset);
   resetOutlineProjectionReference(camera, controls.target);
@@ -320,7 +365,6 @@ export function resetView() {
   // Reset and quarter turns re-seat the model, so the floor re-anchors;
   // other transforms keep the floor locked from load.
   characterShadowController.reanchorGround();
-  viewportRenderPipeline.invalidateGeometry();
   notifyModelTransformChanged(restoredMeshes, 'reset-view', reset?.translationDeltaWorld || null);
   requestRender();
 }
@@ -396,7 +440,6 @@ export function translateModel(meshes = [], delta, options = {}) {
     return [];
   if (changedMeshes.length) {
     characterShadowController.invalidateGeometry();
-    viewportRenderPipeline.invalidateGeometry();
   }
   notifyModelTransformChanged(eventMeshes, 'translate', deltaWorld, kinematics);
   requestRender();
@@ -406,7 +449,6 @@ export function translateModel(meshes = [], delta, options = {}) {
 export function adoptModelMeshes(meshes = []) {
   const adopted = cameraFrame.adoptModelMeshes(meshes);
   characterShadowController.adoptMeshes(meshes);
-  viewportRenderPipeline.adoptMeshes(meshes);
   requestRender();
   return adopted;
 }
@@ -417,14 +459,12 @@ export function fitTo(meshes, options) {
     resetOutlineProjectionReference(camera, controls.target);
   }
   characterShadowController.setMeshes(meshes);
-  viewportRenderPipeline.setMeshes(meshes);
   requestRender();
 }
 
 export function forgetModelMeshes(meshes = []) {
   cameraFrame.forgetModelMeshes(meshes);
   characterShadowController.forgetMeshes(meshes);
-  viewportRenderPipeline.forgetMeshes(meshes);
   requestRender();
 }
 
@@ -432,9 +472,15 @@ export function resetModelOrientation(options) {
   cameraFrame.resetModelOrientation(options);
 }
 
+export function resetEmptyViewport() {
+  cameraFrame.resetEmptyView();
+  resetOutlineProjectionReference(camera, controls.target);
+  requestRender();
+}
+
 export function resetCharacterShadows() {
   characterShadowController.reset();
-  viewportRenderPipeline.reset();
+  viewportRenderPipeline.setBloomAvailable(false);
 }
 
 /** Seat the shared floor on an applied clip's ground; null restores the rest base. */
@@ -445,7 +491,6 @@ export function setCharacterGroundAnchor(anchor, { request = true } = {}) {
 
 export function invalidateCharacterShadowGeometry({ request = true } = {}) {
   characterShadowController.invalidateGeometry();
-  viewportRenderPipeline.invalidateGeometry();
   if (request) requestRender();
 }
 
@@ -464,32 +509,12 @@ export function invalidateCharacterShadowFit({ request = true } = {}) {
   if (request) requestRender();
 }
 
-export function invalidateViewportModelGeometry({ request = true } = {}) {
-  viewportRenderPipeline.invalidateGeometry();
-  if (request) requestRender();
-}
-
 export function getCharacterShadowDebugState() {
   return characterShadowController.getDebugState();
 }
 
 export function getViewportRenderPipelineDebugState() {
   return viewportRenderPipeline.getDebugState();
-}
-
-export function setAmbientOcclusionStrength(value) {
-  const changed = viewportRenderPipeline.setAmbientOcclusionStrength(value);
-  if (changed) requestRender();
-  return changed;
-}
-
-export function getAmbientOcclusionStrength() {
-  return viewportRenderPipeline.getAmbientOcclusionStrength();
-}
-
-export function setAmbientOcclusionSuppressedByWireframe(value) {
-  viewportRenderPipeline.setAmbientOcclusionSuppressedByWireframe(value);
-  requestRender();
 }
 
 export function setBloomEnabled(value) {
@@ -521,7 +546,6 @@ export function setBloomSuppressedByDebug(value) {
 export function rotateModelQuarterTurn(meshes = []) {
   const changedMeshes = cameraFrame.rotateModelQuarterTurn(meshes);
   characterShadowController.reanchorGround();
-  viewportRenderPipeline.invalidateGeometry();
   notifyModelTransformChanged(changedMeshes, 'rotate-y');
   requestRender();
 }
@@ -529,7 +553,6 @@ export function rotateModelQuarterTurn(meshes = []) {
 export function rotateModelHorizontalQuarterTurn(meshes = []) {
   const changedMeshes = cameraFrame.rotateModelHorizontalQuarterTurn(meshes);
   characterShadowController.reanchorGround();
-  viewportRenderPipeline.invalidateGeometry();
   notifyModelTransformChanged(changedMeshes, 'rotate-x');
   requestRender();
 }
@@ -565,21 +588,51 @@ export async function prepareToDraw(entries, isCurrent) {
 }
 
 // A newly displayed model's first frame would build every visible part's shaders
-// synchronously in each pass (one long stall). Hold viewport frames while they build
-// in yielding steps; the bound keeps a lost device from freezing the viewport.
+// synchronously in each pass (one long stall). Hold viewport frames while the main
+// pass builds in yielding steps; the bound keeps a lost device from freezing the
+// viewport. The mirror floor's reflection pass shows nothing until its own shaders
+// are built after that first frame, so it neither delays the model nor stalls it.
 const MODEL_WARMUP_LIMIT_MS = 4000;
+const warmupLimit = () => new Promise((resolve) => setTimeout(resolve, MODEL_WARMUP_LIMIT_MS));
 export async function warmModelShaders(meshes) {
   if (!isRendererAvailable()) return;
+  const visible = meshes.filter((mesh) => mesh.visible);
+  const releaseReflection = environmentController.holdReflection();
   const release = holdRendering();
   try {
-    const warm = Promise.all(meshes.filter((mesh) => mesh.visible).map((mesh) => precompileObject(mesh))).catch(
+    const warm = Promise.all(visible.map((mesh) => renderer.compileAsync(mesh, camera, scene))).catch(
       // The first frame builds whatever could not be precompiled.
       (error) => console.warn('Could not prepare model shaders:', error),
     );
-    await Promise.race([warm, new Promise((resolve) => setTimeout(resolve, MODEL_WARMUP_LIMIT_MS))]);
+    await Promise.race([warm, warmupLimit()]);
   } finally {
     release();
   }
+  void warmReflection(visible).finally(() => {
+    releaseReflection();
+    requestRender();
+  });
+}
+
+// Build `meshes`' mirror-pass shaders, bounded like the main-pass warm-up.
+function compileReflections(meshes) {
+  const warm = Promise.all(meshes.map((mesh) => environmentController.compileReflection(mesh, camera)));
+  return Promise.race([warm, warmupLimit()]);
+}
+
+// Entering a mirror backdrop: build the shown model's mirror-pass shaders, which a
+// model shown under another backdrop has not; null when there is no model.
+function warmMirrorPass() {
+  const meshes = characterShadowController.getVisibleMeshes();
+  return meshes.length && isRendererAvailable() ? compileReflections(meshes) : null;
+}
+
+async function warmReflection(meshes) {
+  // Wait for the first model frame so the reflection builds never sit in front of it.
+  await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  await compileReflections(meshes).catch((error) =>
+    console.warn('Could not prepare mirror reflection shaders:', error),
+  );
 }
 
 export function getRenderCount() {

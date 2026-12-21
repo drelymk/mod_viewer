@@ -2,7 +2,6 @@
 
 import * as THREE from 'three/webgpu';
 import { BLEND_RANK_STEP, blendPlan } from './blend-state.js';
-import { CHARACTER_AO_LAYER } from '../scene/viewer-layers.js';
 
 // Every pass is the same geometry. The mesh keeps its own pass (its solid pixels when split, otherwise the whole
 // blend); these children are added around it, in render order:
@@ -24,8 +23,6 @@ function follow(layer, mesh, properties) {
 function configureLayer(layer, mesh, renderOrder) {
   layer.renderOrder = renderOrder;
   layer.layers.mask = mesh.layers.mask;
-  // The AO pre-pass packs normals into an opaque target, so a blended part's own copies stay out of it.
-  layer.layers.disable(CHARACTER_AO_LAYER);
   layer.castShadow = false;
   layer.receiveShadow = mesh.receiveShadow;
   // Its parent's bounds can be stale while a rig drags it; never cull a layer on its own.
@@ -49,7 +46,7 @@ function blendOf(mesh) {
   return mesh.material?.userData?.gameMaterial?.blend ?? null;
 }
 
-/** Whether *mesh*'s current material is a blended one (not on the AO pre-pass layer, no global outline). */
+/** Whether *mesh*'s current material is a blended one (no global outline). */
 export function isBlended(mesh) {
   const blend = blendOf(mesh);
   return blend !== null && blendPlan(blend).blended;

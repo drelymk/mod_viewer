@@ -27,6 +27,7 @@ from app.bridge.mod_preview import ModPreview
 from app.bridge.registry import AssetFolderRegistry, ModFolderRegistry
 from app.bridge import toggle as toggle_api
 from app.bridge.model_export import ModelExport
+from app.bridge.package_mod_preview import PackageModPreview
 from app.bridge.rig_extraction import RigExtraction
 
 
@@ -63,12 +64,18 @@ class ModViewerAPI:
         self._update_check = UpdateCheck()
         self._mod_preview = ModPreview(self._access)
         self._asset_preview = AssetPreview(self._access)
+        self._package_mods = PackageModPreview(
+            self._access, self._asset_preview,
+            announce=lambda: self._emit_ui_event("mod-viewer-load-message", {"key": "status.buildingPackageMod"}))
         self._rig_extraction = RigExtraction(self._asset_preview._asset_selection)
         self._mod_registry = ModFolderRegistry(self._access)
         self._asset_registry = AssetFolderRegistry(
             self._access,
             on_changed=self._asset_preview.invalidate_plan_cache,
             rig_extraction=self._rig_extraction)
+
+    def _shutdown(self):
+        self._package_mods.clear_loaded_model()
 
     def consume_startup_request(self):
         with self._launch_lock:
@@ -351,6 +358,7 @@ class ModViewerAPI:
 
     def load_asset(self, folder_path):
         self._mod_preview.clear_loaded_model()
+        self._package_mods.clear_loaded_model()
         return self._asset_preview.load_asset(folder_path)
 
     def pick_asset_texture_file(self, folder_path, texture_role=None):
@@ -382,12 +390,37 @@ class ModViewerAPI:
 
     # -- Mod preview --------------------------------------------------------
 
-    def load_mod(self, folder_path, disabled_ini=False):
+    def load_mod(self, folder_path, disabled_ini=False, progressive=False):
         self._asset_preview.clear_preview()
         self._asset_preview.clear_fill()
+        self._package_mods.clear_loaded_model()
+        try:
+            package = self._package_mods.load_if_package(folder_path, disabled_ini, progressive=progressive)
+        except PermissionError:
+            package = None  # the ordinary load path reports the authorization failure as before
+        except ValueError as error:
+            return {"error": str(error)}
+        if package is not None:
+            self._mod_preview.clear_loaded_model()
+            return package
         return intern_variant_conditions(self._mod_preview.load_mod(folder_path, disabled_ini))
 
+    def load_package_mod_character(self, folder_path, character, disabled_ini=False, progressive=False):
+        """Show another character of the open package mod (same folder authorization as ``load_mod``)."""
+        self._mod_preview.clear_loaded_model()
+        try:
+            return self._package_mods.load_character(folder_path, character, disabled_ini, progressive=progressive)
+        except (PermissionError, ValueError) as error:
+            return {"error": str(error)}
+
+    def get_package_preview(self, session, revision):
+        return self._package_mods.status(session, revision)
+
+    def cancel_package_preview(self, session):
+        return isinstance(session, str) and self._package_mods.clear_loaded_model(session)
+
     def import_mod(self, folder_path, disabled_ini=False):
+        self._package_mods.clear_loaded_model()
         self._asset_preview.clear_preview()
         self._asset_preview.clear_fill()
         return intern_variant_conditions(self._mod_preview.import_mod(folder_path, disabled_ini))
@@ -432,8 +465,8 @@ class ModViewerAPI:
     def get_model_skinning_preview(self, folder_path):
         return self._mod_preview.get_model_skinning_preview(folder_path)
 
-    def get_asset_skinning_preview(self, token):
-        return self._asset_preview.get_skinning_preview(token)
+    def get_asset_skinning_preview(self, token, metadata_only=False):
+        return self._asset_preview.get_skinning_preview(token, metadata_only=metadata_only)
 
     def get_asset_animation(self, token, clip_id):
         return self._asset_preview.get_animation(token, clip_id)
