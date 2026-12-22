@@ -19,6 +19,8 @@
   and CustomShader calls run both phases. Keep authored draw/call ordinals.
   Resolve complete trimmed `run` targets (internal spaces and Unicode included);
   never fall back to a shorter first-token section.
+  Local command-list references redirect subsequent calls within their branch,
+  including nested calls. Respect resets, call order and recursion.
 - Follow explicit `Resource = copy ...` and compute UAV copy/ref chains for
   geometry and animation sources, keeping ordered alternatives and stopping
   cycles; never infer a source through an unsupported shader operation.
@@ -103,6 +105,11 @@
   `[Present]` post. Draws fire only for TextureOverrides sharing a hash with the
   mod's own geometry. The first condition in each override can supply a
   namespaced variant value when the recognized guards agree.
+  Missing namespaced globals read in preview conditions default to enabled;
+  retain resolved values and keep unknown runtime operands unknown.
+  Keep editable key tuples separate from visibility rules. A draw helper
+  resetting and conditionally writing a flag can depend on multiple controls;
+  replay its complete literal rules, even for combinations dormant at rest.
   XXMI parse rules decide which commands exist (dropped unterminated `if`, ignored
   stray `endif`, undeclared reads fail to parse, `sscanf` values, last list entry
   repeats). Draw variables are conditions enclosing a draw/geometry/texture

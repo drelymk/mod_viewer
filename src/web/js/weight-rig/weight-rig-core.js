@@ -520,6 +520,8 @@ export const weightRigApi = Object.freeze({
     return { ...publishAnimationLibrary(), stale: generation !== modelWeightGeneration };
   },
   selectRigAnimation: rigAnimation.select,
+  selectFacialLayer: rigAnimation.selectFacial,
+  setFacialWeight: rigAnimation.setFacialWeight,
   // Every game prop shows unless the viewer turns them off (the snapshot's `hasProps` says whether any exist).
   getRigPropsShown: () => animationProps.showProps,
   setRigPropsShown: (value) => animationProps.setShowProps(value),

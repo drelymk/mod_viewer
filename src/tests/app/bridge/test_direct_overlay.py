@@ -2,6 +2,7 @@
 
 import struct
 import threading
+from zipfile import ZipFile
 
 import pytest
 
@@ -195,8 +196,11 @@ def test_cache_respects_display_pin_byte_and_entry_limits():
     cache.put(8, bytes(950), threading.Event())
     assert set(cache._entries) == {8}
 
-@pytest.mark.parametrize("kind, engine", [("pak", "ue5"), ("iostore", "GAME_UE4_26"), ("iostore", "ue4")])
-def test_standalone_preview_uses_only_discovered_mesh_choices(tmp_path, monkeypatch, kind, engine):
+@pytest.mark.parametrize("kind, engine, archived", [
+    ("pak", "ue5", False), ("iostore", "GAME_UE4_26", False), ("iostore", "ue4", False),
+    ("pak", "ue5", True), ("iostore", "ue4", True),
+])
+def test_standalone_preview_uses_only_discovered_mesh_choices(tmp_path, monkeypatch, kind, engine, archived):
     from app.mods.package_modules import standalone
 
     folder = tmp_path / "bundle"
@@ -205,13 +209,25 @@ def test_standalone_preview_uses_only_discovered_mesh_choices(tmp_path, monkeypa
         (folder / "sample.pak").write_bytes(b"fixture")
     else:
         write_container(folder, "sample", ["Shape.uasset"], mount="../../../Project/Content/Items/", version=2)
+    selected = folder
+    if archived:
+        selected = tmp_path / "bundle.zip"
+        with ZipFile(selected, "w") as bundle:
+            for path in folder.iterdir():
+                bundle.write(path, "mod/" + path.name)
+            bundle.writestr("notes.txt", "ignored")
     choices = ["Client/Content/Items/Shape", "Client/Content/Items/Second"]
     opened = []
     probes = []
 
     class Client:
         def __init__(self, root, files, work, cancel):
-            assert root == folder.resolve()
+            if archived:
+                assert root != folder.resolve()
+                assert sorted(path.name for path in root.rglob("*") if path.is_file()) == sorted(
+                    path.name for path in folder.iterdir())
+            else:
+                assert root == folder.resolve()
             assert len(files) == 1 and files[0].endswith(".pak" if kind == "pak" else ".utoc")
             self.work = work
 
@@ -237,15 +253,15 @@ def test_standalone_preview_uses_only_discovered_mesh_choices(tmp_path, monkeypa
     access = _Access()
     preview = PackageModPreview(access, AssetPreview(access))
     try:
-        result = preview.load_if_package(str(folder))
+        result = preview.load_if_package(str(selected))
         assert "error" not in result, result.get("error")
         assert probes[-1] == engine and len(set(probes)) == len(probes) > 1
         assert result["geometry"] and len(result["meshes"]) == 3
         info = result["metadata"]["package_mod"]
         assert info["profile"] == "unknown" and info["character"] == choices[0]
         assert [c["id"] for c in info["characters"]] == ["Client/Content/Items/Broken", *choices]
-        assert "error" in preview.load_character(str(folder), "../outside")
-        result = preview.load_character(str(folder), choices[1])
+        assert "error" in preview.load_character(str(selected), "../outside")
+        result = preview.load_character(str(selected), choices[1])
         assert result["metadata"]["package_mod"]["character"] == choices[1]
         assert opened == ["Client/Content/Items/Broken", *choices]
         (folder / "regular.ini").touch()

@@ -453,6 +453,42 @@ def test_affine_clip_preserves_reference_scale_and_normal_inverse_transpose(modu
     assert result['mirroredFrame'] == pytest.approx([0, 0, 0, 1])
 
 
+def test_additive_face_blends_over_body_and_clears(module_page):
+    result = module_page.evaluate('''async () => {
+      const {createRigAnimation}=await import('./js/weight-rig/rig-animation.js');
+      const rig={id:'rig',bones:[-1,0,1].map(parent=>({parent,translation:[0,0,0],rotation:[0,0,0,1]})),
+        animations:[{id:'body'}],facial_layers:[{id:'local'},{id:'mesh'}]};
+      const q=Math.SQRT1_2, rest=[0,0,0,0,0,0,1,1,1,1];
+      const body=[3,...rest.slice(1),...rest,...rest], layer=[...rest,0,2,0,0,0,q,q,1,1,1,...rest];
+      let pose, morph;
+      const player=createRigAnimation({getRig:()=>rig,prepare(){},suspendPhysics(){},notify(){},
+        applyPose:(p,d)=>{pose=p;morph=d?.morphs;},
+        loadClip:async (_,id)=>{
+          const row=id==='body'?body:layer;
+          const data=values=>({url:URL.createObjectURL(new Blob([values])),length:values.byteLength});
+          const clip={id,version:2,layout:'frame-major-tqs-f32le',duration:1,bone_count:3,skeleton_id:'rig',frame_count:2};
+          if(id!=='body')Object.assign(clip,{additive:id,keyed_bones:[1],
+            morphs:{names:['Shape'],components:[],data:data(new Uint8Array(0))}});
+          clip.data=data(new Float32Array([...row,...row,...(id==='body'?[]:[0,1])]));
+          return {status:'ok',clip};
+        }});
+      await player.select('body');
+      player.setPlaying(false);
+      player.setFacialWeight(.5);
+      const results=[];
+      for(const id of ['local','mesh','']){
+        await player.selectFacial(id);
+        player.seek(.5);
+        results.push([pose.get(0).elements[12],pose.get(1).elements[13],pose.get(2).elements[0],morph?.weights[0]||0]);
+      }
+      player.stop();
+      return [...results,pose,player.snapshot().facialId];
+    }''')
+    assert result[0] == pytest.approx([3, 1, math.sqrt(.5), .25])
+    assert result[1] == pytest.approx([3, 1, 1, .25])
+    assert result[2:] == [[3, 0, 1, 0], None, ""]
+
+
 def test_animation_interpolation_playback_and_stale_selection_lifecycle(module_page):
     result = module_page.evaluate('''async () => {
       const T = await import('three');
@@ -1839,6 +1875,7 @@ def test_viewport_dock_marks_name_paired_sequences_and_toggles_every_prop(viewer
                       **({'by_name': True} if number == 2 else {})) for number in (1, 2)]
     weights['game_rigs'] = {'rig01': dict(id='rig01', version=2, bones=bones, animation_session='session01',
         animations=[dict(id=clip, name=clip, duration=1) for clip in ['clip01', 'clip02']],
+        facial_layers=[dict(id='face01', name='Expression01', duration=1, group='Group01')],
         animation_sequences=sequences, animation_props=[dict(id='prop-01', name='Object01')])}
     weights['meshes']['mesh-00'].update(game_rig_id='rig01', game_bone_map={'0': 0, '1': 1})
     page = viewer({'model01': payload, 'fixture-weights': weights}, preferences=ALL_AUTO_LOAD,
@@ -1846,13 +1883,32 @@ def test_viewport_dock_marks_name_paired_sequences_and_toggles_every_prop(viewer
     page.evaluate('''() => {
       const values=new Float32Array([0,0,0,0,0,0,1, 1,0,0,0,0,0,1, 1,0,0,0,0,0,1, 1,0,0,0,0,0,1]);
       const url=URL.createObjectURL(new Blob([values]));
-      window.pywebview.api.get_model_animation=async ()=>({status:'ok',clip:{skeleton_id:'rig01',frame_count:2,
+      const layer=new Float32Array([0,0,0,0,0,0,1,1,1,1, 0,1,0,0,0,0,1,1,1,1]);
+      const samples=new Float32Array([...layer,...layer]);
+      const layerUrl=URL.createObjectURL(new Blob([samples]));
+      window.pywebview.api.get_model_animation=async (_,id)=>id==='face01'?
+        {status:'ok',clip:{id,skeleton_id:'rig01',frame_count:2,bone_count:2,duration:1,additive:'local',
+          keyed_bones:[1],version:2,layout:'frame-major-tqs-f32le',data:{url:layerUrl,length:samples.byteLength}}}:
+        ({status:'ok',clip:{skeleton_id:'rig01',frame_count:2,
         bone_count:2,duration:1,data:{url,length:values.byteLength}}});
       window.pywebview.api.get_model_animation_props=async ()=>({status:'ok',props:[]});
     }''')
     open_model(page, 'model01')
     wait_loaded(page)
     page.wait_for_function("document.querySelector('#animation-clip .animation-picker-name').textContent==='clip01'")
+    face = page.locator('#animation-expression')
+    face_box, clip_box = face.bounding_box(), page.locator('#animation-clip').bounding_box()
+    assert face_box['width'] == pytest.approx(clip_box['width'], abs=0.5)
+    assert face_box['x'] == pytest.approx(clip_box['x'], abs=0.5)
+    face.click()
+    assert page.locator('#animation-face-picker').is_visible()
+    page.locator('#animation-face-options .animation-option[data-value="face01"]').click()
+    page.wait_for_function("!document.querySelector('#animation-intensity').disabled")
+    assert face.locator('.animation-picker-name').text_content() == 'Expression01'
+    face.click()
+    page.locator('#animation-face-options .animation-option[data-value=""]').click()
+    assert page.locator('#animation-intensity').is_disabled()
+    assert face.locator('.animation-picker-name').text_content() == 'No expression'
     toggle = page.locator('#animation-props')
     shown = '''async () => {
       const {getLoadedWeightRigFeature}=await import('./js/weight-rig/weight-rig-feature.js');

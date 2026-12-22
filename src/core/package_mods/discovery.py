@@ -10,7 +10,6 @@ MAX_DEPTH = 4
 MAX_CONTAINERS = 64
 # A game pak beside a container is normally a tiny stub; more than this is legacy pak content.
 STUB_PAK_BYTES = 4096
-NOT_SUPPORTED_IN_ARCHIVES = "Package mods inside archives are not supported yet."
 
 
 @dataclasses.dataclass(frozen=True)
@@ -66,7 +65,7 @@ def find_containers(source, include_disabled=False):
     A folder holding any ``.ini`` is a normal mod: ``has_ini`` is set and nothing is listed.
     """
     if not isinstance(source, DirectoryModSource):
-        raise ValueError(NOT_SUPPORTED_IN_ARCHIVES)
+        raise ValueError("Stage archives before filesystem container discovery.")
     standalone = []
     containers, warnings, seen, disabled = [], [], set(), 0
     for directory, files in _walk(source.root):

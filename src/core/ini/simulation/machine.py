@@ -45,6 +45,7 @@ class Machine:
         self.draw_sections = tuple(draw_sections)
         self.draw_types = tuple(draw_types)
         self.assume = dict(assume or {})
+        self.draw_helpers = None
         self.work = 0
         self.work_budget = work_budget
         self.memo = {}
@@ -56,6 +57,10 @@ class Machine:
         self._deps = None
         for body in self.blocks.values():
             self._prepare(body)
+        for presets_for_key in self.presets.values():
+            for preset in presets_for_key:
+                if preset.condition:
+                    self._preview_condition(preset.condition)
 
     # -- compile -------------------------------------------------------------
 
@@ -65,10 +70,18 @@ class Machine:
             compiled = self.expressions[text] = compile_expression(text, self.declared)
         return compiled
 
+    def _preview_condition(self, text):
+        """Preview an active mod, keeping known sibling and variant values."""
+        compiled = self.expression(text)
+        for var in compiled.reads:
+            if var.startswith("\\"):
+                self.assume.setdefault(var, 1.0)
+        return compiled
+
     def _prepare(self, nodes):
         for n in nodes:
             if n["t"] == "if":
-                n["cc"] = [None if cond is None else self.expression(cond)
+                n["cc"] = [None if cond is None else self._preview_condition(cond)
                            for cond, _body in n["br"]]
                 n["ok0"] = n["cc"][0] is None or n["cc"][0].valid
                 for _cond, body in n["br"]:
@@ -292,6 +305,8 @@ class Machine:
         inputs, writes = io
         if not writes:
             return
+        if self.draw_helpers is not None and phase == "pre" and target.startswith("commandlist"):
+            self.draw_helpers.add(target)
         get = st.get
         key = (target, phase, tuple([get(var, MISSING) for var in inputs]))
         hit = self.memo.get(key)
@@ -451,6 +466,7 @@ class Machine:
                 self.run(section, st, "pre")
                 self.run(section, st, "post")
         st.pop("@draw_type", None)
+        self.draw_helpers = None
         self.run("present", st, "pre")
         if press:
             self.press(press, st)

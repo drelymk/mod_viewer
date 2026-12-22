@@ -27,6 +27,29 @@ def _ranges(info):
     return [(draw.count, draw.start, draw.base) for draw in info["draws"]]
 
 
+def test_command_list_reference_follows_nested_calls_and_resets_in_order():
+    info = _scan("""
+if $choice == 1
+    CommandListSlot = ref CommandListPart A
+    run = CommandListDispatch
+    CommandListSlot = null
+    run = CommandListDispatch
+else
+    CommandListSlot = ref CommandListPart B
+    run = CommandListDispatch
+endif
+[CommandListDispatch]
+run = CommandListSlot
+[CommandListSlot]
+[CommandListPart A]
+drawindexed = 3,0,0
+[CommandListPart B]
+drawindexed = 6,3,0
+""")
+    assert _ranges(info) == [(3, 0, 0), (6, 3, 0)]
+    assert [draw.conditions[0][0]["negate"] for draw in info["draws"]] == [False, True]
+
+
 def test_external_call_draws_variable_ranges_under_their_guards():
     info = _scan(r"""$\Lib\a = 300
 $\Lib\b = 0

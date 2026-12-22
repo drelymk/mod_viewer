@@ -35,6 +35,7 @@
       "animation_root": "Client/Content/ArtRes/AnimRes/Hero/{character}",
       "base_color_parameter": "BaseMap",
       "allow_extra_chains": true,
+      "facial_folders": ["PlotEdit/Facial", "PlotEdit/Pupil", "PlotEdit/LookAt"],
       "companion_rest": "skinned",
       "notes": [
         "Unreal Engine 5.4 IoStore (toc v7) and pak v11 archives; the main AES key opens the main archives with plain AES. The parser's own SilverPalace version (a custom cipher) fails on the Global build, so the stock Unreal Engine 5.4 version is used.",

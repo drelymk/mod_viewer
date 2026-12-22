@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import struct
 from copy import deepcopy
-
+import numpy as np
 import pytest
 
 from app.assets import animation_keys, animations
@@ -48,6 +48,72 @@ def sample():
     data = (chunk(b"BONENAMES", 120, 2, records) + chunk(b"ANIMINFO", 168, 1, info)
             + chunk(b"ANIMKEYS", 32, 4, keys))
     return dict(id="a" * 64, bones=bones), data
+
+
+def test_indexed_facial_layer_remaps_sparse_tracks_and_has_independent_publication(tmp_path, monkeypatch):
+    from app.assets.game_extract import facial_layers, pipeline
+
+    rig, source = sample()
+    directory = tmp_path / "Asset01/Animation"
+    directory.mkdir(parents=True)
+    root = "Client/Content/Animations/Actor01"
+    reference, layer = root + "/Base", root + "/Expressions/Layer"
+    _, body = converter()(source, rig, 1)
+    (directory / "Body.bin").write_bytes(body)
+    pipeline.write_document(directory / "Body.json", dict(
+        format="mod-viewer-animation", version=1, layout="frame-major-tq-f32le", coordinate_space="asset",
+        skeleton_id=rig["id"], frame_count=2, bone_count=2, duration=1, data_file="Body.bin",
+        sha256=hashlib.sha256(body).hexdigest()), 4096)
+    track = struct.pack("<II10f10f", 2, 2, *([0, 0, 0, 0, 0, 0, 1, 0, 0, 0] + [1, 2, 3, 0, 0, 0, 1, 0.5, 0, 0]))
+    native = struct.pack("<I", 3) + track
+    tracks = [{"BoneTreeIndex": 2}, {"BoneTreeIndex": 3}]
+    with pytest.raises(ValueError, match="declared tracks"):
+        facial_layers.decode(native[:-1], 2, rig, [0, None, 1], 1, tracks)
+
+    class Client:
+        work = tmp_path
+
+        def batch(self, kind, paths, folder):
+            assert kind == "additive" and paths == [layer]
+            folder.mkdir()
+            file = folder / "Layer.layer"
+            file.write_bytes(native)
+            return {layer: dict(state="completed", rootFiles=[str(file)])}
+
+    from threading import Event
+
+    props = dict(NumFrames=2, SequenceLength=1, AdditiveAnimType="AAT_LocalSpaceBase",
+                 RefPoseType="ABPT_AnimFrame", RefPoseSeq=dict(ObjectPath=reference + ".0"))
+    sequences = {reference: dict(Properties=dict(NumFrames=2)),
+                 layer: dict(Name="Layer", Properties=props, facial_tracks=tracks)}
+    layers = facial_layers.extract(Client(), sequences, root, rig, [0, None, 1], 1, None, directory, Event(),
+                                   lambda *args: pytest.fail(str(args)))
+    pipeline.write_document(directory / "manifest.json", dict(
+        format="mod-viewer-animations", version=1, skeleton_id=rig["id"], facial_layers=layers,
+        clips=[dict(id="body", name="Body", file="Body.json", duration=1)]), 4096)
+    published, released = [], []
+
+    def publish(data, **_):
+        published.append(data)
+        return str(len(published))
+
+    monkeypatch.setattr(animations.server, "publish_geometry", publish)
+    monkeypatch.setattr(animations.server, "release_geometry", released.append)
+    sessions = AnimationSessions()
+    catalog = sessions.catalog(str(tmp_path), "Asset01", rig, lambda: True)
+    token = catalog["animation_session"]
+    assert [e["id"] for e in catalog["animations"]] == ["body"]
+    face = catalog["facial_layers"][0]
+    assert "file" not in face and face["group"] == "Expressions"
+    assert sessions.load(token, "body")["status"] == "ok"
+    clip = sessions.load(token, face["id"])["clip"]
+    assert clip["additive"] == "local" and clip["keyed_bones"] == [1]
+    assert struct.unpack("<10f", published[-1][-40:]) == (1, 2, 3, 0, 0, 0, 1, 1.5, 1, 1)
+    assert not released
+    sessions.load(token, "body")
+    assert released == ["1"]
+    sessions.clear()
+    assert sorted(released) == ["1", "2", "3"]
 
 
 def test_conversion_coordinates_timing_and_skeleton_contract():
@@ -972,6 +1038,66 @@ def test_clips_without_facial_curves_share_the_library_blink_targets(tmp_path, m
     token = genshin.catalog(str(tmp_path), "Asset01", rig, lambda: True)["animation_session"]
     idle = genshin.load(token, "plain")["clip"]["idle_morphs"]
     assert idle["names"] == [targets[0]["name"], targets[1]["name"]] and idle["scales"] == [1, 1]
+
+
+CLOSERS = ["Eye_Close01_L", "Eye_Close01_R", "Eye_Close02_L", "Eye_Close02_R"]
+
+
+@pytest.mark.parametrize(("names", "layers", "expected"), [
+    # The pair every blink layer moves wins over a variant only some layers also move.
+    (CLOSERS, [{"Eye_Close01_L", "Eye_Close01_R"}, set(CLOSERS), {"Eye_Close01_R"}, set()],
+     ["Eye_Close01_L", "Eye_Close01_R"]),
+    (["E_Close01", "Smile"], [{"E_Close01", "Smile"}], ["E_Close01"]),
+    # Two pairs moved together, layers that disagree, or one eye alone stay unproven.
+    (CLOSERS, [set(CLOSERS)], None),
+    (CLOSERS, [{"Eye_Close01_L", "Eye_Close01_R"}, {"Eye_Close02_L", "Eye_Close02_R"}], None),
+    (CLOSERS, [{"Eye_Close01_L"}], None),
+    (["Eye_Close01_L", "Smile"], [{"Eye_Close01_L", "Smile"}], None),
+])
+def test_authored_blink_is_the_eye_closing_group_every_game_blink_moves(names, layers, expected):
+    from app.assets.animation_morphs import authored_blink
+
+    components = [dict(targets=[dict(name=name) for name in names])]
+    samples = [(names, np.array([[0.0] * len(names), [1.0 if name in moved else 0.1 for name in names]], "<f4"))
+               for moved in layers]
+    assert authored_blink(components, samples) == expected
+
+
+def test_game_blink_layers_give_plain_clips_their_idle_blink(tmp_path, monkeypatch):
+    rig, frames, bone_data, directory, target_data, targets, components = blink_library(
+        tmp_path, ["Eye_Close01_L", "Eye_Close01_R"])
+    write_blink_clip(directory, rig, frames, "Plain", bone_data)
+    pose = struct.pack("<10f", 0, 0, 0, 0, 0, 0, 1, 1, 1, 1) * 2 * 2
+    sha = hashlib.sha256(target_data).hexdigest()
+
+    def layer(name, weights):
+        data = pose + struct.pack("<4f", *weights)
+        (directory / (name + ".bin")).write_bytes(data)
+        (directory / (name + ".json")).write_text(json.dumps(dict(
+            format="mod-viewer-animation", version=2, coordinate_space="asset", layout="frame-major-tqs-f32le",
+            skeleton_id=rig["id"], frame_count=2, bone_count=2, duration=1, keyed_bones=[0], additive="local",
+            data_file=name + ".bin", sha256=hashlib.sha256(data).hexdigest(),
+            morphs=dict(names=["Eye_Close01_L", "Eye_Close01_R"], file="Morph01.bin", sha256=sha,
+                        components=components))))
+        return dict(id=name.lower(), name=name, file=name + ".json", duration=1, group="Facial", additive="local")
+
+    monkeypatch.setattr("app.assets.animations.server.publish_geometry", lambda data, **_: f"/geometry/{len(data)}")
+    monkeypatch.setattr("app.assets.animations.server.release_geometry", lambda _: None)
+
+    def idle(*layers):
+        (directory / "manifest.json").write_text(json.dumps(dict(
+            format="mod-viewer-animations", version=1, skeleton_id=rig["id"], facial_layers=list(layers),
+            clips=[dict(id="plain", name="Plain", file="Plain.json", duration=1)])))
+        sessions = AnimationSessions()
+        token = sessions.catalog(str(tmp_path), "Asset01", rig, lambda: True)["animation_session"]
+        return sessions.load(token, "plain")["clip"].get("idle_morphs")
+
+    blink = idle(layer("Face_Smile_Blink", [0, 0, 1, 1]))
+    assert blink["names"] == ["Eye_Close01_L", "Eye_Close01_R"] and "scales" not in blink
+    assert blink["components"] == components and blink["data"]["length"] == len(target_data)
+    # Only layers named as blinks nominate shapes, and their weights must still move both eyes.
+    assert idle(layer("Face_Closed", [0, 0, 1, 1])) is None
+    assert idle(layer("Face_Wink_Blink", [0, 0, 1, 0])) is None
 
 
 def test_manifest_idle_face_blinks_clips_when_no_clip_has_facial_curves(tmp_path, monkeypatch):

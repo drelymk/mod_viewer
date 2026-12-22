@@ -67,7 +67,8 @@ def _possible_groups(groups):
     return out
 
 
-def _literal_rules(lines, tracked, aliases, var_prefix, canon, targets=None):
+def _literal_rules(lines, tracked, aliases, var_prefix, canon, targets=None, *,
+                   helper_wrapper=None):
     """Return ordered literal writes in one section with their guard DNF.
 
     With ``targets`` (draw sections) only those variables are recorded, and a
@@ -108,6 +109,10 @@ def _literal_rules(lines, tracked, aliases, var_prefix, canon, targets=None):
             expression = line[3:]
             runtime = (targets is not None
                        and _guard_kind(expression, tracked_keys) == "runtime")
+            if helper_wrapper is not None and runtime:
+                # Only the simulator's active outer namespace guard may be
+                # stripped. Never promote an inner runtime test to true.
+                runtime = not stack and expression.strip() == helper_wrapper
             branch = (DNF_TRUE if runtime
                       else parse_condition_dnf(expression, aliases))
             stack.append({**open_branch(branch), "runtime": runtime,
@@ -175,6 +180,46 @@ def _guard_kind(expression, tracked_keys):
     if runtime and tracked:
         return "mixed"
     return "runtime" if runtime else "tracked"
+
+
+def helper_visibility_rules(sections, helper_gates, controls, prefix, canon, aliases):
+    """Replay self-contained draw helpers, including gates dormant at rest."""
+    if not helper_gates:
+        return []
+    tracked = {v.casefold() for v in controls}
+    writers = {}
+    for name, lines in sections.items():
+        if name.casefold() == "constants":
+            continue
+        for raw in lines:
+            match = _WRITE_RE.match(str(raw).strip())
+            if match:
+                counts = writers.setdefault(match[1].casefold(), {})
+                counts[name.casefold()] = counts.get(name.casefold(), 0) + 1
+
+    rules = []
+    for name, lines in sections.items():
+        helper = name.casefold()
+        if helper not in helper_gates:
+            continue
+        gates, wrapper = helper_gates[helper]
+        targets = {v for v in gates - tracked
+                   if v in writers and writers[v].keys() == {helper}}
+        if not targets:
+            continue
+        # A partial translation (e.g. only the reset of a computed flag)
+        # would hide a draw permanently. Require every write and an initial
+        # unconditional value before accepting any conditional updates.
+        grouped = {}
+        for rule in _literal_rules(lines, controls, aliases, prefix, canon, targets,
+                                   helper_wrapper=wrapper):
+            var = rule["var"][len(prefix):].casefold()
+            grouped.setdefault(var, []).append(rule)
+        for var, writes in grouped.items():
+            if (len(writes) == writers[var][helper] and not writes[0]["conditions"]
+                    and any(w["conditions"] for w in writes)):
+                rules.extend(writes)
+    return rules
 
 
 def extract_draw_derived_rules(sections, targets, control_vars, var_prefix=None,

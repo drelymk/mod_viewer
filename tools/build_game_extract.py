@@ -20,7 +20,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "native/game-extract"
 PARSER_COMMIT = "cb909733773daea9015a67f6955d6f2ec24d3629"
-VERSION = "direct-23-" + PARSER_COMMIT[:12]
+VERSION = "direct-24-" + PARSER_COMMIT[:12]
 PINS = {
     "keys": (
         "https://raw.githubusercontent.com/yarik0chka/wuwa-keys/21757cc025d5c7660fa4ad485411f4c5e35aa025/keys.json",
@@ -402,6 +402,24 @@ def build(dotnet="dotnet", *, update_locks=False, verify_format=False, force=Fal
         if original.count(before) != 1:
             raise ValueError("Pinned parser standalone provider contract changed")
         target.write_text(original.replace(before, after), encoding="utf-8")
+    # Expose the decoder's original additive samples before it bakes them onto
+    # a reference animation. Ordinary exporters retain their original behavior.
+    converter = parser / "CUE4Parse-Conversion/Legacy/AnimConverter.cs"
+    code = converter.read_text(encoding="utf-8")
+    for before, after in (
+        (
+            "private static CAnimSequence ConvertSequence(this UAnimSequence animSequence, USkeleton skeleton)",
+            "public static CAnimSequence ConvertSequence(this UAnimSequence animSequence, USkeleton skeleton, bool rawLayer = false)",
+        ),
+        (
+            "if (animSequence.IsValidAdditive()) animSeq = animSeq.ConvertAdditive(skeleton);",
+            "if (!rawLayer && animSequence.IsValidAdditive()) animSeq = animSeq.ConvertAdditive(skeleton);",
+        ),
+    ):
+        if code.count(before) != 1:
+            raise ValueError("Pinned parser additive conversion contract changed")
+        code = code.replace(before, after)
+    converter.write_text(code, encoding="utf-8")
     # The viewer uses the package store and redirects, but does not consume
     # the trailing soft-reference table. Let an archive profile omit that table.
     container_header = parser / "CUE4Parse/UE4/IO/Objects/FIoContainerHeader.cs"

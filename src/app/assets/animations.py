@@ -12,7 +12,7 @@ import numpy as np
 from core.games.registry import asset_spec
 from app.runtime import server
 from . import animation_keys, paths, shared_animations, verified_files
-from .animation_morphs import bounded, idle_blink, morph_names, read_morphs, static_face_blink
+from .animation_morphs import authored_blink, bounded, idle_blink, morph_names, read_morphs, static_face_blink
 
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -532,8 +532,32 @@ def _prop_textures(directory, prop):
     return result
 
 
+def _valid_entry(entry, directory):
+    """Whether a catalog entry has a usable id, name, duration and file."""
+    key, name, file, duration = entry.get("id"), entry.get("name"), entry.get("file"), entry.get("duration")
+    return bool(isinstance(key, str) and _ID.fullmatch(key)
+                and isinstance(name, str) and 1 <= len(name) <= 128
+                and type(duration) in (int, float) and math.isfinite(duration) and 0 < duration <= 3600
+                and isinstance(file, str) and paths.safe_asset_path(directory, file))
+
+
+def _facial_layers(raw, directory, entries):
+    """The manifest's valid facial layers by id; invalid ones are skipped."""
+    layers = raw.get("facial_layers") if raw else None
+    if not isinstance(layers, list) or len(layers) > 1024:
+        return {}
+    facial = {}
+    for layer in layers:
+        if (isinstance(layer, dict) and _valid_entry(layer, directory)
+                and layer["id"] not in entries and layer["id"] not in facial
+                and layer.get("additive") in ("local", "mesh")
+                and isinstance(layer.get("group"), str) and len(layer["group"]) <= 256):
+            facial[layer["id"]] = {k: layer[k] for k in ("id", "name", "group", "file", "duration", "additive")}
+    return facial
+
+
 def _release(session):
-    for url in (*session["urls"], *session["prop_urls"]):
+    for url in (*session["urls"], *session["face_urls"], *session["prop_urls"]):
         server.release_geometry(url)
     server.release_texture_publication(session["prop_textures"])
 
@@ -550,12 +574,48 @@ def _blink_source(morphs):
     return None
 
 
+def _layer_blink_source(session):
+    """``(morphs, blink)`` from the facial layers the game authored as blinks, else None.
+
+    A ``_Blink`` name only nominates a layer; its weights must move the eye-closing shapes
+    (``authored_blink``). Every nominated layer must share one set of sparse targets.
+    """
+    morphs, samples = None, []
+    for layer in session["facial"].values():
+        if not layer["name"].casefold().endswith("_blink"):
+            continue
+        try:
+            raw, data, _ = _read_clip(session["directory"], layer, session["rig"], full_validation=False,
+                                      skeletal_only=True)
+            source = raw.get("morphs")
+            names = morph_names(source)
+            if not names or raw.get("layout") != "frame-major-tqs-f32le":
+                continue
+            targets = {key: value for key, value in source.items() if key != "names"}
+            if morphs is None:
+                morphs = targets
+            elif targets != morphs:
+                return None
+            frames = raw["frame_count"]
+            weights = np.frombuffer(data, "<f4", count=frames * len(names), offset=frames * raw["bone_count"] * 40)
+            samples.append((names, weights.reshape(frames, len(names))))
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+    blink = authored_blink(morphs["components"], samples) if morphs else None
+    if not blink:
+        return None
+    morphs = {**morphs, "names": blink}
+    morph_names(morphs)
+    return morphs, (blink, None)
+
+
 def _idle_face(session):
     """Blink shapes shared by a library, for clips that carry no facial curves.
 
     The manifest's ``idle_face`` (a clip ``morphs`` document) wins; otherwise the first catalog
     clip whose sparse targets include an eye-closing shape supplies the shared target data, and
-    the clip's own bones and weights are unused.
+    the clip's own bones and weights are unused. Failing both, the game's own blink facial
+    layers prove the eye-closing shapes (``_layer_blink_source``).
     Any problem leaves the clip without an idle face rather than failing it.
     """
     try:
@@ -572,6 +632,8 @@ def _idle_face(session):
                         continue
                     if source:
                         break
+            if source is None:
+                source = _layer_blink_source(session)
             source = session["idle_source"] = source or False
         if not source:
             return None
@@ -625,14 +687,9 @@ class AnimationSessions:
         for entry in raw["clips"]:
             if not isinstance(entry, dict):
                 raise ValueError("Invalid animation catalog.")
-            key = entry.get("id")
-            name, file, duration = entry.get("name"), entry.get("file"), entry.get("duration")
-            if (not isinstance(key, str) or not _ID.fullmatch(key) or key in entries
-                    or not isinstance(name, str) or not 1 <= len(name) <= 128
-                    or type(duration) not in (int, float) or not math.isfinite(duration) or not 0 < duration <= 3600
-                    or not isinstance(file, str) or not paths.safe_asset_path(animation_dir, file)):
+            if not _valid_entry(entry, animation_dir) or entry["id"] in entries:
                 raise ValueError("Invalid animation catalog entry.")
-            entries[key] = dict(entry)
+            entries[entry["id"]] = dict(entry)
         return animation_dir, entries, raw
 
     def catalog(self, root, asset, rig, is_current, asset_type=None, *, original_root=None):
@@ -709,12 +766,14 @@ class AnimationSessions:
             sequences = _sequences(origin["sequences"] if origin else raw.get("sequences") if raw else None, entries)
             if not entries or not is_current():
                 return empty
+            facial = _facial_layers(raw, animation_dir, entries)
             token = uuid.uuid4().hex
             with self._lock:
                 if len(self._sessions) >= 32:
                     _release(self._sessions.pop(next(iter(self._sessions))))
                 self._sessions[token] = dict(directory=animation_dir, entries=entries, rig=rig,
-                                              is_current=is_current, urls=set(), runtime=runtime, physics=physics, chains=chains,
+                                              is_current=is_current, urls=set(), face_urls=set(), facial=facial,
+                                              runtime=runtime, physics=physics, chains=chains,
                                               props=props, prop_urls=[], prop_textures=None,
                                               idle_face=raw.get("idle_face") if raw else None)
             return {"animation_session": token,
@@ -723,6 +782,8 @@ class AnimationSessions:
                                     **({"shared": True, "clip": _clip_label(asset_type, e["clip_name"])}
                                        if e.get("shared") else {})}
                                    for e in entries.values()],
+                    **({"facial_layers": [{k: layer[k] for k in ("id", "name", "group", "duration")}
+                                          for layer in facial.values()]} if facial else {}),
                     "animation_sequences": sequences,
                     "animation_props": [{"id": prop["id"], "name": prop["name"]} for prop in props.values()]}
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
@@ -810,7 +871,8 @@ class AnimationSessions:
                 session = self._sessions.get(token) if isinstance(token, str) else None
                 if not session or not session["is_current"]():
                     raise ValueError("The animation preview is no longer active.")
-                entry = session["entries"].get(clip_id) if isinstance(clip_id, str) else None
+                facial = session["facial"].get(clip_id) if isinstance(clip_id, str) else None
+                entry = facial or (session["entries"].get(clip_id) if isinstance(clip_id, str) else None)
                 if not entry:
                     raise ValueError("Choose an animation from the current Asset.")
             shared = entry.get("shared")
@@ -818,10 +880,15 @@ class AnimationSessions:
                 raw, data, morph_data = _read_shared_clip(shared, entry, session["rig"], session["directory"])
             else:
                 raw, data, morph_data = _read_clip(session["directory"], entry, session["rig"], full_validation=False)
-            idle = _idle_face(session) if morph_data is None else None
+            # Bones the game leaves to runtime physics that this clip does not key.
+            keyed = animation_keys.bone_list(raw.get("keyed_bones"), raw["bone_count"])
+            if facial and (raw.get("additive") != facial["additive"] or raw["version"] != 2
+                           or raw.get("root_motion") or keyed is None):
+                raise ValueError("Invalid facial layer.")
+            idle = _idle_face(session) if morph_data is None and not facial else None
             # A held facial expression gets the clip's own eye-closing shape as extra weight columns.
             face_names = blink = None
-            if morph_data is not None:
+            if morph_data is not None and not facial:
                 bone_bytes = raw["frame_count"] * raw["bone_count"] * (7 if raw["version"] == 1 else 10) * 4
                 found = static_face_blink(raw["morphs"], data, bone_bytes, raw["frame_count"])
                 if found:
@@ -839,20 +906,21 @@ class AnimationSessions:
                             server.release_geometry(url)
                     raise
                 url, morph_url, idle_url = published
-                for previous in session["urls"]:
+                slot = "face_urls" if facial else "urls"
+                for previous in session[slot]:
                     server.release_geometry(previous)
-                session["urls"] = {item for item in published if item}
+                session[slot] = {item for item in published if item}
             clip = {"id": clip_id, "name": entry["name"], "skeleton_id": raw["skeleton_id"],
                     "version": raw["version"], "layout": raw["layout"],
                     "frame_count": raw["frame_count"], "bone_count": raw["bone_count"], "duration": raw["duration"],
                     "data": {"url": url, "length": len(data)}}
-            # Bones the game leaves to runtime physics that this clip does not key.
-            keyed = animation_keys.bone_list(raw.get("keyed_bones"), raw["bone_count"])
+            if facial:
+                clip["additive"] = facial["additive"]
             if keyed is not None:
                 # The viewer hides the characters whose skeleton the clip never moves.
                 clip["keyed_bones"] = keyed
             pool = shared["secondary_pool"] if shared else session["runtime"]
-            if pool and keyed is not None:
+            if not facial and pool and keyed is not None:
                 secondary = sorted(set(pool) - (set(keyed) - set(session["physics"])))
                 if secondary:
                     clip["secondary_bones"] = secondary

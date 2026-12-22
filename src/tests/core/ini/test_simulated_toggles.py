@@ -4,7 +4,9 @@ from textwrap import dedent
 
 import pytest
 
+from core.ini.analysis import analyze_ini
 from core.ini.sections import canonical_var_names, parse_sections
+from core.ini.state import control_dependencies
 from core.ini.simulation import discover_toggles, namespaced_initial_globals
 from core.ini.simulation import discovery as simulation_discovery
 from core.ini.simulation.machine import Machine
@@ -231,7 +233,10 @@ def test_matching_static_cycles_stay_editable_and_undecided_keys_fall_back():
             + _body("$a == 1", "$b == 1"))
     found = _discover(text)
     assert "readonly" not in found["KeyEditable"]
-    # Another INI's state is unknown here: the static entry is kept unchanged.
+    assert simulation_discovery.simulate_keys(_sections(text))["KeyExternal"][0] == "cycle"
+    disabled = {"\\other\\pack\\state": "0"}
+    assert simulation_discovery.simulate_keys(
+        _sections(text), disabled)["KeyExternal"][0] == "inert"
     assert found["KeyExternal"]["vars"] == {"b": ["0", "1"]}
     assert "readonly" not in found["KeyExternal"]
 
@@ -242,6 +247,55 @@ def test_matching_static_cycles_stay_editable_and_undecided_keys_fall_back():
     # Once its declared value is known the key is simulated like any other.
     assert _discover(text, mod_globals=globals_)["KeyExternal"]["vars"] == {
         "b": ["0", "1"]}
+
+
+def test_editable_keys_drive_shared_visibility_dormant_at_rest():
+    sections = _sections(r"""
+        [Constants]
+        global $first = 0
+        global $second = 0
+        global $visible = 0
+        global $ready = 0
+        [KeyFirst]
+        key = x
+        condition = $\Engine\enabled
+        type = cycle
+        $first = 0,1
+        [KeySecond]
+        key = y
+        type = cycle
+        $second = 0,1
+        [TextureOverridePart]
+        hash = 1234abcd
+        ib = ResourcePart
+        if !$ready
+            run = CommandListUpdate
+        endif
+        if $visible
+            drawindexed = 3,0,0
+        endif
+        [CommandListUpdate]
+        if $\Engine\enabled
+            $ready = 1
+            $visible = 0
+            if $first == 1 && $second == 1
+                $visible = 1
+            endif
+        endif
+        [Present]
+        post $ready = 0
+    """)
+    parsed = analyze_ini(sections, var_prefix="a:", toggle_discovery=discover_toggles)
+    assert parsed.toggles["a:KeyFirst"]["vars"] == {"a:first": ["0", "1"]}
+    assert all("readonly" not in entry for entry in parsed.toggles.values())
+    assert control_dependencies({"a:visible"}, parsed.state_rules) == {
+        "a:first", "a:second", "a:visible"}
+    reset, show = parsed.state_rules
+    assert reset == {"var": "a:visible", "value": "0", "conditions": []}
+    assert show["value"] == "1"
+    assert show["conditions"] == [[
+        {"var": "a:first", "value": "1", "negate": False},
+        {"var": "a:second", "value": "1", "negate": False}]]
 
 
 _COUNTERS = """

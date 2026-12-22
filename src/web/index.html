@@ -60,6 +60,7 @@
   <symbol id="icon-skip-next" viewBox="0 0 24 24"><path d="M18 5v14M6 5l9 7-9 7Z"/></symbol>
   <symbol id="icon-animation" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7.5 5v14M16.5 5v14M3 9.5h4.5M3 14.5h4.5M16.5 9.5H21M16.5 14.5H21"/></symbol>
   <symbol id="icon-clip" viewBox="0 0 24 24"><path d="m9 8.5 6 3.5-6 3.5Z"/><rect x="3" y="4" width="18" height="16" rx="2.5"/></symbol>
+  <symbol id="icon-face" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#f2cc60" stroke="none"/><path d="M7.8 14c.9 2 2.4 3 4.2 3s3.3-1 4.2-3M9 9.5h.01M15 9.5h.01" stroke="#3b2f0b" stroke-width="2"/></symbol>
   <symbol id="icon-sequence" viewBox="0 0 24 24"><rect x="2.5" y="7" width="5" height="10" rx="1.2"/><rect x="9.5" y="7" width="5" height="10" rx="1.2"/><rect x="16.5" y="7" width="5" height="10" rx="1.2"/></symbol>
   <symbol id="icon-rest-pose" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><path d="M4 9.5h16M12 9.5v5.5M12 15l-3 6M12 15l3 6"/></symbol>
   <symbol id="icon-by-name" viewBox="0 0 24 24"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4L11.6 6"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1.6-1.6"/></symbol>
@@ -309,19 +310,18 @@
   <div id="animation-playback" class="animation-playback" role="group"
        aria-label="Animation playback" data-i18n-aria-label="animation.playback" hidden>
     <div id="animation-clip-controls" class="animation-head" hidden>
-      <button id="animation-clip" class="animation-picker-trigger" type="button"
-              aria-haspopup="listbox" aria-expanded="false" aria-controls="animation-picker">
-        <svg class="ui-icon animation-kind-icon" aria-hidden="true"><use href="#icon-rest-pose"></use></svg>
-        <span class="animation-picker-name"></span>
-        <span class="animation-picker-meta"></span>
-        <svg class="ui-icon animation-picker-chevron" aria-hidden="true"><use href="#icon-chevron-up"></use></svg>
-      </button>
+      <button id="animation-clip" type="button"></button>
       <button id="animation-previous" class="animation-icon-btn" type="button" data-tip="Previous animation" aria-label="Previous animation" data-i18n-tip="animation.previous" data-i18n-aria-label="animation.previous">
         <svg class="ui-icon" aria-hidden="true"><use href="#icon-skip-previous"></use></svg>
       </button>
       <button id="animation-next" class="animation-icon-btn" type="button" data-tip="Next animation" aria-label="Next animation" data-i18n-tip="animation.next" data-i18n-aria-label="animation.next">
         <svg class="ui-icon" aria-hidden="true"><use href="#icon-skip-next"></use></svg>
       </button>
+    </div>
+    <div id="animation-face" class="animation-head" hidden>
+      <button id="animation-expression" type="button"></button>
+      <input id="animation-intensity" type="range" min="0" max="1" step="0.01" value="1"
+             aria-label="Expression strength" data-i18n-aria-label="animation.intensity">
     </div>
     <div id="animation-transport" class="animation-transport">
       <button id="animation-play-pause" class="tool-btn animation-play" type="button"
@@ -350,23 +350,6 @@
       <output id="animation-frame-counter" class="animation-readout" for="animation-frame" hidden></output>
     </div>
     <div id="animation-message" class="animation-message" role="status" hidden></div>
-  </div>
-  <div id="animation-picker" class="ui-popover animation-picker" hidden>
-    <div class="animation-search">
-      <svg class="ui-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
-      <input id="animation-search" type="search" autocomplete="off" spellcheck="false"
-             role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="animation-options"
-             placeholder="Search animations" data-i18n-placeholder="animation.search"
-             aria-label="Search animations" data-i18n-aria-label="animation.search"/>
-    </div>
-    <div class="animation-filters" role="group" aria-label="Animation type" data-i18n-aria-label="animation.type">
-      <button type="button" class="animation-filter" data-filter="all" aria-pressed="true"><span data-i18n="animation.filterAll">All</span><span class="animation-filter-count"></span></button>
-      <button type="button" class="animation-filter" data-filter="clips" aria-pressed="false"><span data-i18n="animation.filterClips">Clips</span><span class="animation-filter-count"></span></button>
-      <button type="button" class="animation-filter" data-filter="sequences" aria-pressed="false"><span data-i18n="weightRig.animationSequences">Sequences</span><span class="animation-filter-count"></span></button>
-      <button type="button" class="animation-filter" data-filter="shared" aria-pressed="false"><span data-i18n="animation.filterShared">Shared</span><span class="animation-filter-count"></span></button>
-    </div>
-    <ul id="animation-options" class="animation-options" role="listbox" aria-label="Select animation" data-i18n-aria-label="animation.select"></ul>
-    <div id="animation-options-empty" class="animation-options-empty" data-i18n="animation.noMatches" hidden>No matching animations</div>
   </div>
   <div id="tool-panel" class="viewport-toolbar">
     <div id="viewport-camera-buttons" class="viewport-camera-buttons" aria-label="Viewport orientation"></div>

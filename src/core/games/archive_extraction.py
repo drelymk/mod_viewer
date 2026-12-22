@@ -9,7 +9,7 @@ from .formats import _check_notes, _fail, _object
 _ARCHIVE_KEYS = frozenset({
     "engine", "content_root", "archive_folders", "recursive_archives", "character_roots", "character_meshes",
     "exclude_meshes", "rig_mesh", "animation_root", "base_color_parameter", "opacity_scalar", "companion_rest", "allow_extra_chains",
-    "read_container_soft_references", "selective_mount_base_folders", "non_recursive_archive_folders", "notes"})
+    "read_container_soft_references", "selective_mount_base_folders", "non_recursive_archive_folders", "facial_folders", "notes"})
 _ARCHIVE_ENGINE_RE = re.compile(r"GAME_[A-Za-z0-9_]+")
 _ARCHIVE_SEGMENT_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _ARCHIVE_CHARACTER = "{character}"
@@ -38,6 +38,7 @@ class ArchiveSpec:
     opacity_scalar: str | None = None  # material scalar holding a section's opacity
     companion_rest: str = "all"  # companion rest poses must equal the rig on all bones, or only on skinned ones
     allow_extra_chains: bool = False
+    facial_folders: tuple = ()
     read_container_soft_references: bool = True  # optional trailing IoStore metadata
     selective_mount_base_folders: tuple = ()  # archive roots always included by the mount probe
     non_recursive_archive_folders: tuple = ()
@@ -85,7 +86,10 @@ def parse_archive(value, source):
                 "rig_mesh", "animation_root", "base_color_parameter"):
         if key not in archive:
             _fail(source, f"{path}.{key}", "is required")
-    lists = {}
+    facial = archive.get("facial_folders", [])
+    if not isinstance(facial, list) or len(facial) > 16:
+        _fail(source, f"{path}.facial_folders", "must list up to 16 relative animation folders")
+    lists = {"facial_folders": tuple(_archive_folder(item, source, f"{path}.facial_folders") for item in facial)}
     for key, virtual in (("archive_folders", False), ("character_roots", True)):
         items = archive[key]
         if not isinstance(items, list) or not 0 < len(items) <= 8:

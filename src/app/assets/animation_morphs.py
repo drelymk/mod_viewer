@@ -99,6 +99,39 @@ def static_face_blink(morphs, data, offset, frames):
     return names, data, [names.index(name) for name in blink]
 
 
+# An eye-closing shape, optionally numbered (one of several authored closures), for one or both eyes.
+_EYE_CLOSER = re.compile(r"(" + _EYE_CLOSE + r"(?:[ _-]?\d+)?)(?:[ _-]?(l|r|left|right))?", re.IGNORECASE)
+
+
+def authored_blink(components, layers):
+    """The eye-closing shapes the game's own blink layers animate, or None.
+
+    Candidates are the targets' eye-closing shapes grouped as one whole-face shape or one
+    left/right pair. ``layers`` yields ``(names, weights)`` per blink layer, weights shaped
+    ``(frames, len(names))``. A layer moves a group when every shape in it changes by the
+    authored-blink range. The blink is the one group that every layer moving any group moves;
+    no group or several leave it unproven, so one eye or a guess is never returned.
+    """
+    groups = {}
+    for component in components if isinstance(components, list) else []:
+        for target in (component.get("targets") if isinstance(component, dict) else None) or []:
+            name = target.get("name") if isinstance(target, dict) else None
+            match = _EYE_CLOSER.fullmatch(name) if isinstance(name, str) else None
+            if match:
+                sides = groups.setdefault(match.group(1).casefold(), {})
+                sides.setdefault((match.group(2) or "")[:1].casefold(), set()).add(name)
+    candidates = [tuple(next(iter(sides[side])) for side in sorted(sides)) for sides in groups.values()
+                  if set(sides) in ({""}, {"l", "r"}) and all(len(names) == 1 for names in sides.values())]
+    proven = None
+    for names, weights in layers:
+        index = {name: column for column, name in enumerate(names)}
+        moved = {group for group in candidates if all(
+            name in index and float(np.ptp(weights[:, index[name]])) >= _AUTHORED_BLINK_RANGE for name in group)}
+        if moved:
+            proven = moved if proven is None else proven & moved
+    return list(next(iter(proven))) if proven is not None and len(proven) == 1 else None
+
+
 # Genshin's closed-eye pose is the Eye_WinkB pair on one renderer; game clips blink with it.
 _GENSHIN_BLINK = re.compile(r"([0-9a-f]{8}):[0-9a-f]{8}:Eye_WinkB_([LR])")
 

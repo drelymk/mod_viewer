@@ -12,17 +12,23 @@ import { LANGUAGE_CHANGED, getLocale, t } from '../i18n/index.js';
 import { getLoadedWeightRigFeature } from '../weight-rig/weight-rig-feature.js';
 import { sortRigAnimations, splitRigClips } from '../weight-rig/rig-animation.js';
 import { findDefaultAnimationId } from '../app/default-animation.js';
+import { createAnimationPicker, setText } from './animation-picker.js';
 
-const SVG = 'http://www.w3.org/2000/svg';
 const ICONS = {
   rest: '#icon-rest-pose',
   exclusive: '#icon-clip',
   clip: '#icon-clip',
   sequence: '#icon-sequence',
-  byName: '#icon-by-name',
+  face: '#icon-face',
 };
+const BY_NAME_MARK = '#icon-by-name';
 const EXCLUSIVE_ANIMATION = ':exclusive';
-const PAGE = 8;
+const CLIP_FILTERS = [
+  { id: 'all', label: 'animation.filterAll' },
+  { id: 'clips', label: 'animation.filterClips' },
+  { id: 'sequences', label: 'weightRig.animationSequences' },
+  { id: 'shared', label: 'animation.filterShared' },
+];
 const EMPTY_CATALOG = Object.freeze({ clips: [], sequences: [], byId: new Map() });
 
 // Every whitespace-separated query term must occur in the name.
@@ -32,20 +38,6 @@ export function animationMatches(name, query) {
     .toLocaleLowerCase()
     .split(/\s+/)
     .every((term) => text.includes(term));
-}
-
-function icon(kind) {
-  const svg = document.createElementNS(SVG, 'svg');
-  svg.setAttribute('class', 'ui-icon');
-  svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS(SVG, 'use');
-  use.setAttribute('href', ICONS[kind]);
-  svg.appendChild(use);
-  return svg;
-}
-
-function setText(node, text) {
-  if (node.textContent !== text) node.textContent = text;
 }
 
 function setProgress(slider) {
@@ -72,11 +64,60 @@ export function initAnimationPlayback() {
   const toolbar = $('tool-panel');
   const head = $('animation-clip-controls');
   const trigger = $('animation-clip');
-  const triggerIcon = trigger.querySelector('.animation-kind-icon use');
-  const triggerName = trigger.querySelector('.animation-picker-name');
-  const triggerMeta = trigger.querySelector('.animation-picker-meta');
   const previous = $('animation-previous');
   const next = $('animation-next');
+  const face = $('animation-face');
+  const faceTrigger = $('animation-expression');
+  const intensity = $('animation-intensity');
+  intensity.addEventListener('input', () => getRig()?.setFacialWeight(intensity.value));
+
+  const facePicker = createAnimationPicker({
+    id: 'animation-face',
+    trigger: faceTrigger,
+    anchor: bar,
+    labels: {
+      search: 'animation.searchFaces',
+      list: 'animation.face',
+      empty: 'animation.noFaceMatches',
+    },
+    source(query) {
+      const rig = getRig()?.getRigAnimationState();
+      const faceRow = (id, name) => ({ id, kind: 'face', icon: ICONS.face, name });
+      const rows = query ? [] : [faceRow('', t('animation.noExpression'))];
+      const groups = new Map();
+      for (const item of sortRigAnimations(rig?.facialLayers || [])) {
+        if (!animationMatches(item.name, query)) continue;
+        if (!groups.has(item.group)) groups.set(item.group, []);
+        groups.get(item.group).push(faceRow(item.id, item.name));
+      }
+      for (const [group, items] of groups) {
+        if (groups.size > 1) rows.push({ group: true, label: group, count: items.length });
+        rows.push(...items);
+      }
+      return { rows, selected: rig?.facialId || '' };
+    },
+    onChoose: (row) => void getRig()?.selectFacialLayer(row.id),
+  });
+
+  function syncFace(rig) {
+    const layers = rig?.facialLayers;
+    face.hidden = !layers?.length || !rig.selected;
+    if (face.hidden) {
+      facePicker.close();
+      return;
+    }
+    faceTrigger.disabled = rig.loading || rig.facialLoading;
+    if (faceTrigger.disabled) facePicker.close();
+    const current = layers.find((item) => item.id === rig.facialId);
+    facePicker.setTrigger({
+      kind: 'face',
+      icon: ICONS.face,
+      name: current?.name || t('animation.noExpression'),
+      label: t('animation.face'),
+    });
+    intensity.disabled = !rig.facialId || faceTrigger.disabled;
+    intensity.value = String(rig.facialWeight);
+  }
   const transport = $('animation-transport');
   const button = $('animation-play-pause');
   const stopButton = $('animation-stop');
@@ -89,18 +130,9 @@ export function initAnimationPlayback() {
   const message = $('animation-message');
   const tools = $('animation-tools');
   const toggle = $('animation-toggle-btn');
-  const picker = $('animation-picker');
-  const search = $('animation-search');
-  const filterRow = picker.querySelector('.animation-filters');
-  const filters = [...picker.querySelectorAll('.animation-filter')];
-  const list = $('animation-options');
-  const empty = $('animation-options-empty');
 
   let catalog = EMPTY_CATALOG;
   let catalogKey = null;
-  let filter = 'all';
-  let options = [];
-  let active = -1;
   let lastChoice = null;
   let exclusive = false;
   let collapsed = false;
@@ -145,156 +177,84 @@ export function initAnimationPlayback() {
         ...sequences.map((item) => [item.id, { kind: 'sequence', pool: 'sequences', id: item.id, item }]),
       ]),
     };
-    if (!catalog[filter]?.length) filter = 'all';
+    if (!catalog[picker.filter]?.length) picker.filter = 'all';
     stepSequence = null;
     return true;
   }
 
-  function placePicker() {
-    const rect = bar.getBoundingClientRect();
-    const gutter = 8;
-    const width = Math.min(Math.max(rect.width, 360), window.innerWidth - 2 * gutter);
-    const left = Math.min(Math.max(gutter, rect.left + (rect.width - width) / 2), window.innerWidth - width - gutter);
-    picker.style.width = `${width}px`;
-    picker.style.left = `${left}px`;
-    picker.style.bottom = `${window.innerHeight - rect.top + 6}px`;
-    picker.style.maxHeight = `${Math.max(180, Math.min(460, rect.top - 72))}px`;
-  }
-
-  function highlight(index, block = 'nearest') {
-    active = options.length ? Math.max(0, Math.min(options.length - 1, index)) : -1;
-    let current = null;
-    for (const node of list.children) {
-      const on = node.dataset.index !== undefined && Number(node.dataset.index) === active;
-      node.classList.toggle('active', on);
-      if (on) current = node;
-    }
-    if (!current) {
-      search.removeAttribute('aria-activedescendant');
-      return;
-    }
-    search.setAttribute('aria-activedescendant', current.id);
-    if (block) current.scrollIntoView({ block });
-  }
-
-  function optionNode(choice, index, selected) {
-    const node = document.createElement('li');
-    node.id = `animation-option-${index}`;
-    node.className = 'animation-option';
-    node.setAttribute('role', 'option');
-    node.setAttribute('aria-selected', String(choice.id === selected));
-    node.dataset.index = String(index);
-    node.dataset.value = choice.id;
-    node.dataset.kind = choice.kind;
-    const name = document.createElement('span');
-    name.className = 'animation-option-name';
-    name.textContent = choice.kind === 'rest' ? t('weightRig.animationRest') : choice.item.name;
-    name.dataset.tip = name.textContent;
-    const meta = document.createElement('span');
-    meta.className = 'animation-option-meta';
-    meta.textContent = choice.kind === 'rest' ? '' : describe(choice);
-    node.append(icon(choice.kind), name);
-    // Sequences paired by clip names rather than game data carry a link mark and a hint.
-    if (choice.item?.by_name) {
-      const mark = icon('byName');
-      mark.classList.add('animation-by-name-mark');
-      node.append(mark);
-      node.dataset.tip = t('animation.byNameHint');
-    }
-    node.append(meta);
-    return node;
-  }
-
-  // focus: 'selected' reveals the playing entry, 'first' follows a new query.
-  function renderOptions(focus = 'selected') {
-    const query = search.value.trim();
+  // The filter row appears only when the rig has more than one kind of animation.
+  function clipRows(query, filter) {
     const modChoice = catalog.exclusive;
     const showExclusive = !!modChoice && animationMatches(modChoice.item.name, query);
-    const clips = catalog.clips.filter((item) => animationMatches(item.name, query));
-    const sequences = catalog.sequences.filter((item) => animationMatches(item.name, query));
-    const shared = catalog.shared.filter((item) => animationMatches(item.name, query));
+    const matches = Object.fromEntries(
+      ['clips', 'sequences', 'shared'].map((pool) => [
+        pool,
+        catalog[pool].filter((item) => animationMatches(item.name, query)),
+      ]),
+    );
     const counts = {
-      all: clips.length + sequences.length + shared.length + Number(showExclusive),
-      clips: clips.length,
-      sequences: sequences.length,
-      shared: shared.length,
+      all: matches.clips.length + matches.sequences.length + matches.shared.length + Number(showExclusive),
+      clips: matches.clips.length,
+      sequences: matches.sequences.length,
+      shared: matches.shared.length,
     };
-    // Kinds this rig has; the filter row appears only when there is more than one.
     const present = ['clips', 'sequences', 'shared'].filter((pool) => catalog[pool].length);
-    filterRow.hidden = present.length < 2;
-    for (const node of filters) {
-      node.hidden = node.dataset.filter !== 'all' && !present.includes(node.dataset.filter);
-      node.setAttribute('aria-pressed', String(node.dataset.filter === filter));
-      setText(node.querySelector('.animation-filter-count'), String(counts[node.dataset.filter]));
-    }
     const groups = [
-      ['clips', 'animation.filterClips', 'clip', clips],
-      ['sequences', 'weightRig.animationSequences', 'sequence', sequences],
-      ['shared', 'animation.filterShared', 'clip', shared],
-    ]
-      .filter(([pool]) => (filter === 'all' || filter === pool) && catalog[pool].length)
-      .map(([, label, kind, items]) => [label, kind, items]);
-    const selected = exclusive ? EXCLUSIVE_ANIMATION : rigState()?.selected || '';
+      ['clips', 'animation.filterClips', 'clip'],
+      ['sequences', 'weightRig.animationSequences', 'sequence'],
+      ['shared', 'animation.filterShared', 'clip'],
+    ].filter(([pool]) => (filter === 'all' || filter === pool) && catalog[pool].length);
     const labelled = filter === 'all' && present.length > 1;
-    const nodes = [];
-    options = [];
-    const add = (choice) => {
-      nodes.push(optionNode(choice, options.length, selected));
-      options.push(choice);
-    };
-    if (filter === 'all' && !query) add({ kind: 'rest', id: '' });
-    if (filter === 'all' && showExclusive) add(modChoice);
-    for (const [label, kind, items] of groups) {
-      if (!items.length) continue;
-      if (labelled) {
-        const group = document.createElement('li');
-        group.className = 'animation-option-group';
-        group.setAttribute('role', 'presentation');
-        const title = document.createElement('span');
-        title.textContent = t(label);
-        const count = document.createElement('span');
-        count.textContent = String(items.length);
-        group.append(title, count);
-        nodes.push(group);
-      }
-      items.forEach((item) => add({ kind, id: item.id, item }));
+    const row = (choice) => ({
+      id: choice.id,
+      kind: choice.kind,
+      icon: ICONS[choice.kind],
+      name: choice.kind === 'rest' ? t('weightRig.animationRest') : choice.item.name,
+      meta: choice.kind === 'rest' ? '' : describe(choice),
+      // Sequences paired by clip names rather than game data carry a link mark and a hint.
+      ...(choice.item?.by_name ? { mark: BY_NAME_MARK, tip: t('animation.byNameHint') } : {}),
+      value: choice,
+    });
+    const rows = [];
+    if (filter === 'all' && !query) rows.push(row({ kind: 'rest', id: '' }));
+    if (filter === 'all' && showExclusive) rows.push(row(modChoice));
+    for (const [pool, label, kind] of groups) {
+      if (!matches[pool].length) continue;
+      if (labelled) rows.push({ group: true, label: t(label), count: matches[pool].length });
+      rows.push(...matches[pool].map((item) => row({ kind, id: item.id, item })));
     }
-    list.replaceChildren(...nodes);
-    empty.hidden = options.length > 0;
-    const chosen = options.findIndex((choice) => choice.id === selected);
-    if (focus === 'selected') highlight(chosen < 0 ? 0 : chosen, 'center');
-    else highlight(0);
+    return {
+      rows,
+      selected: exclusive ? EXCLUSIVE_ANIMATION : rigState()?.selected || '',
+      filters: {
+        show: present.length > 1,
+        items: CLIP_FILTERS.map(({ id }) => ({
+          id,
+          count: counts[id],
+          hidden: id !== 'all' && !present.includes(id),
+        })),
+      },
+    };
   }
 
-  function openPicker() {
-    if (!picker.hidden || trigger.disabled || head.hidden) return;
-    picker.hidden = false;
-    trigger.setAttribute('aria-expanded', 'true');
-    placePicker();
-    renderOptions('selected');
-    search.focus();
-    search.select();
-  }
-
-  function closePicker({ focus = false } = {}) {
-    if (picker.hidden) return;
-    picker.hidden = true;
-    trigger.setAttribute('aria-expanded', 'false');
-    search.removeAttribute('aria-activedescendant');
-    if (focus) trigger.focus();
-  }
-
-  function choose(index) {
-    const choice = options[index];
-    if (!choice) return;
-    // A picked query is done; reopening shows the whole list around the choice.
-    search.value = '';
-    closePicker({ focus: true });
-    exclusive = choice.kind === 'exclusive';
-    if (exclusive) getRig()?.stopRigAnimation();
-    else void getRig()?.selectRigAnimation(choice.id);
-  }
-
+  const picker = createAnimationPicker({
+    id: 'animation',
+    trigger,
+    anchor: bar,
+    filters: CLIP_FILTERS,
+    labels: {
+      search: 'animation.search',
+      list: 'animation.select',
+      empty: 'animation.noMatches',
+      type: 'animation.type',
+    },
+    source: clipRows,
+    onChoose({ value: choice }) {
+      exclusive = choice.kind === 'exclusive';
+      if (exclusive) getRig()?.stopRigAnimation();
+      else void getRig()?.selectRigAnimation(choice.id);
+    },
+  });
   function renderSteps(sequence, rig, live) {
     if (stepSequence !== sequence) {
       stepSequence = sequence;
@@ -324,13 +284,13 @@ export function initAnimationPlayback() {
 
   function syncChoice(choice) {
     const kind = choice?.kind || 'rest';
-    const name = choice?.item.name || t('weightRig.animationRest');
-    trigger.dataset.kind = kind;
-    triggerIcon.setAttribute('href', ICONS[kind]);
-    setText(triggerName, name);
-    setText(triggerMeta, choice ? describe(choice) : '');
-    trigger.dataset.tip = name;
-    trigger.setAttribute('aria-label', `${t('animation.select')}: ${name}`);
+    picker.setTrigger({
+      kind,
+      icon: ICONS[kind],
+      name: choice?.item.name || t('weightRig.animationRest'),
+      meta: choice ? describe(choice) : '',
+      label: t('animation.select'),
+    });
   }
 
   function syncRig(rig, choice) {
@@ -366,7 +326,7 @@ export function initAnimationPlayback() {
     counter.hidden = !!error;
     setText(
       counter,
-      rig.loading
+      rig.loading || rig.facialLoading
         ? t('weightRig.animationLoading')
         : live
           ? `${t('weightRig.animationSequenceStep', { step: rig.step + 1, count: rig.stepCount })} · ${time}`
@@ -384,7 +344,7 @@ export function initAnimationPlayback() {
     const available = useRig || state.available;
     const docked = hasRig || canSeek;
     bar.hidden = !docked || collapsed;
-    if (bar.hidden || !hasRig) closePicker();
+    if (bar.hidden || !hasRig) picker.close();
     tools.hidden = !available && !docked;
     toggle.hidden = !docked;
     toggle.classList.toggle('active', !collapsed);
@@ -405,8 +365,9 @@ export function initAnimationPlayback() {
     bar.classList.toggle('playing', !paused);
     head.hidden = !hasRig;
     transport.hidden = !canSeek;
+    syncFace(useRig ? rig : null);
     if (hasRig) {
-      if (refreshCatalog(rig, state.hasModAnimation) && !picker.hidden) renderOptions('selected');
+      if (refreshCatalog(rig, state.hasModAnimation) && picker.isOpen) picker.render('selected');
       if (rig.selected) lastChoice = rig.selected;
       const choice = exclusive ? catalog.exclusive : catalog.byId.get(rig.selected);
       syncChoice(choice);
@@ -464,11 +425,7 @@ export function initAnimationPlayback() {
 
   new ResizeObserver(() => {
     bar.style.width = `${toolbar.getBoundingClientRect().width}px`;
-    if (!picker.hidden) placePicker();
   }).observe(toolbar, { box: 'border-box' });
-  window.addEventListener('resize', () => {
-    if (!picker.hidden) placePicker();
-  });
 
   button.addEventListener('click', togglePlayback);
   stopButton.addEventListener('click', () => {
@@ -501,53 +458,6 @@ export function initAnimationPlayback() {
     sync();
   });
 
-  trigger.addEventListener('click', () => (picker.hidden ? openPicker() : closePicker()));
-  trigger.addEventListener('keydown', (event) => {
-    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-    event.preventDefault();
-    openPicker();
-  });
-  search.addEventListener('input', () => renderOptions('first'));
-  search.addEventListener('keydown', (event) => {
-    const moves = { ArrowDown: 1, ArrowUp: -1, PageDown: PAGE, PageUp: -PAGE };
-    if (event.key in moves) {
-      event.preventDefault();
-      highlight(active + moves[event.key]);
-    } else if (event.key === 'Enter') {
-      event.preventDefault();
-      choose(active);
-    } else if (event.key === 'Escape') {
-      // The first Escape clears a query; the next one closes the picker.
-      event.preventDefault();
-      event.stopPropagation();
-      if (search.value) {
-        search.value = '';
-        renderOptions('selected');
-      } else closePicker({ focus: true });
-    }
-  });
-  // Keep focus in the search field while clicking options and filters.
-  picker.addEventListener('mousedown', (event) => {
-    if (event.target !== search) event.preventDefault();
-  });
-  picker.addEventListener('focusout', (event) => {
-    if (!picker.contains(event.relatedTarget) && event.relatedTarget !== trigger) closePicker();
-  });
-  list.addEventListener('mousemove', (event) => {
-    const node = event.target.closest('.animation-option');
-    if (node && Number(node.dataset.index) !== active) highlight(Number(node.dataset.index), null);
-  });
-  list.addEventListener('click', (event) => {
-    const node = event.target.closest('.animation-option');
-    if (node) choose(Number(node.dataset.index));
-  });
-  for (const node of filters) {
-    node.addEventListener('click', () => {
-      filter = node.dataset.filter;
-      renderOptions('selected');
-      search.focus();
-    });
-  }
   document.addEventListener('keydown', (event) => {
     if (
       event.key !== ' ' ||

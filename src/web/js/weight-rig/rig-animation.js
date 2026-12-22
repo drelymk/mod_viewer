@@ -109,12 +109,13 @@ function sampledFrames(clip, time) {
 }
 
 // Local translation, rotation and scale per bone (10 numbers) at a clip time.
-export function sampleLocalPose(rig, clip, values, time, out) {
+export function sampleLocalPose(rig, clip, values, time, out, subset = null) {
   const [first, second, alpha] = sampledFrames(clip, time);
   const count = rig.bones.length;
   const width = clip.layout === 'frame-major-tqs-f32le' ? 10 : 7;
   const { scales } = bindPose(rig);
-  for (let index = 0; index < count; index++) {
+  for (let row = 0; row < (subset ? subset.length : count); row++) {
+    const index = subset ? subset[row] : row;
     const a = (first * count + index) * width;
     const b = (second * count + index) * width;
     const target = index * LOCAL_WIDTH;
@@ -222,6 +223,51 @@ export function sampleAnimation(rig, clip, values, time) {
   return composePose(rig, sampleLocalPose(rig, clip, values, time, bindPose(rig).locals[0]));
 }
 
+// Unreal adds translation and scale locally. Mesh-space aim offsets rotate the
+// original component-space pose, then recover each local against its new parent.
+export function applyFacialLayer(rig, locals, layer, time, weight) {
+  if (!layer || !weight || !layer.clip.keyed_bones.length) return locals;
+  const { clip, values } = layer;
+  const size = rig.bones.length;
+  const mesh = clip.additive === 'mesh';
+  const samples = (layer.samples ??= new Float64Array(size * LOCAL_WIDTH));
+  const delta = sampleLocalPose(rig, clip, values, time, samples, clip.keyed_bones);
+  if (mesh && !layer.worlds) layer.worlds = rig.bones.map(() => new Quaternion());
+  const worlds = mesh ? layer.worlds : null;
+  if (mesh) {
+    rig.bones.forEach(({ parent }, i) => {
+      worlds[i].fromArray(locals, i * LOCAL_WIDTH + 3);
+      if (parent >= 0) worlds[i].premultiply(worlds[parent]);
+    });
+  }
+  for (const i of clip.keyed_bones) {
+    if (rig.bones[i].parent < 0) continue;
+    const offset = i * LOCAL_WIDTH;
+    for (let axis = 0; axis < 3; axis++) {
+      locals[offset + axis] += weight * delta[offset + axis];
+      locals[offset + 7 + axis] *= 1 + weight * (delta[offset + 7 + axis] - 1);
+    }
+    rotationA.identity().slerp(rotationB.fromArray(delta, offset + 3), weight);
+    if (mesh) worlds[i].premultiply(rotationA).normalize();
+    else
+      rotationA
+        .multiply(rotationB.fromArray(locals, offset + 3))
+        .normalize()
+        .toArray(locals, offset + 3);
+  }
+  if (mesh) {
+    rig.bones.forEach(({ parent }, i) => {
+      if (parent >= 0)
+        rotationA
+          .copy(worlds[parent])
+          .invert()
+          .multiply(worlds[i])
+          .toArray(locals, i * LOCAL_WIDTH + 3);
+    });
+  }
+  return locals;
+}
+
 export function createRigAnimation({
   getRig,
   loadClip,
@@ -236,6 +282,12 @@ export function createRigAnimation({
 }) {
   let generation = 0;
   let selected = null;
+  let facial = null;
+  let facialWeight = 1;
+  let facialRequest = 0;
+  let facialLoading = false;
+  let facialTime = 0;
+  let pendingFace = Promise.resolve();
   let clip = null;
   let values = null;
   let playing = false;
@@ -284,6 +336,10 @@ export function createRigAnimation({
   };
   const snapshot = () => ({
     clips: getRig()?.animations || [],
+    facialLayers: getRig()?.facial_layers || NO_SEQUENCES,
+    facialId: facial?.clip.id || '',
+    facialWeight,
+    facialLoading,
     sequences: sequences(),
     // Whether the rig has game props, which the Show props toggle shows or hides.
     hasProps: !!getRig()?.animation_props?.length,
@@ -313,6 +369,8 @@ export function createRigAnimation({
     elapsedForPose = 0;
     // Clips whose facial weights hold the eyes open carry their own blink channels;
     // paused playback keeps the eyes open.
+    const layerTime = facial ? facialTime % facial.clip.duration : 0;
+    const overlay = (locals) => applyFacialLayer(rig, locals, facial, layerTime, facialWeight);
     const blink = playing ? idleBlinkWeight(idleTime) : 0;
     if (outgoing && fadeDuration > 0) {
       const weight = Math.min(1, fadeElapsed / fadeDuration);
@@ -322,7 +380,13 @@ export function createRigAnimation({
       const mask = intersectSecondaryMasks(secondaryBoneMask(rig, outgoing.clip), secondaryBoneMask(rig, clip));
       transforms = composePose(
         rig,
-        secondary.apply(rig, blendLocalPose(from, to, weight, blended), mask, elapsed, secondaryBoneChains(rig, clip)),
+        secondary.apply(
+          rig,
+          overlay(blendLocalPose(from, to, weight, blended)),
+          mask,
+          elapsed,
+          secondaryBoneChains(rig, clip),
+        ),
       );
       if (weight < 0.5) playback = { clip: outgoing.clip.id, time: outgoing.time };
       if (faces) {
@@ -346,11 +410,34 @@ export function createRigAnimation({
       const locals = applyRootMotion(rig, sampleLocalPose(rig, clip, values, time, bindPose(rig).locals[0]), motion);
       transforms = composePose(
         rig,
-        secondary.apply(rig, locals, secondaryBoneMask(rig, clip), elapsed, secondaryBoneChains(rig, clip)),
+        secondary.apply(rig, overlay(locals), secondaryBoneMask(rig, clip), elapsed, secondaryBoneChains(rig, clip)),
       );
       morphs = faces
         ? sampleMergedMorphWeights(faces, [[clip, values, time, 1]], blink)
         : sampleMorphWeights(clip, values, time, blink);
+    }
+    if (facial?.clip.morphs) {
+      const source = sampleMorphWeights(facial.clip, facial.values, layerTime);
+      if (morphs) {
+        if (facial.body !== morphs) {
+          facial.body = morphs;
+          facial.merged = mergeClipMorphs([{ morphs }, facial.clip]);
+        }
+        const merged = facial.merged;
+        if (merged) {
+          merged.weights.fill(0);
+          for (const part of [morphs, source]) {
+            const map = merged.maps.get(part);
+            part.weights.forEach(
+              (value, i) => (merged.weights[map[i]] += value * (part === source ? facialWeight : 1)),
+            );
+          }
+          morphs = merged;
+        }
+      } else {
+        source.weights.forEach((value, i) => (source.weights[i] = value * facialWeight));
+        morphs = source;
+      }
     }
     // The bones the playing clips key (both during a crossfade) tell which characters stay still.
     const keyed = [clip.keyed_bones, ...(outgoing && fadeDuration > 0 ? [outgoing.clip.keyed_bones] : [])];
@@ -371,8 +458,16 @@ export function createRigAnimation({
     fadeElapsed = 0;
     fadeDuration = 0;
   }
+  // Abandons any pending facial layer download and restarts the layer's clock.
+  function cancelFacial() {
+    facialRequest++;
+    facialLoading = false;
+    facialTime = 0;
+  }
   function fail(failure, current) {
     if (current !== generation) return;
+    cancelFacial();
+    facial = null;
     cancel();
     playing = false;
     clip = null;
@@ -526,6 +621,7 @@ export function createRigAnimation({
       if (sequence) advanceSequence(elapsed);
       else time = (time + elapsed) % clip.duration;
       idleTime += elapsed;
+      facialTime += elapsed;
       last = now;
       elapsedForPose = elapsed;
       pose();
@@ -548,6 +644,9 @@ export function createRigAnimation({
     playing = false;
     loading = false;
     selected = null;
+    cancelFacial();
+    facial = null;
+    facialWeight = 1;
     clip = null;
     values = null;
     idle = null;
@@ -664,6 +763,7 @@ export function createRigAnimation({
     errorKey = null;
     const current = ++generation;
     selected = id;
+    cancelFacial();
     loading = true;
     changed();
     try {
@@ -715,8 +815,48 @@ export function createRigAnimation({
     suspendPhysics(true);
     pose();
   }
+  async function selectFacial(id) {
+    const rig = getRig();
+    if (!clip || loading || (id && !rig?.facial_layers?.some((entry) => entry.id === id))) return;
+    const request = ++facialRequest;
+    const current = generation;
+    facialLoading = !!id;
+    error = errorKey = null;
+    changed();
+    try {
+      // A new layer publication releases the previous layer's URLs. Serialize
+      // downloads within this slot independently of body sequence prefetch.
+      if (id) {
+        const download = pendingFace.then(() => (request === facialRequest ? loadEntry(rig, id, current) : null));
+        pendingFace = download.catch(() => undefined);
+        const entry = await download;
+        if (!entry || request !== facialRequest || current !== generation) return;
+        if (!entry.clip.additive || !Array.isArray(entry.clip.keyed_bones))
+          throw animationError('animation.rigMismatch');
+        facial = entry;
+      } else facial = null;
+      facialTime = 0;
+      pose();
+    } catch (failure) {
+      if (request === facialRequest) {
+        error = failure.message;
+        errorKey = failure.translationKey || null;
+      }
+    } finally {
+      if (request === facialRequest) {
+        facialLoading = false;
+        changed();
+      }
+    }
+  }
   return {
     snapshot,
+    selectFacial,
+    setFacialWeight(value) {
+      facialWeight = Math.max(0, Math.min(1, Number(value) || 0));
+      if (facial && !loading) pose();
+      changed();
+    },
     select,
     stop,
     rebind,
@@ -724,6 +864,7 @@ export function createRigAnimation({
     // Clips seek in clip seconds; sequences seek along their whole timeline.
     seek(value) {
       if (!clip || loading) return;
+      facialTime = Math.max(0, Number(value) || 0);
       if (sequence) {
         seekSequence(Number(value) || 0);
         return;

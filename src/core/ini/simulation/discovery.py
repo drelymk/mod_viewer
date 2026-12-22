@@ -167,7 +167,33 @@ def _key_cycle(machine, name, start, draw_vars):
     return changing, tuples
 
 
-def simulate_keys(sections, mod_globals=None):
+class _SimulatedToggles(dict):
+    """Keep draw evidence separate from the authored, editable key tuples."""
+
+    def __init__(self):
+        super().__init__()
+        self.helper_gates = {}
+
+
+def _helper_gates(machine, helpers, draw_vars, base):
+    """Find known flags initialized outside control branches in a draw helper."""
+    for helper in helpers:
+        body = machine.blocks[helper]
+        wrapper = ""
+        if len(body) == 1 and body[0]["t"] == "if" and len(body[0]["br"]) == 1:
+            guard = body[0]["cc"][0]
+            if (not guard.valid or not all(v.startswith("\\") for v in guard.reads)
+                    or guard.evaluate(base) in (0, UNKNOWN)):
+                continue
+            wrapper, body = body[0]["br"][0]
+        gates = {n["var"] for n in body if n["t"] == "set" and n["phase"] == "pre"
+                 and n["mode"] == "eval" and n["var"] in draw_vars
+                 and base.get(n["var"], UNKNOWN) is not UNKNOWN}
+        if gates:
+            yield helper, (gates, wrapper)
+
+
+def simulate_keys(sections, mod_globals=None, *, helper_gates=None):
     """Return ``{key section: outcome}``.
 
     Outcomes: ``("cycle", vars, tuples)``, ``("fixed",)`` for a key that only
@@ -200,6 +226,11 @@ def simulate_keys(sections, mod_globals=None):
 
     try:
         machine.slice(draw_vars)
+        # Only the first draw pass, before Present and key events, supplies
+        # helpers that may initialize visibility on every preview frame.
+        helpers = set()
+        if helper_gates is not None:
+            machine.draw_helpers = helpers
         base, volatile = machine.settle(machine.initial())
         if volatile:
             machine.havoc(volatile)
@@ -208,6 +239,9 @@ def simulate_keys(sections, mod_globals=None):
             base, _still = machine.settle(base)
     except Abort as error:
         return {name: ("undecided", str(error)) for name in keys}
+
+    if helper_gates is not None:
+        helper_gates.update(_helper_gates(machine, helpers, draw_vars, base))
 
     outcomes = {}
     for name in keys:
@@ -362,14 +396,14 @@ def discover_toggles(sections, var_prefix=None, source=None, canonical_vars=None
     static = extract_toggle_keys(sections, var_prefix=var_prefix, source=source,
                                  canonical_vars=canonical_vars)
     try:
-        outcomes = simulate_keys(sections, mod_globals)
+        result = _SimulatedToggles()
+        outcomes = simulate_keys(sections, mod_globals, helper_gates=result.helper_gates)
     except (RecursionError, ArithmeticError):
         # Excessive nesting or an unrepresentable expression proves no cycle.
         return static
     if not outcomes:
         return static
     canon = {str(key).casefold(): value for key, value in (canonical_vars or {}).items()}
-    result = {}
     for name in sections:
         if not name.casefold().startswith("key"):
             continue

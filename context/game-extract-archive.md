@@ -36,6 +36,11 @@
 - Rig: the one character mesh matching `rig_mesh` is the sole rig candidate (a face or accessory mesh can match more captured
   parts and would otherwise win with a smaller skeleton); zero or several are an error. Clips come from
   `animation_root`; props, spawn props, physics layers, shared layers and structural fallback are off.
+- Optional `facial_folders` are relative to that same indexed animation root. Only accept additive sequences with
+  a verified Skeleton and a character-local animation-frame reference. Read raw ACL deltas before reference
+  baking, remap authored rows through the Skeleton, and bind curves to proven companion mesh targets.
+  Keep `facial_layers` separate from absolute clips, including their catalog budget and blob lifetime.
+  Apply translation and scale locally and rotation in its declared local or mesh space after body crossfades.
 - Only profiles setting `allow_extra_chains: true` may omit entire Skeleton branches from playback only when every rig bone has a unique
   name match and the same parent name. Remap both file rows and authored tracks. The default keeps the leaf-only rule.
 - The same catalog scan traces sequence and montage discovery for every buildable character. The helper must

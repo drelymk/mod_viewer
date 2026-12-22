@@ -17,7 +17,8 @@ from app.mods.package_modules import standalone
 from app.mods.package_modules.models import DirectView
 from app.mods.package_view_cache import CACHE
 from core.games.registry import package_mod_profiles
-from core.mod_source import DirectoryModSource, is_archive_path
+from core.mod_source import ModSourceError, mod_source_for_path
+from core.package_mods.archive import stage_containers
 
 
 class PackageModPreview:
@@ -71,9 +72,18 @@ class PackageModPreview:
     def detect(self, folder_path):
         """Authorize first. A unique game profile wins, then try a standalone Unreal folder."""
         folder = self._access.mod_folder(folder_path)
-        if is_archive_path(folder) or not os.path.isdir(folder):
+        if not os.path.exists(folder):
             return None
-        source = DirectoryModSource(folder)
+        try:
+            source = mod_source_for_path(folder)
+        except ModSourceError:
+            return None  # The ordinary archive loader reports invalid sources.
+        if source.virtual:
+            source = stage_containers(source)
+            if source is None:
+                return None
+        elif not os.path.isdir(folder):
+            return None
         accepting = [profile for profile in package_mod_profiles()
                      if package_modules.resolve(profile.id, "package_index").detect(
                          source, profile.asset.package_mods)]
@@ -105,7 +115,7 @@ class PackageModPreview:
 
         try:
             if profile is None:
-                plan = standalone.plan_for(source, disabled_ini)
+                plan = replace(standalone.plan_for(source, disabled_ini), staging=source)
                 built = standalone.Preview(source).build(plan, character, cancel)
             else:
                 spec = profile.asset.package_mods
@@ -118,7 +128,7 @@ class PackageModPreview:
                 if chosen is None:
                     raise ValueError("Choose a character from this mod.")
                 builder = package_modules.resolve(profile.id, "model_build")
-                built = builder.build(replace(plan, auto_select=character is None), chosen,
+                built = builder.build(replace(plan, auto_select=character is None, staging=source), chosen,
                                       cancel=cancel, progress=progress)
             package_set = plan.package_set
             check_cancelled(cancel)
