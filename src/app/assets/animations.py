@@ -532,6 +532,30 @@ def _prop_textures(directory, prop):
     return result
 
 
+def _valid_entry(entry, directory):
+    """Whether a catalog entry has a usable id, name, duration and file."""
+    key, name, file, duration = entry.get("id"), entry.get("name"), entry.get("file"), entry.get("duration")
+    return bool(isinstance(key, str) and _ID.fullmatch(key)
+                and isinstance(name, str) and 1 <= len(name) <= 128
+                and type(duration) in (int, float) and math.isfinite(duration) and 0 < duration <= 3600
+                and isinstance(file, str) and paths.safe_asset_path(directory, file))
+
+
+def _facial_layers(raw, directory, entries):
+    """The manifest's valid facial layers by id; invalid ones are skipped."""
+    layers = raw.get("facial_layers") if raw else None
+    if not isinstance(layers, list) or len(layers) > 1024:
+        return {}
+    facial = {}
+    for layer in layers:
+        if (isinstance(layer, dict) and _valid_entry(layer, directory)
+                and layer["id"] not in entries and layer["id"] not in facial
+                and layer.get("additive") in ("local", "mesh")
+                and isinstance(layer.get("group"), str) and len(layer["group"]) <= 256):
+            facial[layer["id"]] = {k: layer[k] for k in ("id", "name", "group", "file", "duration", "additive")}
+    return facial
+
+
 def _release(session):
     for url in (*session["urls"], *session["face_urls"], *session["prop_urls"]):
         server.release_geometry(url)
@@ -663,14 +687,9 @@ class AnimationSessions:
         for entry in raw["clips"]:
             if not isinstance(entry, dict):
                 raise ValueError("Invalid animation catalog.")
-            key = entry.get("id")
-            name, file, duration = entry.get("name"), entry.get("file"), entry.get("duration")
-            if (not isinstance(key, str) or not _ID.fullmatch(key) or key in entries
-                    or not isinstance(name, str) or not 1 <= len(name) <= 128
-                    or type(duration) not in (int, float) or not math.isfinite(duration) or not 0 < duration <= 3600
-                    or not isinstance(file, str) or not paths.safe_asset_path(animation_dir, file)):
+            if not _valid_entry(entry, animation_dir) or entry["id"] in entries:
                 raise ValueError("Invalid animation catalog entry.")
-            entries[key] = dict(entry)
+            entries[entry["id"]] = dict(entry)
         return animation_dir, entries, raw
 
     def catalog(self, root, asset, rig, is_current, asset_type=None, *, original_root=None):
@@ -747,20 +766,7 @@ class AnimationSessions:
             sequences = _sequences(origin["sequences"] if origin else raw.get("sequences") if raw else None, entries)
             if not entries or not is_current():
                 return empty
-            facial = {}
-            layers = raw.get("facial_layers", []) if raw else []
-            if isinstance(layers, list) and len(layers) <= 1024:
-                for layer in layers:
-                    if not isinstance(layer, dict):
-                        continue
-                    key = layer.get("id")
-                    if (isinstance(key, str) and _ID.fullmatch(key) and key not in entries and key not in facial
-                            and layer.get("additive") in ("local", "mesh")
-                            and isinstance(layer.get("name"), str) and 0 < len(layer["name"]) <= 128
-                            and isinstance(layer.get("group"), str) and len(layer["group"]) <= 256
-                            and isinstance(layer.get("file"), str) and paths.safe_asset_path(animation_dir, layer["file"])
-                            and type(layer.get("duration")) in (float, int) and 0 < layer["duration"] <= 3600):
-                        facial[key] = {k: layer[k] for k in ("id", "name", "group", "file", "duration", "additive")}
+            facial = _facial_layers(raw, animation_dir, entries)
             token = uuid.uuid4().hex
             with self._lock:
                 if len(self._sessions) >= 32:
@@ -865,9 +871,8 @@ class AnimationSessions:
                 session = self._sessions.get(token) if isinstance(token, str) else None
                 if not session or not session["is_current"]():
                     raise ValueError("The animation preview is no longer active.")
-                entry = session["entries"].get(clip_id) if isinstance(clip_id, str) else None
                 facial = session["facial"].get(clip_id) if isinstance(clip_id, str) else None
-                entry = facial or entry
+                entry = facial or (session["entries"].get(clip_id) if isinstance(clip_id, str) else None)
                 if not entry:
                     raise ValueError("Choose an animation from the current Asset.")
             shared = entry.get("shared")
@@ -875,8 +880,10 @@ class AnimationSessions:
                 raw, data, morph_data = _read_shared_clip(shared, entry, session["rig"], session["directory"])
             else:
                 raw, data, morph_data = _read_clip(session["directory"], entry, session["rig"], full_validation=False)
+            # Bones the game leaves to runtime physics that this clip does not key.
+            keyed = animation_keys.bone_list(raw.get("keyed_bones"), raw["bone_count"])
             if facial and (raw.get("additive") != facial["additive"] or raw["version"] != 2
-                           or raw.get("root_motion") or animation_keys.bone_list(raw.get("keyed_bones"), raw["bone_count"]) is None):
+                           or raw.get("root_motion") or keyed is None):
                 raise ValueError("Invalid facial layer.")
             idle = _idle_face(session) if morph_data is None and not facial else None
             # A held facial expression gets the clip's own eye-closing shape as extra weight columns.
@@ -909,8 +916,6 @@ class AnimationSessions:
                     "data": {"url": url, "length": len(data)}}
             if facial:
                 clip["additive"] = facial["additive"]
-            # Bones the game leaves to runtime physics that this clip does not key.
-            keyed = animation_keys.bone_list(raw.get("keyed_bones"), raw["bone_count"])
             if keyed is not None:
                 # The viewer hides the characters whose skeleton the clip never moves.
                 clip["keyed_bones"] = keyed

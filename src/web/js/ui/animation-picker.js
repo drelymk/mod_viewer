@@ -6,7 +6,7 @@ import { t } from '../i18n/index.js';
 const SVG = 'http://www.w3.org/2000/svg';
 const PAGE = 8;
 
-export function svgIcon(href, className = '') {
+function svgIcon(href, className = '') {
   const svg = document.createElementNS(SVG, 'svg');
   svg.setAttribute('class', `ui-icon ${className}`.trim());
   svg.setAttribute('aria-hidden', 'true');

@@ -458,10 +458,15 @@ export function createRigAnimation({
     fadeElapsed = 0;
     fadeDuration = 0;
   }
-  function fail(failure, current) {
-    if (current !== generation) return;
+  // Abandons any pending facial layer download and restarts the layer's clock.
+  function cancelFacial() {
     facialRequest++;
     facialLoading = false;
+    facialTime = 0;
+  }
+  function fail(failure, current) {
+    if (current !== generation) return;
+    cancelFacial();
     facial = null;
     cancel();
     playing = false;
@@ -639,11 +644,9 @@ export function createRigAnimation({
     playing = false;
     loading = false;
     selected = null;
-    facialRequest++;
-    facialLoading = false;
+    cancelFacial();
     facial = null;
     facialWeight = 1;
-    facialTime = 0;
     clip = null;
     values = null;
     idle = null;
@@ -760,9 +763,7 @@ export function createRigAnimation({
     errorKey = null;
     const current = ++generation;
     selected = id;
-    facialRequest++;
-    facialLoading = false;
-    facialTime = 0;
+    cancelFacial();
     loading = true;
     changed();
     try {

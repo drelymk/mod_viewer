@@ -1094,7 +1094,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     palette_by_component = dict(zip(proven, palettes))
     morph_meshes = {}
     companions = adopt_companions(client, captured, mesh, mesh_package, set(proven), character_root, cancel, layout,
-                                  morph_meshes=morph_meshes if layout.facial_folders else None)
+                                  morph_meshes=morph_meshes)
     for index, (_package, palette) in companions.items():
         palette_by_component[index] = palette
     proven = sorted(palette_by_component)
