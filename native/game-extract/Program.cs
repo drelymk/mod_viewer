@@ -291,9 +291,14 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
                     Enum.TryParse<EGame>(engine, out var game) && Enum.IsDefined(game) => game,
                 _ => throw new InvalidDataException()
             };
-            layout = layout with { Configured = true, Version = version, ArchiveSubset = files,
+            layout = layout with
+            {
+                Configured = true,
+                Version = version,
+                ArchiveSubset = files,
                 Mappings = Contract.Mappings(request),
-                ReadContainerSoftReferences = (bool?)request["readContainerSoftReferences"] ?? true };
+                ReadContainerSoftReferences = (bool?)request["readContainerSoftReferences"] ?? true
+            };
             await Mount();
             return new { count = packages.Length };
         }
