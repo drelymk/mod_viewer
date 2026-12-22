@@ -77,7 +77,7 @@ class DirectPreview:
             "metadata": {
                 "source_kind": "game_package", "source_read_only": True, "mesh_names": {},
                 "game": {"id": plan.game, "runtime": "asset", "texture_api": plan.asset_type.lower(),
-                         "confidence": "authoritative"},
+                         "confidence": "unknown" if plan.game == "unknown" else "authoritative"},
                 "asset": {"type": plan.asset_type, "rig_session": self._rig_token},
                 "material_profiles": deepcopy(scene.profiles),
             },

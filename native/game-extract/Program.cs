@@ -100,7 +100,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
     private DefaultFileProvider? provider;
     private readonly Dictionary<string, DefaultFileProvider> tiers = new(StringComparer.Ordinal);
     private string[] packages = [];
-    // NTE package mods: unencrypted containers mounted above every game archive (view-only).
+    // Package mods: unencrypted containers mounted above every game archive (view-only).
     private const long TopReadOrder = 1_000_000;
     private string[] overlay = [];
     private readonly List<IoStoreReader> overlays = [];
@@ -132,6 +132,16 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         var mounted = await Open(layout, layout.Root, userKeys);
         try { MountOverlay(mounted); }
         catch { mounted.Dispose(); throw; }
+        if (layout.RealPrefix.Length == 0)
+        {
+            var roots = mounted.Files.Values.Where(file => file.IsUePackage)
+                .Select(file => file.PathWithoutExtension.Split('/'))
+                .Where(parts => parts.Length >= 3 && parts[1].Equals("Content", StringComparison.OrdinalIgnoreCase)
+                    && !parts[0].Equals("Engine", StringComparison.OrdinalIgnoreCase))
+                .Select(parts => parts[0] + "/Content/").Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+            if (roots.Length != 1) { mounted.Dispose(); throw new InvalidDataException(); }
+            layout = layout with { RealPrefix = roots[0] };
+        }
         packages = mounted.Files.Values.Where(file => file.IsUePackage)
             .Select(file => file.PathWithoutExtension).Where(path => path.StartsWith(layout.RealPrefix, StringComparison.OrdinalIgnoreCase))
             .Select(layout.Virtual).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -147,14 +157,21 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
     private static async Task<DefaultFileProvider> Open(GameLayout layout, string directory,
         List<KeyValuePair<FGuid, FAesKey>>? userKeys)
     {
-        var keyPairs = layout.UserKey ? userKeys ?? throw new InvalidDataException() : LoadKeys();
-        var main = keyPairs[0].Value;
+        var standalone = layout.Folders is null && layout.ArchiveSubset is not null;
+        List<KeyValuePair<FGuid, FAesKey>> keyPairs = standalone ? [] : layout.UserKey ? userKeys ?? throw new InvalidDataException() : LoadKeys();
+        var main = keyPairs.FirstOrDefault().Value;
         // NTE: base archives sit directly in Paks (subfolders there hold user mods, never mounted) and
         // live patches in PatchPaks beside it. An archive game names its folders below the game root;
         // the first must exist, the others are optional (downloaded content may be absent).
         if (layout.Folders is { Length: > 0 } folders && !Directory.Exists(Contract.Folder(directory, folders[0])))
             throw new DirectoryNotFoundException();
-        var mounted = layout.Folders is { Length: > 0 } archiveFolders
+        var mounted = standalone
+            ? new ArchiveProvider(new DirectoryInfo(directory), [], SearchOption.TopDirectoryOnly,
+                new VersionContainer(layout.Version, optionOverrides: new Dictionary<string, bool>
+                {
+                    ["IoStore.ReadContainerSoftReferences"] = layout.ReadContainerSoftReferences
+                }), layout.ArchiveSubset, false)
+            : layout.Folders is { Length: > 0 } archiveFolders
             ? new ArchiveProvider(new DirectoryInfo(Contract.Folder(directory, archiveFolders[0])),
                 archiveFolders.Skip(1).Select(folder => new DirectoryInfo(Contract.Folder(directory, folder))).Where(folder => folder.Exists).ToArray(),
                 layout.Recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly,
@@ -172,6 +189,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         {
             if (layout.Mappings is not null)
                 mounted.MappingsContainer = new CUE4Parse.MappingsProvider.Usmap.FileUsmapTypeMappingsProvider(layout.Mappings);
+            if (standalone) ((ArchiveProvider)mounted).UseEngineScripts();
             mounted.Initialize();
             await mounted.SubmitKeysAsync(keyPairs);
             await mounted.MountAsync();
@@ -250,19 +268,48 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             userKeys = Contract.UserKeys(request, layout.Game == "archive");
             return new { ok = true };
         }
+        if (operation == "standalone")
+        {
+            if (layout.Configured || provider is not null) throw new InvalidDataException();
+            var files = request["files"]?.ToObject<string[]>();
+            if (files is null || files.Length is < 1 or > 64) throw new InvalidDataException();
+            foreach (var file in files)
+            {
+                if (!Path.IsPathFullyQualified(file) || !Path.GetFullPath(file).StartsWith(
+                    Path.TrimEndingDirectorySeparator(Path.GetFullPath(layout.Root)) + Path.DirectorySeparatorChar,
+                    StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
+                if (file.EndsWith(".utoc", StringComparison.OrdinalIgnoreCase)) Contract.Container(file);
+                else if (!file.EndsWith(".pak", StringComparison.OrdinalIgnoreCase) || !File.Exists(file)
+                    || File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException();
+            }
+            var version = (string?)request["engine"] switch
+            {
+                "ue4" => EGame.GAME_UE4_LATEST,
+                "ue5" => EGame.GAME_UE5_LATEST,
+                "ue54" => EGame.GAME_UE5_4,
+                string engine when engine.StartsWith("GAME_", StringComparison.Ordinal) &&
+                    Enum.TryParse<EGame>(engine, out var game) && Enum.IsDefined(game) => game,
+                _ => throw new InvalidDataException()
+            };
+            layout = layout with { Configured = true, Version = version, ArchiveSubset = files,
+                Mappings = Contract.Mappings(request),
+                ReadContainerSoftReferences = (bool?)request["readContainerSoftReferences"] ?? true };
+            await Mount();
+            return new { count = packages.Length };
+        }
         if (operation == "overlay")
         {
             // Accepted once, after the key and before mounting, and only for the user-keyed game.
-            if (layout.Game != "nte" || userKeys is null || overlay.Length > 0 || provider is not null) throw new InvalidDataException();
+            if (!layout.UserKey || userKeys is null || overlay.Length > 0 || provider is not null) throw new InvalidDataException();
             var containers = request["containers"]?.ToObject<string[]>();
             if (containers is null || containers.Length is < 1 or > 32) throw new InvalidDataException();
             overlay = containers.Select(Contract.Container).ToArray();
             return new { ok = true };
         }
-        if (operation == "previewMesh" && layout.Game == "nte")
+        if (operation == "previewMesh" && layout.UserKey)
         {
             await Mount();
-            return PreviewMesh(Contract.Package((string?)request["path"]));
+            return PreviewMesh(Contract.Package((string?)request["path"]), request["materials"]?.ToObject<string[]>() ?? []);
         }
         if (operation == "archiveUsage" && layout.TraceArchives && provider is ArchiveProvider traced)
             return new { archives = traced.UsedArchives(layout.Root, (bool?)request["reset"] ?? false), mounted = traced.MountedVfs.Count };
@@ -310,8 +357,9 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
     private object Search(JObject request)
     {
         var kind = (string?)request["type"];
-        if (kind is not ("SkeletalMesh" or "AnimSequence" or "AnimMontage" or "AnimBlueprintGeneratedClass")) throw new InvalidDataException();
-        var prefix = Contract.Package((string?)request["under"]) + "/";
+        if (kind is not ("StaticMesh" or "SkeletalMesh" or "AnimSequence" or "AnimMontage" or "AnimBlueprintGeneratedClass")) throw new InvalidDataException();
+        var prefix = (string?)request["under"] == "Client/Content" && layout.ArchiveSubset is not null
+            ? Contract.VirtualPrefix : Contract.Package((string?)request["under"]) + "/";
         var recursive = (bool?)request["recursive"] ?? true;
         var terms = ((string?)request["query"] ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var candidates = packages.Where(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
@@ -409,7 +457,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
     }
 
     // Single-owner session. The client consumes this buffer before issuing another request.
-    private object PreviewMesh(string path)
+    private object PreviewMesh(string path, string[] materials)
     {
         var package = Load(path);
         var mesh = Enumerable.Range(0, package.ExportsLazy.Length).Where(i => TopLevel(Resolve(package, i)))
@@ -417,11 +465,33 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         Contract.Segment(mesh.Name);
         var resolved = Contract.Package(layout.Virtual(new SkinnedAssetExporter(mesh).PackagePath));
         if (!resolved.Equals(path, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
+        if (materials.Length > 4096 || materials.Any(name => name.Length > 1024) || mesh.Materials.Length > 4096)
+            throw new InvalidDataException();
+        var candidates = materials.Distinct().ToLookup(name => FPackageId.FromName(name.Split('/')[^1]).id);
+        var paths = materials.Distinct().Where(name => name.StartsWith(Contract.VirtualPrefix, StringComparison.Ordinal))
+            .ToDictionary(name => name, name => FPackageId.FromName("/Game/" + name[Contract.VirtualPrefix.Length..]));
+        string? OriginalMaterial(FPackageIndex? slot)
+        {
+            if (slot is not { IsImport: true } || package is not IoPackage io ||
+                io.ImportedPublicExportHashes is not { } hashes) return null;
+            var number = -(long)slot.Index - 1;
+            if (number >= io.ImportMap.Length) return null;
+            var import = io.ImportMap[number];
+            if (!import.IsPackageImport) return null;
+            var index = import.AsPackageImportRef.ImportedPublicExportHashIndex;
+            if (index >= hashes.Length) return null;
+            var packageIndex = import.AsPackageImportRef.ImportedPackageIndex;
+            var matches = candidates[hashes[index]].Where(name =>
+                !paths.TryGetValue(name, out var id) ||
+                (packageIndex < io.ImportedPackageIds.Length && id.Equals(io.ImportedPackageIds[packageIndex])))
+                .Take(2).ToArray();
+            return matches.Length == 1 ? matches[0] : null;
+        }
         mesh.PopulateMorphTargetVerticesData();
         var options = new ExportOptions(exportMaterials: false, exportMorphTargets: true);
         using var dto = new SkeletalMeshDto(mesh, options.MeshQuality, options.NaniteMeshFormat, true);
         var level = dto.LODs.First();
-        if (level.Vertices.Length is < 1 or > 250000 || level.Indices.Length is < 3 or > 1500000 ||
+        if (level.Vertices.Length is < 1 or > 500000 || level.Indices.Length is < 3 or > 3000000 ||
             dto.Bones.Length is < 1 or > 4096 || level.Sections.Length is < 1 or > 4096 ||
             level.ExtraUvs.Length > 15 || level.Vertices.Length * (level.ExtraUvs.Length + 1) > 1000000)
             throw new InvalidDataException();
@@ -485,6 +555,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
                 influences++;
             }
         }
+        if (writer.BaseStream.Position > 64 * 1024 * 1024) throw new InvalidDataException();
         var morphs = new List<object>();
         foreach (var reference in dto.MorphTargets ?? [])
         {
@@ -512,6 +583,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             channels = level.ExtraUvs.Length + 1,
             indices = level.Indices.Length,
             sections = level.Sections.Length,
+            materialImports = mesh.Materials.Select(OriginalMaterial).ToArray(),
             bones = dto.Bones.Select(b => b.Name).ToArray(),
             influences,
             morphs
@@ -655,6 +727,15 @@ internal static class Contract
         if (readSoftReferences is not null && readSoftReferences.Type != JTokenType.Boolean) throw new InvalidDataException();
         var trace = request["traceArchives"];
         if (trace is not null && trace.Type != JTokenType.Boolean) throw new InvalidDataException();
+        var mappings = Mappings(request);
+        var recursive = recursion.All(value => value);
+        var subset = ArchiveProvider.ParseSubset(root, folders, recursion, request["archiveSubset"]);
+        return new GameLayout("archive", root, mappings, version, content + "/", folders, recursive,
+            ReadContainerSoftReferences: (bool?)readSoftReferences ?? true, ArchiveSubset: subset, TraceArchives: (bool?)trace ?? false);
+    }
+
+    public static string? Mappings(JObject request)
+    {
         string? mappings = null;
         if (request["mappings"] is { Type: not JTokenType.Null } value)
         {
@@ -662,10 +743,7 @@ internal static class Contract
             if (mappings is null || !Path.IsPathFullyQualified(mappings) || !mappings.EndsWith(".usmap", StringComparison.OrdinalIgnoreCase)
                 || !File.Exists(mappings)) throw new InvalidDataException();
         }
-        var recursive = recursion.All(value => value);
-        var subset = ArchiveProvider.ParseSubset(root, folders, recursion, request["archiveSubset"]);
-        return new GameLayout("archive", root, mappings, version, content + "/", folders, recursive,
-            ReadContainerSoftReferences: (bool?)readSoftReferences ?? true, ArchiveSubset: subset, TraceArchives: (bool?)trace ?? false);
+        return mappings;
     }
 
     public static string Destination(string root, string? value)

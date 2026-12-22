@@ -68,7 +68,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
 
 
 class _PackageView:
-    """View-only builds of mod containers laid over the game archives (see ``app.mods.package_modules``)."""
+    """View-only builds of mod containers with optional linked Assets (see ``app.mods.package_modules``)."""
 
     player_roots = nte_assets.PLAYER_ROOTS
 
@@ -84,24 +84,13 @@ class _PackageView:
 
     @staticmethod
     def signature(source, cancel):
-        """What the base archives and the helper are, so a cached build never outlives an update."""
-        content = nte_runtime.find_content(source["path"])
-        archives = []
-        for folder in nte_runtime.PATHS["archive_dirs"]:
-            directory = content / folder
-            if directory.is_dir():
-                for file in sorted(directory.iterdir()):
-                    if file.is_file():
-                        info = file.stat()
-                        archives.append([folder, file.name, info.st_size, info.st_mtime_ns])
         manifest = runtime.ensure_runtime(cancel).parent / "runtime.json"
-        return {"archives": archives, "helper": hashlib.sha256(manifest.read_bytes()).hexdigest()}
+        return hashlib.sha256(manifest.read_bytes()).hexdigest()
 
     @staticmethod
     def open_client(source, containers, work, cancel):
-        """A helper session with the mod *containers* (absolute ``.utoc`` paths) mounted above the base game."""
-        return nte_runtime.Client(runtime.ensure_runtime(cancel), source["path"], source["mappings"], source["key"],
-                                  work, cancel, overlay=containers)
+        from app.mods.package_modules.standalone import open_mod
+        return open_mod(source, containers, work, cancel, "GAME_NevernessToEverness")
 
     @staticmethod
     def build(client, character, assets_root, originals_roots, cancel, progress):

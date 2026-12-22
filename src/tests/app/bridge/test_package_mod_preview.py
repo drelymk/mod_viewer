@@ -34,6 +34,29 @@ class _Preview:
         return {"metadata": {}}
 
 
+@pytest.mark.parametrize("options, expected", [
+    ({"version": 13}, "version 13"),
+    ({"flags": 10}, "Encrypted"),
+    ({"cas": False}, "missing matching .ucas"),
+    ({"truncate": 5}, "truncated"),
+    ({}, "no .uasset"),
+])
+def test_unreadable_package_returns_specific_error(tmp_path, options, expected):
+    write_container(tmp_path, "sample", ["Game/Content/Data.bin"], **options)
+    subject = PackageModPreview(_Access(), _Preview())
+    error = subject.load_if_package(str(tmp_path))["error"]
+    assert "sample.utoc" in error and expected.lower() in error.lower()
+
+
+def test_missing_index_reports_companion_until_ini_takes_precedence(tmp_path):
+    (tmp_path / "sample.ucas").touch()
+    (tmp_path / "sample.pak").touch()
+    subject = PackageModPreview(_Access(), _Preview())
+    assert "Missing matching .utoc" in subject.load_if_package(str(tmp_path))["error"]
+    (tmp_path / "mod.ini").touch()
+    assert subject.load_if_package(str(tmp_path)) is None
+
+
 def test_only_container_only_folders_take_the_package_path(tmp_path, monkeypatch):
     # No registered Asset Folder: nothing links, whatever the machine has configured.
     monkeypatch.setattr(extraction_source.asset_folders, "load_registry", lambda: [])

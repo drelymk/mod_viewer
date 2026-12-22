@@ -31,7 +31,7 @@ _ASSET_KEYS = frozenset({
     "extraction", "extraction_paths", "extraction_materials", "unreal_archive",
     "capture", "add_fields", "folder_fields", "settings_fields", "package_mods", "notes",
     *ASSET_CAPABILITIES})
-_PACKAGE_MOD_KEYS = frozenset({"content_root", "notes"})
+_PACKAGE_MOD_KEYS = frozenset({"content_root", "requires_mappings", "notes"})
 _CONTENT_ROOT_RE = re.compile(r"[A-Za-z0-9_]+/Content/")
 
 
@@ -40,6 +40,7 @@ class PackageModSpec:
     """How a game's archive-container mods name their packages."""
 
     content_root: str  # container path prefix of the game's own packages, e.g. "XX/Content/"
+    requires_mappings: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -78,7 +79,10 @@ def _parse_package_mods(value, source, layout, extraction):
     root = _required(mods, source, "content_root")
     if not isinstance(root, str) or not _CONTENT_ROOT_RE.fullmatch(root):
         _fail(source, f"{path}.content_root", "must match ^[A-Za-z0-9_]+/Content/$")
-    return PackageModSpec(content_root=root)
+    required = mods.get("requires_mappings", False)
+    if not isinstance(required, bool):
+        _fail(source, f"{path}.requires_mappings", "must be a boolean")
+    return PackageModSpec(content_root=root, requires_mappings=required)
 
 
 def parse_asset(value, source):

@@ -8,6 +8,8 @@ the profile asks for one) are a per-game source saved with the Asset Folder. Cha
 cached per installation and copied to each Asset Folder's index for the picker.
 """
 
+import hashlib
+
 from app.assets.index.index import MAX_CHARACTER_MESHES
 from app.settings import game_folders
 from core.games.registry import extraction_profile
@@ -43,6 +45,10 @@ class Adapter:
     def label(self):
         return self._profile.label
 
+    @property
+    def package_view(self):
+        return ArchivePreview(self)
+
     def validate_folder(self, folder):
         return archive_runtime.find_root(folder, self.spec, self.label)
 
@@ -72,7 +78,7 @@ class Adapter:
         if "key_manifest" in self._profile.asset.folder_fields and not manifest:
             raise ValueError("Choose the game's AES key file through the native picker first.")
         return archive_runtime.Client(runtime.ensure_runtime(cancel), source["path"], self.spec, self.label,
-                                      source["key"], source.get("mappings"), work, cancel, key_manifest=manifest)
+                                      source.get("key"), source.get("mappings"), work, cancel, key_manifest=manifest)
 
     def indexed_characters(self, source, work, cancel):
         return archive_index.ensure(self, source, work, cancel)["characters"]
@@ -168,3 +174,35 @@ class Adapter:
         if fingerprint is not None:
             archive_index.verify_source(self, client, fingerprint)
         return result
+
+
+class ArchivePreview:
+    def __init__(self, adapter):
+        self.adapter = adapter
+        self.player_roots = adapter.spec.character_roots
+
+    def signature(self, source, cancel):
+        manifest = runtime.ensure_runtime(cancel).parent / "runtime.json"
+        return {"layout": repr(self.adapter.spec), "helper": hashlib.sha256(manifest.read_bytes()).hexdigest()}
+
+    def open_client(self, source, containers, work, cancel):
+        from app.mods.package_modules.standalone import open_mod
+        spec = self.adapter.spec
+        return open_mod(source, containers, work, cancel, spec.engine, spec.read_container_soft_references)
+
+    @staticmethod
+    def direct_current(rig):
+        from .nte_direct_rig import libraries_current
+        return libraries_current(rig)
+
+    def preview_state(self, client, character, cancel):
+        spec = self.adapter.spec
+        return archive_assets.AssetState(client, character, cancel, self.adapter.EXTRACTION,
+                                         spec.base_color_parameter, spec.opacity_scalar)
+
+    def direct(self, client, plan, character, job):
+        from .nte_direct import preview
+        preview(client, plan, character, job, assets=self)
+
+    def character_meshes(self, client, character):
+        return self.adapter.character_meshes(client, character)

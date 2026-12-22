@@ -191,6 +191,8 @@ def test_build_asset_writes_proven_components_with_shared_texture(tmp_path, monk
     assert metadata["vb0_hash"] == vb0 and metadata["source"] == {
         "game": "nte", "character": "synthetic_char", "mesh": MESH}
     first, second, third = metadata["components"]
+    assert [component["unreal"] for component in metadata["components"]] == [
+        {"material": material, "textures": {"BaseColor": shared}} for material in materials]
     # Translucent sections are drawn; their blend mode and the material's own opacity go to Opacity.json.
     assert all("blend_mode" not in item and "opacity" not in item for item in (first, second, third))
     sidecar = json.loads((payload / "Opacity.json").read_text(encoding="utf-8"))
@@ -305,3 +307,70 @@ def test_list_characters_across_player_roots(tmp_path):
     ]
     with pytest.raises(ValueError, match="more than one game folder"):
         nte_assets.build_asset(client, "twice", tmp_path / "asset", threading.Event())
+
+
+def test_extracted_packages_drive_offline_replacements(tmp_path, monkeypatch):
+    from app.assets.game_extract import nte_direct
+    from app.assets.game_extract.package_original import Original
+    from app.mods.package_modules import extraction_source
+    from app.mods.package_modules.models import PackageContainer, PackageSet
+
+    _, payload, material_paths, shared, _ = _build(tmp_path, monkeypatch)
+    metadata = next(payload.glob("*/Metadata.json"))
+    relative = metadata.relative_to(tmp_path).as_posix()
+    record = {"path": payload.name, "geometry": [{"hash": metadata.parent.name, "metadata": relative}]}
+    catalog = {"assets": [record]}
+    monkeypatch.setattr(extraction_source, "_asset_folders", lambda _: [(str(tmp_path), catalog)])
+    monkeypatch.setattr(extraction_source.asset_index, "load_index", lambda *_: catalog)
+    other = "Client/Content/Another/tex_shared"
+    override = "Client/Content/Alternate/tex"
+    rows, _, _ = _rows()
+    rows[material_paths[0]] = _material(TRANSLUCENT, override, opacity=0.4)
+    cancel = threading.Event()
+
+    imports = [material_paths[1], material_paths[0], None]
+
+    class Client(FakeClient):
+        def preview_mesh(self, package, *, materials):
+            assert package == MESH and set(material_paths) <= set(materials)
+            return dict(_mesh(), material_imports=[name if name in materials else None for name in imports])
+
+    def load(packages):
+        container = PackageContainer("bundle", None, None, True, packages)
+        plan = extraction_source.ExtractionSourceLink().link(PackageSet((container,), ()), "nte")
+        linked = plan.characters[0].asset
+        assert linked
+        original = Original(linked, "nte", cancel)
+        state = nte_assets.preview_state(Client(tmp_path / "preview", rows, {}, {}), "synthetic_char", cancel)
+        _, entries, _, _, textures = nte_direct._geometry(
+            state, plan, [MESH] if MESH in packages else [], original, [])
+        return entries, textures, original
+
+    # The unchanged mesh can receive a texture-only mod. Same filename in another folder has no effect.
+    _, textures, original = load((other, CHARACTER + "/Unrelated"))
+    assert set(textures) == set(original.textures) and len(textures) == 1
+    _, textures, _ = load((shared.upper(), other))
+    assert list(textures) == [shared.upper()] and len(textures[shared.upper()]) == 3
+    entries, textures, _ = load((material_paths[0], override, shared))
+    assert len(textures[override]) == 1 and len(textures[shared]) == 2
+    assert entries[textures[override][0]]["opacity"] == 0.4
+
+    # The mod changes slot order and omits the original materials. A missing import stays unbound.
+    rows[MESH][0]["SkeletalMaterials"] = [{"Material": None}] * 3
+    entries, textures, _ = load((MESH, shared))
+    assert len(entries) == 3 and len(textures[shared]) == 2
+
+    # A verified import of a fully clipped material must not become an opaque untextured layer.
+    report_file = payload / "extraction_report.json"
+    report = json.loads(report_file.read_text(encoding="utf-8"))
+    masked = CHARACTER + "/mask"
+    imports[2] = masked
+    skipped = dict(mesh=MESH, material=masked, reason=archive_assets.FULLY_MASKED)
+    report["skipped_sections"] = [skipped]
+    report_file.write_text(json.dumps(report), encoding="utf-8")
+    entries, textures, _ = load((MESH, shared))
+    assert len(entries) == 2 and set(entries) == set(textures[shared])
+    assert len(load((MESH, masked))[0]) == 3
+    skipped["base_color"] = override
+    report_file.write_text(json.dumps(report), encoding="utf-8")
+    assert len(load((MESH, override))[0]) == 3

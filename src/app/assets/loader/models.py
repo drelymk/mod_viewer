@@ -57,6 +57,7 @@ class AssetMeshPart:
     # The game's see-through mask of a masked part: a texture ({"uri", "offset", "width"}; not a texture role)
     # or the diffuse alpha ({"source": "diffuse_alpha", "offset", "width"}).
     translucent_mask: dict | None = None
+    unreal: dict | None = None
 
     @property
     def asset_source(self):

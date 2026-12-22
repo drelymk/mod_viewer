@@ -1,11 +1,12 @@
 """Exercise both model builders through the same profile slot and authorized package route."""
 
 from dataclasses import replace
+import struct
 import threading
 
 import pytest
 
-from app.assets.game_extract import nte, nte_layout
+from app.assets.game_extract import nte, nte_layout, nte_preview_mesh
 from app.bridge.asset_preview import AssetPreview
 from app.bridge.package_mod_preview import PackageModPreview
 from app.mods.package_modules import direct_overlay, extraction_source
@@ -16,16 +17,25 @@ from tests.support.package_mods import package_profile, write_container
 from .test_package_mod_preview import _Access
 
 
+def test_dense_direct_preview_within_buffer_budget():
+    vertices, indices = 250_002, 1_500_003
+    descriptor = dict(version=1, package=MESH, name="Mesh", level=0, vertices=vertices, channels=1,
+                      indices=indices, sections=1, bones=["Root"], influences=1, morphs=[])
+    data = bytes(vertices * 32 + indices * 4) + struct.pack("<iii10fHIf", 0, indices, -1, *([0.] * 10), 0, 0, 1.)
+    mesh = nte_preview_mesh.decode(MESH, descriptor, data)
+    assert len(mesh["positions"]) == vertices and mesh["sections"] == [(0, indices)]
+
+
 @pytest.fixture
 def package(tmp_path, monkeypatch):
-    mapping = tmp_path / "mapping"
-    mapping.write_bytes(b"fixture")
     folder = tmp_path / "package"
     write_container(folder, "bundle", ["HT/Content/Characters/Player/synthetic_char/synthetic_skin.uasset",
                                        "HT/Content/Characters/Player/shared/material.uasset"])
     monkeypatch.setattr(extraction_source.asset_folders, "load_registry", lambda: [])
-    monkeypatch.setattr(game_folders, "load_game_source",
-                        lambda _: dict(path=str(tmp_path), mappings=str(mapping), key="fixture"))
+    monkeypatch.setattr(game_folders, "load_game_source", lambda *_: pytest.fail("Unexpected game access"))
+    mappings = tmp_path / "sample.usmap"
+    mappings.write_bytes(b"\xc4\x30data")
+    monkeypatch.setattr(game_folders, "load_mappings", lambda kind: str(mappings) if kind == "NTE" else None)
     monkeypatch.setattr(nte.package_view, "signature", lambda *_: {})
     monkeypatch.setattr(nte_layout, "LAYOUT", replace(nte_layout.LAYOUT, physics_bones=lambda *args: None))
     monkeypatch.setattr(direct_overlay, "CACHE", direct_overlay.SceneCache())
@@ -36,6 +46,8 @@ def package(tmp_path, monkeypatch):
 
     class Client(FakeClient):
         def preview_mesh(self, package):
+            if package == CHARACTER + "/Unreadable":
+                raise ValueError("Invalid preview")
             assert package == MESH
             mesh = _mesh()
             mesh["bones"] = [dict(name=f"Bone{i}", parent=i - 1, translation=[0., 0., 0.],
@@ -54,6 +66,7 @@ def package(tmp_path, monkeypatch):
             self.files = {file.suffix for file in self.work.rglob("*") if file.is_file()}
 
     def mount(source, containers, work, cancel):
+        assert source == {"path": str(folder), "mappings": str(mappings.resolve())}
         client = Client(work, rows, {texture: (bytes(8), dict(format="PF_DXT1", width=4, height=4, srgb=True))},
                         {CHARACTER: [MESH]})
         opened.append(client)
@@ -76,6 +89,24 @@ def package(tmp_path, monkeypatch):
     finally:
         gate.set()
         preview.clear_loaded_model()
+
+
+def test_unreadable_mesh_warns_in_partial_preview(package, monkeypatch):
+    from app.assets.game_extract import nte_direct
+
+    preview, folder, _, gate = package
+    gate.set()
+    select = nte_direct._characters
+
+    def with_unreadable(*args):
+        chosen, choices, packages = select(*args)
+        return chosen, choices, [*packages, CHARACTER + "/Unreadable"]
+
+    monkeypatch.setattr(nte_direct, "_characters", with_unreadable)
+    payload = preview.load_if_package(folder)
+    assert payload["meshes"]
+    warnings = payload["metadata"]["package_mod"]["warnings"]
+    assert any(w["code"] == "mesh_error" and "Unreadable" in w["message"] for w in warnings)
 
 
 @pytest.mark.parametrize("has_empty_library", [False, True])
@@ -110,6 +141,13 @@ def test_direct_geometry_texture_rig_then_cached_reopen(package, has_empty_libra
     assert not server._lookup_texture(previous.token, "0")
     assert not preview.clear_loaded_model(status["session"])
     assert "error" in preview.status(status["session"], 0)
+
+    (tmp_path / "sample.usmap").write_bytes(b"\xc4\x30next")
+    assert preview.load_if_package(folder)["meshes"]
+    assert len(opened) == 2
+    monkeypatch.setattr(game_folders, "load_mappings", lambda _: None)
+    assert ".usmap" in preview.load_if_package(folder)["error"]
+    assert len(opened) == 2
 
 
 def test_cancel_before_texture_completion_never_admits_cache_or_updates_replacement(package):
@@ -158,3 +196,108 @@ def test_cache_respects_display_pin_byte_and_entry_limits():
     owner.set()
     cache.put(8, bytes(950), threading.Event())
     assert set(cache._entries) == {8}
+
+@pytest.mark.parametrize("kind, engine", [("pak", "ue5"), ("iostore", "GAME_UE4_26"), ("iostore", "ue4")])
+def test_standalone_preview_uses_only_discovered_mesh_choices(tmp_path, monkeypatch, kind, engine):
+    from app.mods.package_modules import standalone
+
+    folder = tmp_path / "bundle"
+    folder.mkdir()
+    if kind == "pak":
+        (folder / "sample.pak").write_bytes(b"fixture")
+    else:
+        write_container(folder, "sample", ["Shape.uasset"], mount="../../../Project/Content/Items/", version=2)
+    choices = ["Client/Content/Items/Shape", "Client/Content/Items/Second"]
+    opened = []
+    probes = []
+
+    class Client:
+        def __init__(self, root, files, work, cancel):
+            assert root == folder.resolve()
+            assert len(files) == 1 and files[0].endswith(".pak" if kind == "pak" else ".utoc")
+            self.work = work
+
+        def discover(self, candidate):
+            probes.append(candidate)
+            if candidate != engine:
+                raise ValueError("Unsupported layout")
+            return choices
+
+        def preview_mesh(self, package):
+            opened.append(package)
+            return dict(_mesh(), static=True)
+
+        def export(self, *args):
+            raise ValueError("No external materials")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(standalone, "Client", Client)
+    access = _Access()
+    preview = PackageModPreview(access, AssetPreview(access))
+    try:
+        result = preview.load_if_package(str(folder))
+        assert "error" not in result, result.get("error")
+        assert probes[-1] == engine and len(set(probes)) == len(probes) > 1
+        assert result["geometry"] and len(result["meshes"]) == 3
+        info = result["metadata"]["package_mod"]
+        assert info["profile"] == "unknown" and info["character"] == choices[0]
+        assert [c["id"] for c in info["characters"]] == choices
+        assert "error" in preview.load_character(str(folder), "../outside")
+        result = preview.load_character(str(folder), choices[1])
+        assert result["metadata"]["package_mod"]["character"] == choices[1]
+        assert opened == choices
+        (folder / "regular.ini").touch()
+        assert preview.load_if_package(str(folder)) is None
+    finally:
+        preview.clear_loaded_model()
+
+
+def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monkeypatch):
+    from app.assets.game_extract import backends, unreal_archive
+    from core.games.registry import game_profile
+
+    profile = game_profile("silver_palace")
+    adapter = backends.require_backend(profile.asset_type)
+    spec = adapter.spec
+    folder = tmp_path / "bundle"
+    name = "Example"
+    root = spec.character_roots[0] + "/" + spec.folder(spec.character_meshes, name)
+    mesh = root + "/Shape"
+    internal = mesh.replace("Client/Content/", profile.asset.package_mods.content_root)
+    toc = write_container(folder, "sample", [internal + ".uasset"], version=7)
+    monkeypatch.setattr(game_folders, "load_game_source", lambda _: pytest.fail("game access"))
+    monkeypatch.setattr(extraction_source.asset_folders, "load_registry", lambda: [])
+    monkeypatch.setattr(unreal_archive.ArchivePreview, "signature", lambda *_: {})
+    rows, _, texture = _rows()
+    rows[mesh] = rows.pop(MESH)
+    rows[mesh][0]["Properties"] = {"Skeleton": {"ObjectPath": root + "/Rig.Rig"}}
+
+    class Client(FakeClient):
+        def preview_mesh(self, package):
+            assert package == mesh
+            return dict(_mesh(), bones=[dict(name=f"Bone{i}", parent=i - 1, translation=[0., 0., 0.],
+                                              rotation=[0., 0., 0., 1.], scale=[1., 1., 1.]) for i in range(4)])
+
+        def close(self):
+            pass
+
+    def mount(settings, containers, work, cancel, engine, soft_references):
+        assert "mappings" not in settings
+        assert engine == spec.engine and containers == [toc]
+        return Client(work, rows, {texture: (bytes(8), dict(format="PF_DXT1", width=4, height=4, srgb=True))},
+                      {root: [mesh]})
+
+    monkeypatch.setattr("app.mods.package_modules.standalone.open_mod", mount)
+    access = _Access()
+    preview = PackageModPreview(access, AssetPreview(access))
+    try:
+        result = preview.load_if_package(str(folder))
+        assert "error" not in result, result.get("error")
+        info = result["metadata"]["package_mod"]
+        assert info["profile"] == profile.id and info["character"] == name
+        assert info["direct"]["skinned"]
+        assert preview._direct.job.snapshot().rig["asset_type"] == profile.asset_type
+    finally:
+        preview.clear_loaded_model()

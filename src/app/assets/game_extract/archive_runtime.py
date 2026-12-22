@@ -127,11 +127,50 @@ def find_root(game_folder, spec, label):
     return installation(game_folder, spec, label)[0]
 
 
+MAX_OVERLAY_CONTAINERS = 32
+
+
+def validate_overlay(containers):
+    """Absolute ``.utoc`` paths of unencrypted mod containers, each with its ``.ucas`` beside it."""
+    paths = tuple(containers)
+    if len(paths) > MAX_OVERLAY_CONTAINERS:
+        raise ValueError(f"Choose at most {MAX_OVERLAY_CONTAINERS} package mod containers.")
+    checked = []
+    for value in paths:
+        toc = Path(value) if isinstance(value, (str, Path)) else None
+        if toc is None or not toc.is_absolute() or toc.suffix.lower() != ".utoc":
+            raise ValueError("A package mod container must be an absolute .utoc path.")
+        for file in (toc, toc.with_suffix(".ucas")):
+            if file.is_symlink() or not file.is_file():
+                raise ValueError("A package mod container is missing its files.")
+        checked.append(str(toc))
+    return tuple(checked)
+
+
 class BaseArchiveClient(runtime.Client):
     """Archive assets use the stored top mip from the main archives."""
 
     def texture(self, package, destination):
         return self._export_texture(package, destination, "base")
+
+    def preview_mesh(self, package, *, materials=()):
+        """Consume the helper's single-use buffer before the next command."""
+        from . import native, nte_preview_mesh
+
+        output = self.work / "preview.bin"
+        result = self.call("previewMesh", path=package, **({"materials": materials} if materials else {}))
+        try:
+            data = native.read_limited(output, native.MAX_MESH_BYTES, "Preview mesh")
+            mesh = nte_preview_mesh.decode(package, result, data)
+            imports = result.get("materialImports", [])
+            if not isinstance(imports, list) or len(imports) > 4096 or any(
+                    name is not None and name not in materials for name in imports):
+                raise ValueError("Invalid material references.")
+            if materials:
+                mesh["material_imports"] = imports
+            return mesh
+        finally:
+            output.unlink(missing_ok=True)
 
 
 class Client(BaseArchiveClient):

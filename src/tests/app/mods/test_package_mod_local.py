@@ -1,7 +1,4 @@
-"""Opt-in check of a real package mod against a configured game install; skipped everywhere else.
-
-Set ``MOD_VIEWER_PACKAGE_MOD_FOLDER`` to a mod folder holding IoStore containers and configure the
-game folder, AES key and mappings file in the app first. CI never runs it."""
+"""Opt-in check of a real package mod without access to an installed game."""
 
 import os
 from time import perf_counter
@@ -23,13 +20,13 @@ class _Access:
 
 @pytest.mark.skipif(not FOLDER or not os.path.isdir(FOLDER), reason="no package mod folder configured")
 @pytest.mark.parametrize("builder", ["extraction_overlay", "direct_overlay"])
-def test_a_real_package_mod_builds_and_reports_its_characters(tmp_path, builder):
-    source = game_folders.load_game_source("NTE")
-    if not all(source.values()):
-        pytest.skip("no game folder configured")
-
+def test_a_real_package_mod_builds_and_reports_its_characters(tmp_path, builder, monkeypatch):
+    monkeypatch.setattr(game_folders, "load_game_source", lambda *_: pytest.fail("Unexpected game access"))
     access = _Access()
     preview = PackageModPreview(access, AssetPreview(access))
+    _, profile = preview.detect(FOLDER)
+    if builder == "extraction_overlay" and (not profile or profile.asset.unreal_archive):
+        pytest.skip("This adapter uses direct preview only")
     with package_profile(tmp_path / "profiles", builder):
         try:
             for iteration in ("initial", "repeat"):

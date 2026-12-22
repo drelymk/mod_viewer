@@ -15,20 +15,36 @@ def _read(tmp_path, data):
     return read_toc(path)
 
 
-def test_valid_container_lists_every_package_file_sorted(tmp_path):
-    toc = _read(tmp_path, toc_bytes(FILES, entry_count=3, seeds=2, block_count=1))
+@pytest.mark.parametrize("version", range(2, 13))
+def test_valid_container_lists_every_package_file_sorted(tmp_path, version):
+    data = bytearray(toc_bytes(FILES, version=version, entry_count=3, seeds=2 if version >= 4 else 0,
+                               block_count=1))
+    if version < 4:
+        struct.pack_into("<I", data, 84, 0xFFFFFFFF)
+    if version < 5:
+        struct.pack_into("<I", data, 96, 0xFFFFFFFF)
+    else:
+        struct.pack_into("<I", data, 96, 1)
+        offset = 144 + 3 * 22 + 2 * 4
+        data[offset:offset] = bytes(4)
+    toc = _read(tmp_path, data)
     assert toc.files == tuple(sorted(FILES))
-    assert toc.version == 8
+    assert toc.version == version
 
 
-def test_signed_container_skips_signature_tables(tmp_path):
+@pytest.mark.parametrize("prefix", ["Game/", "Game/Content/", "Game/Content/Characters/Hero/"])
+def test_nested_mount_preserves_virtual_paths(tmp_path, prefix):
+    files = [path.removeprefix(prefix) for path in FILES[:2]]
+    toc = _read(tmp_path, toc_bytes(files, mount="../../../" + prefix, version=2))
+    assert toc.files == tuple(FILES[:2])
+
+
+@pytest.mark.parametrize("version", [11, 12])
+def test_signed_patch_skips_signature_and_patch_tables(tmp_path, version):
     index = directory_index(FILES)
-    header = bytearray(toc_bytes([], index=b"")[:144])
-    struct.pack_into("<I", header, 48, len(index))
-    header[80] = iostore._FLAG_INDEXED | iostore._FLAG_SIGNED
-    struct.pack_into("<9I", header, 20, 144, 0, 2, 12, 0, 0, 65536, len(index), 1)
+    header = toc_bytes([], version=version, flags=8 | 4 | 32, entry_count=3, block_count=2, index=index)
     signatures = struct.pack("<i", 20) + bytes(40) + bytes(2 * 20)
-    toc = _read(tmp_path, bytes(header) + bytes(2 * 12) + signatures + index)
+    toc = _read(tmp_path, header[:-len(index)] + signatures + bytes(3) + index)
     assert toc.files == tuple(sorted(FILES))
 
 
@@ -36,9 +52,15 @@ def test_signed_container_skips_signature_tables(tmp_path):
     pytest.param(toc_bytes(FILES, flags=8 | 2), "Encrypted", id="encrypted-flag"),
     pytest.param(toc_bytes(FILES, encryption=1), "Encrypted", id="encryption-method"),
     pytest.param(toc_bytes(FILES, flags=0), "directory index", id="not-indexed"),
-    pytest.param(toc_bytes(FILES, version=7), "version", id="old-version"),
-    pytest.param(toc_bytes(FILES, version=11), "version", id="future-version"),
-    pytest.param(toc_bytes(FILES, mount="../../../Game/"), "mount point", id="wrong-mount"),
+    pytest.param(toc_bytes(FILES, version=1), "no directory index", id="old-version"),
+    pytest.param(toc_bytes(FILES, version=13), "version 13", id="future-version"),
+    pytest.param(toc_bytes(FILES, mount="../../Game/"), "mount point", id="wrong-root"),
+    pytest.param(toc_bytes(FILES, mount="../../../Game"), "mount point", id="missing-separator"),
+    pytest.param(toc_bytes(FILES, mount="../../../Game/../"), "unsafe", id="mount-traversal"),
+    pytest.param(toc_bytes(FILES, mount="../../../../"), "unsafe", id="extra-parent"),
+    pytest.param(toc_bytes(FILES, mount="../../../Game//"), "unsafe", id="empty-segment"),
+    pytest.param(toc_bytes(FILES, mount="../../../Game\\Content/"), "unsafe", id="mount-backslash"),
+    pytest.param(toc_bytes(FILES, mount="../../../C:/"), "unsafe", id="mount-drive"),
     pytest.param(toc_bytes(["Game/../Escape.uasset"]), "unsafe", id="traversal-segment"),
     pytest.param(toc_bytes(["Game/a:b.uasset"]), "unsafe", id="colon"),
     pytest.param(toc_bytes(["Game/a\\b.uasset"]), "unsafe", id="backslash"),

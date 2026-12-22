@@ -23,6 +23,7 @@ from .wuwa_props import _dds
 
 
 MAX_PALETTE = 256
+FULLY_MASKED = "The alpha mask clips every texel of the BaseColor texture."
 SYNTHETIC_HASH_NOTE = "Object hashes are synthetic (SHA-256 of the game package path), not 3DMigoto hashes."
 STRIDE = 68
 MAX_UV_CHANNELS = 4
@@ -118,7 +119,7 @@ def skip_reason(blend, clip, texture):
     if blend == MASKED_BLEND and texture is not None and texture.get("format") == "PF_DXT5":
         threshold = round(clip * 255)
         if not bc3_reaches(texture["data"], threshold):
-            return "The alpha mask clips every texel of the BaseColor texture."
+            return FULLY_MASKED
     return None
 
 
@@ -181,17 +182,28 @@ class AssetState:
         return entry
 
 
-def _sections(state, package, mesh, metadata):
+def _sections(state, package, mesh, metadata, *, partial=False):
     """The mesh's drawn sections as (first, count, material package, base color package, blend mode, opacity), recording skips."""
     sections, slots = mesh_sections(metadata)
     kept = []
     for first, count in mesh["sections"]:
         material = section_material(sections, slots, first)
+        if not material and partial:
+            kept.append((first, count, "", None, "opaque", 1.0))
+            continue
         if not material:
             # An empty slot has no blend mode or texture to prove, so the section is not drawn.
             state.skipped.append(dict(mesh=package, material=None, reason="The mesh section's material slot is empty."))
             continue
-        facts = state.reader.facts(material)
+        try:
+            facts = state.reader.facts(material)
+        except ExtractionCancelled:
+            raise
+        except (OSError, ValueError):
+            if not partial:
+                raise
+            kept.append((first, count, material, None, "opaque", 1.0))
+            continue
         base = facts["params"].get(state.base_color)
         reason, texture = None, None
         try:
@@ -203,7 +215,7 @@ def _sections(state, package, mesh, metadata):
         except ValueError as error:
             state.texture_warnings.append(dict(texture=base, reason=str(error)))
         if reason:
-            state.skipped.append(dict(mesh=package, material=material, reason=reason))
+            state.skipped.append(dict(mesh=package, material=material, reason=reason, base_color=base))
             continue
         kept.append((first, count, material, base, blend_mode(facts["blend"]), facts["opacity"]))
     return kept
@@ -263,7 +275,9 @@ def _write_object(state, package, payload):
             rows.append(["TextureSlot00", ".dds", digest, name, "Diffuse"])
         component = dict(component_name=f"Object_{vb0} Component{number + 1:03d} {part['material'].rsplit('/', 1)[-1]}",
                          classification="A", index_offset=index_total, index_count=part["count"],
-                         vertex_count=len(part["native"]), ib_hash=vb0, texture_hashes=[rows])
+                         vertex_count=len(part["native"]), ib_hash=vb0, texture_hashes=[rows],
+                         unreal={"material": part["material"],
+                                 "textures": dict(sorted(state.reader.facts(part["material"])["params"].items()))})
         state.opacity.setdefault(vb0, []).append(opacity_sidecar.entry(
             index_total, part["count"], part["mode"], part["opacity"], part["material"].rsplit("/", 1)[-1]))
         components.append(component)

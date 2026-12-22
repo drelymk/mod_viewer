@@ -13,7 +13,7 @@ from app.assets import folders as asset_folders
 from app.assets import index as asset_index
 from app.assets import paths as asset_paths
 from app.assets.game_extract import backends
-from app.assets.loader.component_metadata import _metadata_paths
+from app.assets.loader.component_metadata import _metadata_paths, unreal_references
 from core.games.registry import game_profile
 
 from . import register
@@ -38,6 +38,14 @@ def _source_of(file):
             raw = data.get("source") if isinstance(data, dict) else None
             if isinstance(raw, dict):
                 source = {name: raw.get(name) for name in ("game", "character", "mesh")}
+                components = data.get("components")
+                dependencies = set()
+                for component in components if isinstance(components, list) else ():
+                    refs = unreal_references(component)
+                    if refs:
+                        dependencies.add(refs["material"].casefold())
+                        dependencies.update(path.casefold() for path in refs["textures"].values())
+                source["dependencies"] = dependencies
         if len(_sources) > 8192:
             _sources.clear()
         _sources[key] = source
@@ -108,6 +116,13 @@ class ExtractionSourceLink:
         replaced = _characters(package_set, backend.package_view.player_roots)
         folders = _asset_folders(asset_type)
         assets = list(_extracted_assets(folders, asset_type, profile.asset.extraction))
+        # A shared material or texture may live outside every character folder.
+        enabled = {path.casefold() for item in package_set.containers if item.enabled for path in item.packages}
+        for _, sources in assets:
+            for source in sources:
+                name = source["character"]
+                if isinstance(name, str) and name and not enabled.isdisjoint(source["dependencies"]):
+                    replaced.setdefault(name.casefold(), (name, set()))
         # When the game's own character list is known (kept in the Asset Folder index), a folder below a
         # player root that it does not list and no Asset names is no character (shared folders sit there too).
         listed = _listed_characters(folders)

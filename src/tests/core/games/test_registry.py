@@ -481,6 +481,11 @@ def _extraction_fields(backend):
                "package_mods": {"content_root": "AB/Content/", "bogus": 1}},
         modules={"load_package_mod": {"package_index": "unreal_iostore"}}),
         "asset.package_mods.bogus", id="package-mods-unknown-key"),
+    pytest.param(lambda d: d.update(
+        asset={"type": "XMI", "layout": "component_metadata", "extraction": "nte",
+               "package_mods": {"content_root": "AB/Content/", "requires_mappings": "yes"}},
+        modules={"load_package_mod": {"package_index": "unreal_iostore"}}),
+        "asset.package_mods.requires_mappings", id="package-mods-invalid-mapping-flag"),
 ])
 def test_invalid_profiles_are_rejected(tmp_path, mutate, fragment):
     data = dict(_MINIMAL)
@@ -686,20 +691,24 @@ def test_toggle_discovery_slot_defaults_to_static_and_accepts_simulation():
     assert selected["load_mod"]["mesh_build"] == "buffer_draws"
 
 
-def test_package_mod_pipeline_defaults_to_none_and_nte_declares_its_modules():
+def test_package_mod_pipeline_defaults_to_none_and_archive_games_declare_their_modules():
     from core.games import modules as game_modules
     from core.games.registry import package_mod_profiles
 
     defaults = game_modules.DEFAULT_MODULES["load_package_mod"]
     assert tuple(defaults) == game_modules.LOAD_PACKAGE_MOD_SLOTS
     assert set(defaults.values()) == {"none"}
-    assert [profile.id for profile in package_mod_profiles()] == ["nte"]
+    assert [profile.id for profile in package_mod_profiles()] == ["nte", "silver_palace"]
     nte = game_profile("nte")
     assert dict(nte.modules["load_package_mod"]) == {
         "package_index": "unreal_iostore", "asset_link": "extraction_source",
         "model_build": "direct_overlay"}
     assert nte.asset.package_mods.content_root == "HT/Content/"
+    assert nte.asset.package_mods.requires_mappings
     for profile in game_profiles():
-        if profile.id != "nte":
+        if profile.asset and profile.asset.unreal_archive and profile.asset.package_mods:
+            assert profile.asset.package_mods.content_root == profile.asset.unreal_archive.content_root + "/"
+            assert profile.modules["load_package_mod"] == nte.modules["load_package_mod"]
+        elif profile.id != "nte":
             assert dict(profile.modules["load_package_mod"]) == dict(defaults)
             assert profile.asset is None or profile.asset.package_mods is None

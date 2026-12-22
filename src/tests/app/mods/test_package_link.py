@@ -93,3 +93,20 @@ def test_non_character_folders_are_dropped_only_when_the_game_list_is_known(tmp_
     # Without the game's character list nothing can be told apart, so every candidate stays.
     registry(root, [])
     assert [item.id for item in _link(_package_set(*packages)).characters] == ["Hero", "Variant"]
+
+
+def test_shared_package_replacements_link_by_full_asset_dependency(tmp_path, registry):
+    root = tmp_path / "assets"
+    record = _write_asset(root, "Hero", "Hero", [f"{ROOT}/Hero/Mesh"])
+    material = "Client/Content/Shared/Material"
+    texture = "Client/Content/Shared/Diffuse"
+    file = root / record["geometry"][0]["metadata"]
+    metadata = json.loads(file.read_text(encoding="utf-8"))
+    metadata["components"] = [{"unreal": {"material": material, "textures": {"BaseColor": texture}}}]
+    file.write_text(json.dumps(metadata), encoding="utf-8")
+    registry(root, [record])
+    assert not _link(_package_set("Client/Content/Other/Diffuse")).characters
+    assert not _link(_package_set(texture, enabled=False)).characters
+    for package in (material, texture.upper()):
+        character, = _link(_package_set(package)).characters
+        assert character.asset.path == "Hero" and not character.replaced_mesh

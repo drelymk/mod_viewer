@@ -31,6 +31,7 @@ class Discovery:
     warnings: tuple
     has_ini: bool = False
     disabled: int = 0  # containers left out because their pak is switched off
+    standalone: tuple = ()  # pak files without an IoStore companion
 
 
 def _link(path):
@@ -66,12 +67,21 @@ def find_containers(source, include_disabled=False):
     """
     if not isinstance(source, DirectoryModSource):
         raise ValueError(NOT_SUPPORTED_IN_ARCHIVES)
+    standalone = []
     containers, warnings, seen, disabled = [], [], set(), 0
     for directory, files in _walk(source.root):
         if any(name.lower().endswith(".ini") for name in files):
             return Discovery((), (), has_ini=True)
         lowered = {name.lower(): name for name in files}
         for name in files:
+            if name.lower().endswith(".ucas") and name[:-5].lower() + ".utoc" not in lowered:
+                warnings.append({"code": "missing_utoc", "name": name})
+            if name.lower().endswith(".pak") and name[:-4].lower() + ".utoc" not in lowered:
+                if name[:-4].lower() + ".ucas" in lowered and (directory / name).stat().st_size <= STUB_PAK_BYTES:
+                    continue
+                standalone.append(directory / name)
+                if len(standalone) > MAX_CONTAINERS:
+                    raise ValueError("This folder holds too many package containers.")
             if not name.lower().endswith(".utoc"):
                 continue
             stem = name[:-5]
@@ -95,4 +105,4 @@ def find_containers(source, include_disabled=False):
             containers.append(Container(name, directory / name, directory / cas, enabled))
             if len(containers) > MAX_CONTAINERS:
                 raise ValueError("This folder holds too many package containers.")
-    return Discovery(tuple(containers), tuple(warnings), disabled=disabled)
+    return Discovery(tuple(containers), tuple(warnings), disabled=disabled, standalone=tuple(standalone))
