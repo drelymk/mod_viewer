@@ -246,6 +246,8 @@ def _stream_out_draw(info, line, cond_stack):
 
 
 _NATIVE_GUARD_RE = re.compile(r"(ib|first_index|index_count)\s*==\s*(\d+)", re.I)
+_COMMAND_LIST_REF = re.compile(
+    r"(commandlist[^=]*?)\s*=\s*(?:ref\s+(commandlist.+)|null)", re.I)
 
 
 def _top_level_split(expression, operator_text):
@@ -747,6 +749,26 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                              and scope[:len(ib_scope)] == ib_scope),
             cache=info.setdefault("_join_cache", {})))
 
+    def bind_reference(stack, slot, source):
+        if stack:
+            references.setdefault(slot, slot)
+            frame = stack[-1]
+            frame.setdefault("ref_writes", set()).add(slot)
+            frame.setdefault("refs", {})[slot] = source
+        else:
+            references[slot] = source
+
+    def resolve_reference(target, stack):
+        seen = set()
+        while target and target not in seen:
+            seen.add(target)
+            bindings = next((frame["refs"] for frame in reversed(stack)
+                             if target in frame.get("refs", ())), references)
+            if target not in bindings or bindings[target] == target:
+                return target
+            target = bindings[target]
+        return None
+
     def scan_commands(info, cond_stack, visiting, section_name, phase,
                       execution_path, values):
         draw_ordinal = 0
@@ -772,6 +794,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             if match_elif:
                 if cond_stack:
                     frame = cond_stack[-1]
+                    frame.pop("refs", None)
                     branch = parse_condition_dnf(
                         match_elif.group(1).strip(), alias_map)
                     next_branch(frame, branch)
@@ -796,6 +819,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             if low == "else":
                 if cond_stack:
                     frame = cond_stack[-1]
+                    frame.pop("refs", None)
                     next_branch(frame)
                     frame["branches"].append(line)
                     frame["guard"] = ""
@@ -805,6 +829,9 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             if low == "endif":
                 if cond_stack:
                     closed = cond_stack.pop()
+                    # A conditional rebind cannot prove the target after the join.
+                    for slot in closed.get("ref_writes", ()):
+                        bind_reference(cond_stack, slot, None)
                     _stream_out_close(info, closed)
                     values.close(closed)
                 continue
@@ -813,6 +840,13 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             if not values.active(cond_stack):
                 continue
             values.assign(line)
+            ref = low.startswith("commandlist") and _COMMAND_LIST_REF.fullmatch(line)
+            if ref:
+                slot = section_lookup.get(ref[1].lower())
+                if slot:
+                    source = section_lookup.get(ref[2].lower()) if ref[2] else slot
+                    bind_reference(cond_stack, slot, source)
+                continue
             if re.match(r"draw\s*=", line, re.I):
                 _stream_out_draw(info, line, cond_stack)
             note_helper_assignment(info["_helper_args"], line)
@@ -1003,6 +1037,10 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     info["_filter_texture_history"].clear()
             elif run_match:
                 target_name = _run_target_name(line, section_lookup)
+                if target_name in references:
+                    target_name = resolve_reference(target_name, cond_stack)
+                    if target_name is None:
+                        continue
                 external = (line.split("=", 1)[1].strip().replace("/", "\\").casefold()
                             if target_name is None else None)
                 pending = info["_helper_args"]
@@ -1089,6 +1127,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
         }
         mask_consumed = False
         for phase in ("pre", "post"):
+            references = {}
             info["_helper_args"].clear()
             info["_so_total"] = 0
             info["_so_pending"] = []

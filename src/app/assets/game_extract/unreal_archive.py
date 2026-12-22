@@ -154,7 +154,7 @@ class Adapter:
             game=self.EXTRACTION, search_root=spec.character_roots[0], extra_search_roots=spec.character_roots[1:],
             character_root=lambda mesh: mesh.rsplit("/", 1)[0], animation_root=lambda skeleton: animation_root,
             shared_layers=False, structural_fallback=False, allow_extra_chains=spec.allow_extra_chains,
-            rig_package=rig_package, animation_packages=packages,
+            rig_package=rig_package, animation_packages=packages, facial_folders=spec.facial_folders,
             # Leftover parts are proven against the other meshes of the rig mesh's own folder.
             companions=lambda client, folder: meshes, companion_rest=spec.companion_rest)
 

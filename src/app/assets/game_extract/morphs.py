@@ -126,20 +126,21 @@ def sample_curves(sequence, names, frames=None):
 def export_morphs(mesh, captured, directory, *, normals=True):
     """Sparse per-component targets. ``normals=False`` writes zero normal deltas, so a shape keeps the
     base normal (see ``Layout.morph_normals``)."""
-    if not mesh.get("morphs"):
+    if mesh is not None and not mesh.get("morphs"):
         return None
     data, components = bytearray(), []
     for component in captured:
+        source = component.get("morph_mesh", mesh)
         resource = component["resources"]
         kind = {"R16_UINT": "H", "R32_UINT": "I"}[resource["fmt"].index_format.removeprefix("DXGI_FORMAT_")]
         indices = [row[0] for row in struct.iter_unpack("<" + kind, resource["ib"])]
         first, count = component["first_index"], component["index_count"]
-        correspondence = dict(zip(indices, mesh["indices"][first:first + count]))
+        correspondence = dict(zip(indices, source["indices"][first:first + count]))
         inverse = {}
         for local, native in correspondence.items():
             inverse.setdefault(native, []).append(local)
         targets = []
-        for name, rows in mesh.get("morphs", {}).items():
+        for name, rows in source.get("morphs", {}).items():
             offset = len(data)
             for row in rows:
                 for local in inverse.get(row[-1], ()):

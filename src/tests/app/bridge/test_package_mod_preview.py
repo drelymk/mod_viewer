@@ -1,5 +1,7 @@
 """Package mod routing: only a container-only mod folder takes the package path."""
 
+from zipfile import ZipFile
+
 import pytest
 
 from app.bridge import package_mod_preview
@@ -76,7 +78,7 @@ def test_only_container_only_folders_take_the_package_path(tmp_path, monkeypatch
     archive = tmp_path / "mod.zip"
     archive.write_bytes(b"PK")
 
-    # An INI mod, an empty folder, an archive and a missing path never reach a build.
+    # An INI mod, an empty folder, an invalid archive and a missing path never reach a build.
     for folder in (ordinary, plain, archive, tmp_path / "absent"):
         assert subject.load_if_package(str(folder)) is None
     assert announced == [] and preview.built == []
@@ -101,3 +103,22 @@ def test_only_container_only_folders_take_the_package_path(tmp_path, monkeypatch
     assert [item["id"] for item in payload["metadata"]["package_mod"]["characters"]] == ["Hero"]
     assert payload["metadata"]["package_mod"]["warnings"][0]["code"] == "no_asset"
     assert preview.built == [("NTE", str(tmp_path / "built"), None)]
+
+    with ZipFile(archive, "w") as bundle:
+        for path in package.iterdir():
+            bundle.write(path, "wrapper/mod/" + path.name)
+        bundle.writestr("notes.txt", "ignored")
+    original = archive.read_bytes()
+    assert subject.load_if_package(archive) == payload
+    assert archive.read_bytes() == original
+    with ZipFile(archive, "a") as bundle:
+        bundle.writestr("regular.INI", "[Constants]")
+    assert subject.load_if_package(archive) is None
+
+
+def test_archive_container_names_cannot_address_windows_streams(tmp_path):
+    archive = tmp_path / "bundle.zip"
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("nested/file:stream.pak", b"fixture")
+    with pytest.raises(ValueError, match="Unsafe"):
+        PackageModPreview(_Access(), _Preview()).load_if_package(archive)

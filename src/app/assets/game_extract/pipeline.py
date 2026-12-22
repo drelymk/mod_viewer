@@ -15,7 +15,7 @@ from core.games.registry import extraction_profile
 from app.assets import animation_keys, opacity as opacity_sidecar
 from app.assets.animations import read_clip
 from app.assets.rig import validate_rig
-from . import component_textures, montage_sequences, shared_layers, skin_reuse
+from . import component_textures, facial_layers, montage_sequences, shared_layers, skin_reuse
 from .materials import MaterialReader, blend_mode, mesh_sections, section_material
 from .native import capture, float_noise_bound, make_rig, match_components, read_mesh, read_limited
 from .runtime import EXTRACTION, ExtractionCancelled, check_cancelled, list_packages, package_root
@@ -60,7 +60,7 @@ def exported_file(item, directory, extension):
     return files[0]
 
 
-SEQUENCE_PROPERTIES = ("Skeleton", "AdditiveAnimType", "RefPoseType", "NumFrames", "SequenceLength")
+SEQUENCE_PROPERTIES = ("Skeleton", "AdditiveAnimType", "RefPoseType", "RefPoseSeq", "RefFrameIndex", "NumFrames", "SequenceLength")
 # Notify states that spawn an effect (which may be an animated mesh) for their window.
 EFFECT_NOTIFY = "AnimNotifyStateEffect_C"
 # Core effect notify facts read into each notify's fields: the effect, its socket and
@@ -417,7 +417,7 @@ def merge_windows(own, montages, length):
     return result
 
 
-def sequence(file, morph_names=(), *, skeleton=None):
+def sequence(file, morph_names=(), *, skeleton=None, additive=False):
     # Long clips carry very large per-track curve data; keep only the fields extraction uses.
     rows = document(file, 256 * 1024 * 1024)
     matches = [row for row in rows if row.get("Type") == "AnimSequence"]
@@ -426,7 +426,7 @@ def sequence(file, morph_names=(), *, skeleton=None):
     properties = matches[0].get("Properties") or {}
     if "Skeleton" in properties and not isinstance(properties["Skeleton"], dict):
         raise ValueError("An animation Skeleton reference could not be resolved. Check the game files and rebuild the index.")
-    if (properties.get("AdditiveAnimType") not in (None, "AAT_None")
+    if ((not additive and properties.get("AdditiveAnimType") not in (None, "AAT_None"))
             or (skeleton is not None and package_name(properties.get("Skeleton", {}).get("ObjectPath")) != skeleton)):
         morph_names = ()
     slim = {key: properties[key] for key in SEQUENCE_PROPERTIES if key in properties}
@@ -669,6 +669,7 @@ class Layout:
     rig_package: Optional[str] = None
     # Complete native discovery already verified against a selective archive index.
     animation_packages: Optional[dict] = None
+    facial_folders: tuple = ()
 
 
 def section_shapes(file):
@@ -845,7 +846,7 @@ def skinned_bones(mesh):
     return {bone for vertex in mesh["weights"] for bone, weight in vertex if weight}
 
 
-def adopt_companions(client, captured, primary, primary_package, proven, character_root, cancel, layout):
+def adopt_companions(client, captured, primary, primary_package, proven, character_root, cancel, layout, *, morph_meshes=None):
     """Prove leftover components (props) against compatible sub-skeletons of the primary rig.
 
     Companion meshes come from ``layout.companions``; with
@@ -878,6 +879,8 @@ def adopt_companions(client, captured, primary, primary_package, proven, charact
         mapping = sub_skeleton_map(primary, mesh, worlds_for=skinned_bones(mesh) if layout.companion_rest == "skinned" else None)
         if mapping is None:
             continue
+        if morph_meshes is not None and mesh.get("morphs"):
+            morph_meshes[package] = mesh
         for index in remaining:
             try:
                 palette = match_components([captured[index]], mesh)[0]
@@ -1089,7 +1092,9 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     character_root = layout.character_root(mesh_package)
     skin_root = mesh_package.rsplit("/", 2)[0]
     palette_by_component = dict(zip(proven, palettes))
-    companions = adopt_companions(client, captured, mesh, mesh_package, set(proven), character_root, cancel, layout)
+    morph_meshes = {}
+    companions = adopt_companions(client, captured, mesh, mesh_package, set(proven), character_root, cancel, layout,
+                                  morph_meshes=morph_meshes if layout.facial_folders else None)
     for index, (_package, palette) in companions.items():
         palette_by_component[index] = palette
     proven = sorted(palette_by_component)
@@ -1132,6 +1137,9 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
         except (ValueError, KeyError, TypeError, OSError) as error:
             opacity_error = str(error) if isinstance(error, ValueError) else "The component materials could not be read."
     progress("animations", 0, 0)
+
+    facial_meshes = {index: morph_meshes[package] for index, (package, _) in companions.items() if package in morph_meshes}
+    facial_names = {name for source in facial_meshes.values() for name in source["morphs"]}
 
     def export_targets(directory):
         return export_morphs(mesh, [{**captured[index], "first_index": palette_by_component[index]["native_first_index"]}
@@ -1183,7 +1191,8 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
         if file is None:
             reject("metadata", package, "The native tool could not export sequence metadata.")
             continue
-        item = sequence(file, mesh.get("morphs", {}), skeleton=skeleton)
+        facial = any(package.startswith(f"{anim_root}/{folder}/") for folder in layout.facial_folders)
+        item = sequence(file, facial_names if facial else mesh.get("morphs", {}), skeleton=skeleton, additive=facial)
         if not item:
             reject("metadata", package, "The exported package does not contain one animation sequence.")
             continue
@@ -1192,6 +1201,8 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
         if owner != skeleton:
             other_skeletons[package] = owner
             continue
+        if facial and properties.get("AdditiveAnimType") not in (None, "AAT_None"):
+            item["facial_tracks"] = properties.get("TrackToSkeletonMapTable")
         if source_bones and virtual and isinstance(properties.get("TrackToSkeletonMapTable"), list):
             # Tracks on the Skeleton's virtual bones are not rig bones; any other index stays and is validated later.
             real = len(source_bones)
@@ -1395,6 +1406,18 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
         raise ValueError("No usable animation library could be produced within the viewer limits." + detail)
     for entry in entries.values():
         read_clip(str(library), entry, rig, validated_morphs=validated_morphs)
+    facial_entries = []
+    facial_inverse = inverse
+    if layout.facial_folders and source_bones and inverse is None and len(source_bones) == len(rig["bones"]):
+        if all(a["name"].casefold() == b["name"].casefold() and a["parent"] == b["parent"]
+               for a, b in zip(source_bones, rig["bones"])):
+            facial_inverse = list(range(len(source_bones)))
+    if layout.facial_folders and facial_inverse is not None:
+        targets = export_morphs(None, [{**captured[i], "first_index": palette_by_component[i]["native_first_index"],
+                                       "morph_mesh": source} for i, source in facial_meshes.items()],
+                                library, normals=layout.morph_normals)
+        facial_entries = facial_layers.extract(client, sequences, anim_root, rig, facial_inverse, virtual, targets, library,
+                                              cancel, reject)
     # The character's own ribbon layers for the shared body-type clips it can play.
     layers, layer_masks, shared_layer_bones = ([], [], set()) if not layout.shared_layers else shared_layers.extract(
         client, Path(root), rig, sequences, skin_root, convert, library, reject, cancel,
@@ -1509,6 +1532,9 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     manifest = dict(format="mod-viewer-animations", version=1, skeleton_id=rig["id"], clips=list(entries.values()), sequences=sequences,
                     runtime_bones=animation_keys.runtime_bones(rig, existing.values()),
                     shared_layers=layers, shared_layer_masks=layer_masks, layer_bones=sorted(layer_bones))
+    if facial_entries:
+        manifest["facial_layers"] = facial_entries
+        head["facial_layers"] = len(facial_entries)
     if props:
         manifest["props"] = manifest_props(props)
     if original:

@@ -9,9 +9,11 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
 
 ## Detection and index
 
-- Only a directory source with no `.ini` anywhere in its first four levels (symlinks skipped) can be a package mod. A profile
+- For authorized ZIP, 7z and RAR sources, any INI takes precedence. Stage only bounded container members
+  in private numbered sibling groups through ModSource. Keep staging alive through worker shutdown.
+- A directory source must have no `.ini` in its first four levels (symlinks skipped). A profile
   accepts it only when a container parses (unencrypted, version 2-12, `Indexed`, mount rooted at `../../../`, no unsafe or case-duplicate
-  path) and holds a package under its content root; two accepting profiles are an error. Archives are not supported.
+  path) and holds a package under its content root; two accepting profiles are an error.
 - Validate nested mount segments like directory names and prepend them to every virtual path.
   Standalone IoStore probes UE4.26 and latest UE4 as well as UE5. Validate mesh decoding before publication. Auto-selection skips unreadable meshes, while an explicit choice never falls back to a different mesh.
 - For INI-free folders with only invalid or incomplete IoStore pairs, report the package failure before INI fallback.

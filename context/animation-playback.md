@@ -94,12 +94,13 @@ and props as the viewer plays them. How each game produces them is in the
   ordinary mod playback controls.
 - Clips without facial curves may borrow the library's eye-closing shape for a
   deterministic idle blink: the backend alone names it (whole-face, else a
-  left/right pair, never one eye) from the manifest's optional `idle_face` (a clip
-  `morphs` document), else the first catalog clip that has one;
-  playback time drives it; paused playback and clips that animate their own blink
-  are never altered; failure leaves the clip playable. Genshin clips record captured
-  `rest_weights`; the blink uses one renderer's `Eye_WinkB` pair and crossfades its
-  captured channels to closed through per-shape `scales`.
+  left/right pair, never one eye) from the manifest's `idle_face` (`morphs`),
+  else the first clip with one, else the sole eye-closing group
+  (numbered ok) moved 0.2+ by every `_Blink` facial layer moving one;
+  playback time drives it; paused playback and self-blinking clips stay
+  unaltered; failure leaves the clip playable. Genshin: captured `rest_weights`;
+  the blink crossfades one renderer's channels to its closed `Eye_WinkB` pair via
+  per-shape `scales`.
 - A facial clip that holds its expression (no eye-closing shape in its own sparse
   targets moves by 0.2 or more, no `rest_weights`) blinks with its own eye-closing
   shape: the backend appends the missing shape as zero weight columns and names the

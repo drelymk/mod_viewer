@@ -7,7 +7,9 @@ animations, inspect textures and weights, pose the model, and stage INI or mesh
 edits that are written only when you click `Export`.
 
 Supports ZZMI, GIMI and WWMI mods, with conservative support for SRMI. NTE
-package mods open directly as read-only previews. Textures and rig controls
+package mods open directly as read-only previews. Open a ZIP, 7z or RAR containing
+Unreal .pak files or matching .utoc and .ucas files without unpacking it first.
+Archives containing an INI use the regular mod loader. Textures and rig controls
 load in the background. Compatible extracted originals supply animation clips.
 You can also build NTE characters as Assets straight from the game files.
 

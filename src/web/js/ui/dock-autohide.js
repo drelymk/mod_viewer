@@ -42,7 +42,7 @@ export function setPanelAutoHide(enabled) {
 const contextMenuOpen = () => !!document.querySelector('.mesh-context-menu:not([hidden])');
 const toolPopoverOpen = () =>
   !!document.querySelector(
-    '.tool-popover:not([hidden]), #animation-picker:not([hidden]), #tool-panel [aria-expanded="true"]',
+    '.tool-popover:not([hidden]), .animation-picker:not([hidden]), #tool-panel [aria-expanded="true"]',
   );
 
 const headerMenuOpen = () => !!document.querySelector('#toolbar [aria-expanded="true"]');

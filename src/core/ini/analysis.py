@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from .sections import ResourceTable, canonical_var_names, extract_resources
 from .toggles import (extract_toggle_keys, extract_variable_defaults)
 from .menu import extract_menu_toggles
-from .state import extract_draw_derived_rules, extract_state_rules
+from .state import extract_draw_derived_rules, extract_state_rules, helper_visibility_rules
 from .shapes import extract_shape_sliders
 from .draw_groups import build_draw_groups
 from .draw_scan import _scan_sections_for_draws
@@ -130,7 +130,10 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
     shapes = extract_shape_sliders(
         sections, resources, var_prefix=var_prefix, source=source,
         canonical_vars=canonical_vars, include_derived=True)
-    draw_rules = extract_draw_derived_rules(
+    draw_rules = helper_visibility_rules(
+        sections, getattr(toggles, "helper_gates", {}), scan_gating_vars,
+        scan_prefix, canonical_vars, condition_aliases)
+    draw_rules += extract_draw_derived_rules(
         sections, [item["name"] for item in shapes if item.get("derived")],
         scan_gating_vars, var_prefix=var_prefix,
         canonical_vars=canonical_vars, condition_aliases=condition_aliases)

@@ -1,4 +1,6 @@
 using CUE4Parse;
+using CUE4Parse.UE4.Assets.Exports.Animation.ACL;
+using CUE4Parse_Conversion.Animations;
 using CUE4Parse.Compression;
 using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
@@ -339,7 +341,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         }
         if (operation == "search") return Search(request);
         var kind = (string?)request["kind"];
-        if (kind is not ("json" or "mesh" or "anim" or "texture")) throw new InvalidDataException();
+        if (kind is not ("json" or "mesh" or "anim" or "additive" or "texture")) throw new InvalidDataException();
         var destination = Contract.Destination(work, (string?)request["outDir"]);
         if (kind == "texture")
         {
@@ -623,6 +625,38 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             .Where(export => kind == "mesh" ? export is USkeletalMesh or UStaticMesh : export is UAnimSequence).ToArray();
         if (roots.Length != 1) throw new InvalidDataException();
         Contract.Segment(roots[0].Name);
+        if (kind == "additive")
+        {
+            var sequence = (UAnimSequence)roots[0];
+            if (!sequence.IsValidAdditive() || sequence.CompressedDataStructure is not FACLCompressedAnimData ||
+                sequence.Skeleton?.Load<USkeleton>() is not { } skeleton) throw new InvalidDataException();
+            var tracks = sequence.ConvertSequence(skeleton, rawLayer: true).Tracks;
+            var target = Contract.Destination(destination, Path.Combine(destination, path + ".layer"));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            using var output = new BinaryWriter(File.Create(target));
+            // Sparse rows in Skeleton order. Unauthored bones have no record.
+            output.Write(skeleton.BoneCount);
+            for (var i = 0; i < tracks.Count; ++i)
+            {
+                if (sequence.FindTrackForBoneIndex(i) < 0) continue;
+                var track = tracks[i];
+                var count = track.KeyPos.Length;
+                if (count is < 1 or > 60000 || track.KeyQuat.Length != count || track.KeyScale.Length != count ||
+                    output.BaseStream.Position + 8L + count * 40L > 128 * 1024 * 1024) throw new InvalidDataException();
+                output.Write(i);
+                output.Write(count);
+                for (var frame = 0; frame < count; ++frame)
+                {
+                    var t = track.KeyPos[frame];
+                    var q = track.KeyQuat[frame];
+                    var s = track.KeyScale[frame];
+                    output.Write(t.X); output.Write(t.Y); output.Write(t.Z);
+                    output.Write(q.X); output.Write(q.Y); output.Write(q.Z); output.Write(q.W);
+                    output.Write(s.X); output.Write(s.Y); output.Write(s.Z);
+                }
+            }
+            return [target];
+        }
         ExporterBase exporter = kind == "mesh"
             ? roots[0] is UStaticMesh staticMesh ? new StaticMeshExporter(staticMesh) : new SkinnedAssetExporter((USkinnedAsset)roots[0])
             : new AnimationExporter((UAnimSequence)roots[0]);

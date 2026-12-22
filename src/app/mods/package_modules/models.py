@@ -47,6 +47,8 @@ class LinkPlan:
     characters: tuple  # CharacterPlan, mesh replacements first
     roots: tuple = ()  # enabled registered Asset Folder roots of the game: where extracted originals may live
     auto_select: bool = False
+    # Keep private files alive until the background reader has closed its provider.
+    staging: object = dataclasses.field(default=None, repr=False, compare=False)
 
     def original_roots(self, character):
         """Try the linked Asset Folder before the other registered roots."""
