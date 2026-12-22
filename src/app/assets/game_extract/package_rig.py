@@ -1,4 +1,4 @@
-"""Build session-neutral skin streams and optional animation inputs from mounted NTE data."""
+"""Build session-neutral skin streams and optional animation inputs from mounted Unreal data."""
 
 import hashlib
 import os
@@ -11,7 +11,7 @@ from app.assets.rig import normalize_skeleton, skeleton_id
 from core.games.registry import extraction_profile
 from core.geometry.skinning import SkinningSource, _decoded_skinning
 
-from . import native, nte_layout, nte_runtime, runtime, skin_reuse
+from . import native, runtime, skin_reuse
 
 
 _ERRORS = (ValueError, TypeError, KeyError, IndexError, OSError, RecursionError, OverflowError)
@@ -86,7 +86,7 @@ def _targets(package, mesh, included, cancel, budget):
             if vertex in included:
                 if len(data) + 28 > budget:
                     raise ValueError("Native morph data exceeds its size limit.")
-                # NTE morphs keep the base normal, as in nte_layout.LAYOUT.
+                # Direct preview retains the base normals for morphs.
                 data.extend(struct.pack("<I6f", vertex, x, y, z, 0, 0, 0))
         if len(data) > offset:
             targets.append(dict(name=name, offset=offset, count=(len(data) - offset) // 28))
@@ -127,7 +127,7 @@ def libraries_current(data):
             skeleton = rig["skeleton"]
             for root in roots:
                 if root not in indexed:
-                    indexed[root] = skin_reuse.indexed_assets(root, nte_runtime.EXTRACTION)
+                    indexed[root] = skin_reuse.indexed_assets(root, data["extraction"])
                 try:
                     skin_reuse.find_original(root, indexed[root], skeleton, rig, skeleton, by_name=True)
                 except ValueError:
@@ -138,11 +138,11 @@ def libraries_current(data):
         return False
 
 
-def _enrich(client, data, roots, cancel):
+def _enrich(client, data, roots, cancel, physics):
     candidates = []
     for root in roots:
         runtime.check_cancelled(cancel)
-        candidates.append((root, skin_reuse.indexed_assets(root, nte_runtime.EXTRACTION)))
+        candidates.append((root, skin_reuse.indexed_assets(root, data["extraction"])))
     for identifier, rig in data["rigs"].items():
         runtime.check_cancelled(cancel)
         skeleton = rig["skeleton"]
@@ -150,7 +150,7 @@ def _enrich(client, data, roots, cancel):
             data["warnings"].append(dict(code="rig_error", message="No declared Skeleton for physics or playback."))
             continue
         try:
-            found = nte_layout.LAYOUT.physics_bones(client, skeleton, rig, cancel)
+            found = physics(client, skeleton, rig, cancel) if physics else None
             if found:
                 _, bones, settings = found
                 data["physics"][identifier] = dict(physics_bones=bones, physics_settings=settings)
@@ -176,10 +176,12 @@ def _enrich(client, data, roots, cancel):
                 data["warnings"].append(dict(code="animation_error", message="No compatible original animation library."))
 
 
-def build(client, meshes, roots, cancel, *, on_manual=None):
+def build(client, meshes, roots, cancel, *, extraction, on_manual=None, physics=None,
+          original=None, missing=()):
     """Pack manual controls first. No helper, mutable session or staged filenames escape this build."""
-    data = dict(asset_type=extraction_profile(nte_runtime.EXTRACTION).asset_type,
+    data = dict(extraction=extraction, asset_type=extraction_profile(extraction).asset_type if extraction else "UNREAL",
                 rigs={}, parts={}, warnings=[], physics={}, libraries={}, dependencies=[], morphs={})
+    data["asset_stamp"] = original.stamp if original else ()
     sources = []
     for package, mesh, skeleton, parts in meshes:
         runtime.check_cancelled(cancel)
@@ -205,11 +207,14 @@ def build(client, meshes, roots, cancel, *, on_manual=None):
             data["rigs"][rig["id"]] = rig
             sources.append((package, mesh, rig["id"], valid))
     runtime.check_cancelled(cancel)
+    if missing:
+        original.skin(data, missing, cancel)
     if on_manual and data["parts"]:
         on_manual(data)
         data = dict(data, parts=dict(data["parts"]), warnings=list(data["warnings"]),
                     physics={}, libraries={}, dependencies=[], morphs={})
-    _enrich(client, data, roots, cancel)
+    if extraction:
+        _enrich(client, data, roots, cancel, physics)
     budget = _MAX_MORPH_BYTES
     for package, mesh, identifier, valid in sources:
         if identifier not in data["libraries"]:

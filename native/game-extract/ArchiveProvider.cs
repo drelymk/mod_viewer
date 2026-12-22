@@ -1,3 +1,7 @@
+using System.Runtime.InteropServices;
+using CUE4Parse.UE4.IO;
+using CUE4Parse.UE4.IO.Objects;
+using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.FileProvider;
 using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.UE4.Assets;
@@ -13,6 +17,24 @@ internal sealed class ArchiveProvider(DirectoryInfo directory, DirectoryInfo[] e
     : DefaultFileProvider(directory, extra, search, versions, StringComparer.OrdinalIgnoreCase)
 {
     private readonly HashSet<string> used = new(StringComparer.OrdinalIgnoreCase);
+
+    // IoStore script imports use the normalized UTF-16 path hash, tagged as script objects.
+    public void UseEngineScripts()
+    {
+        string[] names = ["SkeletalMesh", "StaticMesh", "Texture2D", "MaterialInstanceConstant", "Material",
+            "Skeleton", "MorphTarget", "PhysicsAsset", "SkeletalMeshSocket", "BodySetup", "ClothingAssetCommon"];
+        var scripts = new IoGlobalData(names.Select(name => new FNameEntrySerialized(name)).ToArray());
+        for (var i = 0; i < names.Length; i++)
+        {
+            var hash = FPackageId.FromName("/Script/Engine/" + names[i]).id;
+            var index = (hash & FPackageObjectIndex.IndexMask) | (1UL << FPackageObjectIndex.TypeShift);
+            // FMappedName (global index, zero number), global import, outer and CDO.
+            ulong[] fields = [0x80000000UL | (uint)i, index, ulong.MaxValue, ulong.MaxValue];
+            var entry = MemoryMarshal.Read<FScriptObjectEntry>(MemoryMarshal.AsBytes(fields.AsSpan()));
+            scripts.ScriptObjectEntriesMap.Add(entry.GlobalIndex, entry);
+        }
+        GlobalData = scripts;
+    }
 
     public override void Initialize()
     {

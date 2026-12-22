@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 import struct
 
 from core.games.registry import game_for_asset_type
@@ -41,6 +42,24 @@ def _integer(value, default=None):
 
 def _format(value):
     return str(value or "").strip().upper().removeprefix("DXGI_FORMAT_")
+
+
+def valid_unreal_package(value):
+    return (isinstance(value, str) and len(value) <= 1024
+            and re.fullmatch(r"Client/Content/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+", value) is not None)
+
+
+def unreal_references(component):
+    """Read optional extraction provenance. Only accept canonical virtual package identities."""
+    raw = component.get("unreal") if isinstance(component, dict) else None
+    if not isinstance(raw, dict):
+        return None
+
+    material = raw.get("material")
+    textures = raw.get("textures")
+    if not valid_unreal_package(material) or not isinstance(textures, dict):
+        return None
+    return {"material": material, "textures": {k: v for k, v in textures.items() if valid_unreal_package(v)}}
 
 
 def _metadata_paths(record):
@@ -406,7 +425,7 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                 metadata_path=metadata_relative, metadata_entry=ordinal,
                 skinning=capture_skinning(root, files["vb"], layout, used_vertices),
                 blend_mode=blend_mode, opacity=opacity, depth_write=authored_row.depth_write,
-                translucent_mask=translucent_mask))
+                translucent_mask=translucent_mask, unreal=unreal_references(component)))
     if not parts:
         raise AssetLoadError("Component-metadata Asset contains no renderable components.")
     return AssetAdapterResult(tuple(parts), tuple(warnings))

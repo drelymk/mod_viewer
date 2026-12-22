@@ -21,7 +21,9 @@
 - Characters: folder names under `character_roots` whose `character_meshes` folder (direct children only) holds
   skeletal meshes not matching `exclude_meshes`. A name holding meshes under two roots is ambiguous and left out.
   The Asset build reads materials' `base_color_parameter` (and optional `opacity_scalar`) texture/scalar, and
-  declares only the UV channels a mesh carries (the matcher compares declared channels).
+  declares only the UV channels a mesh carries (the matcher compares declared channels). Shared Unreal
+  extraction records each component’s `unreal.material` and `unreal.textures` parameter map in Metadata.json
+  even if the corresponding DDS could not be exported. Use canonical Client/Content/ package paths.
 - Registration and rebuild share a persistent character catalog per extraction adapter and canonical install.
   Its fingerprint includes the runtime and profile, every archive's relative path, size and mtime, and the selected
   key and mappings inputs. The `game-{type}-{path hash}.json` cache stores discovery and the Asset Folder index

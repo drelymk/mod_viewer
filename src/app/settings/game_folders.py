@@ -115,6 +115,11 @@ def load_default_animations(config_file=None):
     return _default_animations(_read_entries(config_file))
 
 
+def load_mappings(kind, config_file=None):
+    """Read only the saved mapping selection for a package preview."""
+    return _read_entries(config_file).get(kind, {}).get(SETTINGS_KEY, {}).get(MAPPINGS_KEY)
+
+
 def load_game_source(kind, config_file=None):
     """The saved game source, with ``key_manifest`` present when a file was chosen."""
     if kind not in GAME_KINDS:

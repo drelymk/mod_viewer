@@ -3,7 +3,7 @@ import threading
 
 import pytest
 
-from app.assets.game_extract import archive_runtime, nte_preview_mesh, nte_runtime, runtime
+from app.assets.game_extract import archive_runtime, preview_mesh, nte_runtime, runtime
 
 KEY = "0x" + "ab" * 32
 MAGIC = b"\xc4\x30"
@@ -201,7 +201,7 @@ def test_preview_mesh_reads_one_owned_buffer_and_releases_it_on_error(tmp_path, 
 def test_preview_mesh_rejects_invalid_descriptor_or_trailing_data(change):
     descriptor, data = _preview()
     with pytest.raises(ValueError, match="Invalid native preview mesh"):
-        nte_preview_mesh.decode(descriptor["package"], descriptor | change, data)
+        preview_mesh.decode(descriptor["package"], descriptor | change, data)
 
 
 @pytest.mark.parametrize("offset,fmt,value", [
@@ -213,4 +213,4 @@ def test_preview_mesh_rejects_corrupt_span(offset, fmt, value):
     descriptor, data = _preview()
     struct.pack_into("<" + fmt, data, offset, value)
     with pytest.raises(ValueError, match="Invalid native preview mesh"):
-        nte_preview_mesh.decode(descriptor["package"], descriptor, data)
+        preview_mesh.decode(descriptor["package"], descriptor, data)

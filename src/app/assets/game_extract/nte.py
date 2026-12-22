@@ -5,14 +5,13 @@ per-game source saved with the Asset Folder; there is no game index, so listing 
 the only discovery step and it is stored in the Asset Folder's index.
 """
 
-import hashlib
 from pathlib import Path
 import shutil
 
 from app.assets import index as asset_index
 from app.settings import game_folders
 from core.games.registry import extraction_profile
-from . import archive_assets, native, nte_assets, nte_layout, nte_runtime, pipeline, runtime, skin_reuse
+from . import archive_assets, archive_runtime, native, nte_assets, nte_layout, nte_runtime, pipeline, runtime, skin_reuse
 from .runtime import ExtractionCancelled
 
 
@@ -67,42 +66,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                           originals=lambda: skin_reuse.indexed_assets(root, EXTRACTION))
 
 
-class _PackageView:
-    """View-only builds of mod containers laid over the game archives (see ``app.mods.package_modules``)."""
-
-    player_roots = nte_assets.PLAYER_ROOTS
-
-    @staticmethod
-    def direct(client, plan, character, job):
-        from .nte_direct import preview
-        return preview(client, plan, character, job)
-
-    @staticmethod
-    def direct_current(rig):
-        from .nte_direct_rig import libraries_current
-        return libraries_current(rig)
-
-    @staticmethod
-    def signature(source, cancel):
-        """What the base archives and the helper are, so a cached build never outlives an update."""
-        content = nte_runtime.find_content(source["path"])
-        archives = []
-        for folder in nte_runtime.PATHS["archive_dirs"]:
-            directory = content / folder
-            if directory.is_dir():
-                for file in sorted(directory.iterdir()):
-                    if file.is_file():
-                        info = file.stat()
-                        archives.append([folder, file.name, info.st_size, info.st_mtime_ns])
-        manifest = runtime.ensure_runtime(cancel).parent / "runtime.json"
-        return {"archives": archives, "helper": hashlib.sha256(manifest.read_bytes()).hexdigest()}
-
-    @staticmethod
-    def open_client(source, containers, work, cancel):
-        """A helper session with the mod *containers* (absolute ``.utoc`` paths) mounted above the base game."""
-        return nte_runtime.Client(runtime.ensure_runtime(cancel), source["path"], source["mappings"], source["key"],
-                                  work, cancel, overlay=containers)
-
+class _PackageView(archive_runtime.PackageView):
     @staticmethod
     def build(client, character, assets_root, originals_roots, cancel, progress):
         """Build *character* into ``assets_root/<character>``; returns ``(warning rows, original root)``.
@@ -140,4 +104,4 @@ class _PackageView:
         return [{"code": "rig_error", "character": character, "message": first_error}], None
 
 
-package_view = _PackageView()
+package_view = _PackageView(EXTRACTION, nte_assets, nte_assets.PLAYER_ROOTS)

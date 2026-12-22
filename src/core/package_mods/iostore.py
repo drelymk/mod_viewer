@@ -11,8 +11,8 @@ import struct
 MAX_TOC_BYTES = 16 * 1024 * 1024
 MAX_ENTRIES = 1_000_000
 MAX_STRING_BYTES = 1024
-MIN_VERSION = 8  # container versions whose layout up to the directory index is the one below
-MAX_VERSION = 10
+MIN_VERSION = 2  # First version with a directory index.
+MAX_VERSION = 12
 MOUNT_POINT = "../../../"
 
 _MAGIC = b"-==--==--==--==-"
@@ -21,6 +21,7 @@ _BLOCK_ENTRY_SIZE = 12
 _FLAG_ENCRYPTED = 2
 _FLAG_SIGNED = 4
 _FLAG_INDEXED = 8
+_FLAG_PATCH = 32
 _NO_ENTRY = 0xFFFFFFFF
 _FORBIDDEN = frozenset("\\:\0/")
 
@@ -92,14 +93,17 @@ def read_toc(path):
     if len(data) < _HEADER_SIZE or data[:16] != _MAGIC:
         raise ValueError("Not an IoStore container index.")
     version = data[16]
+    if version == 1:
+        raise ValueError("IoStore version 1 has no directory index.")
     if not MIN_VERSION <= version <= MAX_VERSION:
-        raise ValueError("Unsupported IoStore container version.")
+        raise ValueError(f"Unsupported IoStore container version {version} (supported {MIN_VERSION}-{MAX_VERSION}).")
     (header_size, entry_count, block_count, block_entry_size, method_count, method_length,
      _block_size, index_size, _partitions) = struct.unpack_from("<9I", data, 20)
-    seeds, = struct.unpack_from("<I", data, 84)
-    no_hash, = struct.unpack_from("<I", data, 96)
+    # Earlier headers reserve these fields and have no corresponding tables.
+    seeds = struct.unpack_from("<I", data, 84)[0] if version >= 4 else 0
+    no_hash = struct.unpack_from("<I", data, 96)[0] if version >= 5 else 0
     flags = data[80]
-    if flags & _FLAG_ENCRYPTED or data[81]:
+    if flags & _FLAG_ENCRYPTED or data[81] or (version >= 10 and struct.unpack_from("<I", data, 104)[0]):
         raise ValueError("Encrypted containers are not supported.")
     if not flags & _FLAG_INDEXED or index_size == 0:
         raise ValueError("The container has no directory index.")
@@ -118,13 +122,20 @@ def read_toc(path):
         if not 0 <= hash_size <= 64:
             raise ValueError("The container index is invalid.")
         position += 4 + hash_size * 2 + 20 * block_count
+    if version >= 11 and flags & _FLAG_PATCH:
+        position += entry_count  # One patch flag byte per chunk.
     if position + index_size > len(data):
         raise ValueError("The container index is truncated.")
 
     reader = _Reader(data[position:position + index_size])
     mount_point = reader.string()
-    if mount_point != MOUNT_POINT:
+    if not mount_point.startswith(MOUNT_POINT) or not mount_point.endswith("/"):
         raise ValueError("Unsupported container mount point.")
+    # A compact index omits the shared directory prefix from every file.
+    mount_prefix = mount_point[len(MOUNT_POINT):]
+    if mount_prefix:
+        for segment in mount_prefix[:-1].split("/"):
+            _segment(segment)
     directories = [struct.unpack("<4I", reader.take(16)) for _ in range(reader.count(16))]
     entries = [struct.unpack("<3I", reader.take(12)) for _ in range(reader.count(12))]
     strings = [reader.string() for _ in range(reader.count(4))]
@@ -138,7 +149,7 @@ def read_toc(path):
 
     files, seen_paths = [], set()
     visited_directories, visited_files = set(), set()
-    pending = [(0, "")] if directories else []
+    pending = [(0, mount_prefix)] if directories else []
     while pending:
         index, parent = pending.pop()
         if index >= len(directories) or index in visited_directories:

@@ -1,21 +1,40 @@
-# NTE package mods (view-only)
+# Unreal package mods (view-only)
 
 Shared NTE rules are in [game-extract-nte.md](game-extract-nte.md). A package mod is a folder of IoStore containers
 (`<name>.pak` stub + `.utoc` + `.ucas`) that replace packages of the game's own archives; `<name>.pak.disabled` means the
 game's mod manager switched it off. The viewer only reads them: nothing is written to the mod folder, the game folder or any
-Asset Folder. Profile data is `asset.package_mods.content_root` plus `modules.load_package_mod`; the pipeline
+Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mod`; the pipeline
 (`package_index` -> `asset_link` -> `model_build`, defaults `none`) is in `app.mods.package_modules`, orchestrated by
 `bridge/package_mod_preview.py`, and the container reader is GUI-free `core.package_mods`.
 
 ## Detection and index
 
 - Only a directory source with no `.ini` anywhere in its first four levels (symlinks skipped) can be a package mod. A profile
-  accepts it only when a container parses (unencrypted, version 8-10, `Indexed`, mount `../../../`, no unsafe or case-duplicate
+  accepts it only when a container parses (unencrypted, version 2-12, `Indexed`, mount rooted at `../../../`, no unsafe or case-duplicate
   path) and holds a package under its content root; two accepting profiles are an error. Archives are not supported.
+- Validate nested mount segments like directory names and prepend them to every virtual path.
+  Standalone IoStore probes UE4.26 and latest UE4 as well as UE5. Validate mesh decoding before publication. Auto-selection skips unreadable meshes, while an explicit choice never falls back to a different mesh.
+- For INI-free folders with only invalid or incomplete IoStore pairs, report the package failure before INI fallback.
+  Skip seed tables from v4, overflow tables from v5 and per-entry patch flags on patch containers from v11.
 - `read_toc` walks the fixed layout (header, chunk tables, directory index); it never searches bytes and is bounded (16 MiB,
   1,000,000 entries, 1,024-byte names). Disabled containers load only with the disabled-INI action (`include_disabled`).
 - Two enabled containers replacing one package are an error naming both. Legacy `.pak` content beyond a stub is ignored
   (`pak_content_ignored`), as are files outside the content root.
+
+- Package previews mount only discovered mod files, never game archives. Only profiles with
+  `mappings` in `asset.folder_fields` (NTE) use the configured .usmap and include its digest in cache keys.
+  Never pass game keys or installation paths to the standalone reader. The standalone provider supplies standard Unreal script
+  imports from their normalized engine identifiers, without a game global container.
+- A linked Asset can supply unchanged meshes by recorded package identity, captured weights and rig,
+  and material bindings from each component's `unreal.material` and `unreal.textures` (parameter to full
+  virtual package path). Verify IoStore package and export identity for new metadata. Only legacy Assets
+  may use a unique export or section range. Prefer a mounted material override, then a mod replacement
+  of the original base color package, then the Asset DDS. Match enabled packages by full path only.
+  Keep replacements authoritative, leave missing dependencies absent and keep readable geometry visible.
+  The extraction report's mesh and companion list can nominate a skeleton for named-joint library proof.
+- Without a matching profile, try only discovered, enabled standalone pak files and validated IoStore pairs.
+  Mount an explicit file list without game keys, require one project Content root, and offer proven mesh package
+  paths as choices. Never accept a browser-supplied path as a package or guess a game or animation library.
 
 ## Link and build
 
@@ -23,9 +42,7 @@ Asset Folder. Profile data is `asset.package_mods.content_root` plus `modules.lo
   list drops folders it does not list (shared folders sit there too). An Asset links only by recorded `Metadata.json.source`
   (a replaced mesh package or the character); none or several is a visible warning, never a guess. Mesh-replacing characters
   come first and the viewer shows one at a time.
-- The helper's `overlay` op (after `key`, before mount) mounts each Python-validated absolute `.utoc` at read order
-  1,000,000+: a mod ties with `PatchPaks/*_0_P` by name, so only an explicit top order wins path and import-id lookups.
-- With `model_build: extraction_overlay`, `build_asset` runs on base + mod, then
+- With `model_build: extraction_overlay`, `build_asset` runs on the mod alone, then
   `pipeline.build(always_reuse=True, originals_root=...)` takes the extracted original's
   clips and physics even though the mesh sits on its own Skeleton. The pointer carries `by_name`: the mod's rig maps by
   bone name, parent and scale (`named_joints`), whatever the order, with extra sockets and moved rest poses allowed (a clip that
@@ -34,20 +51,24 @@ Asset Folder. Profile data is `asset.package_mods.content_root` plus `modules.lo
   outfit finds its Skeleton
   owner). No original, or a mapping that fails, leaves a static model with a `rig_error` warning.
 - Converted builds live in a process-lifetime temp folder (`package_view_cache`, four entries, the displayed one pinned). The key covers
-  container identity and `.utoc` digest, the original's `Rig.json` and clip manifest, each Asset Folder index stamp, the base
-  archive signature and the helper manifest. A new load, Asset load or model clear cancels a running build.
+  container identity and `.utoc` digest, the original's `Rig.json` and clip manifest, each Asset Folder index stamp, the reader
+  configuration and the helper manifest. Direct hits also recheck the selected Asset component files. A new load, Asset load or model clear cancels a running build.
 - The payload is the read-only Asset payload with `source_kind: game_package`; `animations.catalog(original_root=...)` reads
   the original in its registered Asset Folder. Mod variant/toggle systems (post-process AnimBP, variant packages) are ignored.
 
 ## Direct preview
 
-- NTE selects `model_build: direct_overlay` by default. The conversion module remains available
+- Profile-driven Unreal games and NTE select `model_build: direct_overlay` by default. The conversion module remains available
   with the same authorization, index and link slots.
-  One cancellable worker mounts the provider, verifies player meshes under both roots and calls
+  One cancellable worker mounts the provider, verifies meshes under the profile’s character roots and calls
   `previewMesh` for a bounded descriptor and binary buffer. Never run UEFormat export, Asset
   conversion, indexing of a generated Asset, or captured-geometry matching for this path.
+- Direct preview allows 500,000 vertices and 3,000,000 indices per mesh within 64 MiB.
+  Report unreadable meshes in partial previews so these scenes cannot be cached as complete.
 - Resolve section visibility (including masked mip evidence) before publication. Apply winding
-  before first-use remapping. Preserve each rendered vertex's exact native index for weights
+  before first-use remapping. Recover fully clipped materials from the linked extraction report only
+  for a verified mesh and material import, unless the material or recorded BaseColor is replaced.
+  Legacy reports omit the BaseColor path. Preserve each rendered vertex's exact native index for weights
   and sparse morph deltas. Section identity includes package, object, source level of detail and ordinal.
 - Publish the geometry blob once. The UI opts in to cumulative session/revision snapshots for
   lazy in-memory DDS bindings, skinning and then physics and clips. Synchronous clients wait

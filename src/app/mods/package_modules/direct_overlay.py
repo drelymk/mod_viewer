@@ -9,11 +9,12 @@ import threading
 import traceback
 
 from app.assets.game_extract import backends
+from app.assets.game_extract.package_original import asset_stamp
 from app.assets.game_extract.runtime import ExtractionCancelled, check_cancelled
 from app.mods.package_view_cache import LIMIT, cache_key
 
 from . import UnsupportedPackageMod, register
-from .extraction_overlay import _inputs, _overlay_source, _stat
+from .extraction_overlay import _inputs, _overlay_source
 from .models import CharacterPlan, DirectView
 
 
@@ -98,6 +99,16 @@ class DirectJob:
             self.ready.set()
             self.finished.set()
 
+    @classmethod
+    def start(cls, cancel, key, view, source, containers, plan, character):
+        job = cls(cancel)
+        worker = threading.Thread(target=job.run, args=(key, view, source, containers, plan, character),
+                                  name="package-preview", daemon=False)
+        worker.start()
+        while not job.ready.wait(.05):
+            check_cancelled(cancel)
+        return job
+
     def snapshot(self):
         with self._lock:
             check_cancelled(self.cancel)
@@ -136,7 +147,7 @@ class DirectJob:
                     client.close()
             scene = self.snapshot()
             # A missing optional library is rechecked on every hit. Never cache a failed build.
-            if (not scene.warnings and scene.rig is not None
+            if (key is not None and not scene.warnings and scene.rig is not None
                     and all(w["code"] == "animation_error" for w in scene.rig.get("warnings", ()))):
                 CACHE.put(key, replace(scene, revision=scene.revision + 1, done=True), self.cancel)
         except ExtractionCancelled:
@@ -165,18 +176,15 @@ class DirectOverlayBuild:
             raise UnsupportedPackageMod("Direct package previews are not supported for this game.")
         source, containers = _overlay_source(plan)
         key = cache_key(dict(_inputs(plan, character, source, view, cancel), adapter=1,
-                             mappings=_stat(Path(source["mappings"])), game_path=source["path"],
+                             mod_path=source["path"],
                              paths=[str(path) for path in containers], auto=plan.auto_select))
         cached = CACHE.get(key)
-        if cached and view.direct_current(cached.rig):
+        if (cached and cached.rig.get("asset_stamp") is not None
+                and cached.rig["asset_stamp"] == asset_stamp(cached.character.asset)
+                and view.direct_current(cached.rig)):
             job = DirectJob(cancel, cached)
         else:
-            job = DirectJob(cancel)
-            worker = threading.Thread(target=job.run, args=(key, view, source, containers, plan, character),
-                                      name="package-preview", daemon=False)
-            worker.start()
-            while not job.ready.wait(.05):
-                check_cancelled(cancel)
+            job = DirectJob.start(cancel, key, view, source, containers, plan, character)
         scene = job.snapshot()
         CACHE.pin(key, cancel)
         return DirectView(scene.character, scene.characters, job)

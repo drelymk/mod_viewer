@@ -20,7 +20,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "native/game-extract"
 PARSER_COMMIT = "cb909733773daea9015a67f6955d6f2ec24d3629"
-VERSION = "direct-19-" + PARSER_COMMIT[:12]
+VERSION = "direct-23-" + PARSER_COMMIT[:12]
 PINS = {
     "keys": (
         "https://raw.githubusercontent.com/yarik0chka/wuwa-keys/21757cc025d5c7660fa4ad485411f4c5e35aa025/keys.json",
@@ -369,6 +369,39 @@ def build(dotnet="dotnet", *, update_locks=False, verify_format=False, force=Fal
     cache = ROOT / ".quality-reports/game-extract-build"
     cache.mkdir(parents=True, exist_ok=True)
     parser, acl, rtm = (source(name, cache) for name in ("parser", "acl", "rtm"))
+    # Standalone mods do not ship the engine script table. Allow a provider to
+    # supply only the standard classes it can identify by their script imports.
+    for name, before, after in (
+        # Keep the package identity even when the imported file is not mounted.
+        (
+            "UE4/Assets/IoPackage.cs",
+            "public readonly FPackageObjectIndex[] ImportMap;",
+            "public readonly FPackageObjectIndex[] ImportMap;\n"
+            "    public readonly FPackageId[] ImportedPackageIds;",
+        ),
+        (
+            "UE4/Assets/IoPackage.cs",
+            "ImportedPackages = new Lazy<IoPackage?[]>(() =>",
+            "ImportedPackageIds = importedPackageIds;\n"
+            "        ImportedPackages = new Lazy<IoPackage?[]>(() =>",
+        ),
+        (
+            "UE4/IO/IoGlobalData.cs",
+            "public IoGlobalData(IoStoreReader globalReader)",
+            "public IoGlobalData(FNameEntrySerialized[] names) => GlobalNameMap = names;\n"
+            "    public IoGlobalData(IoStoreReader globalReader)",
+        ),
+        (
+            "FileProvider/Vfs/AbstractVfsFileProvider.cs",
+            "public IoGlobalData? GlobalData { get; private set; }",
+            "public IoGlobalData? GlobalData { get; protected set; }",
+        ),
+    ):
+        target = parser / "CUE4Parse" / name
+        original = target.read_text(encoding="utf-8")
+        if original.count(before) != 1:
+            raise ValueError("Pinned parser standalone provider contract changed")
+        target.write_text(original.replace(before, after), encoding="utf-8")
     # The viewer uses the package store and redirects, but does not consume
     # the trailing soft-reference table. Let an archive profile omit that table.
     container_header = parser / "CUE4Parse/UE4/IO/Objects/FIoContainerHeader.cs"

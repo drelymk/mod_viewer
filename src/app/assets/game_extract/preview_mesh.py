@@ -1,9 +1,13 @@
-"""Read the bounded NTE preview buffer. Spans are contiguous in protocol order."""
+"""Read the bounded Unreal preview buffer. Spans are contiguous in protocol order."""
 
 import math
 import struct
 
-from .native import MAX_INDICES, MAX_INFLUENCES, MAX_MESH_BYTES, MAX_UV_VALUES, MAX_VERTICES
+from .native import MAX_INFLUENCES, MAX_MESH_BYTES, MAX_UV_VALUES
+
+# Match the direct preview writer independently of the UEFormat reader.
+MAX_VERTICES = 500_000
+MAX_INDICES = 3_000_000
 
 
 def _require(valid):

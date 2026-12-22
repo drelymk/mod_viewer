@@ -13,7 +13,7 @@ from app.settings import config, paths
 from . import archive_runtime, runtime
 
 
-FORMAT = 3
+FORMAT = 4
 MAX_BYTES = 16 * 1024 * 1024
 SEGMENT = r"[A-Za-z0-9_-]{1,256}"
 _BUILD_LOCK = Lock()

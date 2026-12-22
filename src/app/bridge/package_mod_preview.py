@@ -13,6 +13,7 @@ import traceback
 from app.assets.game_extract.runtime import ExtractionCancelled, check_cancelled
 from app.bridge.direct_preview import DirectPreview
 from app.mods import package_modules
+from app.mods.package_modules import standalone
 from app.mods.package_modules.models import DirectView
 from app.mods.package_view_cache import CACHE
 from core.games.registry import package_mod_profiles
@@ -23,7 +24,7 @@ class PackageModPreview:
     def __init__(self, access, asset_preview, announce=None):
         self._access = access
         self._asset_preview = asset_preview
-        self._announce = announce  # called when a build from the game archives begins
+        self._announce = announce  # called when a build from the mod containers begins
         self._lock = threading.Lock()
         self._cancel = None
         self._direct = None
@@ -68,10 +69,7 @@ class PackageModPreview:
         return cancel, generation
 
     def detect(self, folder_path):
-        """``(source, profile)`` when the folder is a package mod of exactly one game, else None.
-
-        The folder is authorized first. Only a directory without any INI qualifies, and only through a
-        profile whose package modules recognize its containers; two games recognizing it is an error."""
+        """Authorize first. A unique game profile wins, then try a standalone Unreal folder."""
         folder = self._access.mod_folder(folder_path)
         if is_archive_path(folder) or not os.path.isdir(folder):
             return None
@@ -82,7 +80,9 @@ class PackageModPreview:
         if len(accepting) > 1:
             raise ValueError("These package mod containers match more than one game: "
                              + ", ".join(profile.label for profile in accepting) + ".")
-        return (source, accepting[0]) if accepting else None
+        if accepting:
+            return source, accepting[0]
+        return (source, None) if standalone.detect(source) else None
 
     def load_if_package(self, folder_path, disabled_ini=False, character=None, *, progressive=False):
         """The viewer payload for a package mod folder, or None when it is an ordinary mod folder."""
@@ -104,18 +104,23 @@ class PackageModPreview:
             check_cancelled(cancel)
 
         try:
-            spec = profile.asset.package_mods
-            package_set = package_modules.resolve(profile.id, "package_index").index(source, spec, disabled_ini)
-            plan = package_modules.resolve(profile.id, "asset_link").link(package_set, profile.id)
-            if not plan.characters:
-                raise ValueError(f"These containers replace no {profile.label} character packages.")
-            chosen = next((item for item in plan.characters if item.id == character), None) \
-                if character is not None else plan.characters[0]
-            if chosen is None:
-                raise ValueError("Choose a character from this mod.")
-            builder = package_modules.resolve(profile.id, "model_build")
-            built = builder.build(replace(plan, auto_select=character is None), chosen,
-                                  cancel=cancel, progress=progress)
+            if profile is None:
+                plan = standalone.plan_for(source, disabled_ini)
+                built = standalone.Preview(source).build(plan, character, cancel)
+            else:
+                spec = profile.asset.package_mods
+                index = package_modules.resolve(profile.id, "package_index").index(source, spec, disabled_ini)
+                plan = package_modules.resolve(profile.id, "asset_link").link(index, profile.id)
+                if not plan.characters:
+                    raise ValueError(f"These containers replace no {profile.label} character packages.")
+                chosen = next((item for item in plan.characters if item.id == character), None) \
+                    if character is not None else plan.characters[0]
+                if chosen is None:
+                    raise ValueError("Choose a character from this mod.")
+                builder = package_modules.resolve(profile.id, "model_build")
+                built = builder.build(replace(plan, auto_select=character is None), chosen,
+                                      cancel=cancel, progress=progress)
+            package_set = plan.package_set
             check_cancelled(cancel)
             direct = None
             characters = plan.characters
@@ -146,7 +151,7 @@ class PackageModPreview:
             if payload.get("error"):
                 return payload
             payload["metadata"]["package_mod"] = {
-                "profile": profile.id,
+                "profile": plan.game,
                 "character": chosen.id,
                 "characters": [
                     {"id": item.id, "replaced_mesh": item.replaced_mesh,

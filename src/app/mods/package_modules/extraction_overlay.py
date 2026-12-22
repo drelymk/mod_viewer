@@ -1,19 +1,21 @@
-"""``model_build``: base game archives + mod containers -> a viewable Asset folder.
+"""``model_build``: mod containers -> a viewable Asset folder.
 
 The adapter's ``package_view`` capability opens a helper session with the mod
-containers mounted above the game's own archives, builds the character Asset the
+containers mounted alone, builds the character Asset the
 same way a normal extraction does, and (when an extracted Asset is linked) plays
 that original's clips and physics. Everything is written to an app-owned cache.
 """
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 from app.assets import index as asset_index
-from app.assets.game_extract import backends
+from app.assets.game_extract import archive_runtime, backends
 from app.mods.package_view_cache import CACHE, cache_key
 from app.settings import game_folders
+from core.games.registry import asset_spec
 
 from . import UnsupportedPackageMod, register
 from .models import BuiltView
@@ -44,12 +46,13 @@ def _stat(path):
 
 
 def _overlay_source(plan):
-    source = game_folders.load_game_source(plan.asset_type)
-    if not all(source.get(name) for name in ("path", "mappings", "key")):
-        raise ValueError("Set the game folder, mappings file and AES key in Settings > Game directory first.")
     containers = [container.toc for container in plan.package_set.containers if container.enabled]
     if not containers:
         raise ValueError("No enabled package containers to show.")
+    source = {"path": os.path.commonpath([path.parent for path in containers])}
+    spec = asset_spec(plan.asset_type)
+    if spec and "mappings" in spec.folder_fields:
+        source["mappings"] = archive_runtime.validate_mappings(game_folders.load_mappings(plan.asset_type))
     return source, containers
 
 
@@ -73,7 +76,8 @@ def _inputs(plan, character, source, view, cancel):
         except OSError:
             roots.append([root])
     return {"game": plan.game, "character": character.id, "containers": containers, "original": original,
-            "roots": roots, "archives": view.signature(source, cancel)}
+            "roots": roots, "reader": view.signature(source, cancel),
+            "mappings": _file_digest(source["mappings"]) if source.get("mappings") else None}
 
 
 @register("model_build", "extraction_overlay")

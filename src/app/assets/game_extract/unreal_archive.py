@@ -43,6 +43,15 @@ class Adapter:
     def label(self):
         return self._profile.label
 
+    @property
+    def package_view(self):
+        return archive_runtime.PackageView(self.EXTRACTION, self, self.spec.character_roots)
+
+    def preview_state(self, client, character, cancel):
+        spec = self.spec
+        return archive_assets.AssetState(client, character, cancel, self.EXTRACTION,
+                                         spec.base_color_parameter, spec.opacity_scalar)
+
     def validate_folder(self, folder):
         return archive_runtime.find_root(folder, self.spec, self.label)
 
@@ -72,7 +81,7 @@ class Adapter:
         if "key_manifest" in self._profile.asset.folder_fields and not manifest:
             raise ValueError("Choose the game's AES key file through the native picker first.")
         return archive_runtime.Client(runtime.ensure_runtime(cancel), source["path"], self.spec, self.label,
-                                      source["key"], source.get("mappings"), work, cancel, key_manifest=manifest)
+                                      source.get("key"), source.get("mappings"), work, cancel, key_manifest=manifest)
 
     def indexed_characters(self, source, work, cancel):
         return archive_index.ensure(self, source, work, cancel)["characters"]
