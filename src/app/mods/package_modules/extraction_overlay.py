@@ -51,7 +51,7 @@ def _overlay_source(plan):
         raise ValueError("No enabled package containers to show.")
     source = {"path": os.path.commonpath([path.parent for path in containers])}
     spec = asset_spec(plan.asset_type)
-    if spec and spec.package_mods and spec.package_mods.requires_mappings:
+    if spec and "mappings" in spec.folder_fields:
         source["mappings"] = archive_runtime.validate_mappings(game_folders.load_mappings(plan.asset_type))
     return source, containers
 

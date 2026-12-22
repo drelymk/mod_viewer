@@ -38,7 +38,7 @@
     "clip_label_pattern": "char_[^_]+_(.+)",
     "package_mods": {
       "content_root": "HT/Content/",
-      "requires_mappings": true,
+      "engine": "GAME_NevernessToEverness",
       "notes": "IoStore mount root of the game's own packages; the helper maps it to the shared virtual Client/Content/ namespace."
     }
   },

@@ -1,7 +1,6 @@
 """Direct native skinning, optional original playback and preview ownership."""
 
 from copy import deepcopy
-from dataclasses import replace
 import hashlib
 import struct
 import threading
@@ -9,7 +8,7 @@ import threading
 import numpy as np
 import pytest
 
-from app.assets.game_extract import nte_direct_rig as direct
+from app.assets.game_extract import package_rig as direct
 from app.bridge.asset_preview import AssetPreview
 from .test_game_extraction import SKELETON, fixture
 from .test_skin_reuse import BONES, _edit, _extract, _json
@@ -38,12 +37,11 @@ def blobs(monkeypatch):
     return published
 
 
-def test_native_parts_without_assets_and_independent_skeletons(monkeypatch, blobs):
+def test_native_parts_without_assets_and_independent_skeletons(blobs):
     preview = AssetPreview(None)
     generation = preview.clear_preview()
     def invalid_layer(*_):
         raise ValueError("No layer.")
-    monkeypatch.setattr(direct.nte_layout, "LAYOUT", replace(direct.nte_layout.LAYOUT, physics_bones=invalid_layer))
     changed, invalid = _mesh(), _mesh()
     changed["bones"][1]["scale"] = [1, 2, 3]
     changed["bones"].extend(dict(BONES[1], name=f"Joint{index}") for index in range(260))
@@ -51,7 +49,7 @@ def test_native_parts_without_assets_and_independent_skeletons(monkeypatch, blob
     changed["level"] = 3
     invalid["weights"][1] = [(4096, 255)]
     inputs = [_input(_mesh()), _input(_mesh(), "Mesh02"), _input(changed, "Mesh03"), _input(invalid, "Mesh04")]
-    data = direct.build(None, inputs, [], threading.Event())
+    data = direct.build(None, inputs, [], threading.Event(), extraction="nte", physics=invalid_layer)
     assert len(data["rigs"]) == 2 and not data["libraries"]
     assert {warning["code"] for warning in data["warnings"]} == {"physics_error", "rig_error"}
     token, keys = preview.install_direct_rig(generation, data)
@@ -79,7 +77,7 @@ def test_native_parts_without_assets_and_independent_skeletons(monkeypatch, blob
     assert not blobs and preview.get_skinning_preview(token)["status"] == "error"
     cancelled = threading.Event()
     with pytest.raises(direct.runtime.ExtractionCancelled):
-        direct.build(None, inputs, [], cancelled, on_manual=lambda _: cancelled.set())
+        direct.build(None, inputs, [], cancelled, extraction="nte", on_manual=lambda _: cancelled.set())
     with pytest.raises(ValueError):
         preview.install_direct_rig(generation, data)
 
@@ -95,8 +93,6 @@ def test_manual_to_borrowed_animation_with_native_targets(tmp_path, monkeypatch,
                                                         morphs=dict(names=["Shape01"])))
     before = {file: file.read_bytes() for file in original.rglob("*") if file.is_file()}
     monkeypatch.setattr(direct.skin_reuse, "indexed_assets", lambda *_: [original])
-    monkeypatch.setattr(direct.nte_layout, "LAYOUT", replace(direct.nte_layout.LAYOUT,
-                        physics_bones=lambda *_: ("Layer", [1], None)))
     preview = AssetPreview(None)
     generation = preview.clear_preview()
     tokens = []
@@ -106,7 +102,8 @@ def test_manual_to_borrowed_animation_with_native_targets(tmp_path, monkeypatch,
         assert not next(iter(early["game_rigs"].values()))["animations"]
     moved = _mesh()
     moved["bones"][1]["translation"] = [7, 8, 9]
-    data = direct.build(None, [_input(moved)], [str(root)], threading.Event(), on_manual=ready)
+    data = direct.build(None, [_input(moved)], [str(root)], threading.Event(), extraction="nte",
+                        physics=lambda *_: ("Layer", [1], None), on_manual=ready)
     assert direct.libraries_current(data)
     token, _ = preview.install_direct_rig(generation, data)
     assert tokens == [token]
@@ -131,7 +128,7 @@ def test_manual_to_borrowed_animation_with_native_targets(tmp_path, monkeypatch,
     assert not blobs
     _edit(original / "RigExtraction.json", lambda raw: raw.update(skeleton="Other"))
     assert not direct.libraries_current(data)
-    incompatible = direct.build(None, [_input(_mesh())], [str(root)], threading.Event())
+    incompatible = direct.build(None, [_input(_mesh())], [str(root)], threading.Event(), extraction="nte")
     assert incompatible["parts"] and not incompatible["libraries"]
     assert direct.libraries_current(incompatible)
     _edit(original / "RigExtraction.json", lambda raw: raw.update(skeleton=SKELETON))

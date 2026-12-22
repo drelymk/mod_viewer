@@ -3,7 +3,7 @@
 Shared NTE rules are in [game-extract-nte.md](game-extract-nte.md). A package mod is a folder of IoStore containers
 (`<name>.pak` stub + `.utoc` + `.ucas`) that replace packages of the game's own archives; `<name>.pak.disabled` means the
 game's mod manager switched it off. The viewer only reads them: nothing is written to the mod folder, the game folder or any
-Asset Folder. Profile data is `asset.package_mods.content_root` plus `modules.load_package_mod`; the pipeline
+Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mod`; the pipeline
 (`package_index` -> `asset_link` -> `model_build`, defaults `none`) is in `app.mods.package_modules`, orchestrated by
 `bridge/package_mod_preview.py`, and the container reader is GUI-free `core.package_mods`.
 
@@ -13,7 +13,7 @@ Asset Folder. Profile data is `asset.package_mods.content_root` plus `modules.lo
   accepts it only when a container parses (unencrypted, version 2-12, `Indexed`, mount rooted at `../../../`, no unsafe or case-duplicate
   path) and holds a package under its content root; two accepting profiles are an error. Archives are not supported.
 - Validate nested mount segments like directory names and prepend them to every virtual path.
-  Standalone IoStore probes UE4.26 and latest UE4 as well as UE5. Validate mesh decoding before publication.
+  Standalone IoStore probes UE4.26 and latest UE4 as well as UE5. Validate mesh decoding before publication. Auto-selection skips unreadable meshes, while an explicit choice never falls back to a different mesh.
 - For INI-free folders with only invalid or incomplete IoStore pairs, report the package failure before INI fallback.
   Skip seed tables from v4, overflow tables from v5 and per-entry patch flags on patch containers from v11.
 - `read_toc` walks the fixed layout (header, chunk tables, directory index); it never searches bytes and is bounded (16 MiB,
@@ -22,11 +22,11 @@ Asset Folder. Profile data is `asset.package_mods.content_root` plus `modules.lo
   (`pak_content_ignored`), as are files outside the content root.
 
 - Package previews mount only discovered mod files, never game archives. Only profiles with
-  `asset.package_mods.requires_mappings` (NTE) use the configured .usmap and include its digest in cache keys.
+  `mappings` in `asset.folder_fields` (NTE) use the configured .usmap and include its digest in cache keys.
   Never pass game keys or installation paths to the standalone reader. The standalone provider supplies standard Unreal script
   imports from their normalized engine identifiers, without a game global container.
 - A linked Asset can supply unchanged meshes by recorded package identity, captured weights and rig,
-  and material bindings from each componentÃ¢â‚¬â„¢s `unreal.material` and `unreal.textures` (parameter to full
+  and material bindings from each component's `unreal.material` and `unreal.textures` (parameter to full
   virtual package path). Verify IoStore package and export identity for new metadata. Only legacy Assets
   may use a unique export or section range. Prefer a mounted material override, then a mod replacement
   of the original base color package, then the Asset DDS. Match enabled packages by full path only.
@@ -60,7 +60,7 @@ Asset Folder. Profile data is `asset.package_mods.content_root` plus `modules.lo
 
 - Profile-driven Unreal games and NTE select `model_build: direct_overlay` by default. The conversion module remains available
   with the same authorization, index and link slots.
-  One cancellable worker mounts the provider, verifies player meshes under both roots and calls
+  One cancellable worker mounts the provider, verifies meshes under the profile’s character roots and calls
   `previewMesh` for a bounded descriptor and binary buffer. Never run UEFormat export, Asset
   conversion, indexing of a generated Asset, or captured-geometry matching for this path.
 - Direct preview allows 500,000 vertices and 3,000,000 indices per mesh within 64 MiB.

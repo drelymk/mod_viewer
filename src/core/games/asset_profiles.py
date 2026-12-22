@@ -4,7 +4,7 @@ import dataclasses
 import re
 from typing import Mapping
 
-from .archive_extraction import ArchiveSpec, parse_archive
+from .archive_extraction import ArchiveSpec, parse_archive, parse_engine
 from .extraction import ASSET_EXTRACTION_BACKENDS, parse_extraction_materials, parse_extraction_paths
 from .formats import RESERVED_IDS, _ID_RE, _check_notes, _fail, _object, _required
 
@@ -31,7 +31,7 @@ _ASSET_KEYS = frozenset({
     "extraction", "extraction_paths", "extraction_materials", "unreal_archive",
     "capture", "add_fields", "folder_fields", "settings_fields", "package_mods", "notes",
     *ASSET_CAPABILITIES})
-_PACKAGE_MOD_KEYS = frozenset({"content_root", "requires_mappings", "notes"})
+_PACKAGE_MOD_KEYS = frozenset({"content_root", "engine", "notes"})
 _CONTENT_ROOT_RE = re.compile(r"[A-Za-z0-9_]+/Content/")
 
 
@@ -40,7 +40,8 @@ class PackageModSpec:
     """How a game's archive-container mods name their packages."""
 
     content_root: str  # container path prefix of the game's own packages, e.g. "XX/Content/"
-    requires_mappings: bool = False
+    engine: str
+    read_container_soft_references: bool = True
 
 
 @dataclasses.dataclass(frozen=True)
@@ -67,7 +68,7 @@ class AssetSpec:
     package_mods: PackageModSpec | None = None  # archive-container mods (optional)
 
 
-def _parse_package_mods(value, source, layout, extraction):
+def _parse_package_mods(value, source, layout, extraction, archive):
     """Validate the optional ``asset.package_mods`` object; None when absent."""
     if value is None:
         return None
@@ -76,13 +77,17 @@ def _parse_package_mods(value, source, layout, extraction):
         _fail(source, path, "requires asset.extraction and the component_metadata layout")
     mods = _object(value, source, path, _PACKAGE_MOD_KEYS)
     _check_notes(mods.get("notes"), source, f"{path}.notes")
-    root = _required(mods, source, "content_root")
+    if archive:
+        if "content_root" in mods or "engine" in mods:
+            _fail(source, path, "configure the content root and engine in asset.unreal_archive")
+        root = archive.content_root + "/"
+    else:
+        root = _required(mods, source, "content_root")
     if not isinstance(root, str) or not _CONTENT_ROOT_RE.fullmatch(root):
         _fail(source, f"{path}.content_root", "must match ^[A-Za-z0-9_]+/Content/$")
-    required = mods.get("requires_mappings", False)
-    if not isinstance(required, bool):
-        _fail(source, f"{path}.requires_mappings", "must be a boolean")
-    return PackageModSpec(content_root=root, requires_mappings=required)
+    if archive:
+        return PackageModSpec(root, archive.engine, archive.read_container_soft_references)
+    return PackageModSpec(root, parse_engine(mods.get("engine"), source, path))
 
 
 def parse_asset(value, source):
@@ -162,7 +167,7 @@ def parse_asset(value, source):
         if "key_manifest" in listed and (archive is None or "aes_key" in listed):
             _fail(source, f"asset.{name}", "key_manifest requires an unreal_archive profile and replaces aes_key")
 
-    package_mods = _parse_package_mods(asset.get("package_mods"), source, layout, asset.get("extraction"))
+    package_mods = _parse_package_mods(asset.get("package_mods"), source, layout, asset.get("extraction"), archive)
 
     return AssetSpec(
         type=asset_type,

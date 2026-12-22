@@ -86,8 +86,11 @@ class Original:
             report = skin_reuse._report(Path(folder))
             if report.get("game") == game and isinstance(report.get("skeleton"), str):
                 self.skeleton = report["skeleton"]
-                self.rig_meshes = {p.casefold() for p in [report.get("mesh"), *report.get("companion_meshes", [])]
-                                   if isinstance(p, str)}
+                companions = report.get("companion_meshes")
+                meshes = [report.get("mesh")]
+                if isinstance(companions, list):
+                    meshes.extend(companions)
+                self.rig_meshes = {p.casefold() for p in meshes if isinstance(p, str)}
             self.masked = _masked_materials(folder, game)
             sources = {}
             for name in _metadata_paths(record):

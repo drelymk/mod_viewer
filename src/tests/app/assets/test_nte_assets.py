@@ -310,7 +310,7 @@ def test_list_characters_across_player_roots(tmp_path):
 
 
 def test_extracted_packages_drive_offline_replacements(tmp_path, monkeypatch):
-    from app.assets.game_extract import nte_direct
+    from app.assets.game_extract import package_preview
     from app.assets.game_extract.package_original import Original
     from app.mods.package_modules import extraction_source
     from app.mods.package_modules.models import PackageContainer, PackageSet
@@ -342,7 +342,7 @@ def test_extracted_packages_drive_offline_replacements(tmp_path, monkeypatch):
         assert linked
         original = Original(linked, "nte", cancel)
         state = nte_assets.preview_state(Client(tmp_path / "preview", rows, {}, {}), "synthetic_char", cancel)
-        _, entries, _, _, textures = nte_direct._geometry(
+        _, entries, _, _, textures = package_preview._geometry(
             state, plan, [MESH] if MESH in packages else [], original, [])
         return entries, textures, original
 

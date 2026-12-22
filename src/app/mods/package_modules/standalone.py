@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from app.assets.game_extract import archive_assets, archive_runtime, native, nte_direct, runtime
+from app.assets.game_extract import archive_assets, archive_runtime, native, package_preview, runtime
 from core.package_mods import find_containers, read_toc
 from core.package_mods.discovery import MAX_CONTAINERS
 
@@ -49,21 +49,9 @@ def plan_for(source, disabled):
     return LinkPlan("unknown", "UNREAL", PackageSet(tuple(containers), found.warnings), ())
 
 
-class Client(archive_runtime.BaseArchiveClient):
-    keep_session_on_request_error = True
-
-    def __init__(self, root, files, work, cancel):
-        self.executable = runtime.ensure_runtime(cancel)
-        self.root, self.work, self.cancel = root, work, cancel
-        self.serial, self.process = 0, None
-        self.files = files
-        self.static = set()
-
-    def command(self):
-        return [str(self.executable), "--game", "archive", "--root", str(self.root), "--work", str(self.work)]
-
+class Client(archive_runtime.PackageClient):
     def discover(self, engine):
-        self.call("standalone", files=self.files, engine=engine)
+        self.mount(engine)
         root = runtime.VIRTUAL_PREFIX.rstrip("/")
         skeletal = self.search("", "SkeletalMesh", root)
         self.static = set(self.search("", "StaticMesh", root))
@@ -74,18 +62,6 @@ class Client(archive_runtime.BaseArchiveClient):
             return super().preview_mesh(package, materials=materials)
         file = self.export("mesh", package, self.work / "static")[0]
         return dict(native.read_mesh(file, normals=True, static=True), static=True)
-
-
-def open_mod(source, containers, work, cancel, engine, soft_references=True):
-    files = archive_runtime.validate_overlay(containers)
-    client = Client(Path(source["path"]), files, work, cancel)
-    try:
-        client.call("standalone", files=files, engine=engine, mappings=source.get("mappings"),
-                    readContainerSoftReferences=soft_references)
-        return client
-    except BaseException:
-        client.close()
-        raise
 
 
 class Preview:
@@ -99,7 +75,7 @@ class Preview:
         return Client(self.root, list(map(str, paths)), work, cancel)
 
     def direct(self, client, plan, character, job):
-        iostore = [item for item in plan.package_set.containers if item.cas]
+        iostore = any(item.cas for item in plan.package_set.containers)
         # UE4.26 cooked skeletal LODs can fail under the latest UE4 reader.
         engines = (("ue5", "ue54", "GAME_UE4_26", "ue4") if iostore
                    else ("ue4", "ue5", "ue54", "GAME_UE4_26"))
@@ -107,20 +83,26 @@ class Preview:
             runtime.check_cancelled(job.cancel)
             try:
                 packages = client.discover(engine)
-                choices = tuple(CharacterPlan(package, True, None) for package in packages)
-                # An export table can be readable even when the mesh uses a different serialization.
-                # Retry only before publication. Never turn a requested package into a filesystem path.
-                for chosen in choices:
-                    if character is not None and chosen.id != character:
-                        continue
-                    state = archive_assets.AssetState(client, chosen.id, job.cancel, None, "BaseColor", None)
-                    nte_direct.publish(state, plan, chosen, choices, [chosen.id], job, standalone=True)
-                    return
             except runtime.ExtractionCancelled:
                 raise
             except ValueError:
-                if job.ready.is_set():
+                client.close()
+                continue
+            choices = tuple(CharacterPlan(package, True, None) for package in packages)
+            # An export table can be readable even when a mesh uses another serialization.
+            for chosen in choices:
+                if character is not None and chosen.id != character:
+                    continue
+                runtime.check_cancelled(job.cancel)
+                state = archive_assets.AssetState(client, chosen.id, job.cancel, None, "BaseColor", None)
+                try:
+                    package_preview.publish(state, plan, chosen, choices, [chosen.id], job, standalone=True)
+                    return
+                except runtime.ExtractionCancelled:
                     raise
+                except (ValueError, OSError):
+                    if job.ready.is_set():
+                        raise
             client.close()
         raise ValueError("No readable Unreal mesh for this selection. The mod may require base game archives, "
                          "mappings or a different engine version.")

@@ -5,11 +5,13 @@ root the helper maps to the virtual ``Client/Content/`` namespace. The helper re
 then the user-supplied AES key, in its first protocol requests: never on the command line.
 """
 
+import hashlib
 import json
 from pathlib import Path
 from uuid import UUID
 
 from app.settings.game_folders import AES_KEY_PATTERN
+from core.games.registry import extraction_profile
 from . import runtime
 
 
@@ -150,18 +152,21 @@ def validate_overlay(containers):
 class BaseArchiveClient(runtime.Client):
     """Archive assets use the stored top mip from the main archives."""
 
+    def command(self):
+        return [str(self.executable), "--game", "archive", "--root", str(self.root), "--work", str(self.work)]
+
     def texture(self, package, destination):
         return self._export_texture(package, destination, "base")
 
     def preview_mesh(self, package, *, materials=()):
         """Consume the helper's single-use buffer before the next command."""
-        from . import native, nte_preview_mesh
+        from . import native, preview_mesh
 
         output = self.work / "preview.bin"
         result = self.call("previewMesh", path=package, **({"materials": materials} if materials else {}))
         try:
             data = native.read_limited(output, native.MAX_MESH_BYTES, "Preview mesh")
-            mesh = nte_preview_mesh.decode(package, result, data)
+            mesh = preview_mesh.decode(package, result, data)
             imports = result.get("materialImports", [])
             if not isinstance(imports, list) or len(imports) > 4096 or any(
                     name is not None and name not in materials for name in imports):
@@ -171,6 +176,57 @@ class BaseArchiveClient(runtime.Client):
             return mesh
         finally:
             output.unlink(missing_ok=True)
+
+
+class PackageClient(BaseArchiveClient):
+    keep_session_on_request_error = True
+
+    def __init__(self, root, files, work, cancel):
+        self.executable = runtime.ensure_runtime(cancel)
+        self.root, self.work, self.cancel = root, work, cancel
+        self.serial, self.process = 0, None
+        self.files = files
+
+    def mount(self, engine, *, mappings=None, soft_references=True):
+        self.call("standalone", files=self.files, engine=engine, mappings=mappings,
+                  readContainerSoftReferences=soft_references)
+
+
+class PackageView:
+    """A profile's package reader and the adapter that selects its character meshes and materials."""
+
+    def __init__(self, extraction, assets, player_roots):
+        self.extraction = extraction
+        self.assets = assets
+        self.player_roots = player_roots
+
+    @property
+    def spec(self):
+        return extraction_profile(self.extraction).asset
+
+    def signature(self, source, cancel):
+        manifest = runtime.ensure_runtime(cancel).parent / "runtime.json"
+        return {"layout": repr(self.spec.unreal_archive or self.spec.package_mods), "helper": hashlib.sha256(manifest.read_bytes()).hexdigest()}
+
+    def open_client(self, source, containers, work, cancel):
+        spec = self.spec.package_mods
+        client = PackageClient(Path(source["path"]), validate_overlay(containers), work, cancel)
+        try:
+            client.mount(spec.engine, mappings=source.get("mappings"),
+                         soft_references=spec.read_container_soft_references)
+            return client
+        except BaseException:
+            client.close()
+            raise
+
+    @staticmethod
+    def direct_current(rig):
+        from .package_rig import libraries_current
+        return libraries_current(rig)
+
+    def direct(self, client, plan, character, job):
+        from .package_preview import preview
+        preview(client, plan, character, job, self.assets)
 
 
 class Client(BaseArchiveClient):
@@ -187,9 +243,6 @@ class Client(BaseArchiveClient):
         self.process = None
         self._archive_options = {}
         self.rig_source = None
-
-    def command(self):
-        return [str(self.executable), "--game", "archive", "--root", str(self.root), "--work", str(self.work)]
 
     def configure_archives(self, observed=None, *, trace=False):
         """Trace an index build or restrict a fresh helper to an indexed archive set."""

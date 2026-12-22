@@ -9,13 +9,13 @@ from core.geometry.migoto_dump import pack_indices
 from core.geometry.transport import GeometryBlob, canonicalize_uvs
 from core.geometry.vertex_attributes import VertexAttributeSource, decode_normals
 from core.materials.profiles import material_profile_for
-from . import archive_assets, native, nte_assets, pipeline
+from . import archive_assets, native, pipeline
 from .package_original import Original
 from .runtime import ExtractionCancelled, check_cancelled
 from .wuwa_props import _dds
 
 
-def _characters(client, plan, selected, cancel, assets=nte_assets):
+def _characters(client, plan, selected, cancel, assets):
     replaced = {p.casefold() for container in plan.package_set.containers
                 if container.enabled for p in container.packages}
     found = {}
@@ -75,6 +75,20 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
     reverse = standalone or geometry_convention_for(plan.game).reverse_winding
     profile = material_profile_for(plan.game, plan.asset_type.lower())
     blob, entries, meshes, textures = GeometryBlob(), {}, [], {}
+
+    def add_section(key, package, label, ordinal, first, count, refs, appearance, depth_write=False):
+        base, blend, opacity = appearance
+        identity = MeshIdentity(package, label, None, count, first, 0, DrawOccurrence(key, ordinal))
+        entries[key] = dict(
+            refs, component=label, display_name=label, source=package, sources=[], conditions=[],
+            drawindexed=[count, first, 0], identity=identity.to_dict(), material_profile_id=profile.id,
+            material_kind="unknown", material_kind_reliable=False, tex_key=None, texture_variants=[],
+            blend_mode=blend, opacity=opacity, depth_write=depth_write, skinning_available=False,
+            texture_pending=bool(base),
+        )
+        if base:
+            textures.setdefault(base, []).append(key)
+
     replacements = {p.casefold(): p for item in plan.package_set.containers if item.enabled for p in item.packages}
     for number, package in enumerate(packages):
         check_cancelled(state.cancel)
@@ -117,17 +131,8 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
             key = f"{package}::{mesh['name']}::level{mesh.get('level', 0)}::{ordinal}"
             label = f"{mesh['name']} Component{ordinal + 1:03d} {material.rsplit('/', 1)[-1]}"
             refs, vertices = _pack_section(blob, mesh, package, first, count, reverse)
-            identity = MeshIdentity(package, label, None, count, first, 0, DrawOccurrence(key, ordinal))
-            entries[key] = dict(
-                refs, component=label, display_name=label, source=package, sources=[], conditions=[],
-                drawindexed=[count, first, 0], identity=identity.to_dict(), material_profile_id=profile.id,
-                material_kind="unknown", material_kind_reliable=False, tex_key=None, texture_variants=[],
-                blend_mode=blend, opacity=opacity, depth_write=False, skinning_available=False,
-                texture_pending=bool(base),
-            )
+            add_section(key, package, label, ordinal, first, count, refs, (base, blend, opacity))
             parts.append((key, vertices, first))
-            if base:
-                textures.setdefault(base, []).append(key)
         if parts and not mesh.get("static"):
             meshes.append((package, mesh, _skeleton(metadata) or original.skeleton_for(package), parts))
     for package, components in original.parts.items():
@@ -136,20 +141,12 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
         for part in components:
             check_cancelled(state.cancel)
             key = "original::" + part.key
-            first, count = part.first_index, part.index_count
-            identity = MeshIdentity(package, part.label, None, count, first, 0, DrawOccurrence(key, part.component_ordinal))
-            base, blend, opacity = original.appearance(part, state, replacements)
-            entries[key] = dict(
-                pos=blob.add(part.positions), idx=blob.add(part.indices),
-                normal=blob.add(part.normals) if part.normals else None, uv=blob.add(part.uvs) if part.uvs else None,
-                component=part.label, display_name=part.label, source=package, sources=[], conditions=[],
-                drawindexed=[count, first, 0], identity=identity.to_dict(), material_profile_id=profile.id,
-                material_kind="unknown", material_kind_reliable=False, tex_key=None, texture_variants=[],
-                blend_mode=blend, opacity=opacity, depth_write=part.depth_write,
-                skinning_available=False, texture_pending=bool(base))
+            refs = dict(pos=blob.add(part.positions), idx=blob.add(part.indices),
+                        normal=blob.add(part.normals) if part.normals else None,
+                        uv=blob.add(part.uvs) if part.uvs else None)
+            add_section(key, package, part.label, part.component_ordinal, part.first_index, part.index_count,
+                        refs, original.appearance(part, state, replacements), part.depth_write)
             missing.append((key, package, part))
-            if base:
-                textures.setdefault(base, []).append(key)
     if not entries:
         if failed:
             raise ValueError(f"Could not read mesh {failed[0]}.")
@@ -157,7 +154,7 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
     return blob.to_bytes(), entries, {profile.id: profile.to_metadata()}, meshes, textures
 
 
-def preview(client, plan, character, job, *, assets=nte_assets):
+def preview(client, plan, character, job, assets):
     """Run all provider calls on the owning worker. Only packed results cross to the UI."""
     chosen, choices, packages = _characters(client, plan, character, job.cancel, assets)
     state = assets.preview_state(client, chosen.id, job.cancel)
@@ -189,6 +186,6 @@ def publish(state, plan, chosen, choices, packages, job, *, standalone=False):
         job.texture(package, data, textures[package])
     state.textures.clear()
     job.textures_complete()
-    from . import nte_direct_rig
-    job.rig(nte_direct_rig.build(state.client, meshes, plan.original_roots(chosen), job.cancel, on_manual=job.rig,
-                                 extraction=state.game, physics=False, original=original, missing=missing))
+    from . import package_rig
+    job.rig(package_rig.build(state.client, meshes, plan.original_roots(chosen), job.cancel, on_manual=job.rig,
+                              extraction=state.game, original=original, missing=missing))

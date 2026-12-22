@@ -69,14 +69,18 @@ def _archive_pattern(value):
         return None
 
 
+def parse_engine(engine, source, path):
+    if not isinstance(engine, str) or not _ARCHIVE_ENGINE_RE.fullmatch(engine):
+        _fail(source, f"{path}.engine", "must be a parser game version name such as GAME_UE5_4")
+    return engine
+
+
 def parse_archive(value, source):
     """Validate ``asset.unreal_archive`` and return an ``ArchiveSpec``."""
     path = "asset.unreal_archive"
     archive = _object(value, source, path, _ARCHIVE_KEYS)
     _check_notes(archive.get("notes"), source, f"{path}.notes")
-    engine = archive.get("engine")
-    if not isinstance(engine, str) or not _ARCHIVE_ENGINE_RE.fullmatch(engine):
-        _fail(source, f"{path}.engine", "must be a parser game version name such as GAME_UE5_4")
+    engine = parse_engine(archive.get("engine"), source, path)
     for key in ("content_root", "archive_folders", "recursive_archives", "character_roots", "character_meshes",
                 "rig_mesh", "animation_root", "base_color_parameter"):
         if key not in archive:

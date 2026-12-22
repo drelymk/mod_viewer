@@ -5,14 +5,13 @@ per-game source saved with the Asset Folder; there is no game index, so listing 
 the only discovery step and it is stored in the Asset Folder's index.
 """
 
-import hashlib
 from pathlib import Path
 import shutil
 
 from app.assets import index as asset_index
 from app.settings import game_folders
 from core.games.registry import extraction_profile
-from . import archive_assets, native, nte_assets, nte_layout, nte_runtime, pipeline, runtime, skin_reuse
+from . import archive_assets, archive_runtime, native, nte_assets, nte_layout, nte_runtime, pipeline, runtime, skin_reuse
 from .runtime import ExtractionCancelled
 
 
@@ -67,31 +66,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                           originals=lambda: skin_reuse.indexed_assets(root, EXTRACTION))
 
 
-class _PackageView:
-    """View-only builds of mod containers with optional linked Assets (see ``app.mods.package_modules``)."""
-
-    player_roots = nte_assets.PLAYER_ROOTS
-
-    @staticmethod
-    def direct(client, plan, character, job):
-        from .nte_direct import preview
-        return preview(client, plan, character, job)
-
-    @staticmethod
-    def direct_current(rig):
-        from .nte_direct_rig import libraries_current
-        return libraries_current(rig)
-
-    @staticmethod
-    def signature(source, cancel):
-        manifest = runtime.ensure_runtime(cancel).parent / "runtime.json"
-        return hashlib.sha256(manifest.read_bytes()).hexdigest()
-
-    @staticmethod
-    def open_client(source, containers, work, cancel):
-        from app.mods.package_modules.standalone import open_mod
-        return open_mod(source, containers, work, cancel, "GAME_NevernessToEverness")
-
+class _PackageView(archive_runtime.PackageView):
     @staticmethod
     def build(client, character, assets_root, originals_roots, cancel, progress):
         """Build *character* into ``assets_root/<character>``; returns ``(warning rows, original root)``.
@@ -129,4 +104,4 @@ class _PackageView:
         return [{"code": "rig_error", "character": character, "message": first_error}], None
 
 
-package_view = _PackageView()
+package_view = _PackageView(EXTRACTION, nte_assets, nte_assets.PLAYER_ROOTS)

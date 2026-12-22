@@ -14,7 +14,7 @@
     "rig_rest_positions": true,
     "clip_label_pattern": "AN_[^_]+_(.+)",
     "package_mods": {
-      "content_root": "SilverPalace/Content/"
+      "notes": "Mod containers use the same project root and reader settings as the game archives."
     },
     "unreal_archive": {
       "engine": "GAME_UE5_4",

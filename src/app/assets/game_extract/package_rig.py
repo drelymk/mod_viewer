@@ -11,7 +11,7 @@ from app.assets.rig import normalize_skeleton, skeleton_id
 from core.games.registry import extraction_profile
 from core.geometry.skinning import SkinningSource, _decoded_skinning
 
-from . import native, nte_layout, nte_runtime, runtime, skin_reuse
+from . import native, runtime, skin_reuse
 
 
 _ERRORS = (ValueError, TypeError, KeyError, IndexError, OSError, RecursionError, OverflowError)
@@ -86,7 +86,7 @@ def _targets(package, mesh, included, cancel, budget):
             if vertex in included:
                 if len(data) + 28 > budget:
                     raise ValueError("Native morph data exceeds its size limit.")
-                # NTE morphs keep the base normal, as in nte_layout.LAYOUT.
+                # Direct preview retains the base normals for morphs.
                 data.extend(struct.pack("<I6f", vertex, x, y, z, 0, 0, 0))
         if len(data) > offset:
             targets.append(dict(name=name, offset=offset, count=(len(data) - offset) // 28))
@@ -150,7 +150,7 @@ def _enrich(client, data, roots, cancel, physics):
             data["warnings"].append(dict(code="rig_error", message="No declared Skeleton for physics or playback."))
             continue
         try:
-            found = nte_layout.LAYOUT.physics_bones(client, skeleton, rig, cancel) if physics else None
+            found = physics(client, skeleton, rig, cancel) if physics else None
             if found:
                 _, bones, settings = found
                 data["physics"][identifier] = dict(physics_bones=bones, physics_settings=settings)
@@ -176,7 +176,7 @@ def _enrich(client, data, roots, cancel, physics):
                 data["warnings"].append(dict(code="animation_error", message="No compatible original animation library."))
 
 
-def build(client, meshes, roots, cancel, *, on_manual=None, extraction=nte_runtime.EXTRACTION, physics=True,
+def build(client, meshes, roots, cancel, *, extraction, on_manual=None, physics=None,
           original=None, missing=()):
     """Pack manual controls first. No helper, mutable session or staged filenames escape this build."""
     data = dict(extraction=extraction, asset_type=extraction_profile(extraction).asset_type if extraction else "UNREAL",

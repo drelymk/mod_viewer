@@ -395,6 +395,8 @@ def _extraction_fields(backend):
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
                                            "settings_fields": ["folder"]}),
                  "asset.settings_fields", id="unknown-settings-field"),
+    pytest.param(lambda d: d.update(asset=dict(_archive_asset({}), package_mods={"content_root": "AB/Content/"})),
+                 "asset.package_mods", id="archive-duplicate-package-root"),
     *[pytest.param(lambda d, change=change: d.update(asset=_archive_asset(change)), fragment, id=name)
       for name, change, fragment in [
           ("archive-unknown-key", {"bogus": 1}, "asset.unreal_archive.bogus"),
@@ -462,14 +464,14 @@ def _extraction_fields(backend):
                  "modules.load_package_mod", id="package-module-without-package-mods"),
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
                                            **_extraction_fields("nte"),
-                                           "package_mods": {"content_root": "AB/Content/"}}),
+                                           "package_mods": {"content_root": "AB/Content/", "engine": "GAME_UE5_4"}}),
                  "modules.load_package_mod", id="package-mods-without-package-module"),
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
-                                           "package_mods": {"content_root": "AB/Content/"}}),
+                                           "package_mods": {"content_root": "AB/Content/", "engine": "GAME_UE5_4"}}),
                  "asset.package_mods", id="package-mods-without-extraction"),
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "hash_components",
                                            "index_dialect": "gimi", "extraction": "gi",
-                                           "package_mods": {"content_root": "AB/Content/"}}),
+                                           "package_mods": {"content_root": "AB/Content/", "engine": "GAME_UE5_4"}}),
                  "asset.package_mods", id="package-mods-on-hash-layout"),
     pytest.param(lambda d: d.update(
         asset={"type": "XMI", "layout": "component_metadata", "extraction": "nte",
@@ -483,9 +485,9 @@ def _extraction_fields(backend):
         "asset.package_mods.bogus", id="package-mods-unknown-key"),
     pytest.param(lambda d: d.update(
         asset={"type": "XMI", "layout": "component_metadata", "extraction": "nte",
-               "package_mods": {"content_root": "AB/Content/", "requires_mappings": "yes"}},
+               "package_mods": {"content_root": "AB/Content/", "engine": "invalid"}},
         modules={"load_package_mod": {"package_index": "unreal_iostore"}}),
-        "asset.package_mods.requires_mappings", id="package-mods-invalid-mapping-flag"),
+        "asset.package_mods.engine", id="package-mods-invalid-engine"),
 ])
 def test_invalid_profiles_are_rejected(tmp_path, mutate, fragment):
     data = dict(_MINIMAL)
@@ -704,10 +706,13 @@ def test_package_mod_pipeline_defaults_to_none_and_archive_games_declare_their_m
         "package_index": "unreal_iostore", "asset_link": "extraction_source",
         "model_build": "direct_overlay"}
     assert nte.asset.package_mods.content_root == "HT/Content/"
-    assert nte.asset.package_mods.requires_mappings
+    assert "mappings" in nte.asset.folder_fields
     for profile in game_profiles():
         if profile.asset and profile.asset.unreal_archive and profile.asset.package_mods:
-            assert profile.asset.package_mods.content_root == profile.asset.unreal_archive.content_root + "/"
+            mods, archive = profile.asset.package_mods, profile.asset.unreal_archive
+            assert mods.content_root == archive.content_root + "/"
+            assert mods.engine == archive.engine
+            assert mods.read_container_soft_references == archive.read_container_soft_references
             assert profile.modules["load_package_mod"] == nte.modules["load_package_mod"]
         elif profile.id != "nte":
             assert dict(profile.modules["load_package_mod"]) == dict(defaults)

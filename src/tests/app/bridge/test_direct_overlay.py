@@ -1,12 +1,11 @@
 """Exercise both model builders through the same profile slot and authorized package route."""
 
-from dataclasses import replace
 import struct
 import threading
 
 import pytest
 
-from app.assets.game_extract import nte, nte_layout, nte_preview_mesh
+from app.assets.game_extract import nte, preview_mesh
 from app.bridge.asset_preview import AssetPreview
 from app.bridge.package_mod_preview import PackageModPreview
 from app.mods.package_modules import direct_overlay, extraction_source
@@ -22,7 +21,7 @@ def test_dense_direct_preview_within_buffer_budget():
     descriptor = dict(version=1, package=MESH, name="Mesh", level=0, vertices=vertices, channels=1,
                       indices=indices, sections=1, bones=["Root"], influences=1, morphs=[])
     data = bytes(vertices * 32 + indices * 4) + struct.pack("<iii10fHIf", 0, indices, -1, *([0.] * 10), 0, 0, 1.)
-    mesh = nte_preview_mesh.decode(MESH, descriptor, data)
+    mesh = preview_mesh.decode(MESH, descriptor, data)
     assert len(mesh["positions"]) == vertices and mesh["sections"] == [(0, indices)]
 
 
@@ -37,7 +36,6 @@ def package(tmp_path, monkeypatch):
     mappings.write_bytes(b"\xc4\x30data")
     monkeypatch.setattr(game_folders, "load_mappings", lambda kind: str(mappings) if kind == "NTE" else None)
     monkeypatch.setattr(nte.package_view, "signature", lambda *_: {})
-    monkeypatch.setattr(nte_layout, "LAYOUT", replace(nte_layout.LAYOUT, physics_bones=lambda *args: None))
     monkeypatch.setattr(direct_overlay, "CACHE", direct_overlay.SceneCache())
     gate = threading.Event()
     opened = []
@@ -92,17 +90,17 @@ def package(tmp_path, monkeypatch):
 
 
 def test_unreadable_mesh_warns_in_partial_preview(package, monkeypatch):
-    from app.assets.game_extract import nte_direct
+    from app.assets.game_extract import package_preview
 
     preview, folder, _, gate = package
     gate.set()
-    select = nte_direct._characters
+    select = package_preview._characters
 
     def with_unreadable(*args):
         chosen, choices, packages = select(*args)
         return chosen, choices, [*packages, CHARACTER + "/Unreadable"]
 
-    monkeypatch.setattr(nte_direct, "_characters", with_unreadable)
+    monkeypatch.setattr(package_preview, "_characters", with_unreadable)
     payload = preview.load_if_package(folder)
     assert payload["meshes"]
     warnings = payload["metadata"]["package_mod"]["warnings"]
@@ -221,10 +219,12 @@ def test_standalone_preview_uses_only_discovered_mesh_choices(tmp_path, monkeypa
             probes.append(candidate)
             if candidate != engine:
                 raise ValueError("Unsupported layout")
-            return choices
+            return ["Client/Content/Items/Broken", *choices]
 
         def preview_mesh(self, package):
             opened.append(package)
+            if package.endswith("/Broken"):
+                raise ValueError("Invalid mesh")
             return dict(_mesh(), static=True)
 
         def export(self, *args):
@@ -243,11 +243,11 @@ def test_standalone_preview_uses_only_discovered_mesh_choices(tmp_path, monkeypa
         assert result["geometry"] and len(result["meshes"]) == 3
         info = result["metadata"]["package_mod"]
         assert info["profile"] == "unknown" and info["character"] == choices[0]
-        assert [c["id"] for c in info["characters"]] == choices
+        assert [c["id"] for c in info["characters"]] == ["Client/Content/Items/Broken", *choices]
         assert "error" in preview.load_character(str(folder), "../outside")
         result = preview.load_character(str(folder), choices[1])
         assert result["metadata"]["package_mod"]["character"] == choices[1]
-        assert opened == choices
+        assert opened == ["Client/Content/Items/Broken", *choices]
         (folder / "regular.ini").touch()
         assert preview.load_if_package(str(folder)) is None
     finally:
@@ -255,7 +255,7 @@ def test_standalone_preview_uses_only_discovered_mesh_choices(tmp_path, monkeypa
 
 
 def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monkeypatch):
-    from app.assets.game_extract import backends, unreal_archive
+    from app.assets.game_extract import archive_runtime, backends
     from core.games.registry import game_profile
 
     profile = game_profile("silver_palace")
@@ -269,12 +269,26 @@ def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monk
     toc = write_container(folder, "sample", [internal + ".uasset"], version=7)
     monkeypatch.setattr(game_folders, "load_game_source", lambda _: pytest.fail("game access"))
     monkeypatch.setattr(extraction_source.asset_folders, "load_registry", lambda: [])
-    monkeypatch.setattr(unreal_archive.ArchivePreview, "signature", lambda *_: {})
-    rows, _, texture = _rows()
+    monkeypatch.setattr(archive_runtime.PackageView, "signature", lambda *_: {})
+    rows, materials, texture = _rows()
+    for material in materials:
+        params = rows[material][0]["Properties"]["TextureParameterValues"]
+        params[0]["ParameterInfo"]["Name"] = spec.base_color_parameter
     rows[mesh] = rows.pop(MESH)
     rows[mesh][0]["Properties"] = {"Skeleton": {"ObjectPath": root + "/Rig.Rig"}}
 
-    class Client(FakeClient):
+    class Client(FakeClient, archive_runtime.PackageClient):
+        def __init__(self, root_path, files, work, cancel):
+            assert root_path == folder
+            self.files = files
+            textures = {texture: (bytes(8), dict(format="PF_DXT1", width=4, height=4, srgb=True))}
+            super().__init__(work, rows, textures, {root: [mesh]})
+
+        def call(self, operation, **options):
+            assert operation == "standalone"
+            assert options == dict(files=(str(toc),), engine=spec.engine, mappings=None,
+                                   readContainerSoftReferences=spec.read_container_soft_references)
+
         def preview_mesh(self, package):
             assert package == mesh
             return dict(_mesh(), bones=[dict(name=f"Bone{i}", parent=i - 1, translation=[0., 0., 0.],
@@ -283,13 +297,7 @@ def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monk
         def close(self):
             pass
 
-    def mount(settings, containers, work, cancel, engine, soft_references):
-        assert "mappings" not in settings
-        assert engine == spec.engine and containers == [toc]
-        return Client(work, rows, {texture: (bytes(8), dict(format="PF_DXT1", width=4, height=4, srgb=True))},
-                      {root: [mesh]})
-
-    monkeypatch.setattr("app.mods.package_modules.standalone.open_mod", mount)
+    monkeypatch.setattr(archive_runtime, "PackageClient", Client)
     access = _Access()
     preview = PackageModPreview(access, AssetPreview(access))
     try:
@@ -297,7 +305,9 @@ def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monk
         assert "error" not in result, result.get("error")
         info = result["metadata"]["package_mod"]
         assert info["profile"] == profile.id and info["character"] == name
-        assert info["direct"]["skinned"]
-        assert preview._direct.job.snapshot().rig["asset_type"] == profile.asset_type
+        assert preview._direct.job.finished.wait(5)
+        scene = preview._direct.job.snapshot()
+        assert scene.rig["parts"] and scene.rig["asset_type"] == profile.asset_type
+        assert [path for path, _, _ in scene.textures] == [texture]
     finally:
         preview.clear_loaded_model()
