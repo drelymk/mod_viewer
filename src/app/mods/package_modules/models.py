@@ -12,6 +12,10 @@ class PackageContainer:
     cas: object
     enabled: bool
     packages: tuple
+    # Package id of each package as its container recorded it (None when unknown), aligned with ``packages``.
+    identities: tuple = ()
+    # (label in the container's directory index, proven path) of each package that was relabeled.
+    relabels: tuple = ()
 
 
 @dataclasses.dataclass(frozen=True)

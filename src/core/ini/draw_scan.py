@@ -18,7 +18,7 @@ from ..geometry.draw_call import AuthoredDrawCall, SlotTextureBinding
 from ..geometry.identity import (DrawOccurrence, GeometryMatch,
                                   normalize_geometry_hash)
 from .dnf import (DNF_TRUE, build_bool_alias_map, dnf_and, next_branch, open_branch,
-                  guard_fully_traceable, normalize_dnf, parse_condition_dnf)
+                  guard_fully_traceable, normalize_dnf, parse_branch_dnf)
 from .menu import extract_menu_var_names
 from .path_values import PathValues
 from .state import extract_state_rules
@@ -795,9 +795,9 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 if cond_stack:
                     frame = cond_stack[-1]
                     frame.pop("refs", None)
-                    branch = parse_condition_dnf(
+                    branch, proven = parse_branch_dnf(
                         match_elif.group(1).strip(), alias_map)
-                    next_branch(frame, branch)
+                    next_branch(frame, branch, proven)
                     frame["traceable"] = frame["traceable"] and guard_fully_traceable(
                         match_elif.group(1).strip(), alias_map)
                     frame["branches"].append(line)
@@ -806,9 +806,9 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     values.next_branch(frame, match_elif.group(1).strip())
                 continue
             if low.startswith("if "):
-                branch = parse_condition_dnf(line[3:].strip(), alias_map)
+                branch, proven = parse_branch_dnf(line[3:].strip(), alias_map)
                 seq_counter[0] += 1
-                frame = {**open_branch(branch), "seq": seq_counter[0],
+                frame = {**open_branch(branch, proven), "seq": seq_counter[0],
                          "traceable": guard_fully_traceable(line[3:].strip(), alias_map),
                          "branches": [line], "guard": line[3:],
                          "ib_rebound": "_cur_ib" in info}

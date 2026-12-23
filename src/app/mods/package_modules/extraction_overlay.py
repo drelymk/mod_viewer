@@ -50,6 +50,9 @@ def _overlay_source(plan):
     if not containers:
         raise ValueError("No enabled package containers to show.")
     source = {"path": os.path.commonpath([path.parent for path in containers])}
+    relabels = {old: new for item in plan.package_set.containers if item.enabled for old, new in item.relabels}
+    if relabels:
+        source["relabels"] = relabels
     spec = asset_spec(plan.asset_type)
     if spec and "mappings" in spec.folder_fields:
         source["mappings"] = archive_runtime.validate_mappings(game_folders.load_mappings(plan.asset_type))

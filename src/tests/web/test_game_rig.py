@@ -285,9 +285,9 @@ def test_uniform_reference_scale_pivots_manual_pose_and_animation_lifecycle(modu
       const mirrored = buildGameRigReconciliation([{...source,gameRig:{...source.gameRig,
         bones:[{...bones[0],scale:[-1,-1,-1]},...bones.slice(1)]}}]);
       const mirroredFrame = null;
-      // Exported game skeletons carry ~7e-4 float noise on otherwise uniform scales.
+      // Exported game skeletons carry ~3e-3 authoring noise on otherwise uniform scales.
       const noisy = buildGameRigReconciliation([{...source,gameRig:{...source.gameRig,
-        bones:[{...bones[0],scale:[1.00002,0.99999,1.00068]},...bones.slice(1)]}}])!==null;
+        bones:[{...bones[0],scale:[1,0.99735,1.00283]},...bones.slice(1)]}}])!==null;
       return {pivots:[...rig.jointPivotByJointId.values()],manual:deform(manual),mirrored:mirrored!==null,
         mirroredFrame:mirrored?[...mirrored.authoredRestFrames.get(0).toArray()]:null,
         rest:deform(rest),animated:deform(animated),reset:deform(sampleAnimation(rig.gameRig,clip,values,0)),

@@ -4,8 +4,10 @@ A character is nominated by a replaced package below a player root (names only
 discover candidates). An extracted Asset links to it only by its recorded game
 source: the Asset's ``Metadata.json`` ``source`` names a replaced mesh package or
 the character itself. Zero or several links are kept visible and never guessed.
+A package whose container id proves a different replaced path is relabeled first.
 """
 
+import dataclasses
 import json
 import os
 
@@ -13,8 +15,10 @@ from app.assets import folders as asset_folders
 from app.assets import index as asset_index
 from app.assets import paths as asset_paths
 from app.assets.game_extract import backends
+from app.assets.game_extract.runtime import VIRTUAL_PREFIX
 from app.assets.loader.component_metadata import _metadata_paths, unreal_references
 from core.games.registry import game_profile
+from core.package_mods.package_id import package_id
 
 from . import register
 from .models import CharacterPlan, LinkedAsset, LinkPlan
@@ -107,12 +111,44 @@ def _characters(package_set, roots):
     return found
 
 
+def _name_id(package):
+    return package_id("/Game/" + package[len(VIRTUAL_PREFIX):])
+
+
+def _proven_paths(package_set, roots):
+    """Relabel packages whose id proves they replace a package below a player root.
+
+    A container's directory index only labels its packages; the game loads them by id. A mod packed
+    without the root folder (``Characters/<id>/...``) still replaces ``Characters/Player/<id>/...``,
+    and only a matching id says so.
+    """
+    containers = []
+    for container in package_set.containers:
+        packages = list(container.packages)
+        relabels = []
+        for position, (package, identity) in enumerate(zip(container.packages, container.identities)):
+            if identity is None or identity == _name_id(package):
+                continue
+            folded = package.casefold()
+            for root in roots:
+                parent = root.rpartition("/")[0]
+                if folded.startswith(parent.casefold() + "/") and not folded.startswith(root.casefold() + "/"):
+                    candidate = root + package[len(parent):]
+                    if _name_id(candidate) == identity:
+                        packages[position] = candidate
+                        relabels.append((package, candidate))
+                        break
+        containers.append(dataclasses.replace(container, packages=tuple(packages), relabels=tuple(relabels)))
+    return dataclasses.replace(package_set, containers=tuple(containers))
+
+
 @register("asset_link", "extraction_source")
 class ExtractionSourceLink:
     def link(self, package_set, game):
         profile = game_profile(game)
         asset_type = profile.asset_type
         backend = backends.require_backend(asset_type)
+        package_set = _proven_paths(package_set, backend.package_view.player_roots)
         replaced = _characters(package_set, backend.package_view.player_roots)
         folders = _asset_folders(asset_type)
         assets = list(_extracted_assets(folders, asset_type, profile.asset.extraction))

@@ -215,3 +215,6 @@ def test_a_reordered_rig_of_the_same_bones_maps_by_name_only_when_the_pointer_as
     assert shared_animations.named_joints(bones, renamed) == {0: 0, 3: 1}
     assert shared_animations.from_original(str(tmp_path), dict(plain, by_name=True), dict(id="f" * 64, bones=renamed)) is None
     assert shared_animations.named_joints(bones, _reordered(bones, [0, 3, 1, 2], Arm01=dict(parent=0))) == {0: 0, 1: 2, 3: 1}
+    # Sub-percent scale drift of an extracted original still maps; a real rescale of the bone does not.
+    assert shared_animations.named_joints(bones, _reordered(bones, [0, 1, 2, 3], Arm01=dict(scale=[1.002, 1, 1]))) == {0: 0, 1: 1, 2: 2, 3: 3}
+    assert shared_animations.named_joints(bones, _reordered(bones, [0, 1, 2, 3], Arm01=dict(scale=[1.05, 1, 1]))) == {0: 0, 1: 1, 3: 3}

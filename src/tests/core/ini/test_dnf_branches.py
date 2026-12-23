@@ -4,7 +4,7 @@ import pytest
 
 from core.ini import dnf
 from core.ini.dnf import (DNF_TRUE, dnf_and, dnf_not, dnf_or, next_branch,
-                          open_branch, parse_condition_dnf)
+                          open_branch, parse_branch_dnf, parse_condition_dnf)
 
 
 def _reference_chain(branches):
@@ -48,3 +48,21 @@ def test_incremental_branch_negation_matches_reference(
         assert dnf_or(branches[0], branches[1]) is DNF_TRUE
 
     assert _incremental_chain(branches) == _reference_chain(branches)
+
+
+@pytest.mark.parametrize("guards, expected_else", [
+    (["$a == 1", "@ps-t3 && @ps-t4"],
+     [[{"var": "a", "value": "1", "negate": True}]]),
+    (["@ps-t3 && $a == 1"], DNF_TRUE),
+    (["!@ps-t5 && $a == 1"], DNF_TRUE),
+    (["$a == 1 || DRAW_TYPE == 1"],
+     [[{"var": "a", "value": "1", "negate": True}]]),
+], ids=["untraceable-elif", "untraceable-and", "negated-untraceable", "untraceable-or"])
+def test_untraceable_guard_keeps_later_branches_and_nested_toggles(
+        guards, expected_else):
+    frame = open_branch(*parse_branch_dnf(guards[0], {}))
+    for guard in guards[1:]:
+        next_branch(frame, *parse_branch_dnf(guard, {}))
+    next_branch(frame)
+
+    assert frame["cur"] == expected_else

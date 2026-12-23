@@ -32,6 +32,16 @@ def test_valid_container_lists_every_package_file_sorted(tmp_path, version):
     assert toc.version == version
 
 
+def test_each_file_reports_the_package_id_of_its_chunk(tmp_path):
+    ids = (0x1122334455667788, 0x99, 0xFFFFFFFFFFFFFFFF)
+    data = bytearray(toc_bytes(FILES, entry_count=3))
+    for number, value in enumerate(ids):
+        struct.pack_into("<Q", data, 144 + number * 12, value)
+
+    assert _read(tmp_path, data).package_ids == ids
+    assert _read(tmp_path, toc_bytes(FILES)).package_ids == (None, None, None)
+
+
 @pytest.mark.parametrize("prefix", ["Game/", "Game/Content/", "Game/Content/Characters/Hero/"])
 def test_nested_mount_preserves_virtual_paths(tmp_path, prefix):
     files = [path.removeprefix(prefix) for path in FILES[:2]]

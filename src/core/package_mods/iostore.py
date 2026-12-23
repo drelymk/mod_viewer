@@ -32,6 +32,8 @@ class TocIndex:
 
     version: int
     files: tuple = dataclasses.field(repr=False)
+    # Package id of each file's chunk (None when the chunk table has no such entry), aligned with ``files``.
+    package_ids: tuple = dataclasses.field(default=(), repr=False)
 
 
 class _Reader:
@@ -147,6 +149,11 @@ def read_toc(path):
             raise ValueError("The container index is invalid.")
         return _segment(strings[handle])
 
+    def package_id(chunk):
+        if chunk >= entry_count:
+            return None
+        return struct.unpack_from("<Q", data, _HEADER_SIZE + chunk * 12)[0]
+
     files, seen_paths = [], set()
     visited_directories, visited_files = set(), set()
     pending = [(0, mount_prefix)] if directories else []
@@ -168,12 +175,13 @@ def read_toc(path):
             if file_index >= len(entries) or file_index in visited_files:
                 raise ValueError("The container index is invalid.")
             visited_files.add(file_index)
-            file_name_handle, next_file, _chunk = entries[file_index]
+            file_name_handle, next_file, chunk = entries[file_index]
             full = prefix + name(file_name_handle)
             folded = full.casefold()
             if folded in seen_paths:
                 raise ValueError("The container lists the same file twice.")
             seen_paths.add(folded)
-            files.append(full)
+            files.append((full, package_id(chunk)))
             file_index = next_file
-    return TocIndex(version, tuple(sorted(files)))
+    files.sort()
+    return TocIndex(version, tuple(path for path, _id in files), tuple(identity for _path, identity in files))

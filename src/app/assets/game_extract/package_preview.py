@@ -108,11 +108,11 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
         try:
             metadata = state.rows(package, folder / "meta")
             kept = archive_assets._sections(state, package, mesh, metadata, partial=True)
-            sections, _ = archive_assets.mesh_sections(metadata)
+            sections, slots = archive_assets.mesh_sections(metadata)
         except ExtractionCancelled:
             raise
         except (ValueError, OSError):
-            sections = {}
+            sections, slots = {}, []
             kept = [(first, count, "", None, "opaque", 1.0) for first, count in mesh["sections"]]
         ordinals = {first: i for i, (first, _) in enumerate(mesh["sections"])}
         parts = []
@@ -123,6 +123,12 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
                 slot = sections.get(first, {}).get("MaterialIndex")
                 imports = mesh.get("material_imports", ())
                 name = imports[slot] if type(slot) is int and 0 <= slot < len(imports) else None
+                if name is None and type(slot) is int and 0 <= slot < len(slots):
+                    # A mod may leave a slot's material empty; the Asset's component of that material name is the
+                    # same game material the slot is named after.
+                    label = (slots[slot] or {}).get("MaterialSlotName")
+                    named = [key for key in candidates if key == label or key.rsplit("/", 1)[-1] == label]
+                    name = named[0] if isinstance(label, str) and len(named) == 1 else None
                 if not material and name and original.fully_masked(package, name, candidates, replacements):
                     continue
                 part = original.fallback(package, first, count, candidates, material or name)

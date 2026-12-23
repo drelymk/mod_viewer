@@ -360,6 +360,13 @@ def test_extracted_packages_drive_offline_replacements(tmp_path, monkeypatch):
     entries, textures, _ = load((MESH, shared))
     assert len(entries) == 3 and len(textures[shared]) == 2
 
+    # An empty slot named after an original material takes that material (package paths ignore case).
+    slots = rows[MESH][0]["SkeletalMaterials"]
+    rows[MESH][0]["SkeletalMaterials"] = [*slots[:2], {"Material": None, "MaterialSlotName": "mat_c"}]
+    entries, textures, original = load((MESH, shared))
+    assert len(textures[shared]) == 3
+    assert original.materials(MESH.upper()) == original.materials(MESH) != {}
+    rows[MESH][0]["SkeletalMaterials"] = slots
     # A verified import of a fully clipped material must not become an opaque untextured layer.
     report_file = payload / "extraction_report.json"
     report = json.loads(report_file.read_text(encoding="utf-8"))

@@ -22,6 +22,11 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
   1,000,000 entries, 1,024-byte names). Disabled containers load only with the disabled-INI action (`include_disabled`).
 - Two enabled containers replacing one package are an error naming both. Legacy `.pak` content beyond a stub is ignored
   (`pak_content_ignored`), as are files outside the content root.
+- A directory index only labels a package; the game loads it by package id (CityHash64 of the lowercase UTF-16
+  `/Game/...` name, `core.package_mods.package_id`), which `read_toc` reads from each chunk. Relabel a package below a player
+  root's parent folder (`Characters/<id>/` for `Characters/Player/<id>/`) only when the relabeled name hashes to its id
+  (`extraction_source._proven_paths`). The standalone mount receives those pairs as `relabels`, and the helper re-verifies
+  every hash before serving the package under its proven path.
 
 - Package previews mount only discovered mod files, never game archives. Only profiles with
   `mappings` in `asset.folder_fields` (NTE) use the configured .usmap and include its digest in cache keys.
@@ -34,6 +39,8 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
   of the original base color package, then the Asset DDS. Match enabled packages by full path only.
   Keep replacements authoritative, leave missing dependencies absent and keep readable geometry visible.
   The extraction report's mesh and companion list can nominate a skeleton for named-joint library proof.
+  Compare the mesh package with the Asset's recorded one case-insensitively. A mod section with no material
+  import and an empty slot takes the one original material its `MaterialSlotName` names.
 - Without a matching profile, try only discovered, enabled standalone pak files and validated IoStore pairs.
   Mount an explicit file list without game keys, require one project Content root, and offer proven mesh package
   paths as choices. Never accept a browser-supplied path as a package or guess a game or animation library.
@@ -47,7 +54,7 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
 - With `model_build: extraction_overlay`, `build_asset` runs on the mod alone, then
   `pipeline.build(always_reuse=True, originals_root=...)` takes the extracted original's
   clips and physics even though the mesh sits on its own Skeleton. The pointer carries `by_name`: the mod's rig maps by
-  bone name, parent and scale (`named_joints`), whatever the order, with extra sockets and moved rest poses allowed (a clip that
+  bone name, parent and scale (`named_joints`, scale drift within `REST_SCALE_NOISE`), whatever the order, with extra sockets and moved rest poses allowed (a clip that
   does not key a moved bone leaves it at the mod's rest); the original's whole core body must still map. Other rigs map only by
   proof (`bone_mapping`), never by bone order. The linked Asset Folder is tried first, then every enabled one of the type (an
   outfit finds its Skeleton

@@ -107,6 +107,20 @@ def test_rig_rejects_invalid_schema(tmp_path, field, value):
         validate_rig(raw)
 
 
+@pytest.mark.parametrize("scale,accepted", [
+    ([1.00055, 1.00096, 0.99851], True), ([1.0, 0.99735, 1.00283], True), ([1.0, 1.0, 1.008], True), ([1.0, 1.0, 1.02], False),
+])
+def test_rig_tolerates_authoring_noise_on_uniform_scales(tmp_path, scale, accepted):
+    _asset, original, _binding, _source, _fingerprint = rig_fixture(tmp_path)
+    raw = copy.deepcopy(original)
+    raw["bones"][1]["scale"] = scale
+    if accepted:
+        assert validate_rig(raw)["bones"][1]["scale"] == scale
+    else:
+        with pytest.raises(ValueError, match="uniform"):
+            validate_rig(raw)
+
+
 def test_rig_never_reads_metadata_outside_the_exact_asset(tmp_path):
     asset, raw, binding, source, fingerprint = rig_fixture(tmp_path)
     other = asset.parent / "Other01"

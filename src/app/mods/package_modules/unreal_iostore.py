@@ -11,16 +11,18 @@ from .models import PackageContainer, PackageSet
 _PACKAGE_EXTENSION = ".uasset"
 
 
-def _packages(files, content_root):
-    """``(virtual package paths, files outside the content root)`` of one container's file list."""
+def _packages(toc, content_root):
+    """``(virtual package paths, their package ids, files outside the content root)`` of one container."""
     prefix = content_root.casefold()
-    packages, outside = [], 0
-    for path in files:
+    packages, identities, outside = [], [], 0
+    ids = toc.package_ids or (None,) * len(toc.files)
+    for path, identity in zip(toc.files, ids):
         if not path.casefold().startswith(prefix):
             outside += 1
         elif path.lower().endswith(_PACKAGE_EXTENSION):
             packages.append(VIRTUAL_PREFIX + path[len(content_root):-len(_PACKAGE_EXTENSION)])
-    return tuple(packages), outside
+            identities.append(identity)
+    return tuple(packages), tuple(identities), outside
 
 
 @register("package_index", "unreal_iostore")
@@ -35,7 +37,7 @@ class IoStorePackageIndex:
                 toc = read_toc(container.toc)
             except ValueError:
                 continue
-            if _packages(toc.files, spec.content_root)[0]:
+            if _packages(toc, spec.content_root)[0]:
                 return True
         return False
 
@@ -52,7 +54,7 @@ class IoStorePackageIndex:
             except ValueError as error:
                 warnings.append({"code": "container_unreadable", "name": container.name, "reason": str(error)})
                 continue
-            packages, outside = _packages(toc.files, spec.content_root)
+            packages, identities, outside = _packages(toc, spec.content_root)
             if outside:
                 warnings.append({"code": "outside_content_root", "name": container.name})
             if container.enabled:
@@ -62,7 +64,7 @@ class IoStorePackageIndex:
                         raise ValueError(
                             f"Package containers {other} and {container.name} replace the same package.")
             containers.append(PackageContainer(
-                container.name, container.toc, container.cas, container.enabled, packages))
+                container.name, container.toc, container.cas, container.enabled, packages, identities))
         if not containers:
             raise ValueError("No readable package containers were found in this folder.")
         return PackageSet(tuple(containers), tuple(warnings))

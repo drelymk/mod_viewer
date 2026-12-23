@@ -6,9 +6,20 @@ import math
 import struct
 
 
+# Game skeletons carry authoring noise on bone scales (accumulated along long chains, lost on re-export):
+# one fraction bounds it everywhere (rig validation, `game-rig.js`, reference poses, by-name bone matching).
+REST_SCALE_NOISE = 1e-2
+
+
 def _near(left, right):
     # Float32 reference poses of distant bones differ by magnitude-scaled rounding.
     return all(abs(a - b) <= 0.001 + 1e-4 * max(abs(a), abs(b)) for a, b in zip(left, right))
+
+
+def _near_skeleton(left, right):
+    # A Skeleton asset's reference translations can differ from the mesh's (and the exported PSA's) by the
+    # authoring noise in bone scales, more than float rounding.
+    return all(abs(a - b) <= 0.001 + REST_SCALE_NOISE * max(abs(a), abs(b)) for a, b in zip(left, right))
 
 
 def _same_rotation(left, right):
@@ -217,6 +228,7 @@ def convert_clip(data, rig, duration, *, reference=None, authored_bones=None, sc
     count when its skeleton also stores leaf bones the rig lacks (the caller proves that by name); their
     rows are skipped."""
     expected, fallback = rig["bones"], set()
+    near = _near if reference is None else _near_skeleton
     bone_count = len(rig["bones"])
     file_count = bone_count if file_bones is None else file_bones
     # Each rig bone's file row, and each file row's rig bone (None for a bone the rig lacks).
@@ -240,7 +252,7 @@ def convert_clip(data, rig, duration, *, reference=None, authored_bones=None, sc
             field = "name"
         elif parent not in ({-1, 0} if bone["parent"] < 0 else {file_rows[bone["parent"]]}):
             field = "parent"
-        elif not _near(translation, bone["translation"]):
+        elif not near(translation, bone["translation"]):
             field = "translation"
         elif not _same_rotation(rotation, bone["rotation"]):
             field = "rotation"
@@ -283,7 +295,7 @@ def convert_clip(data, rig, duration, *, reference=None, authored_bones=None, sc
                 scale = (sx * scale[0], sy * scale[1], sz * scale[2])
         if bone_index in fallback:
             if (not _same_rotation(rotation, expected[bone_index]["rotation"])
-                    or not _near(translation, expected[bone_index]["translation"])):
+                    or not near(translation, expected[bone_index]["translation"])):
                 raise ValueError("An undeclared animation track differs from its source reference pose.")
             translation = rig["bones"][bone_index]["translation"]
             rotation = rig["bones"][bone_index]["rotation"]
