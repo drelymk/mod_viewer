@@ -119,8 +119,8 @@ def _proven_paths(package_set, roots):
     """Relabel packages whose id proves they replace a package below a player root.
 
     A container's directory index only labels its packages; the game loads them by id. A mod packed
-    without the root folder (``Characters/<id>/...``) still replaces ``Characters/Player/<id>/...``,
-    and only a matching id says so.
+    below a player root's parent folder, without the root's last segment, may still replace a package
+    below that root, and only a matching id says so.
     """
     containers = []
     for container in package_set.containers:

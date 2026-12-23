@@ -33,7 +33,7 @@ class TocIndex:
     version: int
     files: tuple = dataclasses.field(repr=False)
     # Package id of each file's chunk (None when the chunk table has no such entry), aligned with ``files``.
-    package_ids: tuple = dataclasses.field(default=(), repr=False)
+    package_ids: tuple = dataclasses.field(repr=False)
 
 
 class _Reader:

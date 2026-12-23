@@ -312,6 +312,11 @@ def next_branch(frame, branch=None, proven=None):
     frame["seen"] = merged
 
 
+def _unknown(upper):
+    """An untraceable atom: true in the draw over-approximation, false in the proven under-approximation."""
+    return DNF_TRUE if upper else DNF_FALSE
+
+
 def _atom_to_dnf(atom, alias_map, upper=True):
     """Convert a single comparison / bare-boolean token into DNF. Anything that
     can't be traced to a real variable (numeric literals, DRAW_TYPE, unsupported
@@ -319,12 +324,12 @@ def _atom_to_dnf(atom, alias_map, upper=True):
     hides a mesh; with ``upper`` false it becomes DNF_FALSE instead (proven)."""
     atom = atom.strip()
     if not atom:
-        return DNF_TRUE if upper else DNF_FALSE
+        return _unknown(upper)
     negate_atom = False
     while atom.startswith("!"):
         negate_atom = not negate_atom
         atom = atom[1:].strip()
-    unknown = DNF_TRUE if upper != negate_atom else DNF_FALSE
+    unknown = _unknown(upper != negate_atom)
 
     m = _CLAUSE_RE.fullmatch(atom)
     if m:
@@ -375,9 +380,6 @@ def _parse_condition(content, alias_map, upper):
     tokens = [t.strip() for t in _STRUCT_RE.split(content) if t and t.strip()]
     pos = 0
 
-    def unknown(upper):
-        return DNF_TRUE if upper else DNF_FALSE
-
     def parse_or(upper):
         nonlocal pos
         node = parse_and(upper)
@@ -397,7 +399,7 @@ def _parse_condition(content, alias_map, upper):
     def parse_atom(upper):
         nonlocal pos
         if pos >= len(tokens):
-            return unknown(upper)
+            return _unknown(upper)
         tok = tokens[pos]
         if tok == "!":
             pos += 1
@@ -410,14 +412,14 @@ def _parse_condition(content, alias_map, upper):
             return node
         if tok in (")", "&&", "||"):
             pos += 1
-            return unknown(upper)
+            return _unknown(upper)
         pos += 1
         return _atom_to_dnf(tok, alias_map, upper)
 
     try:
         return parse_or(upper)
     except RecursionError:
-        return unknown(upper)
+        return _unknown(upper)
 
 
 def normalize_dnf(dnf, toggle_vars, var_prefix=None, qualified_vars=None):

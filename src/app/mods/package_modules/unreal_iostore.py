@@ -15,8 +15,7 @@ def _packages(toc, content_root):
     """``(virtual package paths, their package ids, files outside the content root)`` of one container."""
     prefix = content_root.casefold()
     packages, identities, outside = [], [], 0
-    ids = toc.package_ids or (None,) * len(toc.files)
-    for path, identity in zip(toc.files, ids):
+    for path, identity in zip(toc.files, toc.package_ids):
         if not path.casefold().startswith(prefix):
             outside += 1
         elif path.lower().endswith(_PACKAGE_EXTENSION):

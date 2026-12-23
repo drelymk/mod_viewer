@@ -22,7 +22,7 @@ def _fetch32(data, offset):
 
 
 def _rotate(value, shift):
-    return ((value >> shift) | (value << (64 - shift))) & _MASK if shift else value
+    return ((value >> shift) | (value << (64 - shift))) & _MASK
 
 
 def _shift_mix(value):

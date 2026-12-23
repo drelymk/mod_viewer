@@ -65,9 +65,9 @@ is `nte_layout.LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
   from top-level `CompressedTrackToSkeletonMapTable` when the properties omit them.
 - Skeleton-to-mesh bone links compare names case-insensitively, as Unreal does (Zero's Skeleton spells `Mouth` where its mesh
   says `mouth`, and orders five leg bones differently); a case-sensitive match rejected every clip as incompatible.
-- Bone scales carry authoring noise (~0.3% between axes, more on long chains). One
-  `animation_conversion.REST_SCALE_NOISE` (1%, mirrored in `game-rig.js`) bounds it for every game: v1 rig spread,
-  `_near_skeleton` and `named_joints`.
+- Bone scales carry authoring noise (~0.3% between axes, more on long chains).
+  `animation_conversion.REST_SCALE_NOISE` (1%; also `game-rig.js`) bounds it for all games: v1 rig spread,
+  Skeleton reference translations, `named_joints`.
 - Track-map indices from the Skeleton's real bone count up to that count plus its `VirtualBones`
   address virtual bones (derived at runtime, not rig bones); they are dropped before the authored
   bone check, and any index beyond them still fails it.
