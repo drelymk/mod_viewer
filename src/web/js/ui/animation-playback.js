@@ -29,11 +29,7 @@ const CLIP_FILTERS = [
   { id: 'sequences', label: 'weightRig.animationSequences' },
   { id: 'shared', label: 'animation.filterShared' },
 ];
-const EMPTY_CATALOG = Object.freeze({
-  clips: [],
-  sequences: [],
-  byId: new Map(),
-});
+const EMPTY_CATALOG = Object.freeze({ clips: [], sequences: [], byId: new Map() });
 
 // Every whitespace-separated query term must occur in the name.
 export function animationMatches(name, query) {
@@ -73,9 +69,6 @@ export function initAnimationPlayback() {
   const face = $('animation-face');
   const faceTrigger = $('animation-expression');
   const intensity = $('animation-intensity');
-  let facialCatalog = null;
-  let facialLocale = null;
-  let facialById = new Map();
   intensity.addEventListener('input', () => getRig()?.setFacialWeight(intensity.value));
 
   const facePicker = createAnimationPicker({
@@ -89,24 +82,13 @@ export function initAnimationPlayback() {
     },
     source(query) {
       const rig = getRig()?.getRigAnimationState();
-      const rows = [];
-      if (!query)
-        rows.push({
-          id: '',
-          kind: 'face',
-          icon: ICONS.face,
-          name: t('animation.noExpression'),
-        });
+      const faceRow = (id, name) => ({ id, kind: 'face', icon: ICONS.face, name });
+      const rows = query ? [] : [faceRow('', t('animation.noExpression'))];
       const groups = new Map();
       for (const item of sortRigAnimations(rig?.facialLayers || [])) {
         if (!animationMatches(item.name, query)) continue;
         if (!groups.has(item.group)) groups.set(item.group, []);
-        groups.get(item.group).push({
-          id: item.id,
-          kind: 'face',
-          icon: ICONS.face,
-          name: item.name,
-        });
+        groups.get(item.group).push(faceRow(item.id, item.name));
       }
       for (const [group, items] of groups) {
         if (groups.size > 1) rows.push({ group: true, label: group, count: items.length });
@@ -124,16 +106,9 @@ export function initAnimationPlayback() {
       facePicker.close();
       return;
     }
-    const locale = getLocale();
-    if (facialCatalog !== layers || facialLocale !== locale) {
-      facialCatalog = layers;
-      facialLocale = locale;
-      facialById = new Map(layers.map((item) => [item.id, item]));
-      if (facePicker.isOpen) facePicker.render('selected');
-    }
     faceTrigger.disabled = rig.loading || rig.facialLoading;
     if (faceTrigger.disabled) facePicker.close();
-    const current = facialById.get(rig.facialId);
+    const current = layers.find((item) => item.id === rig.facialId);
     facePicker.setTrigger({
       kind: 'face',
       icon: ICONS.face,
@@ -170,9 +145,7 @@ export function initAnimationPlayback() {
   const describe = (choice) => {
     if (choice.kind === 'sequence') {
       const count = choice.item.steps.length;
-      return t(`animation.stepCount.${count === 1 ? 'one' : 'many'}`, {
-        count,
-      });
+      return t(`animation.stepCount.${count === 1 ? 'one' : 'many'}`, { count });
     }
     const duration = Number(choice.item.duration);
     return choice.kind === 'clip' && Number.isFinite(duration) ? `${duration.toFixed(2)} s` : '';
@@ -188,12 +161,7 @@ export function initAnimationPlayback() {
       catalogKey.hasModAnimation === hasModAnimation
     )
       return false;
-    catalogKey = {
-      clips: rig.clips,
-      sequences: rig.sequences,
-      locale,
-      hasModAnimation,
-    };
+    catalogKey = { clips: rig.clips, sequences: rig.sequences, locale, hasModAnimation };
     const { own: clips, shared } = splitRigClips(rig.clips);
     const sequences = sortRigAnimations(rig.sequences);
     catalog = {
@@ -201,11 +169,7 @@ export function initAnimationPlayback() {
       shared,
       sequences,
       exclusive: hasModAnimation
-        ? {
-            kind: 'exclusive',
-            id: EXCLUSIVE_ANIMATION,
-            item: { name: t('animation.exclusive') },
-          }
+        ? { kind: 'exclusive', id: EXCLUSIVE_ANIMATION, item: { name: t('animation.exclusive') } }
         : null,
       byId: new Map([
         ...clips.map((item) => [item.id, { kind: 'clip', pool: 'clips', id: item.id, item }]),
@@ -248,8 +212,7 @@ export function initAnimationPlayback() {
       name: choice.kind === 'rest' ? t('weightRig.animationRest') : choice.item.name,
       meta: choice.kind === 'rest' ? '' : describe(choice),
       // Sequences paired by clip names rather than game data carry a link mark and a hint.
-      mark: choice.item?.by_name ? BY_NAME_MARK : '',
-      tip: t('animation.byNameHint'),
+      ...(choice.item?.by_name ? { mark: BY_NAME_MARK, tip: t('animation.byNameHint') } : {}),
       value: choice,
     });
     const rows = [];
@@ -257,12 +220,7 @@ export function initAnimationPlayback() {
     if (filter === 'all' && showExclusive) rows.push(row(modChoice));
     for (const [pool, label, kind] of groups) {
       if (!matches[pool].length) continue;
-      if (labelled)
-        rows.push({
-          group: true,
-          label: t(label),
-          count: matches[pool].length,
-        });
+      if (labelled) rows.push({ group: true, label: t(label), count: matches[pool].length });
       rows.push(...matches[pool].map((item) => row({ kind, id: item.id, item })));
     }
     return {
@@ -436,10 +394,7 @@ export function initAnimationPlayback() {
     slider.max = String(state.frameEnd);
     slider.value = String(state.frame);
     setProgress(slider);
-    const text = t('animation.frameCounter', {
-      frame: state.frame,
-      end: state.frameEnd,
-    });
+    const text = t('animation.frameCounter', { frame: state.frame, end: state.frameEnd });
     slider.setAttribute('aria-valuetext', text);
     setText(counter, text);
   }
