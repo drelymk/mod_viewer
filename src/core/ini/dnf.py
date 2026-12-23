@@ -130,12 +130,12 @@ def _cycle_domains(sections, toggle_keys, menu, var_prefix):
             and all(_numeric_value(value) is not None for value in domain)}
 
 
-def _ordered_comparison(match, alias_map):
+def _ordered_comparison(match, alias_map, unknown=DNF_TRUE):
     name, op, threshold = match.groups()
     domain = getattr(alias_map, "domains", {}).get(name.casefold())
     number = _numeric_value(threshold)
     if not domain or number is None:
-        return DNF_TRUE
+        return unknown
     selected = [value for value in domain
                 if _ORDER_OPERATORS[op](_numeric_value(value), number)]
     if selected:
@@ -280,17 +280,23 @@ def dnf_not(dnf):
     return _dnf_not_extend(DNF_TRUE, dnf)
 
 
-def open_branch(branch):
-    """Start an ``if`` frame whose later branches negate earlier ones."""
-    return {"cur": branch, "seen": branch, "not_seen": None}
+def open_branch(branch, proven=None):
+    """Start an ``if`` frame whose later branches negate earlier ones.
+
+    ``proven`` is the guard's under-approximation (``parse_branch_dnf``); later
+    branches negate it so an untraceable guard never makes them impossible.
+    """
+    return {"cur": branch, "seen": branch if proven is None else proven,
+            "not_seen": None}
 
 
-def next_branch(frame, branch=None):
+def next_branch(frame, branch=None, proven=None):
     """Advance ``frame`` to an ``elif branch`` (or ``else`` without one).
 
     The negation of the earlier branches is kept and extended, so an elif
     chain costs one negation per branch instead of re-negating every earlier
-    branch. The result equals ``dnf_and(dnf_not(seen), branch)`` exactly.
+    branch. The result equals ``dnf_and(dnf_not(seen), branch)`` exactly, where
+    ``seen`` ORs every earlier branch's ``proven`` DNF (default: the branch).
     """
     not_seen = frame["not_seen"]
     if not_seen is None:
@@ -300,31 +306,37 @@ def next_branch(frame, branch=None):
         return
     frame["cur"] = dnf_and(not_seen, branch)
     seen = frame["seen"]
-    merged = dnf_or(seen, branch)
+    merged = dnf_or(seen, branch if proven is None else proven)
     frame["not_seen"] = (dnf_not(merged) if merged is DNF_TRUE else
                          _dnf_not_extend(not_seen, merged[len(seen):]))
     frame["seen"] = merged
 
 
-def _atom_to_dnf(atom, alias_map):
+def _unknown(upper):
+    """An untraceable atom: true in the draw over-approximation, false in the proven under-approximation."""
+    return DNF_TRUE if upper else DNF_FALSE
+
+
+def _atom_to_dnf(atom, alias_map, upper=True):
     """Convert a single comparison / bare-boolean token into DNF. Anything that
     can't be traced to a real variable (numeric literals, DRAW_TYPE, unsupported
     operators without a known finite domain) becomes DNF_TRUE so it never
-    hides a mesh."""
+    hides a mesh; with ``upper`` false it becomes DNF_FALSE instead (proven)."""
     atom = atom.strip()
     if not atom:
-        return DNF_TRUE
+        return _unknown(upper)
     negate_atom = False
     while atom.startswith("!"):
         negate_atom = not negate_atom
         atom = atom[1:].strip()
+    unknown = _unknown(upper != negate_atom)
 
     m = _CLAUSE_RE.fullmatch(atom)
     if m:
         v, op, val = m.group(1), m.group(2), m.group(3)
         dnf = [[{"var": v, "value": val, "negate": op == "!="}]]
     elif (ordered := _ORDER_RE.fullmatch(atom)):
-        dnf = _ordered_comparison(ordered, alias_map)
+        dnf = _ordered_comparison(ordered, alias_map, unknown)
     else:
         m = re.fullmatch(rf'\$({_VAR_TOKEN})', atom)
         if m:
@@ -337,7 +349,7 @@ def _atom_to_dnf(atom, alias_map):
             if dnf is None:
                 dnf = [[{"var": name, "value": "0", "negate": True}]]
         else:
-            dnf = DNF_TRUE
+            dnf = unknown
     return dnf_not(dnf) if negate_atom else dnf
 
 
@@ -346,49 +358,68 @@ def parse_condition_dnf(content, alias_map):
     parentheses. Previously every comparison found anywhere in the expression
     was blindly AND'd together, so `$x == 0 || $x == 2` became the impossible
     `$x == 0 && $x == 2` and its mesh could never be shown."""
+    return _parse_condition(content, alias_map, True)
+
+
+def parse_branch_dnf(content, alias_map):
+    """Return ``(branch, proven)`` DNFs for an ``if``/``elif`` guard.
+
+    ``branch`` over-approximates the guard (untraceable atoms are true, see
+    ``parse_condition_dnf``); ``proven`` under-approximates it (untraceable
+    atoms are false). Later branches must negate ``proven``: negating the
+    over-approximation of a runtime check such as ``@ps-t3`` yields an empty
+    DNF that swallows every nested toggle clause of the ``else`` branch.
+    """
+    branch = parse_condition_dnf(content, alias_map)
+    if guard_fully_traceable(content, alias_map):
+        return branch, branch
+    return branch, _parse_condition(content, alias_map, False)
+
+
+def _parse_condition(content, alias_map, upper):
     tokens = [t.strip() for t in _STRUCT_RE.split(content) if t and t.strip()]
     pos = 0
 
-    def parse_or():
+    def parse_or(upper):
         nonlocal pos
-        node = parse_and()
+        node = parse_and(upper)
         while pos < len(tokens) and tokens[pos] == "||":
             pos += 1
-            node = dnf_or(node, parse_and())
+            node = dnf_or(node, parse_and(upper))
         return node
 
-    def parse_and():
+    def parse_and(upper):
         nonlocal pos
-        node = parse_atom()
+        node = parse_atom(upper)
         while pos < len(tokens) and tokens[pos] == "&&":
             pos += 1
-            node = dnf_and(node, parse_atom())
+            node = dnf_and(node, parse_atom(upper))
         return node
 
-    def parse_atom():
+    def parse_atom(upper):
         nonlocal pos
         if pos >= len(tokens):
-            return DNF_TRUE
+            return _unknown(upper)
         tok = tokens[pos]
         if tok == "!":
             pos += 1
-            return dnf_not(parse_atom())
+            return dnf_not(parse_atom(not upper))
         if tok == "(":
             pos += 1
-            node = parse_or()
+            node = parse_or(upper)
             if pos < len(tokens) and tokens[pos] == ")":
                 pos += 1
             return node
         if tok in (")", "&&", "||"):
             pos += 1
-            return DNF_TRUE
+            return _unknown(upper)
         pos += 1
-        return _atom_to_dnf(tok, alias_map)
+        return _atom_to_dnf(tok, alias_map, upper)
 
     try:
-        return parse_or()
+        return parse_or(upper)
     except RecursionError:
-        return DNF_TRUE
+        return _unknown(upper)
 
 
 def normalize_dnf(dnf, toggle_vars, var_prefix=None, qualified_vars=None):

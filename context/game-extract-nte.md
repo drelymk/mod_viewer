@@ -65,15 +65,18 @@ is `nte_layout.LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
   from top-level `CompressedTrackToSkeletonMapTable` when the properties omit them.
 - Skeleton-to-mesh bone links compare names case-insensitively, as Unreal does (Zero's Skeleton spells `Mouth` where its mesh
   says `mouth`, and orders five leg bones differently); a case-sensitive match rejected every clip as incompatible.
+- Bone scales carry authoring noise (~0.3% between axes, more on long chains).
+  `animation_conversion.REST_SCALE_NOISE` (1%; also `game-rig.js`) bounds it for all games: v1 rig spread,
+  Skeleton reference translations, `named_joints`.
 - Track-map indices from the Skeleton's real bone count up to that count plus its `VirtualBones`
   address virtual bones (derived at runtime, not rig bones); they are dropped before the authored
   bone check, and any index beyond them still fails it.
 - Morph curves sample at the same resolved frame count (Unreal 5 omits `Properties.NumFrames`). Keys
   carry Unreal tangent weights; weighted cubic segments evaluate as Unreal's weighted Bezier. Sampling
   failures are non-fatal: the clip keeps its pose without morphs.
-- Morph targets are written with zero normal deltas (`Layout.morph_normals` is off). The `jawOpen_<Expr>_OP`/`_CLO` pairs
-  nearly cancel in position but not in normal (CLO swings a lip-corner normal by about 90 degrees), and at equal clip weights that
-  shaded a dark pocket beside the mouth; with base normals the geometry is unchanged and the pocket is gone. Re-extract after this.
+- Morph targets are written with zero normal deltas (`Layout.morph_normals` is off): the `jawOpen_<Expr>_OP`/`_CLO`
+  pairs nearly cancel in position but not in normal, which shaded a dark pocket by the mouth at equal weights.
+  Re-extract after this.
 - A Skeleton may list more bones than the mesh (Jin's lists five left-finger `Nub` bones the mesh omits), and the helper writes every
   one into each clip. Such a clip converts when the mesh's bones are a named subset (`skeleton_order`, case-blind, same parent names) and
   every extra bone is a leaf (no bone has it as a parent). Their rows and authored tracks are dropped: nothing skins them. Any other
@@ -88,11 +91,10 @@ is `nte_layout.LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
   `shared_layers` and `structural_fallback` off; spawned props are below.
 - The helper's JSON export is tolerant for NTE only: a sub-object the pinned parser cannot read (an
   `AnimNotify_PlayParticleEffectEx` with an instanced-struct array) becomes a row with `Unreadable: true`
-  and no properties instead of failing the package (its own asset must still read), else every combat
-  montage failed. Notify readers must treat such a row as unreadable.
-- Track and mesh exports load only the package's top-level exports (never every sub-object): loading
-  those notifies would fail an otherwise readable clip's `.psa`, as it did for clips with particle or
-  audio notifies.
+  and no properties instead of failing the package (its own asset must still read). Notify readers
+  must treat such a row as unreadable.
+- Track and mesh exports load only the package's top-level exports (never every sub-object), or
+  particle/audio notifies would fail an otherwise readable clip's `.psa`.
 
 ## Skins on another character's Skeleton
 

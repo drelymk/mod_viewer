@@ -8,7 +8,9 @@
 - Recognize `elif` and `else if`. Draw DNF keeps contradictions and treats empty
   DNF as true; only state-rule DNF may drop contradictory groups. Branch frames
   extend the earlier branches' negation (`next_branch`) and must stay exactly
-  equal to re-negating them; never re-negate per `elif`.
+  equal to re-negating them; never re-negate per `elif`. Later branches negate
+  each guard's `parse_branch_dnf` proven DNF (untraceable atoms false), never its
+  draw DNF: negating `@ps-t3` as true yields empty DNF that drops nested toggles.
 - Guards on untracked variables do not hide draws, except where the root's own
   execution already assigned finite values (`core.ini.path_values`): branches no
   combination of them reaches execute nothing, guards narrow values inside their

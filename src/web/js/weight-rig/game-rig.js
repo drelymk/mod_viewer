@@ -3,6 +3,9 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import { sourceBoneKey } from './weight-rig-reconcile-evidence.js';
 import { orientModelForest } from './weight-rig-reconcile-forest.js';
 
+// Keep equal to REST_SCALE_NOISE in app/assets/animation_conversion.py.
+const REST_SCALE_NOISE = 1e-2;
+
 export function isGameRigSkeleton(reference) {
   if (!reference?.id || !Array.isArray(reference.bones) || !reference.bones.length || reference.bones.length > 4096)
     return false;
@@ -30,13 +33,14 @@ export function isGameRigSkeleton(reference) {
     if (
       !Array.isArray(scale) ||
       scale.length !== 3 ||
-      // Same tolerance as the backend validate_rig: ~1e-3 float noise, and uniform negative (mirrored) scales.
+      // Same tolerance as the backend validate_rig: authoring noise on otherwise uniform scales, and uniform negative
+      // (mirrored) scales.
       !scale.every(
         (v) =>
           Number.isFinite(v) &&
           Math.abs(v) >= 1e-6 &&
           Math.abs(v) <= 1e6 &&
-          (reference.version === 2 || Math.abs(v - scale[0]) <= 2e-3 * Math.abs(scale[0])),
+          (reference.version === 2 || Math.abs(v - scale[0]) <= REST_SCALE_NOISE * Math.abs(scale[0])),
       )
     )
       return false;

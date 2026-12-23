@@ -161,6 +161,20 @@ def test_verified_source_reference_preserves_authored_keys_and_uses_mesh_rest_fo
         convert(moving, rig, 1, reference=reference, authored_bones=[0])
 
 
+def test_source_reference_tolerates_scale_noise_in_skeleton_translations():
+    rig, source = sample()
+    convert = converter()
+    _, expected = convert(source, rig, 1)
+    for factor, accepted in ((1.002, True), (1.05, False)):
+        reference = deepcopy(rig)
+        reference["bones"][1]["translation"] = [value * factor for value in rig["bones"][1]["translation"]]
+        if accepted:
+            assert convert(source, rig, 1, reference=reference, authored_bones=[0, 1])[1] == expected
+        else:
+            with pytest.raises(ValueError, match="reference skeleton"):
+                convert(source, rig, 1, reference=reference, authored_bones=[0, 1])
+
+
 @pytest.mark.parametrize("change", ["name", "parent", "translation", "scale", "nonfinite", "rotation", "header", "track_map"])
 def test_source_reference_cannot_bypass_skeleton_validation(change):
     rig, source = sample()

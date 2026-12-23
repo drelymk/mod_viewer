@@ -8,7 +8,7 @@ import re
 from .condition import compile_expression
 from .dnf import (DNF_TRUE, build_bool_alias_map, dnf_and, next_branch, open_branch,
                   normalize_dnf, ordered_conditions_supported,
-                  parse_condition_dnf)
+                  parse_branch_dnf)
 from .sections import canonical_var_names
 
 
@@ -322,12 +322,10 @@ def _condition_stack_line(line, stack, aliases):
     if match:
         if stack:
             frame = stack[-1]
-            branch = parse_condition_dnf(match.group(1), aliases)
-            next_branch(frame, branch)
+            next_branch(frame, *parse_branch_dnf(match.group(1), aliases))
         return True
     if low.startswith("if "):
-        branch = parse_condition_dnf(line[3:], aliases)
-        stack.append(open_branch(branch))
+        stack.append(open_branch(*parse_branch_dnf(line[3:], aliases)))
         return True
     if low == "else":
         if stack:

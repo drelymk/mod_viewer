@@ -7,6 +7,7 @@ import pytest
 from app.mods import package_modules
 from app.mods.package_modules import extraction_source
 from app.mods.package_modules.models import PackageContainer, PackageSet
+from core.package_mods.package_id import package_id
 
 ROOT = "Client/Content/Characters/Player"
 
@@ -63,6 +64,21 @@ def test_characters_link_by_recorded_source_and_stay_visible_when_unproven(tmp_p
         ("Hero", True, "Hero"), ("Cloth", False, "Cloth"), ("Stranger", False, None)]
     assert plan.characters[0].asset.root == str(root) and plan.characters[0].asset.asset_type == "NTE"
     assert plan.characters[2].warnings == ({"code": "no_asset", "character": "Stranger"},)
+
+
+def test_a_package_labeled_outside_the_player_root_is_relabeled_only_by_its_id(tmp_path, registry):
+    root = tmp_path / "assets"
+    registry(root, [_write_asset(root, "Hero", "Hero", [f"{ROOT}/Hero/Mesh/Hero_skin"])])
+    proven, unrelated = "Client/Content/Characters/Hero/Mesh/Hero_skin", "Client/Content/Characters/Other/Mesh/Other_skin"
+    container = PackageContainer(
+        "mod_P.utoc", None, None, True, (proven, unrelated),
+        (package_id("/Game/Characters/Player/Hero/Mesh/Hero_skin"), package_id("/Game/Elsewhere/Mesh/Other_skin")))
+
+    plan = _link(PackageSet((container,), ()))
+
+    assert [(item.id, item.replaced_mesh, item.asset and item.asset.path) for item in plan.characters] == [("Hero", True, "Hero")]
+    assert plan.package_set.containers[0].packages == (f"{ROOT}/Hero/Mesh/Hero_skin", unrelated)
+    assert plan.package_set.containers[0].relabels == ((proven, f"{ROOT}/Hero/Mesh/Hero_skin"),)
 
 
 def test_two_matching_assets_are_ambiguous_and_disabled_folders_are_ignored(tmp_path, registry):

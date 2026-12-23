@@ -7,7 +7,7 @@ import re
 from ..games.formats import has_emission_role, texture_namespaces
 from ..geometry.identity import normalize_geometry_hash
 from .dnf import (DNF_TRUE, dnf_and, dnf_not, next_branch, normalize_dnf,
-                  open_branch, parse_condition_dnf)
+                  open_branch, parse_branch_dnf)
 from .sections import ResourceTable
 from .command_phases import parse_command_line
 from ..textures.dhash import DEFAULT_CONFIDENCE, filter_format_name, parse_dhash
@@ -145,13 +145,13 @@ def _collect_texture_override_index(sections, toggle_vars, alias_map,
             if match:
                 if cond_stack:
                     frame = cond_stack[-1]
-                    branch = parse_condition_dnf(
+                    branch, proven = parse_branch_dnf(
                         match.group(1).strip(), alias_map)
-                    next_branch(frame, branch)
+                    next_branch(frame, branch, proven)
                 continue
             if line.lower().startswith("if "):
-                branch = parse_condition_dnf(line[3:].strip(), alias_map)
-                cond_stack.append(open_branch(branch))
+                cond_stack.append(open_branch(
+                    *parse_branch_dnf(line[3:].strip(), alias_map)))
                 continue
             if line.lower() == "else":
                 if cond_stack:

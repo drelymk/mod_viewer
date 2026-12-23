@@ -16,7 +16,7 @@ import re
 import numpy as np
 
 from . import animation_keys, paths
-from .animation_conversion import _near, _same_rotation
+from .animation_conversion import REST_SCALE_NOISE, _near, _same_rotation
 from .rig import validate_rig
 
 
@@ -219,7 +219,9 @@ def same_hierarchy(left, right):
 def named_joints(source, target):
     """``{source bone: target bone}`` for the bones of *source* that *target* names with the same parent and rest
     scale, whatever their order or rest pose: a mesh authored on the same Skeleton may order its joints
-    differently, move a few rest poses and add sockets. A bone the target lacks stays unmapped, with its children."""
+    differently, move a few rest poses and add sockets. Re-exported meshes also lose the sub-percent scale drift
+    that long chains accumulate in an extracted original (``REST_SCALE_NOISE``). A bone the target lacks
+    stays unmapped, with its children."""
     index = {bone["name"]: number for number, bone in enumerate(target)}
     mapping = {}
     for number, bone in enumerate(source):
@@ -229,7 +231,7 @@ def named_joints(source, target):
         right = target[other]
         if ((bone["parent"] < 0) != (right["parent"] < 0)
                 or (bone["parent"] >= 0 and mapping.get(bone["parent"], -1) != right["parent"])
-                or any(abs(x - y) > 1e-4 * abs(y) for x, y in zip(bone["scale"], right["scale"]))):
+                or any(abs(x - y) > REST_SCALE_NOISE * abs(y) for x, y in zip(bone["scale"], right["scale"]))):
             continue
         mapping[number] = other
     return mapping

@@ -8,8 +8,8 @@ Clip playback is in [animation-playback.md](animation-playback.md).
 - Advertise only usable authored Blend streams. First Weight access lazily decodes
   one model-wide blob with per-mesh ranges from the loaded model's retained
   manifest (never rebuild geometry); failures degrade the feature, not loading.
-  Inputs: GIMI float/u32, WWMI R8 (4/8 influences), WWMI R16 and rigid u32, all
-  into one u32/float runtime representation.
+  Inputs: GIMI float/u32, WWMI R8 (4/8 influences), R16 and rigid u32, all as
+  one u32/float runtime form.
 - Bone identity is mod-relative Blend source plus resolved offset, namespace and
   verified layout domain; IBs only preserve compact vertex mapping. Selection is
   exact-source-scoped and persists without dropping unrelated metadata or
@@ -32,8 +32,7 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   panel statistics apart from the Rig graph. Deduplicate exact members for
   evidence but keep provenance.
 - Without authored data, infer only conservative maximum-spanning topology from
-  overlap/centers: Blend data has no names, hierarchy, bind pose, animation or
-  semantics.
+  overlap/centers: Blend data has no names, hierarchy, bind pose or animation.
 
 ## Authored skeletons (`Rig.json`)
 
@@ -41,8 +40,9 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   (`mod-viewer-rig` v1/v2, Asset coordinates), read only on Weight/Rig access from
   retained manifests through Asset containment. Validate ordered parents, finite
   translations, near-unit quaternions, uniform v1 reference scales (uniform mirror
-  allowed) or nonsingular v2 affine scales, and reference VB/IB fingerprints. v2
-  keeps nonuniform scale and sparse palettes.
+  allowed; spread up to `REST_SCALE_NOISE`, as in `game-rig.js`) or nonsingular v2
+  affine scales, and reference VB/IB fingerprints. v2 keeps nonuniform scale and
+  sparse palettes.
 - An exact Asset binding with a valid `Rig.json` always binds its rig and clips;
   INI/Blend palette proofs only choose the palette. A proof wins when it holds: an
   explicit Blend-content fingerprint; an Asset-declared stock WWMI merged palette

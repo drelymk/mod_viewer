@@ -14,6 +14,7 @@ from core.geometry.migoto_dump import pack_indices
 from core.geometry.skinning import wwmi_component_domain
 
 from . import paths
+from .animation_conversion import REST_SCALE_NOISE
 from .dump_cache import read_index_dump, read_vertex_dump
 from core.games.registry import asset_capability, is_component_metadata, is_hash_components
 from .morph_vertex_match import CELL_SCALE, match_positions
@@ -158,10 +159,10 @@ def normalize_skeleton(bones, version):
             raise ValueError("Rig parents must precede their children.")
         translation = _vector(bone.get("translation"), 3)
         scale = _vector(bone.get("scale", [1, 1, 1]), 3)
-        # Game skeletons carry float noise (up to ~1e-3) on otherwise uniform scales, and mirrored
+        # Game skeletons carry authoring noise (REST_SCALE_NOISE) on otherwise uniform scales, and mirrored
         # bones use a uniform negative scale (for example -1 on every axis).
         if (min(abs(value) for value in scale) < 1e-6
-                or (version == 1 and any(abs(value - scale[0]) > 2e-3 * abs(scale[0]) for value in scale))):
+                or (version == 1 and any(abs(value - scale[0]) > REST_SCALE_NOISE * abs(scale[0]) for value in scale))):
             raise ValueError("Reference bone scales must be uniform with a magnitude of at least 0.000001.")
         rotation = _vector(bone.get("rotation"), 4)
         length = math.sqrt(sum(v * v for v in rotation))

@@ -105,6 +105,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
     // Package mods: unencrypted containers mounted above every game archive (view-only).
     private const long TopReadOrder = 1_000_000;
     private string[] overlay = [];
+    private Dictionary<string, string> relabels = [];
     private readonly List<IoStoreReader> overlays = [];
     private readonly Dictionary<string, string[]> types = new(StringComparer.OrdinalIgnoreCase);
 
@@ -143,6 +144,11 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
                 .Select(parts => parts[0] + "/Content/").Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
             if (roots.Length != 1) { mounted.Dispose(); throw new InvalidDataException(); }
             layout = layout with { RealPrefix = roots[0] };
+        }
+        if (relabels.Count > 0)
+        {
+            try { Relabel(mounted); }
+            catch { mounted.Dispose(); throw; }
         }
         packages = mounted.Files.Values.Where(file => file.IsUePackage)
             .Select(file => file.PathWithoutExtension).Where(path => path.StartsWith(layout.RealPrefix, StringComparison.OrdinalIgnoreCase))
@@ -221,6 +227,54 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         if (overlay.Length > 0) PreferPatchedPackages(mounted);
     }
 
+    private static (IReadOnlyDictionary<string, GameFile>, Dictionary<FPackageId, GameFile>) Relabeled(
+        IoStoreReader reader, Dictionary<string, string> stems)
+    {
+        if (stems.Count == 0) return (reader.Files, reader.PackageIdIndex);
+        var chunks = new Dictionary<FIoChunkId, uint>();
+        for (var index = 0; index < reader.TocResource.ChunkIds.Length; index++)
+            chunks[reader.TocResource.ChunkIds[index]] = (uint)index;
+        var files = new Dictionary<string, GameFile>(StringComparer.OrdinalIgnoreCase);
+        var relabeled = new Dictionary<GameFile, GameFile>(ReferenceEqualityComparer.Instance);
+        foreach (var file in reader.Files.Values)
+        {
+            var target = file;
+            if (file is FIoStoreEntry entry && stems.TryGetValue(file.PathWithoutExtension, out var stem))
+            {
+                target = new FIoStoreEntry(reader, stem + "." + file.Extension, chunks[entry.ChunkId]);
+                relabeled[file] = target;
+            }
+            files[target.Path] = target;
+        }
+        var byId = reader.PackageIdIndex.ToDictionary(pair => pair.Key, pair => relabeled.GetValueOrDefault(pair.Value, pair.Value));
+        return (files, byId);
+    }
+
+    // A directory index only labels a package; the game loads it by id. The caller names the packages to serve under
+    // another path, and each new label must hash to the package's own id, which proves the mod replaces that package.
+    private void Relabel(DefaultFileProvider mounted)
+    {
+        var stems = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (from, to) in relabels) stems[layout.Real(from)] = layout.Real(to);
+        var readers = mounted.MountedVfs.ToArray();
+        foreach (var reader in readers.OfType<IoStoreReader>())
+            foreach (var file in reader.Files.Values)
+                if (file is FIoStoreEntry { IsPackageData: true, IsOptionalPackage: false } entry
+                    && stems.TryGetValue(entry.PathWithoutExtension, out var stem)
+                    && FPackageId.FromName("/Game/" + stem[layout.RealPrefix.Length..]).id != entry.ChunkId.AsPackageId().id)
+                    throw new InvalidDataException();
+        mounted.Files.Clear();
+        foreach (var vfs in readers)
+        {
+            if (vfs is IoStoreReader reader)
+            {
+                var (files, ids) = Relabeled(reader, stems);
+                mounted.Files.AddFiles(files, reader.ReadOrder, ids);
+            }
+            else mounted.Files.AddFiles(vfs.Files, vfs.ReadOrder);
+        }
+    }
+
     // A package imported by another (a clip's Skeleton) is found by its id, which the parser indexes in mount
     // order, while a path lookup takes the archive read last. When a live patch replaces a package (NTE's
     // PatchPaks), both must be the patched copy: a clip decoded against the base copy of a since-extended
@@ -284,6 +338,9 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
                 else if (!file.EndsWith(".pak", StringComparison.OrdinalIgnoreCase) || !File.Exists(file)
                     || File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException();
             }
+            var labels = request["relabels"]?.ToObject<Dictionary<string, string>>() ?? [];
+            if (labels.Count > 65536 || labels.Any(pair => !pair.Key.StartsWith(Contract.VirtualPrefix, StringComparison.Ordinal)
+                || !pair.Value.StartsWith(Contract.VirtualPrefix, StringComparison.Ordinal))) throw new InvalidDataException();
             var version = (string?)request["engine"] switch
             {
                 "ue4" => EGame.GAME_UE4_LATEST,
@@ -301,6 +358,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
                 Mappings = Contract.Mappings(request),
                 ReadContainerSoftReferences = (bool?)request["readContainerSoftReferences"] ?? true
             };
+            relabels = labels;
             await Mount();
             return new { count = packages.Length };
         }

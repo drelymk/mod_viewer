@@ -115,22 +115,28 @@ class Original:
         # Only a candidate for the full named-joint compatibility proof.
         return self.skeleton if package.casefold() in self.rig_meshes else ""
 
+    @staticmethod
+    def _of(mapping, package, default):
+        # Unreal package paths are case-insensitive; a mod may spell the folder differently from the Asset.
+        folded = package.casefold()
+        return next((value for key, value in mapping.items() if key.casefold() == folded), default)
+
     def materials(self, package):
         # Older extractions recorded only the export name in the component label.
         result = {}
-        for part in self.parts.get(package, ()):
+        for part in self._of(self.parts, package, ()):
             if part.unreal:
                 result.setdefault(part.unreal["material"], []).append(part)
                 continue
             match = re.fullmatch(r"Object_[0-9a-f]+ Component[0-9]+ ([A-Za-z0-9_-]{1,256})", part.label)
             if match:
                 result.setdefault(match[1], []).append(part)
-        for material in self.masked.get(package, {}):
+        for material in self._of(self.masked, package, {}):
             result.setdefault(material, [])
         return result if len(result) <= 4096 and sum(map(len, result)) < 100_000 else {}
 
     def fully_masked(self, package, name, candidates, replacements):
-        base = self.masked.get(package, {}).get(name)
+        base = self._of(self.masked, package, {}).get(name)
         return (base is not None and not candidates.get(name) and name.casefold() not in replacements
                 and base not in replacements)
 
@@ -143,7 +149,7 @@ class Original:
                        and (p.blend_mode, p.opacity) == (first_part.blend_mode, first_part.opacity) for p in matching):
                     return first_part
             return None
-        exact = [p for p in self.parts.get(package, ())
+        exact = [p for p in self._of(self.parts, package, ())
                  if not p.unreal and (p.first_index, p.index_count) == (first, count)]
         return exact[0] if len(exact) == 1 else None
 
