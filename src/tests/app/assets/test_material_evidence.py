@@ -75,9 +75,20 @@ def test_native_features_survive_matching_asset_fill_and_replacement_only(tmp_pa
     conflicting = {unity_index.identity(row(1)): [row(2), row(6)]}
     rejected = gi_materials.extract(SimpleNamespace(read=read), [], chosen, [component], conflicting,
                                     asset, threading.Event())
-    assert rejected == {"material_components": 0, "unread_materials": [{"object": "Object01", "first_index": 12}]}
-    report = gi_materials.extract(SimpleNamespace(read=read), [], chosen, [component], routes, asset, threading.Event())
-    assert report == {"material_components": 1, "unread_materials": []}
+    assert rejected["material_components"] == 0
+    assert rejected["unread_materials"] == [{"object": "Object01", "first_index": 12}]
+    # Different native switches invalidate proof but agree on blend.
+    assert rejected["opacity_components"] == 1
+    assert json.loads((asset / evidence.FILENAME).read_bytes())["objects"]["Object01"][0]["blend_mode"] == "opaque"
+    reads = []
+
+    def tracked_read(locator):
+        reads.append(locator["path_id"])
+        return read(locator)
+
+    report = gi_materials.extract(SimpleNamespace(read=tracked_read), [], chosen, [component], routes, asset, threading.Event())
+    assert reads.count(2) == 1
+    assert report == dict(material_components=1, unread_materials=[], opacity_components=1, unread_opacity=[])
     files = {}
     for i, role in [(3, "diffuse"), (4, "light_map")]:
         file = directory / f"image{i}.dds"
@@ -156,6 +167,19 @@ def test_native_features_survive_matching_asset_fill_and_replacement_only(tmp_pa
     metadata.write_text("{}")
     sidecar = asset / evidence.FILENAME
     doc = json.loads(sidecar.read_bytes())
+    # Normal strength alone is useful, even without a kind. Only scale a proven primary map.
+    pixels[9] = bytes([9]) * 64
+    slots.append(dict(name="_BumpMap", texture=row(9)))
+    normal = directory / "image9.dds"
+    normal.write_bytes(unity_dds.wrap(4, 4, 28, pixels[9]))
+    native["floats"] = {"_BumpScale": 0.5, "_SrcBlendMode": 1, "_DstBlendMode": 0}
+    gi_materials.extract(SimpleNamespace(read=read), [], chosen, [component], routes, asset, threading.Event())
+    with_normal = replace(part, textures={**files, "normal_map": make_texture(str(tmp_path), str(normal), "normal_map")})
+    scaled = AssetLoadResult.from_parts(*args[:3], [with_normal], geometry=GeometryBlob()).payload["meshes"]["part"]
+    assert scaled["material_features"]["normal_strength"] == 0.5
+    assert scaled["material_features"]["features"] == ["normal_strength"]
+    assert not AssetLoadResult.from_parts(*args, geometry=GeometryBlob()).payload["meshes"]["part"].get("material_features")
+    slots.pop()
     native["floats"] = {"_UseFaceSDF": 1, "_SrcBlendMode": 1, "_DstBlendMode": 0}
     pixels[8] = bytes([8]) * 64
     slots.append(dict(name="_FaceSdfMap", texture=row(8)))

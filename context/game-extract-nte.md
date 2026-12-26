@@ -48,7 +48,7 @@ is `nte_layout.LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
 
 - Translucent families are drawn, never skipped. Each component's `blend_mode` (`opaque`,
   `masked`, or `translucent` for all others) and, when the material instance sets an
-  `Opacity` scalar, `opacity` in [0, 1] go to the Asset's `Opacity.json` (game-extract.md), not
+  `Opacity` scalar, `opacity` in [0, 1] go to the Asset's `Materials.json` (game-extract.md), not
   `Metadata.json`. The viewer blends translucent parts by diffuse alpha times opacity.
 - A `BLEND_Masked` section is skipped when its BaseColor texture is `PF_DXT5` and no BC3 alpha
   texel decodes to at least `round(clip * 255)`, where the clip is the material's

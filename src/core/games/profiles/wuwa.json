@@ -14,7 +14,14 @@
       "opacity_scalar": "OpacityIntensity",
       "diffuse_parameter": "MainTex",
       "translucent_switch": "UseTranslucent",
-      "translucent_mask_parameter": "TypeMask"
+      "translucent_mask_parameter": "TypeMask",
+      "ramp_texture": "Ramp",
+      "ramp_enabled": "UseRampColor",
+      "ramp_index": "RampIndex",
+      "ramp_intensity": "RampInt",
+      "ramp_mask": "UseRampMask",
+      "ramp_id_mask": "UseRampIDMask",
+      "ramp_curve": "CurveRamp"
     },
     "notes": "Body folders bound the unindexed geometry search under the role root. Character materials use MainTex for base color and the UseTranslucent switch selects the TypeMask red channel when present.",
     "extraction_paths": {

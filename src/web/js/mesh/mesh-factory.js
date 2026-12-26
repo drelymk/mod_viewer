@@ -20,7 +20,7 @@ import { splitTextureKey } from '../textures/texture-key.js';
 import { blendFromPayload } from './blend-state.js';
 import { attachBlendLayers } from './blend-layers.js';
 import { irisKeys, irisSlots } from './iris.js';
-import { claimMeshMaterial, faceSdfKey, isMaterialShared, packedFeatures } from './material-sharing.js';
+import { claimMeshMaterial, faceSdfKey, isMaterialShared, normalStrength, packedFeatures } from './material-sharing.js';
 
 // Textures arrive as data URIs or same-origin localhost URLs keyed by name;
 // loaders are cached so several meshes sharing a texture share one GPU upload.
@@ -506,6 +506,7 @@ export function refreshMeshTexture(mesh, { render = true } = {}) {
     ...auxiliary,
     packed,
     diffuse: map,
+    rampEnabled: showMaterialMaps && !!map,
     normal_map: normalMap,
     normal_data: normalData,
     light_map: lightMap,
@@ -513,6 +514,7 @@ export function refreshMeshTexture(mesh, { render = true } = {}) {
     emission_map: emissionMap,
     opacity_map: opacityMap,
     face_sdf: faceKey ? getTexture(mesh, faceKey, { prime: false }) : null,
+    normal_map_strength: normalSource === 'normal_map' ? normalStrength(mesh) : 1,
     normal_map_y_sign: mesh.userData.normalMapYSign ?? -1,
   });
   if (!changed) return false;
@@ -636,6 +638,7 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   const mat = createGameMaterial(materialProfile, fallback, {
     hasUv: !!data.uv,
     blend,
+    ramp: data.shading_ramp,
     iris: data.material_features?.iris,
     faceSdf: data.material_features?.features?.includes('face_sdf'),
   });
@@ -682,6 +685,7 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.materialProfile = materialProfile;
   // The authored blend survives material replacement (profile swaps rebuild the material from it).
   mesh.userData.blend = blend;
+  mesh.userData.shadingRamp = data.shading_ramp;
   mesh.userData.normalMapEnabled = data.normal_map_enabled !== false;
   mesh.userData.normalMapYSign = Number.isFinite(data.normal_map_y_sign) ? data.normal_map_y_sign : -1;
   // Keep the authored normal-map default even while a packed profile hides

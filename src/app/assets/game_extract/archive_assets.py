@@ -15,6 +15,7 @@ import struct
 from app.assets import opacity as opacity_sidecar, paths
 from app.assets.index.index import MAX_CHARACTERS
 from app.assets.loader.component_metadata import _metadata_paths
+from .unreal_materials import MaterialExport
 from .materials import MASKED_BLEND, MaterialReader, blend_mode, mesh_sections, section_material
 from .native import read_mesh
 from .pipeline import document
@@ -155,8 +156,9 @@ class AssetState:
         self.textures = {}
         self.reader = MaterialReader(self.rows, self.work, opacity_scalar)
         self.skipped, self.texture_warnings, self.meshes = [], [], []
-        # Object folder -> the blend mode and opacity of each written component (the Opacity.json sidecar).
+        # Object folder -> the blend mode and opacity of each written component (the Materials.json sidecar).
         self.opacity = {}
+        self.materials = MaterialExport()
 
     def rows(self, package, folder):
         check_cancelled(self.cancel)
@@ -251,7 +253,7 @@ def _write_object(state, package, payload):
         if len(palette) > MAX_PALETTE:
             raise ValueError("A game mesh part uses more bones than one component can hold.")
         slots = {bone: number for number, bone in enumerate(palette)}
-        parts.append(dict(ordinal=ordinal, count=count, native=native, material=material, base=state.texture_key(material, base), mode=mode, opacity=opacity,
+        parts.append(dict(ordinal=ordinal, first=first, count=count, native=native, material=material, base=state.texture_key(material, base), mode=mode, opacity=opacity,
                           vb=_vertex_buffer(mesh, native, slots),
                           ib=struct.pack(f"<{count}I", *(local[index] for index in indices))))
     # One file per texture per object, named by the ordinals of the components that reference it.
@@ -285,13 +287,19 @@ def _write_object(state, package, payload):
             digest, name, dds = textures[part["base"]]
             (out / name).write_bytes(dds)
             rows.append(["TextureSlot00", ".dds", digest, name, "Diffuse"])
+        facts = state.reader.facts(part["material"])
         component = dict(component_name=f"Object_{vb0} Component{number + 1:03d} {part['material'].rsplit('/', 1)[-1]}",
                          classification="A", index_offset=index_total, index_count=part["count"],
                          vertex_count=len(part["native"]), ib_hash=vb0, texture_hashes=[rows],
                          unreal={"material": part["material"],
-                                 "textures": dict(sorted(state.reader.facts(part["material"])["params"].items()))})
+                                 "textures": dict(sorted(facts["params"].items()))})
         state.opacity.setdefault(vb0, []).append(opacity_sidecar.entry(
-            index_total, part["count"], part["mode"], part["opacity"], part["material"].rsplit("/", 1)[-1]))
+            index_total, part["count"], part["mode"], part["opacity"], part["material"].rsplit("/", 1)[-1],
+            alpha_cutoff=facts["clip"] if part["mode"] == "masked" else None))
+        state.materials.add(dict(object=vb0, geometry_hash=vb0, first_index=index_total, index_count=part["count"],
+                                 vertex_sha256=hashlib.sha256(part["vb"]).hexdigest(),
+                                 index_sha256=hashlib.sha256(part["ib"]).hexdigest()),
+                            package, part["first"], facts)
         components.append(component)
         index_total += part["count"]
         vertex_total += len(part["native"])
@@ -328,7 +336,7 @@ def build_asset(client, character, meshes, payload_dir, cancel, *, game, report_
                   skipped_sections=state.skipped,
                   texture_warnings=sorted({(w["texture"], w["reason"]): w for w in state.texture_warnings}.values(),
                                           key=lambda warning: (warning["texture"] or "", warning["reason"])))
-    opacity_sidecar.write(payload, state.opacity)
+    report.update(state.materials.write(payload, state.opacity, game))
     (payload / "extraction_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report
 

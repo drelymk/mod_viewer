@@ -44,7 +44,7 @@
   `core/geometry/blend.py` publishes) and `mesh/blend-layers.js` (passes); never add a fifth path. The state is
   on the mesh (`userData.blend`), so profile swaps keep it. Four sources feed one alpha per pixel
   (`blendAlphaNode`, material-profile.js):
-  - an Asset component's `blend_mode: translucent`: diffuse alpha times `opacity` (both from `Opacity.json`);
+  - an Asset component's `blend_mode: translucent`: diffuse alpha times `opacity` (both from `Materials.json`);
     opaque parts ignore alpha. `depth_write` keeps depth, so stacked layers a few millimetres apart (ZZZ face
     skin, eye whites, irises) sort by depth; without it the centre-distance sort decides (white eyes).
   - a masked component's `translucent_mask` (`light_map` red, the game's TypeMask, or `diffuse_alpha`; remapped by
@@ -73,6 +73,17 @@
   uniformity, so a derivative (`fwidth`, implicit-LOD sampling) in the branch is undefined where a quad
   splits: take cheap footprints before the `If`, and put its edge where the skipped term's weight is already
   about zero (never on a hard edge such as the reflected model).
+
+## Native material controls
+
+- Archive masked sections publish `alpha_cutoff` separately from soft coverage. Test diffuse alpha
+  in the depth-writing pass, keep holes out of the global hull, and drop the cutoff for a constant
+  mod blend. Missing textures and UVs stay solid.
+- A proven primary GIMI normal map uses its bounded `_BumpScale` on both axes while retaining the
+  Y sign. Include strength in material sharing and reset it on a binding change.
+- WuWa fixed curves use a single sRGB row from the selected uniform band of a 512×25 BGRA ramp.
+  Require the explicit curve switch, normalized index and strength, and skip masked routes. Tint
+  only the key diffuse at half-Lambert facing in full texture mode. Preserve indirect and specular.
 
 ## Automatic GIMI features
 

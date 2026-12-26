@@ -19,12 +19,15 @@ def label():
 
 
 def validate_folder(folder):
+    return inventory(folder)[0]
+
+
+def inventory(folder):
     requested = Path(folder).absolute()
     root = requested.resolve()
     if root != requested or not (root / BLOCK_DIRS[0]).is_dir():
         raise ValueError(f"Choose the {label()} game folder containing {BLOCK_DIRS[0]}.")
-    archives(root)
-    return root
+    return root, archives(root)
 
 
 def archives(root):

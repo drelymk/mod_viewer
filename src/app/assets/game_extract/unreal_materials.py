@@ -1,0 +1,80 @@
+"""Native Unreal material parameters for proven mesh sections, independent of preview roles."""
+
+import math
+
+from app.assets import material_evidence, opacity
+
+
+def _number(value):
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError("Invalid material parameter.")
+    return value
+
+
+def describe(package, rows, facts):
+    """Keep instance overrides separate from resolved blend settings. Reject ambiguous parameters."""
+    from .pipeline import package_name
+
+    candidates = [row for row in rows if isinstance(row, dict) and row.get("Type") in ("MaterialInstanceConstant", "Material")]
+    if len(candidates) != 1:
+        return None
+    props = candidates[0].get("Properties") or {}
+    result = dict(name=package.rsplit("/", 1)[-1], package=package, blend=facts["blend"], clip=facts["clip"],
+                  parent=package_name((props.get("Parent") or {}).get("ObjectPath")) or None)
+    for kind, field in (("Scalar", "floats"), ("Vector", "vectors"), ("Texture", "textures"), ("StaticSwitch", "switches")):
+        parameters = result[field] = {}
+        source = (props.get("StaticParameters") or {}) if kind == "StaticSwitch" else props
+        key = "StaticSwitchParameters" if kind == "StaticSwitch" else kind + "ParameterValues"
+        for entry in source.get(key) or []:
+            name = entry["ParameterInfo"]["Name"]
+            if not isinstance(name, str) or not name or name in parameters:
+                return None
+            value = entry.get("ParameterValue")
+            if kind == "Scalar":
+                parameters[name] = _number(value)
+            elif kind == "Vector":
+                parameters[name] = {channel: _number(value[channel]) for channel in "RGBA"}
+            elif kind == "StaticSwitch":
+                if entry.get("bOverride", True):
+                    if type(entry.get("Value")) is not bool:
+                        return None
+                    parameters[name] = entry["Value"]
+            else:
+                path = facts["params"].get(name)
+                index, export = facts["references"].get(name, (None, None))
+                parameters[name] = dict(package=path, export_index=index, export_name=export) if path else None
+    return result
+
+
+class MaterialExport:
+    def __init__(self):
+        self.materials = {}
+        self.components = []
+        self.unread = []
+
+    def add(self, component, mesh, first, facts):
+        row = {key: component[key] for key in ("object", "first_index", "index_count")}
+        native = facts.get("native")
+        if native is None:
+            self.unread.append(row)
+            return
+        key = material_evidence.material_id(native)
+        self.materials[key] = native
+        self.components.append(dict(row, material=key, mesh=mesh, native_first_index=first,
+                                    geometry_hash=component["geometry_hash"], vertex_sha256=component["vertex_sha256"],
+                                    index_sha256=component["index_sha256"]))
+
+    def write(self, output, objects, game):
+        evidence = dict(materials=self.materials, components=self.components)
+        try:
+            opacity.write(output, objects, game=game, evidence=evidence)
+        except OverflowError:
+            # Optional native parameters must never displace usable blend settings.
+            self.unread.extend({k: row[k] for k in ("object", "first_index", "index_count")} for row in self.components)
+            for entries in objects.values():
+                for row in entries:
+                    row.pop("shading_ramp", None)
+            self.components.clear()
+            self.materials.clear()
+            opacity.write(output, objects, game=game, evidence=evidence)
+        return dict(material_components=len(self.components), unread_materials=self.unread)

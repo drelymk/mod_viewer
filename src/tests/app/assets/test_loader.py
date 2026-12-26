@@ -783,7 +783,7 @@ def test_wwmi_component_blend_mode_and_opacity_come_from_the_sidecar(tmp_path, s
     root = tmp_path / "assets"
     object_dir = root / "Asset01" / "ObjectA"
     object_dir.mkdir(parents=True)
-    # Component fields never carry blend data; only Opacity.json does.
+    # Component fields never carry blend data; the legacy sidecar still works.
     _wwmi_triangle(object_dir, blend_mode="translucent", opacity=0.25)
     if sidecar is not None:
         _write_json(root / "Asset01" / "Opacity.json", sidecar)
@@ -801,7 +801,7 @@ def test_wwmi_component_blend_mode_and_opacity_come_from_the_sidecar(tmp_path, s
     assert ("opacity_invalid" in reasons) is invalid
 
 
-def test_component_depth_write_reaches_the_part_and_its_payload_entry(tmp_path):
+def test_component_material_controls_reach_the_part_and_its_payload_entry(tmp_path):
     root = tmp_path / "assets"
     asset = root / "Asset01"
     object_dir = asset / "ObjectA"
@@ -816,6 +816,13 @@ def test_component_depth_write_reaches_the_part_and_its_payload_entry(tmp_path):
     assert (part.blend_mode, part.depth_write) == ("translucent", True)
     payload = load_asset("WWMI", str(root), record, geometry=GeometryBlob()).payload
     assert payload["meshes"][part.key]["depth_write"] is True
+
+    ramp = dict(rgb="080706" * 512, strength=0.4)
+    row = dict(_opacity_row("masked"), alpha_cutoff=0.3, shading_ramp=ramp)
+    _write_json(asset / "Materials.json", dict(format="mod-viewer-materials", version=2, objects={"ObjectA": [row]}))
+    result = load_asset("WWMI", str(root), record, geometry=GeometryBlob())
+    mesh = result.payload["meshes"][part.key]
+    assert mesh["alpha_cutoff"] == 0.3 and mesh["shading_ramp"] == ramp and not mesh["depth_write"]
 
 
 @pytest.mark.parametrize("source", ["light_map", "diffuse_alpha"])

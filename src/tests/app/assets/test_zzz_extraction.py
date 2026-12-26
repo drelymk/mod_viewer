@@ -2100,6 +2100,7 @@ LAYER = dict(blend_mode="translucent", depth_write=True)
     ([[SOLID]], [dict(blend_mode="opaque", material="Material01")], None),
     # A material's block copies may differ in unrelated floats; renderers (prefab variants) with
     # different materials agree on the blend, and the name is then not recorded.
+    ([[SEE_THROUGH, {**SEE_THROUGH, "_MultiplyGI": 1.0}]], [{**LAYER, "material": "Material01"}], None),
     ([[SEE_THROUGH, {**SEE_THROUGH, "_MultiplyGI": 1.0}], [SEE_THROUGH]], [LAYER], None),
     ([[SEE_THROUGH], [SOLID]], [], "disagree"),
     ([[SEE_THROUGH], [NO_DEPTH]], [], "disagree"),
@@ -2133,8 +2134,12 @@ def test_zzz_component_blend_comes_from_the_materials_every_renderer_draws_it_wi
                 pointer=dict(cab=f"CAB-Material{number}", path_id=5))])
         if row["cab"].startswith("CAB-Material"):
             copy = int(row["block"].rsplit("/", 1)[-1].split(".")[0])
+            if row["path_id"] != 5:
+                return dict(width=4, height=4, format=4, data=bytes([row["path_id"]]) * 64)
+            slots = [dict(name=name, texture=dict(cab=row["cab"], path_id=path, file_ordinal=0, offset=0))
+                     for name, path in (("_Shared", 6), ("_Variant", 7 + copy))]
             return dict(name=f"Material{int(row['cab'][-1]) + 1:02}", floats=renderers[int(row["cab"][-1])][copy],
-                        textures=[])
+                        textures=slots)
         value = native(row)
         for binding in value.get("bindings", []):
             binding["path"] = joint if binding["path"] == 100 else binding["path"]
@@ -2143,9 +2148,27 @@ def test_zzz_component_blend_comes_from_the_materials_every_renderer_draws_it_wi
     output = tmp_path / "output"
     report, _ = zzz_pipeline.build(client, root, record, output, "Character01", lambda *_: None, threading.Event(),
                                    unity_index.IndexRows(rows, files))
-    written = output / "Opacity.json"
+    assert not (output / "Opacity.json").exists()
+    written = output / "Materials.json"
+    document = json.loads(written.read_text()) if written.exists() else None
+    proven = bool(entries)
+    assert report["material_components"] == len(document["components"]) == int(proven)
+    assert len(report["unread_materials"]) == int(not proven)
+    if proven:
+        row, = document["components"]
+        name = "Material01" if len(renderers) == 1 else ""
+        facts = document["materials"][row["material"]]
+        assert facts["name"] == name and facts["floats"] == renderers[0][0]
+        assert set(facts["textures"]) == ({"_Shared"} if len(renderers[0]) > 1 else {"_Shared", "_Variant"})
+        assert facts["textures"]["_Shared"]["width"] == 4
+        assert len(row["sources"]) == sum(map(len, renderers))
+        assert row["sources"][0]["slot"] == 0 and row["triangles"]
+    else:
+        assert document["materials"] == {}
+    if entries:
+        assert document["game"] == "zzz" and document["version"] == 2
     recorded = [{key: value for key, value in row.items() if key not in ("index_offset", "index_count")}
-                for rows_ in (json.loads(written.read_text())["objects"].values() if written.exists() else [])
+                for rows_ in (document["objects"].values() if document else [])
                 for row in rows_]
     assert recorded == entries and report["opacity_components"] == len(entries) and "opacity_error" not in report
     assert [unread in item["reason"] for item in report["unread_opacity"]] == ([True] if unread else [])

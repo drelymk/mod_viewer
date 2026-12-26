@@ -299,7 +299,7 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
         authored = asset_opacity.read(root, record.get("path"))
     except ValueError as error:
         authored = None
-        warnings.append(_warning(None, None, "opacity_invalid", f"{asset_opacity.FILENAME} ignored: {error}"))
+        warnings.append(_warning(None, None, "opacity_invalid", str(error)))
 
     for metadata_relative in metadata_paths:
         try:
@@ -425,6 +425,7 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                 metadata_path=metadata_relative, metadata_entry=ordinal,
                 skinning=capture_skinning(root, files["vb"], layout, used_vertices),
                 blend_mode=blend_mode, opacity=opacity, depth_write=authored_row.depth_write,
+                alpha_cutoff=authored_row.alpha_cutoff, shading_ramp=authored_row.shading_ramp,
                 translucent_mask=translucent_mask, unreal=unreal_references(component)))
     if not parts:
         raise AssetLoadError("Component-metadata Asset contains no renderable components.")

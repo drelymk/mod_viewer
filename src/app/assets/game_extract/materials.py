@@ -8,6 +8,8 @@ instance's parent chain; the scalar and texture parameters come from the instanc
 import hashlib
 import re
 
+from . import unreal_materials
+
 
 MAX_MATERIAL_DEPTH = 4
 DEFAULT_CLIP = 0.3333
@@ -134,5 +136,9 @@ class MaterialReader:
                 break
             current = self._rows(parent, folder)
         facts = dict(blend=blend or OPAQUE_BLEND, clip=clip, params=params, references=references, opacity=opacity, switch=switch)
+        try:
+            facts["native"] = unreal_materials.describe(package, rows, facts)
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            facts["native"] = None
         self._cache[package] = facts
         return facts

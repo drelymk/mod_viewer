@@ -193,10 +193,17 @@ def test_build_asset_writes_proven_components_with_shared_texture(tmp_path, monk
     first, second, third = metadata["components"]
     assert [component["unreal"] for component in metadata["components"]] == [
         {"material": material, "textures": {"BaseColor": shared}} for material in materials]
-    # Translucent sections are drawn; their blend mode and the material's own opacity go to Opacity.json.
+    # Translucent sections are drawn; their blend mode and the material's own opacity go to Materials.json.
     assert all("blend_mode" not in item and "opacity" not in item for item in (first, second, third))
-    sidecar = json.loads((payload / "Opacity.json").read_text(encoding="utf-8"))
-    assert sidecar["format"] == "mod-viewer-opacity"
+    sidecar = json.loads((payload / "Materials.json").read_text(encoding="utf-8"))
+    assert not (payload / "Opacity.json").exists()
+    assert sidecar["format"] == "mod-viewer-materials" and sidecar["version"] == 2 and sidecar["game"] == "nte"
+    assert report["material_components"] == 3 and not report["unread_materials"]
+    assert [row["first_index"] for row in sidecar["components"]] == [0, 6, 9]
+    native = [sidecar["materials"][row["material"]] for row in sidecar["components"]]
+    assert [item["package"] for item in native] == materials
+    assert native[2]["floats"] == {"Opacity": 0.5}
+    assert native[2]["textures"]["BaseColor"]["package"] == shared
     assert sidecar["objects"] == {vb0: [
         {"index_offset": 0, "index_count": 6, "blend_mode": "opaque", "material": "mat_a"},
         {"index_offset": 6, "index_count": 3, "blend_mode": "opaque", "material": "mat_b"},
@@ -250,7 +257,8 @@ def test_build_asset_skips_sections_with_empty_material_slots(tmp_path, monkeypa
 
 def test_build_asset_writes_one_texture_per_object_and_names_by_components(tmp_path, monkeypatch):
     rows, materials, shared = _rows()
-    rows[materials[2]] = _material(OPAQUE, shared)
+    rows[materials[2]] = _material(MASKED, shared)
+    rows[materials[2]][0]["Properties"]["BasePropertyOverrides"]["OpacityMaskClipValue"] = 0.6
     mesh = _mesh()
     monkeypatch.setattr(archive_assets, "read_mesh", lambda file, normals=False: mesh)
     client = FakeClient(tmp_path / "work", rows, {shared: (bytes(8), dict(format="PF_DXT1", width=4, height=4, srgb=False))},
@@ -260,8 +268,20 @@ def test_build_asset_writes_one_texture_per_object_and_names_by_components(tmp_p
 
     assert report["components"] == 3
     folder = tmp_path / "asset" / hashlib.sha256(MESH.encode("utf-8")).hexdigest()[:8]
+    from app.assets import opacity
+    assert opacity.read(str(tmp_path), "asset")[folder.name, 9, 3].alpha_cutoff == 0.6
     names = sorted(path.name for path in folder.glob("*.dds"))
     assert len(names) == 1 and names[0].startswith("Components-0-1-2 t=")
+
+
+def test_oversized_native_materials_keep_the_drawn_sections_and_blends(tmp_path, monkeypatch):
+    monkeypatch.setattr(archive_assets.opacity_sidecar, "MAX_BYTES", 1024)
+    report, payload, *_ = _build(tmp_path, monkeypatch)
+    document = json.loads((payload / "Materials.json").read_text())
+    assert document["materials"] == {} and document["components"] == []
+    assert report["material_components"] == 0 and len(report["unread_materials"]) == 3
+    entries, = document["objects"].values()
+    assert len(entries) == 3 and entries[-1]["opacity"] == 0.5
 
 
 @pytest.mark.parametrize("opacity", [1.5, -0.1, True, "0.5"])
@@ -276,7 +296,13 @@ def test_build_asset_records_no_opacity_outside_the_unit_range(tmp_path, monkeyp
     nte_assets.build_asset(client, "synthetic_char", tmp_path / "asset", threading.Event())
 
     vb0 = hashlib.sha256(MESH.encode("utf-8")).hexdigest()[:8]
-    third = json.loads((tmp_path / "asset" / "Opacity.json").read_text(encoding="utf-8"))["objects"][vb0][2]
+    document = json.loads((tmp_path / "asset" / "Materials.json").read_text(encoding="utf-8"))
+    third = document["objects"][vb0][2]
+    if type(opacity) in (float, int):
+        key = document["components"][2]["material"]
+        assert document["materials"][key]["floats"]["Opacity"] == opacity
+    else:
+        assert len(document["components"]) == 2
     assert third["blend_mode"] == "translucent" and "opacity" not in third
 
 
@@ -356,6 +382,9 @@ def test_extracted_packages_drive_offline_replacements(tmp_path, monkeypatch, di
     entries, textures, _ = load((material_paths[0], override, shared))
     assert len(textures[override]) == 1 and len(textures[shared]) == 2
     assert entries[textures[override][0]]["opacity"] == 0.4
+    rows[material_paths[0]] = _material(MASKED, override)
+    entries, textures, _ = load((material_paths[0], override, shared))
+    assert entries[textures[override][0]]["alpha_cutoff"] == materials.DEFAULT_CLIP
 
     # The mod changes slot order and omits the original materials. A missing import stays unbound.
     rows[MESH][0]["SkeletalMaterials"] = [{"Material": None}] * 3

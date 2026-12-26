@@ -79,7 +79,7 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
   Report unreadable meshes in partial previews so these scenes cannot be cached as complete. A replaced
   mesh package the linked Asset records but the reader's search omits counts as unreadable, not absent.
 - Resolve section visibility (including masked mip evidence) before publication. Apply winding
-  before first-use remapping. Recover fully clipped materials from the linked extraction report only
+  before first-use remapping. Carry masked cutoffs with the selected material, including mounted overrides. Recover fully clipped materials from the linked extraction report only
   for a verified mesh and material import, unless the material or recorded BaseColor is replaced.
   Legacy reports omit the BaseColor path. Preserve each rendered vertex's exact native index for weights
   and sparse morph deltas. Section identity includes package, object, source level of detail and ordinal.

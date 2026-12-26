@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+from tempfile import TemporaryDirectory
 import uuid
 
 from app.assets import shared_animations
@@ -38,23 +39,25 @@ def _sets(client, cancel):
                 yield body, name
 
 
-def _metadata(client, packages, directory, cancel):
+def _metadata(client, packages, cancel):
     """Slim base-clip metadata grouped by source skeleton, with a digest of each package's metadata."""
     groups, digests = {}, {}
     for start in range(0, len(packages), METADATA_BATCH):
         chunk = packages[start:start + METADATA_BATCH]
-        files = client.batch("json", chunk, directory)
-        for package in chunk:
-            check_cancelled(cancel)
-            file = pipeline.exported_file(files.get(package), directory, ".json")
-            item = pipeline.sequence(file) if file else None
-            # Additive and incomplete sequences are not playable clips.
-            skeleton = pipeline.package_name(item["Properties"].get("Skeleton", {}).get("ObjectPath")) if item else ""
-            if not skeleton or not pipeline.is_base_clip(item):
-                continue
-            with open(file, "rb") as stream:
-                digests[package] = hashlib.file_digest(stream, "sha256").hexdigest()
-            groups.setdefault(skeleton, {})[package] = item
+        with TemporaryDirectory(prefix="shared-metadata-", dir=client.work) as batch:
+            directory = Path(batch)
+            files = client.batch("json", chunk, directory)
+            for package in chunk:
+                check_cancelled(cancel)
+                file = pipeline.exported_file(files.get(package), directory, ".json")
+                item = pipeline.sequence(file) if file else None
+                # Additive and incomplete sequences are not playable clips.
+                skeleton = pipeline.package_name(item["Properties"].get("Skeleton", {}).get("ObjectPath")) if item else ""
+                if not skeleton or not pipeline.is_base_clip(item):
+                    continue
+                with open(file, "rb") as stream:
+                    digests[package] = hashlib.file_digest(stream, "sha256").hexdigest()
+                groups.setdefault(skeleton, {})[package] = item
     return groups, digests
 
 
@@ -77,45 +80,46 @@ def _convert(client, plan, output, progress, done, total, cancel):
     source = dict(id=sid, bones=bones)
     used, clips, skipped = set(), [], []
     packages = sorted(plan["items"])
-    tracks_dir = client.work / "shared-tracks"
     for start in range(0, len(packages), BATCH_SIZE):
         chunk = packages[start:start + BATCH_SIZE]
-        tracks = client.batch("anim", chunk, tracks_dir, "psa")
-        for package in chunk:
-            check_cancelled(cancel)
-            progress("shared", done[0], total)
-            done[0] += 1
-            item = plan["items"][package]
-            properties = item["Properties"]
-            file = pipeline.exported_file(tracks.get(package), tracks_dir, ".psa")
-            try:
-                if file is None:
-                    raise ValueError("The native tool could not export the animation tracks.")
-                ids = [row["BoneTreeIndex"] for row in properties["TrackToSkeletonMapTable"]]
-                if any(type(bone) is not int or not 0 <= bone < len(bones) for bone in ids) or len(set(ids)) != len(ids):
-                    raise ValueError("Animation authored bone map is invalid.")
-                duration = properties["SequenceLength"]
-                frames, binary = convert_clip(read_limited(file, pipeline.MAX_ANIMATION_BYTES, "Native animation"), source, duration)
-                if frames != properties["NumFrames"]:
-                    raise ValueError("Animation frame count differs from its sequence metadata.")
-            except (ValueError, KeyError) as error:
-                skipped.append(dict(source=package, reason=str(error) if isinstance(error, ValueError) else "Animation data is incomplete."))
-                continue
-            finally:
-                if file is not None:
-                    file.unlink(missing_ok=True)
-            key = pipeline.clip_id(item["Name"], package, used)
-            digest = hashlib.sha256(binary).hexdigest()
-            metadata = dict(format="mod-viewer-animation", version=1, coordinate_space="asset", layout="frame-major-tq-f32le",
-                            skeleton_id=sid, frame_count=frames, bone_count=len(bones), duration=duration,
-                            data_file=key + ".bin", sha256=digest, source=package, keyed_bones=sorted(ids))
-            (output / (key + ".bin")).write_bytes(binary)
-            pipeline.write_document(output / (key + ".json"), metadata, 1024 * 1024)
-            label = item["Name"] if package.count("/") == plan["folder"].count("/") + 1 else (
-                package[len(plan["folder"]) + 1:].rsplit("/", 1)[0] + " / " + item["Name"])
-            entry = dict(id=key, name=label[:128], file=key + ".json", duration=duration, keyed_bones=sorted(ids))
-            read_clip(str(output), entry, source)
-            clips.append(entry)
+        with TemporaryDirectory(prefix="shared-tracks-", dir=client.work) as batch:
+            tracks_dir = Path(batch)
+            tracks = client.batch("anim", chunk, tracks_dir, "psa")
+            for package in chunk:
+                check_cancelled(cancel)
+                progress("shared", done[0], total)
+                done[0] += 1
+                item = plan["items"][package]
+                properties = item["Properties"]
+                file = pipeline.exported_file(tracks.get(package), tracks_dir, ".psa")
+                try:
+                    if file is None:
+                        raise ValueError("The native tool could not export the animation tracks.")
+                    ids = [row["BoneTreeIndex"] for row in properties["TrackToSkeletonMapTable"]]
+                    if any(type(bone) is not int or not 0 <= bone < len(bones) for bone in ids) or len(set(ids)) != len(ids):
+                        raise ValueError("Animation authored bone map is invalid.")
+                    duration = properties["SequenceLength"]
+                    frames, binary = convert_clip(read_limited(file, pipeline.MAX_ANIMATION_BYTES, "Native animation"), source, duration)
+                    if frames != properties["NumFrames"]:
+                        raise ValueError("Animation frame count differs from its sequence metadata.")
+                except (ValueError, KeyError) as error:
+                    skipped.append(dict(source=package, reason=str(error) if isinstance(error, ValueError) else "Animation data is incomplete."))
+                    continue
+                finally:
+                    if file is not None:
+                        file.unlink(missing_ok=True)
+                key = pipeline.clip_id(item["Name"], package, used)
+                digest = hashlib.sha256(binary).hexdigest()
+                metadata = dict(format="mod-viewer-animation", version=1, coordinate_space="asset", layout="frame-major-tq-f32le",
+                                skeleton_id=sid, frame_count=frames, bone_count=len(bones), duration=duration,
+                                data_file=key + ".bin", sha256=digest, source=package, keyed_bones=sorted(ids))
+                (output / (key + ".bin")).write_bytes(binary)
+                pipeline.write_document(output / (key + ".json"), metadata, 1024 * 1024)
+                label = item["Name"] if package.count("/") == plan["folder"].count("/") + 1 else (
+                    package[len(plan["folder"]) + 1:].rsplit("/", 1)[0] + " / " + item["Name"])
+                entry = dict(id=key, name=label[:128], file=key + ".json", duration=duration, keyed_bones=sorted(ids))
+                read_clip(str(output), entry, source)
+                clips.append(entry)
     if not clips:
         return False
     if sum(file.stat().st_size for file in output.iterdir() if file.is_file()) > MAX_LIBRARY_BYTES:
@@ -199,10 +203,7 @@ def build(client, roots, progress, cancel):
         packages = sorted(dict.fromkeys(list_packages(client, "AnimSequence", folder, cancel)))
         if not packages:
             continue
-        metadata_dir = client.work / "shared-metadata" / body / name
-        groups, digests = _metadata(client, packages, metadata_dir, cancel)
-        # Long clips carry large curve exports; keep the native work directory within its budget.
-        shutil.rmtree(metadata_dir, ignore_errors=True)
+        groups, digests = _metadata(client, packages, cancel)
         for skeleton, items in sorted(groups.items()):
             check_cancelled(cancel)
             try:

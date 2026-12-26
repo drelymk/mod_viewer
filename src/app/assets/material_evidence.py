@@ -13,10 +13,7 @@ from . import opacity, paths
 from .textures import asset_texture_key
 from .game_extract import gi_runtime, unity_dds
 
-FILENAME = "Materials.json"
-FORMAT = "mod-viewer-materials"
-VERSION = 1
-MAX_BYTES = 16 * 1024 * 1024
+FILENAME = opacity.FILENAME
 _DIGEST = re.compile("[0-9a-f]{64}")
 _ROLES = (("tex_key", "_MainTex"), ("normal_map_key", "_BumpMap"), ("light_map_key", "_LightMapTex"))
 
@@ -29,7 +26,7 @@ def geometry_proof(positions, uv, indices):
     """Sorted triangle multiset, independent of remapping and winding. Preserve UV seams."""
     import numpy as np
 
-    if uv is None or not len(indices) or indices.size > MAX_BYTES // 16 * 3:
+    if uv is None or not len(indices) or indices.size > opacity.MAX_BYTES // 16 * 3:
         raise ValueError("Missing material coordinates.")
     vertices = np.column_stack((positions, uv))
     if not np.isfinite(vertices).all():
@@ -71,18 +68,9 @@ def _valid_sources(sources):
 
 def read(root, asset):
     """An absent, incompatible, malformed or ambiguous optional sidecar supplies no proof."""
-    directory = paths.safe_asset_dir(root, asset) if asset else root
-    file = paths.safe_asset_path(directory, FILENAME) if directory else None
-    if not file:
-        return {}
     try:
-        with open(file, "rb") as stream:
-            raw = stream.read(MAX_BYTES + 1)
-        if len(raw) > MAX_BYTES:
-            return {}
-        value = json.loads(raw)
-        if (value["format"] != FORMAT or type(value["version"]) is not int or value["version"] != VERSION
-                or value["game"] != gi_runtime.EXTRACTION or value["extractor"] != gi_runtime.INDEX_VERSION
+        value = opacity.read_document(root, asset)
+        if (not value or value["game"] != gi_runtime.EXTRACTION or value["extractor"] != gi_runtime.INDEX_VERSION
                 or (value["game_fingerprint"] is not None and not _DIGEST.fullmatch(value["game_fingerprint"]))
                 or not _DIGEST.fullmatch(value["avatar"])):
             return {}
@@ -283,11 +271,16 @@ class Resolver:
                 if len(keys) == 1:
                     maps[name] = keys[0]
         kind, features = classify(facts["floats"], maps, facts["textures"])
+        scale = facts["floats"].get("_BumpScale")
+        if "normal_map_key" in bindings and type(scale) in (int, float) and 0 <= scale <= 2:
+            features.append("normal_strength")
         if not features:
             return
         entry["material_features"] = dict(id=row["material"], features=features, textures=maps,
                                           unavailable=sorted(k for k, v in facts["textures"].items() if v and k not in maps),
                                           bindings=bindings, origin="replacement" if replacement else "asset")
+        if "normal_strength" in features:
+            entry["material_features"]["normal_strength"] = scale
         if "layered_iris" in features:
             parameters = _iris_parameters(facts["floats"])
             if parameters:

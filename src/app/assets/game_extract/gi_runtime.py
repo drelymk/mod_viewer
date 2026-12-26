@@ -27,6 +27,10 @@ def label():
 
 
 def validate_folder(folder):
+    return inventory(folder)[0]
+
+
+def inventory(folder):
     requested = Path(folder).absolute()
     root = requested.resolve()
     if root != requested:
@@ -35,8 +39,7 @@ def validate_folder(folder):
         if (root / PATHS["unsupported_data"]).is_dir():
             raise ValueError(f"Only the global {label()} client layout ({DATA}) is supported.")
         raise ValueError(f"Choose the {label()} game folder containing {BLOCK_DIRS[0]}.")
-    archives(root)
-    return root
+    return root, archives(root)
 
 
 def archives(root):

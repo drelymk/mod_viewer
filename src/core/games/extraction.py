@@ -22,7 +22,8 @@ _SCHEMAS = {
         ("blend_source", "blend_destination", "depth_write")),
     "wuwa": _Schema(
         ("paks_candidates", "character_root", "role_root", "companion_root", "body_folders"),
-        ("opacity_scalar", "diffuse_parameter", "translucent_switch", "translucent_mask_parameter")),
+        ("opacity_scalar", "diffuse_parameter", "translucent_switch", "translucent_mask_parameter",
+         "ramp_texture", "ramp_enabled", "ramp_index", "ramp_intensity", "ramp_mask", "ramp_id_mask", "ramp_curve")),
     "nte": _Schema(
         ("content_candidates", "archive_dirs", "player_roots", "physics_root", "weapon_root", "blueprint_root"),
         ("opacity_scalar", "diffuse_parameter")),

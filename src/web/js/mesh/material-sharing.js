@@ -86,6 +86,19 @@ export function packedFeatures(mesh) {
   return { lightKey, normalKey, hair: hair && !!lightKey, ao: has('light_map_ao') && !!lightKey };
 }
 
+export function normalStrength(mesh) {
+  const { materialFeatures: proof, normalMapKey } = mesh.userData;
+  const scale = proof?.normal_strength;
+  return normalMapKey &&
+    proof?.textures?._BumpMap === normalMapKey &&
+    proof.features?.includes('normal_strength') &&
+    Number.isFinite(scale) &&
+    scale >= 0 &&
+    scale <= 2
+    ? scale
+    : 1;
+}
+
 function sharingKey(mesh, material) {
   const source = material.userData.gameMaterialSource;
   const data = mesh.userData;
@@ -102,9 +115,11 @@ function sharingKey(mesh, material) {
     source.faceSdf,
     faceSdfKey(mesh),
     source.blend ?? null,
+    source.ramp,
     ...INPUT_FIELDS.map((field) => data[field] || null),
     data.normalMapEnabled !== false,
     data.normalMapYSign ?? -1,
+    normalStrength(mesh),
     isNeutralColorAdjustment(color) ? null : color,
   ]);
 }

@@ -20,7 +20,7 @@ from pathlib import Path
 import re
 
 from app.settings import config, paths
-from . import gi_runtime
+from . import gi_runtime, unity_index
 from .runtime import ExtractionCancelled, check_cancelled
 from .unity_index import IndexRows, MAX_FILES, file_table, identity, pack_files, scan_batches, unpack_files
 from .unity_rig import family
@@ -110,12 +110,7 @@ def _route(row):
 
 
 def fingerprint(folder):
-    root = gi_runtime.validate_folder(folder)
-    digest = hashlib.sha256(gi_runtime.INDEX_VERSION.encode())
-    for file in gi_runtime.archives(root):
-        info = file.stat()
-        digest.update(f"{file.relative_to(root).as_posix()}|{info.st_size}|{info.st_mtime_ns}\n".encode())
-    return digest.hexdigest()
+    return unity_index.block_snapshot(gi_runtime, folder)[0]
 
 
 def index_path(folder):
@@ -305,8 +300,10 @@ def limit(client, rows, entries, material_textures, cancel):
 
 
 def scan(client, folder, progress, cancel):
-    root = gi_runtime.validate_folder(folder)
-    files = gi_runtime.archives(root)
+    return _scan(client, gi_runtime.inventory(folder)[1], progress, cancel)
+
+
+def _scan(client, files, progress, cancel):
     rows, entries, material_textures = [], [], {}
 
     def consume(batch):
@@ -333,8 +330,8 @@ def scan(client, folder, progress, cancel):
 
 
 def build(client, folder, progress, cancel):
-    current = fingerprint(folder)
-    rows = scan(client, folder, progress, cancel)
+    current, files = unity_index.block_snapshot(gi_runtime, folder)
+    rows = _scan(client, files, progress, cancel)
     if fingerprint(folder) != current:
         raise ValueError(f"The {gi_runtime.label()} installation changed during indexing. Retry after the game update finishes.")
     payload = json.dumps(dict(format=FORMAT, fingerprint=current, rows=rows, files=pack_files(rows.files)),

@@ -608,7 +608,7 @@ def load_hash_asset(asset_type, root, record, *, texture_source=None,
         authored = asset_opacity.read(root, asset_path)
     except ValueError as error:
         authored = None
-        warnings.append(_warning(None, None, "opacity_invalid", f"{asset_opacity.FILENAME} ignored: {error}"))
+        warnings.append(_warning(None, None, "opacity_invalid", str(error)))
     records = []
     for metadata_path in metadata_paths:
         metadata_file = asset_paths.safe_asset_path(root, metadata_path)

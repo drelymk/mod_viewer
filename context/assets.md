@@ -123,8 +123,8 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
 
 ## Optional native material evidence
 
-GIMI game extraction stages `Materials.json` alongside the other transactional outputs. See
-`game_extract/gi_materials.py` and `material_evidence.py`. Require the proven avatar and
+GIMI and ZZZ add native evidence to `Materials.json` during the blend traversal
+(`game_extract/unity_materials.py`). Only GIMI consumes it for preview features. Require the proven avatar and
 component, agreement across matching mesh sections and routed renderers, and the same
 unique primary pass selection as opacity. Keep native property names, switches, texture
 fingerprints and unresolved slots, source identities, capture hashes and geometry evidence.

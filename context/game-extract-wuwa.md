@@ -90,8 +90,8 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
 ## Component materials
 
 - Rig extraction reads each proven component's section material (the body mesh, or its adopted
-  companion mesh) and records blend family and the `OpacityIntensity` scalar in `Opacity.json`
-  (game-extract.md). Other scalars (`WaterOpacity`) are not read: nothing proves they scale alpha.
+  companion mesh) and records blend family and the `OpacityIntensity` scalar in `Materials.json`
+  (game-extract.md). See materials.md for fixed ramps.
 - A `BLEND_Masked` section whose material (through its parents) turns the static switch
   `UseTranslucent` on stays masked and records its `TypeMask` texture's red channel as its
   see-through mask (`light_map_mask`, offset 0, width 1): WWMI captures TypeMask in its light-map slot. The character shader keeps

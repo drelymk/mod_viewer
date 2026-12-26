@@ -74,6 +74,10 @@ def _masked(**fields):
     (_masked(diffuse_alpha_mask=True, light_map_mask=True, mask_offset=0, mask_width=1), "exclusive"),
     (_masked(translucent_mask="GameTextures/TypeMask.dds", mask_offset=0, mask_width=1), "game extraction again"),
     # Depth writes belong to a translucent component, as a boolean.
+    (_masked(alpha_cutoff=1.1), "alpha_cutoff"),
+    (_masked(alpha_cutoff=True), "alpha_cutoff"),
+    (_masked(blend_mode="opaque", alpha_cutoff=0.5), "Alpha cutoffs"),
+    (_masked(alpha_cutoff=0.5, diffuse_alpha_mask=True, mask_offset=0, mask_width=1), "Alpha cutoffs"),
     (_masked(depth_write=True), "depth_write"),
     (_masked(blend_mode="translucent", depth_write=1), "depth_write"),
 ])
@@ -90,4 +94,19 @@ def test_missing_and_malformed_sidecars_are_told_apart(tmp_path):
     document = opacity.document({"ObjectA": [opacity.entry(0, 3, "opaque"), opacity.entry(0, 3, "masked")]})
     (tmp_path / opacity.FILENAME).write_text(json.dumps(document), encoding="utf-8")
     with pytest.raises(ValueError, match="twice"):
+        opacity.read(str(tmp_path), "")
+
+
+def test_legacy_pair_is_superseded_by_combined_materials(tmp_path):
+    legacy = dict(format="mod-viewer-opacity", version=1, objects={"Part": [opacity.entry(0, 3, "opaque")]})
+    (tmp_path / "Opacity.json").write_text(json.dumps(legacy))
+    materials = tmp_path / "Materials.json"
+    key = ("Part", 0, 3)
+    assert opacity.read(str(tmp_path), "")[key].blend_mode == "opaque"
+    materials.write_text(json.dumps(dict(format="mod-viewer-materials", version=1, materials={}, components=[])))
+    assert opacity.read(str(tmp_path), "")[key].blend_mode == "opaque"
+    opacity.write(tmp_path, {"Part": [opacity.entry(0, 3, "translucent", 0.25)]}, game="zzz")
+    assert opacity.read(str(tmp_path), "")[key] == opacity.Component("translucent", 0.25)
+    materials.write_text("{")
+    with pytest.raises(ValueError, match="Materials.json"):
         opacity.read(str(tmp_path), "")

@@ -7,11 +7,49 @@ from types import SimpleNamespace
 import pytest
 
 from app.assets import index as asset_index, shared_animations
-from app.assets.game_extract import game_index, pipeline, runtime, wuwa_layout
+from app.assets.game_extract import game_index, gi_index, gi_runtime, pipeline, runtime, wuwa_layout, zzz_index, zzz_runtime
 from app.assets.game_extract.runtime import SearchTruncated
 from app.bridge.rig_extraction import RigExtraction
 from app.settings import game_folders, paths
 from .test_game_extraction import MESH, fixture, psa
+
+
+@pytest.mark.parametrize("index,reader,subdir", [(gi_index, gi_runtime, "00"), (zzz_index, zzz_runtime, "")])
+def test_unity_inventory_reuse_and_mid_scan_change(tmp_path, monkeypatch, index, reader, subdir):
+    folder = tmp_path / "game"
+    blocks = folder / reader.BLOCK_DIRS[0] / subdir
+    blocks.mkdir(parents=True)
+    first = blocks / "one.blk"
+    first.write_bytes(b"first")
+    monkeypatch.setattr(paths, "asset_index_dir", lambda: str(tmp_path / "index"))
+    inventories = []
+    discover = reader.archives
+
+    def tracked(root):
+        files = discover(root)
+        inventories.append(files)
+        return files
+
+    def scan(files):
+        assert files == [first]
+        if change:
+            (blocks / "two.blk").write_bytes(b"second")
+        return []
+
+    monkeypatch.setattr(reader, "archives", tracked)
+    change = False
+    args = SimpleNamespace(scan_many=scan), folder, lambda *_: None, threading.Event()
+    index.build(*args)
+    assert inventories == [[first], [first]]
+    saved = index.index_path(folder).read_bytes()
+    inventories.clear()
+    assert index.status(folder)["state"] == "ready"
+    assert inventories == [[first]]
+    change = True
+    with pytest.raises(ValueError, match="changed during indexing"):
+        index.build(*args)
+    assert index.index_path(folder).read_bytes() == saved
+    assert index.status(folder)["state"] == "stale"
 
 
 def game_folder(tmp_path):
@@ -59,7 +97,18 @@ def test_index_lifecycle_storage_staleness_and_invalid_files(tmp_path, monkeypat
     work.mkdir()
     assert game_index.status(game) == dict(state="missing", meshes=0)
     client, progress = IndexClient(work), []
+    monkeypatch.setattr(game_index, "BATCH_SIZE", 1)
+    previous = []
+    export = client.batch
+
+    def batch(kind, packages, destination):
+        assert not any(path.exists() for path in previous)
+        previous.append(destination)
+        return export(kind, packages, destination)
+
+    client.batch = batch
     index, count = game_index.build(client, game, lambda *row: progress.append(row), threading.Event())
+    assert len(previous) == 2 and not previous[-1].exists()
     assert count == 1 and index.shapes(MESH) == {(3, 3)} and MESH + "Other" not in index.meshes
     assert progress[-1] == ("index", 2, 2)
     file = game_index.index_path(game)
@@ -178,6 +227,7 @@ class SharedClient:
 
     def __init__(self, work):
         self.work, self.revision, self.batches = work, 1, []
+        self.exports = []
 
     def folders(self, folder):
         return {pipeline.ROLE_ROOT: ["BodyType01"],
@@ -204,6 +254,8 @@ class SharedClient:
 
     def batch(self, kind, packages, destination, format=None):
         assert packages == [SHARED_CLIP]
+        assert not any(path.exists() for path in self.exports)
+        self.exports.append(destination)
         self.batches.append(kind)
         destination.mkdir(parents=True, exist_ok=True)
         if kind == "anim":
@@ -226,6 +278,7 @@ def test_index_stage_extracts_shared_body_type_libraries_once_per_game_version(t
     client, progress = SharedClient(work), []
     game_index.build(client, game, lambda *row: progress.append(row), threading.Event(), roots=[str(root)])
     assert ("shared", 1, 1) in progress
+    assert not any(path.exists() for path in client.exports)
     shared = root / shared_animations.DIRECTORY
     [directory] = list(shared.iterdir())
     library = shared_animations.read_library(str(directory))

@@ -15,7 +15,7 @@ from . import archive_runtime, runtime
 
 FORMAT = 4
 # Selective plans also bind the extracted bytes, including material-selected texture exports.
-SELECTIVE_FORMAT = 5
+SELECTIVE_FORMAT = 6
 MAX_BYTES = 16 * 1024 * 1024
 SEGMENT = r"[A-Za-z0-9_-]{1,256}"
 _BUILD_LOCK = Lock()
@@ -154,16 +154,17 @@ def _trace_plans(adapter, client, characters, cancel):
                 plans[character] = None
             else:
                 plans[character] = {"digest": payload_digest(payload, cancel)}
-            usage = client.call("archiveUsage", reset=True)
-            if plans[character] is not None:
-                plan = plans[character]
-                plan["archives"] = usage.get("archives")
-                # Native type discovery loads each animation package and records its payload containers.
-                _, plan["rig_digest"] = _animation_packages(adapter, client, character, cancel)
-                traced = client.call("archiveUsage", reset=True).get("archives")
-                if not _valid_archives(plan["archives"]) or (traced != [] and not _valid_archives(traced)):
-                    raise ValueError("The game returned an incomplete rig archive trace.")
-                plan["rig_archives"] = sorted(set(plan["archives"]).union(traced))
+        # Animation searches must not repeatedly walk the consumed mesh and texture exports.
+        usage = client.call("archiveUsage", reset=True)
+        if plans[character] is not None:
+            plan = plans[character]
+            plan["archives"] = usage.get("archives")
+            # Native type discovery loads each animation package and records its payload containers.
+            _, plan["rig_digest"] = _animation_packages(adapter, client, character, cancel)
+            traced = client.call("archiveUsage", reset=True).get("archives")
+            if not _valid_archives(plan["archives"]) or (traced != [] and not _valid_archives(traced)):
+                raise ValueError("The game returned an incomplete rig archive trace.")
+            plan["rig_archives"] = sorted(set(plan["archives"]).union(traced))
     if not _valid_plans(characters, plans):
         raise ValueError("The game returned an incomplete character archive index.")
     return plans

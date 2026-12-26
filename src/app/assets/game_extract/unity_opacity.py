@@ -39,50 +39,55 @@ def material_pass(reader, row, entries, position, sections, facts, compare):
 def _component_facts(reader, chosen, rows_for, number, count, facts, compare):
     """The one ``(blend mode, opacity, depth write, material name or None)`` every renderer draws the component with.
 
-    The name is kept only when every renderer's material has the same one."""
-    found, names = set(), set()
+    Also return the selected passes for optional native evidence. Keep the name only on agreement."""
+    found, names, passes = set(), set(), []
     for native in chosen["native"][number]:
         sections = native["mesh"]["sections"]
         positions = [position for position, section in enumerate(sections) if section["count"] == count]
-        for row in rows_for(native):
+        renderers = list(rows_for(native))
+        if not positions or not renderers:
+            raise ValueError("No renderer proves the component's material.")
+        for row in renderers:
             entries = (reader.renderer(row) or {}).get("materials")
             if not isinstance(entries, list):
                 raise ValueError("A renderer's materials could not be read.")
             for position in positions:
-                value, _, material, _ = material_pass(reader, row, entries, position, len(sections), facts, compare)
+                value, locator, material, slot = material_pass(
+                    reader, row, entries, position, len(sections), facts, compare)
+                passes.append((native["row"], row, position, slot, locator, material))
                 found.add(value)
                 names.add(material.get("name"))
     if not found:
         raise ValueError("No renderer proves the component's material.")
     if len(found) > 1:
         raise ValueError("The renderers' materials for the component disagree.")
-    return (*next(iter(found)), next(iter(names)) if len(names) == 1 else None)
+    return (*next(iter(found)), next(iter(names)) if len(names) == 1 else None), passes
 
 
-def component_opacity(client, index, chosen, captured, rows_for, facts, compare, cancel):
-    """``(objects, unread, error)``: the ``Opacity.json`` entries by object folder, the components not recorded,
+def component_opacity(client, index, chosen, captured, rows_for, facts, compare, cancel, collect=None):
+    """``(objects, unread, error)``: the ``Materials.json`` entries by object folder, the components not recorded,
     and why none could be read (else None).
 
     ``rows_for(reader, native)`` yields the renderer rows that draw one native mesh candidate. A failed read
-    never blocks extraction."""
+    never blocks extraction. An optional collector receives the same reader and selected passes."""
     reader = unity_prop_textures.Reader(client, index, cancel)
     try:
         return (*_components(reader, chosen, captured, lambda native: rows_for(reader, native),
-                             facts, compare, cancel), None)
+                             facts, compare, cancel, collect), None)
     except ExtractionCancelled:
         raise
     except (ValueError, KeyError, TypeError, OSError) as error:
         return {}, [], str(error) if isinstance(error, ValueError) else "The component materials could not be read."
 
 
-def _components(reader, chosen, captured, rows_for, facts, compare, cancel):
-    objects, unread = {}, []
+def _components(reader, chosen, captured, rows_for, facts, compare, cancel, collect):
+    objects, unread, selected = {}, [], []
     for number in sorted(chosen["matched"]):
         check_cancelled(cancel)
         component = captured[number]
         try:
-            mode, opacity, depth_write, name = _component_facts(reader, chosen, rows_for, number,
-                                                                component["index_count"], facts, compare)
+            (mode, opacity, depth_write, name), passes = _component_facts(
+                reader, chosen, rows_for, number, component["index_count"], facts, compare)
         except ExtractionCancelled:
             raise
         except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:
@@ -91,4 +96,10 @@ def _components(reader, chosen, captured, rows_for, facts, compare, cancel):
             continue
         objects.setdefault(component["object"], []).append(opacity_sidecar.entry(
             component["first_index"], component["index_count"], mode, opacity, name, depth_write=depth_write))
+        if collect:
+            selected.append((number, passes))
+    # Optional texture fingerprints share the reader budget. Prove every blend before spending it on images.
+    for number, passes in selected:
+        check_cancelled(cancel)
+        collect(reader, number, passes)
     return objects, unread
