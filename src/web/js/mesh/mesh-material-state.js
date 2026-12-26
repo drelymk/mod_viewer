@@ -74,6 +74,7 @@ export function replaceMeshMaterial(mesh, profile, metadata = {}, { render = tru
   const nextMaterial = createGameMaterial(profile, mesh.userData.fallbackColor ?? 0xcccccc, {
     hasUv: !!mesh.geometry?.attributes?.uv,
     blend: mesh.userData.blend,
+    ramp: mesh.userData.shadingRamp,
     iris: evidence?.iris,
     faceSdf: evidence?.features?.includes('face_sdf'),
   });

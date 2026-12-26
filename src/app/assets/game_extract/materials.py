@@ -1,12 +1,14 @@
 """Material-instance facts shared by the game extractors.
 
 A section's material instance supplies its blend family, alpha-mask clip value, the game's opacity
-scalar and its texture parameters. The blend family and a named static switch are read through the
+scalar and its texture parameters. The blend family, masked cutoff and a named static switch follow the
 instance's parent chain; the scalar and texture parameters come from the instance itself.
 """
 
 import hashlib
 import re
+
+from . import unreal_materials
 
 
 MAX_MATERIAL_DEPTH = 4
@@ -25,8 +27,11 @@ def properties(row):
     return value if isinstance(value, dict) else {}
 
 
-def instance(rows):
-    return next((row for row in rows if isinstance(row, dict) and row.get("Type") == "MaterialInstanceConstant"), None)
+def _material(rows):
+    candidates = [row for row in rows if isinstance(row, dict) and row.get("Type") in ("MaterialInstanceConstant", "Material")]
+    if len(candidates) != 1:
+        raise ValueError("The package does not identify a unique material.")
+    return candidates[0]
 
 
 def overrides(row):
@@ -43,11 +48,6 @@ def unit(value):
     if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1:
         return float(value)
     return None
-
-
-def clip_value(value):
-    number = unit(value)
-    return DEFAULT_CLIP if number is None else number
 
 
 def mesh_sections(rows):
@@ -98,41 +98,46 @@ class MaterialReader:
         if package in self._cache:
             return self._cache[package]
         folder = self._work / "materials" / hashlib.sha256(package.encode("utf-8")).hexdigest()[:12]
-        rows = self._rows(package, folder)
+        material = _material(self._rows(package, folder))
+        props = properties(material)
         params, references, opacity = {}, {}, None
-        for row in rows:
-            for entry in properties(row).get("ScalarParameterValues") or []:
-                if isinstance(entry, dict) and (entry.get("ParameterInfo") or {}).get("Name") == self._opacity_scalar:
-                    opacity = unit(entry.get("ParameterValue"))
-            for entry in properties(row).get("TextureParameterValues") or []:
-                if not isinstance(entry, dict):
-                    continue
-                name = (entry.get("ParameterInfo") or {}).get("Name")
-                ref = entry.get("ParameterValue") or {}
-                path = ref.get("ObjectPath")
-                value = package_name(path)
-                if isinstance(name, str) and value:
-                    params[name] = value
-                    index = re.search(r"\.([0-9]{1,9})'?$", path)
-                    obj = re.fullmatch(r"Texture2D'([^']+)'", str(ref.get("ObjectName")))
-                    references[name] = (int(index[1]) if index else None, obj[1] if obj else None)
-        clip = clip_value(overrides(instance(rows)).get("OpacityMaskClipValue"))
-        blend, switch, current = None, None, rows
-        for _ in range(MAX_MATERIAL_DEPTH):
-            found = instance(current)
+        for entry in props.get("ScalarParameterValues") or []:
+            if isinstance(entry, dict) and (entry.get("ParameterInfo") or {}).get("Name") == self._opacity_scalar:
+                opacity = unit(entry.get("ParameterValue"))
+        for entry in props.get("TextureParameterValues") or []:
+            if not isinstance(entry, dict):
+                continue
+            name = (entry.get("ParameterInfo") or {}).get("Name")
+            ref = entry.get("ParameterValue") or {}
+            path = ref.get("ObjectPath")
+            value = package_name(path)
+            if isinstance(name, str) and value:
+                params[name] = value
+                index = re.search(r"\.([0-9]{1,9})'?$", path)
+                obj = re.fullmatch(r"Texture2D'([^']+)'", str(ref.get("ObjectName")))
+                references[name] = (int(index[1]) if index else None, obj[1] if obj else None)
+        blend, clip, switch, current = None, None, None, material
+        for depth in range(MAX_MATERIAL_DEPTH):
+            base = current["Type"] == "Material"
+            settings = properties(current) if base else overrides(current)
             if switch is None and self._switch:
-                switch = switch_value(found, self._switch)
-            if blend is None:
-                blend = blend_name(overrides(found).get("BlendMode"))
-            if blend is None:
-                material = next((row for row in current if isinstance(row, dict) and row.get("Type") == "Material"), None)
-                blend = blend_name(properties(material).get("BlendMode"))
-            if blend is not None and (switch is not None or not self._switch):
+                switch = switch_value(current, self._switch)
+            if blend is None and settings.get("bOverride_BlendMode", True):
+                blend = blend_name(settings.get("BlendMode"))
+            if clip is None and settings.get("bOverride_OpacityMaskClipValue", True):
+                clip = unit(settings.get("OpacityMaskClipValue"))
+            resolved = blend is not None and (blend != MASKED_BLEND or clip is not None)
+            if base or (resolved and (switch is not None or not self._switch)):
                 break
-            parent = package_name((properties(found).get("Parent") or {}).get("ObjectPath"))
-            if not parent:
+            parent = package_name((properties(current).get("Parent") or {}).get("ObjectPath"))
+            if not parent or depth == MAX_MATERIAL_DEPTH - 1:
                 break
-            current = self._rows(parent, folder)
-        facts = dict(blend=blend or OPAQUE_BLEND, clip=clip, params=params, references=references, opacity=opacity, switch=switch)
+            current = _material(self._rows(parent, folder))
+        facts = dict(blend=blend or OPAQUE_BLEND, clip=DEFAULT_CLIP if clip is None else clip,
+                     params=params, references=references, opacity=opacity, switch=switch)
+        try:
+            facts["native"] = unreal_materials.describe(package, props, facts)
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            facts["native"] = None
         self._cache[package] = facts
         return facts

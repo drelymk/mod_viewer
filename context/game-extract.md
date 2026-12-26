@@ -22,7 +22,9 @@ Rules every game backend follows. Per-game proof lives in
   on completion, failure or cancellation. Monitor the work directory before
   commands, while waiting and on completion; exceeding per-file or cumulative
   output budgets terminates through the failure path (polling may overshoot; it is
-  not a quota).
+  not a quota). Retire consumed index exports inside private staging before
+  subsequent batches or animation searches. Keep checking the whole remaining
+  work tree on every poll, including previously checked files.
 - A package imported by another (a clip's Skeleton) must resolve to the same copy as a path lookup:
   the helper points every IoStore package id at the copy its path resolves to (the archive read
   last, so live patches win). Otherwise a clip decodes against a base copy of a since-extended
@@ -99,19 +101,21 @@ Rules every game backend follows. Per-game proof lives in
   `*_error` fields); a failed optional stage (props, sequences, facial curves,
   layers) never blocks clips.
 
-## Component opacity (`Opacity.json`)
+## Component materials (`Materials.json`)
 
-- The Asset folder's `Opacity.json` (`app/assets/opacity.py`) holds each component's authored
+- The Asset folder's `Materials.json` (`app/assets/opacity.py`) holds each component's authored
   `blend_mode` and optional `opacity`, plus for a masked component `light_map_mask: true` (its light
   map's red channel is the see-through mask) or `diffuse_alpha_mask: true` (the diffuse alpha is), or for a translucent one `depth_write: true` (the game writes depth while blending), with `mask_offset` ([-1, 1]) and `mask_width` ((0, 4]) remapping it. Keyed by object folder (relative to the Asset folder) plus
-  `index_offset`/`index_count`, never by name. The loader reads only this file; `Metadata.json`
+  `index_offset`/`index_count`, never by name. Version 2 shares the `objects` table across games. Read legacy
+  `Opacity.json` only if Materials is absent or v1 (evidence only), never for a broken v2. `Metadata.json`
   component fields are ignored, and an unusable file (a legacy mask file path too) warns (`opacity_invalid`) and draws opaque.
 - A mod draw whose binding is exact on component and index range takes that Asset component's
   blend, `opacity` and see-through mask (`app.assets.opacity.for_draw`, set on the draw by
   `mods.enrichment.apply_asset_opacity`); partial or unbound draws stay opaque. The mask is a channel of
   the draw's own resolved texture, so a mod's light map (hash, `ps-tN` or RabbitFX) is its mask.
-- Material facts come from `game_extract/materials.py` (blend family through the parent chain,
-  scalar from the instance). NTE writes the file with its Asset; WuWa and Genshin rig extraction
+- Material facts require one material export per package. Resolve blend and masked cutoff independently
+  through enabled parent overrides, keeping scalar and texture parameters local to the selected export.
+  NTE writes the file with its Asset; WuWa, ZZZ and Genshin rig extraction
   write it as an optional sidecar installed with the others and kept when a run writes none. A failed
   read is reported (`opacity_error`, `unread_opacity`) and never blocks clips.
 - Genshin (`gi_opacity.py`) reads each proven component's section material through every renderer drawing
@@ -125,13 +129,21 @@ Rules every game backend follows. Per-game proof lives in
   viewer's diffuse alpha is the coverage) with `depth_write` from `_ZWrite` (1 or 0; anything else unread). Every
   prefab variant's renderer must agree and a material's block copies only on those factors and `_ZWrite`;
   disagreeing variants stay unread (opaque).
+- ZZZ intersects float properties and texture fingerprints over every material copy, section and renderer
+  after blend proof. Drop differing or missing properties and leave a disagreeing name empty. GIMI
+  requires complete agreement. Resolve all components’ blends before optional image reads use the shared budget. Unreal exports (`unreal_materials.py`) link each drawn component range and buffer hashes
+  to the mesh package and native section offset. Preserve the instance's scalar, vector, switch and
+  texture overrides (including package export identity) separately from resolved blend facts. These are
+  descriptive only. Never use package strings as filesystem paths or infer roles from extra parameters.
+  A WuWa skin still exports its own materials when it borrows clips. Oversized evidence yields empty
+  material/component tables without losing blend settings.
 - Game textures become authored `Metadata.json` roles (`game_extract/component_textures.py`): the mask
   is the `light_map` (replacing a light map with other pixels), a translucent base color fills only a
   missing Diffuse (not read when one exists). Game textures are compared in memory. A captured texture with identical pixels takes the role (keeping its hash for mods),
   else the game file goes into the object folder as a `TextureExtra` row (staged under `AssetFiles/`,
   installed and rolled back with the sidecars); only such a new file's role is authored. The Metadata
   must still match the capture's digest. A
-  new `Opacity.json` retires a legacy `GameTextures`.
+  new `Materials.json` transactionally retires legacy `Opacity.json` and `GameTextures`.
 
 ## Installation
 
@@ -144,4 +156,6 @@ Rules every game backend follows. Per-game proof lives in
   native names cannot collide on Windows.
 - Game indexes are accelerators keyed by runtime/index version plus every archive's
   name, size and mtime; native reads still prove each object. Building never
-  publishes partial data.
+  publishes partial data. Unity scans consume the validated inventory used for
+  the opening fingerprint. Independently enumerate and validate again before
+  publication to catch added, removed, replaced or redirected blocks.

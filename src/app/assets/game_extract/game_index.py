@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from app.assets import folders as asset_folders
 from app.settings import config, paths
@@ -109,23 +110,25 @@ def build(client, game_folder, progress, cancel, roots=()):
     for root in SCAN_ROOTS:
         packages += list_packages(client, "SkeletalMesh", root, cancel)
     packages = sorted(dict.fromkeys(packages))
-    directory = client.work / "index-shapes"
     meshes = {}
     for start in range(0, len(packages), BATCH_SIZE):
         progress("index", start, len(packages))
         chunk = packages[start:start + BATCH_SIZE]
-        files = client.batch("json", chunk, directory)
-        for package in chunk:
-            check_cancelled(cancel)
-            file = pipeline.exported_file(files.get(package), directory, ".json")
-            try:
-                shapes = pipeline.section_shapes(file) if file else None
-            except (ValueError, TypeError, AttributeError, OSError):
-                shapes = None
-            if shapes is None or any(type(number) is not int for shape in shapes for number in shape):
-                raise ValueError("The game index is incomplete: mesh metadata could not be read. Existing index data was preserved.")
-            if shapes:
-                meshes[package] = sorted([vertices, indices] for vertices, indices in shapes)
+        # Retire the entire batch, including nested export folders, before the next budget poll.
+        with TemporaryDirectory(prefix="index-shapes-", dir=client.work) as batch:
+            directory = Path(batch)
+            files = client.batch("json", chunk, directory)
+            for package in chunk:
+                check_cancelled(cancel)
+                file = pipeline.exported_file(files.get(package), directory, ".json")
+                try:
+                    shapes = pipeline.section_shapes(file) if file else None
+                except (ValueError, TypeError, AttributeError, OSError):
+                    shapes = None
+                if shapes is None or any(type(number) is not int for shape in shapes for number in shape):
+                    raise ValueError("The game index is incomplete: mesh metadata could not be read. Existing index data was preserved.")
+                if shapes:
+                    meshes[package] = sorted([vertices, indices] for vertices, indices in shapes)
     progress("index", len(packages), len(packages))
     # The mesh index is written only after the shared libraries, so a failed or cancelled
     # library build leaves the index stale and the next index run retries it.

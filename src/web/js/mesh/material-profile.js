@@ -8,6 +8,7 @@ import {
   BackSide,
   DoubleSide,
   FrontSide,
+  LinearFilter,
   MeshPhysicalNodeMaterial,
   MeshStandardNodeMaterial,
   NormalRGPacking,
@@ -461,6 +462,12 @@ function blendAlphaNode(blend, bindings, hasUv) {
     const coverage = min(float(MASK_COVERAGE_GAIN).mul(smoothstep(float(0), float(1), maskValue)), float(1));
     alpha = coverage.mul(float(blend.opacity));
   }
+  if (blend.cutoff != null) {
+    const diffuse = bindings.diffuse;
+    const sample = diffuse.enabledNode.select(diffuse.textureNode.a, float(1));
+    // Keep equality, including a completely opaque texel at a cutoff of one.
+    alpha = step(float(blend.cutoff), sample);
+  }
   if (blend.effectsMask) {
     const mask = bindings.opacity_map;
     alpha = alpha.mul(mask.enabledNode.select(float(1).sub(mask.textureNode.r.clamp(0, 1)), float(1)));
@@ -509,7 +516,9 @@ function setStableMaterialNodes(material, state, fallbackColor) {
   }
   material.colorNode = createDebugOutputNode(state, baseColor);
   material.emissiveNode = state.emissionNode;
-  if (blendPlan(state.blend).blended) material.opacityNode = blendOpacityNode(state.blend, bindings, hasUv);
+  if (blendPlan(state.blend).blended || state.blend.cutoff != null) {
+    material.opacityNode = blendOpacityNode(state.blend, bindings, hasUv);
+  }
 
   if (!state.packedResponse) return;
 
@@ -692,6 +701,20 @@ function hairDiffuse(state, direction, wrapped) {
   return mix(wrapped, mix(shade, vec3(1.42), band), packed.hair.mul(0.272));
 }
 
+// A single native row. The GPU converts the sRGB samples to linear light before interpolation.
+function shadingRamp({ rgb, strength }) {
+  const pixels = new Uint8Array(512 * 4);
+  for (let i = 0; i < 512; i++) {
+    const value = Number.parseInt(rgb.slice(6 * i, 6 * i + 6), 16);
+    pixels.set([value >> 16, value >> 8, value, 255], 4 * i);
+  }
+  const map = new DataTexture(pixels, 512, 1, RGBAFormat, UnsignedByteType);
+  map.colorSpace = SRGBColorSpace;
+  map.minFilter = map.magFilter = LinearFilter;
+  map.needsUpdate = true;
+  return { map, strength, enabled: uniform(false) };
+}
+
 class CharacterLightingModel extends ThreePhysicalLightingModel {
   constructor(material, state) {
     super(...physicalLightingFlags(material));
@@ -761,6 +784,12 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
     let direct =
       bindings.face_sdf && isKey ? faceIrradiance(state, lightData, factor) : characterLight(lightData).mul(factor);
     if (isKey) {
+      if (state.ramp) {
+        const { map, enabled, strength } = state.ramp;
+        const facing = normalView.dot(lightDirection).mul(0.5).add(0.5).clamp(0, 1);
+        const tint = texture(map, vec2(facing, 0.5)).rgb;
+        direct = direct.mul(mix(vec3(1), tint, enabled.select(float(strength), float(0))));
+      }
       const source = lightData.lightNode.baseColorNode || lightColor;
       const power = source.dot(vec3(1 / 3)).clamp(0, 1);
       const blocked = source
@@ -915,8 +944,10 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
     : new GameStandardNodeMaterial(materialOptions);
   const iris = hasUv ? options.iris || null : null;
   const faceSdf = hasUv && options.faceSdf === true;
+  const ramp = hasUv && options.ramp ? options.ramp : null;
   configureGameMaterial(material, profile, {
     iris,
+    ramp,
     faceSdf,
     packedResponse,
     hasUv,
@@ -925,7 +956,7 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
   });
   // The construction inputs: equal inputs build the same node graph, so they let
   // meshes share one material and let a sharer split off an equivalent copy.
-  material.userData.gameMaterialSource = { profile: profile || null, fallbackColor, hasUv, blend, faceSdf, iris };
+  material.userData.gameMaterialSource = { profile: profile || null, fallbackColor, hasUv, blend, faceSdf, iris, ramp };
   return material;
 }
 
@@ -939,6 +970,7 @@ export function cloneGameMaterial(material) {
     blend: source.blend,
     faceSdf: source.faceSdf,
     iris: source.iris,
+    ramp: source.ramp,
   });
   restoreGameMaterialViewerState(clone, captureGameMaterialViewerState(material));
   copyGameMaterialTextures(material, clone);
@@ -969,6 +1001,7 @@ export function copyGameMaterialTextures(source, target) {
       binding.textureNode.value === binding.placeholder ? next.placeholder : binding.textureNode.value;
     next.enabledNode.value = binding.enabledNode.value;
   }
+  if (to.ramp && from.ramp) to.ramp.enabled.value = from.ramp.enabled.value;
   to.normalScaleNode.value.copy(from.normalScaleNode.value);
   to.studioRoughness.value = from.studioRoughness.value;
   if (to.packed && from.packed) to.packed.flags.value.copy(from.packed.flags.value);
@@ -1077,6 +1110,7 @@ export function configureGameMaterial(material, profile, options = {}) {
     emissionMap: state.bindings.emission_map,
     opacityMap: state.bindings.opacity_map,
   };
+  if (options.ramp) state.ramp = shadingRamp(options.ramp);
   if (options.iris) bindIris(state, options.iris, createBinding);
   if (options.faceSdf) {
     const direction = uniform(new Vector3()).onObjectUpdate(({ object }) => {
@@ -1120,6 +1154,11 @@ export function updateGameMaterialTextures(mesh, maps = {}, options = {}) {
     const pending = options.pending?.[role] === true;
     changed = updateBinding(binding, value, !pending) || changed;
   }
+  if (state.ramp && Object.hasOwn(maps, 'rampEnabled')) {
+    const enabled = maps.rampEnabled && state.bindings.diffuse.enabledNode.value;
+    changed ||= enabled !== state.ramp.enabled.value;
+    state.ramp.enabled.value = enabled;
+  }
   if (state.packed && Object.hasOwn(maps, 'packed')) {
     const flags = state.packed.flags.value;
     const hair = maps.packed?.hair ? 1 : 0;
@@ -1131,7 +1170,11 @@ export function updateGameMaterialTextures(mesh, maps = {}, options = {}) {
     }
   }
   if (Object.hasOwn(maps, 'normal_map_y_sign')) {
-    state.normalScaleNode.value.set(1, Number.isFinite(maps.normal_map_y_sign) ? maps.normal_map_y_sign : -1);
+    const scale = maps.normal_map_strength ?? 1;
+    const y = scale * (Number.isFinite(maps.normal_map_y_sign) ? maps.normal_map_y_sign : -1);
+    const current = state.normalScaleNode.value;
+    changed ||= current.x !== scale || current.y !== y;
+    current.set(scale, y);
   }
   return changed;
 }
@@ -1184,6 +1227,7 @@ export function disposeGameMaterial(material) {
     binding.textureNode.value = binding.placeholder;
     binding.enabledNode.value = false;
   }
+  state.ramp?.map.dispose();
   delete material.userData.gameMaterial;
   delete material.userData.gameMaterialSource;
 }

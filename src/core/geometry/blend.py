@@ -36,6 +36,10 @@ def apply_asset_opacity(entry, value):
     entry["blend_mode"] = value["blend_mode"]
     if value.get("opacity") is not None:
         entry["opacity"] = value["opacity"]
+    if value.get("shading_ramp"):
+        entry["shading_ramp"] = value["shading_ramp"]
+    if value.get("alpha_cutoff") is not None:
+        entry["alpha_cutoff"] = value["alpha_cutoff"]
     if value.get("depth_write"):
         entry["depth_write"] = True
     if value.get("translucent_mask"):
@@ -50,6 +54,7 @@ def apply_mod_opacity(entry, opacity, rank, side=None):
     entry["blend_rank"] = rank
     if side:
         entry["visible_side"] = side
+    entry.pop("alpha_cutoff", None)
     entry.pop("depth_write", None)
     entry.pop("translucent_mask", None)
 

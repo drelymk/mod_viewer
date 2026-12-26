@@ -16,10 +16,10 @@ from pathlib import Path
 import re
 
 from app.settings import config, paths
-from . import unity_rig
+from . import unity_index, unity_rig, zzz_runtime
 from .unity_index import (IndexRows, MAX_FILES, block_time, file_table, identity, pack_files, scan_batches,
                           unpack_files)
-from .zzz_runtime import INDEX_VERSION, archives, label, validate_folder
+from .zzz_runtime import label
 
 MAX_BYTES = 256 * 1024 * 1024
 MAX_BONE_REFERENCES = 16 * 1024 * 1024
@@ -51,12 +51,7 @@ def outdated_copies(root, rows):
 
 
 def fingerprint(folder):
-    root = validate_folder(folder)
-    digest = hashlib.sha256(INDEX_VERSION.encode())
-    for file in archives(root):
-        info = file.stat()
-        digest.update(f"{file.relative_to(root).as_posix()}|{info.st_size}|{info.st_mtime_ns}\n".encode())
-    return digest.hexdigest()
+    return unity_index.block_snapshot(zzz_runtime, folder)[0]
 
 
 def index_path(folder):
@@ -222,8 +217,10 @@ def remove(folder):
 
 
 def scan(client, folder, progress, cancel):
-    root = validate_folder(folder)
-    files = archives(root)
+    return _scan(client, zzz_runtime.inventory(folder)[1], progress, cancel)
+
+
+def _scan(client, files, progress, cancel):
     rows = []
     entries = []
     strings = {}
@@ -252,8 +249,8 @@ def scan(client, folder, progress, cancel):
 
 
 def build(client, folder, progress, cancel):
-    current = fingerprint(folder)
-    rows = scan(client, folder, progress, cancel)
+    current, files = unity_index.block_snapshot(zzz_runtime, folder)
+    rows = _scan(client, files, progress, cancel)
     if fingerprint(folder) != current:
         raise ValueError(f"The {label()} installation changed during indexing. Retry after the game update finishes.")
     packed, strings = _pack_rows(rows)

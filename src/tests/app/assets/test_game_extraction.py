@@ -1251,6 +1251,49 @@ def test_component_opacity_reads_each_sections_material_and_reports_unreadable_o
     assert asked.count(prop) == 1 and body not in asked and roles == {}
 
 
+def test_fixed_ramp_exports_only_the_selected_uniform_srgb_band(tmp_path):
+    from app.assets import opacity
+    from app.assets.game_extract import unity_dds
+
+    mesh, material, ramp = (CHARACTER + "/Model/" + name for name in ("Mesh01", "Material01", "Ramp01"))
+    rows = _material_rows("BLEND_Opaque", switches=_switches(UseRampColor=True))
+    props = rows[0]["Properties"]
+    props["ScalarParameterValues"] = [dict(ParameterInfo=dict(Name=k), ParameterValue=v)
+                                      for k, v in dict(RampIndex=0.3, RampInt=0.5, CurveRamp=1).items()]
+    props["TextureParameterValues"] = [dict(ParameterInfo=dict(Name="Ramp"), ParameterValue=dict(ObjectPath=ramp + ".0"))]
+    data = bytearray(512 * 25 * 4)
+    data[512 * 5 * 4:512 * 10 * 4] = bytes([1, 2, 3, 255]) * 512 * 5
+
+    class Client:
+        work = tmp_path
+
+        def export(self, kind, package, destination):
+            assert package == material
+            path = tmp_path / "rows.json"
+            path.write_text(json.dumps(rows))
+            return [path]
+
+    def read(package):
+        assert package == ramp
+        return unity_dds.wrap(512, 25, 91, bytes(data))
+
+    def extract():
+        objects, unread, roles = pipeline.component_opacity(
+            Client(), [dict(object="Object01", first_index=0, index_count=3)], {0: (mesh, 0)},
+            {mesh: _mesh_rows([material], [dict(BaseIndex=0, MaterialIndex=0)])}, "OpacityIntensity", threading.Event(),
+            read_texture=read, ramp=wuwa_layout.LAYOUT.ramp)
+        assert unread == [] and roles == {}
+        opacity.write(tmp_path, objects, game="wuwa")
+        return opacity.read(str(tmp_path), "")["Object01", 0, 3].shading_ramp
+
+    assert extract() == dict(rgb="030201" * 512, strength=0.5)
+    data[512 * 5 * 4] = 0
+    assert extract() is None
+    data[512 * 5 * 4] = 1
+    props.update(_switches(UseRampColor=True, UseRampIDMask=True))
+    assert extract() is None
+
+
 def test_translucent_sections_take_their_diffuse_from_the_game_material(tmp_path):
     prop = CHARACTER + "/Model/Prop01"
     glass, other, cloth = (CHARACTER + "/Model/MI_" + name for name in ("Glass", "Other", "Cloth"))
@@ -1352,7 +1395,7 @@ def test_rig_extraction_writes_component_opacity_beside_the_rig(tmp_path, monkey
     root, asset, record, client, _rows = fixture(tmp_path)
     plain = pipeline.build(client, str(root), record, tmp_path / "plain", "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)[0]
     # A mesh without section materials still extracts; the viewer then draws every component as opaque.
-    assert plain["opacity_components"] == 0 and len(plain["unread_opacity"]) == 1 and not (tmp_path / "plain/Opacity.json").exists()
+    assert plain["opacity_components"] == 0 and len(plain["unread_opacity"]) == 1 and not (tmp_path / "plain/Materials.json").exists()
 
     material, texture = CHARACTER + "/Model/MI_Glass", CHARACTER + "/Model/T_Glass_D"
     export = client.export
@@ -1363,7 +1406,10 @@ def test_rig_extraction_writes_component_opacity_beside_the_rig(tmp_path, monkey
         destination.mkdir(parents=True, exist_ok=True)
         file = destination / "rows.json"
         rows = (_mesh_rows([material], [dict(BaseIndex=0, MaterialIndex=0, NumTriangles=1, NumVertices=3)]) if package == MESH
-                else _material_rows("BLEND_Translucent", 0.25, texture))
+                else _material_rows("BLEND_Translucent", 0.25, texture, switches=_switches(Detail=True)))
+        if package == material:
+            rows[0]["Properties"]["VectorParameterValues"] = [
+                dict(ParameterInfo=dict(Name="Tint"), ParameterValue=dict(R=1, G=0.5, B=0, A=1))]
         file.write_text(json.dumps(rows))
         return [file]
 
@@ -1382,8 +1428,18 @@ def test_rig_extraction_writes_component_opacity_beside_the_rig(tmp_path, monkey
     result = pipeline.build(client, str(root), record, output, "Character01", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)[0]
 
     assert result["opacity_components"] == 1 and result["unread_opacity"] == [] and "opacity_error" not in result
-    assert json.loads((output / "Opacity.json").read_text()) == dict(
-        format="mod-viewer-opacity", version=1, objects={"11111111": [
+    assert not (output / "Opacity.json").exists()
+    document = json.loads((output / "Materials.json").read_text())
+    row, = document.pop("components")
+    facts = document.pop("materials")[row["material"]]
+    assert result["material_components"] == 1 and not result["unread_materials"]
+    assert (row["object"], row["mesh"], row["native_first_index"]) == ("11111111", MESH, 0)
+    assert facts["package"] == material and facts["floats"] == {"OpacityIntensity": 0.25}
+    assert facts["textures"]["MainTex"]["package"] == texture
+    assert facts["vectors"] == {"Tint": dict(R=1, G=0.5, B=0, A=1)}
+    assert facts["switches"] == {"Detail": True}
+    assert document == dict(
+        format="mod-viewer-materials", version=2, game="wuwa", objects={"11111111": [
             dict(index_offset=0, index_count=3, blend_mode="translucent", opacity=0.25, material="MI_Glass")]})
     # The base color goes into the object folder, and Metadata, which names no Diffuse, gains a row for it.
     (dds,) = (output / "AssetFiles/11111111").glob("T_Glass_D-*.dds")
@@ -1533,7 +1589,6 @@ def test_install_replaces_optional_opacity_and_object_folder_files_together(tmp_
         for file in ("Rig.json", "RigExtraction.json", "Animation/manifest.json"):
             (output / file).write_bytes(b"new")
         if opacity:
-            (output / "Opacity.json").write_bytes(opacity)
             (output / "Materials.json").write_bytes(b"materials " + opacity)
         for file in files:
             (output / "AssetFiles" / file).parent.mkdir(parents=True, exist_ok=True)
@@ -1545,17 +1600,19 @@ def test_install_replaces_optional_opacity_and_object_folder_files_together(tmp_
     install_package(asset, *reversed(stage("without", None)))
     assert (asset / "Opacity.json").read_bytes() == b"old opacity" and (asset / "GameTextures/old.dds").is_file()
     assert (asset / "Materials.json").read_bytes() == b"old materials"
-    # A new Opacity.json sets an older extraction's texture folder aside; staged files land in their object folder.
+    # A new Materials.json sets an older extraction's texture folder aside; staged files land in their object folder.
     directory, output = stage("with", b"new opacity", ("ObjectA/Metadata.json", "ObjectA/T_Glass_D-1.dds"))
     install_package(asset, output, directory)
-    assert (asset / "Opacity.json").read_bytes() == b"new opacity" and not (asset / "GameTextures").exists()
+    assert not (asset / "Opacity.json").exists() and not (asset / "GameTextures").exists()
     assert (asset / "Materials.json").read_bytes() == b"materials new opacity"
     assert (asset / "ObjectA/Metadata.json").read_bytes() == b"new ObjectA/Metadata.json"
     assert (asset / "ObjectA/T_Glass_D-1.dds").read_bytes() == b"new ObjectA/T_Glass_D-1.dds"
     assert (directory / "previous/GameTextures/old.dds").read_bytes() == b"old texture"
     assert (directory / "previous/AssetFiles/ObjectA/Metadata.json").read_bytes() == b"old metadata"
 
+    assert (directory / "previous/Opacity.json").read_bytes() == b"old opacity"
     # A file that cannot be installed rolls back every sidecar and object folder file.
+    (asset / "Opacity.json").write_bytes(b"legacy")
     before = {file: file.read_bytes() for file in asset.rglob("*") if file.is_file()}
     directory, output = stage("failing", b"newer opacity", ("ObjectA/Metadata.json", "ObjectA/T_Mask-2.dds"))
 

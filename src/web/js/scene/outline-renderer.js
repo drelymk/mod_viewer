@@ -80,7 +80,8 @@ function syncOutlineVisibility() {
  * areas black. Its transparency comes from mesh state that survives material rebuilds, so it is stable.
  */
 function seeThroughOwner(outline) {
-  return outline.parent?.material?.transparent === true;
+  const material = outline.parent?.material;
+  return material?.transparent === true || material?.userData?.gameMaterial?.blend?.cutoff != null;
 }
 
 function syncOutline(outline) {

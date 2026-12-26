@@ -1,4 +1,4 @@
-"""Authored component blend mode and opacity: the ``Opacity.json`` sidecar of an extracted Asset.
+"""Authored component blend mode and opacity: the ``Materials.json`` sidecar of an extracted Asset.
 
 Game extraction reads each drawn section's material and records its blend family (``opaque``,
 ``masked`` or ``translucent``) and, when the material sets one, its opacity scalar in [0, 1]. The file
@@ -16,15 +16,20 @@ import json
 import math
 import os
 import posixpath
+import re
 from typing import NamedTuple, Optional
 
 from . import paths
 
 
-FILENAME = "Opacity.json"
-FORMAT = "mod-viewer-opacity"
+FILENAME = "Materials.json"
+FORMAT = "mod-viewer-materials"
+VERSION = 2
+LEGACY_FILENAME = "Opacity.json"
+LEGACY_FORMAT = "mod-viewer-opacity"
 BLEND_MODES = ("opaque", "masked", "translucent")
-MAX_BYTES = 4 * 1024 * 1024
+LEGACY_MAX_BYTES = 4 * 1024 * 1024
+MAX_BYTES = 16 * 1024 * 1024
 MAX_ENTRIES = 65536
 
 
@@ -44,12 +49,21 @@ class Component(NamedTuple):
     mask_width: Optional[float] = None
     diffuse_alpha_mask: bool = False
     depth_write: bool = False
+    alpha_cutoff: Optional[float] = None
+    shading_ramp: Optional[dict] = None
+
+    def part_fields(self):
+        return dict(blend_mode=self.blend_mode, opacity=self.opacity, depth_write=self.depth_write,
+                    alpha_cutoff=self.alpha_cutoff, shading_ramp=self.shading_ramp, translucent_mask=mask(self))
 
 
 def entry(index_offset, index_count, blend, opacity=None, material=None,
-          light_map_mask=False, mask_offset=None, mask_width=None, diffuse_alpha_mask=False, depth_write=False):
+          light_map_mask=False, mask_offset=None, mask_width=None, diffuse_alpha_mask=False, depth_write=False,
+          alpha_cutoff=None):
     """One component's record; the optional fields are omitted when unknown."""
     value = dict(index_offset=index_offset, index_count=index_count, blend_mode=blend)
+    if alpha_cutoff is not None:
+        value["alpha_cutoff"] = alpha_cutoff
     if opacity is not None:
         value["opacity"] = opacity
     if light_map_mask:
@@ -69,17 +83,21 @@ def entry(index_offset, index_count, blend, opacity=None, material=None,
 
 def document(objects):
     """The sidecar document of ``{object key: [entry, ...]}`` (objects without entries are left out)."""
-    return dict(format=FORMAT, version=1, objects={key: rows for key, rows in sorted(objects.items()) if rows})
+    return dict(format=FORMAT, version=VERSION, objects={key: rows for key, rows in sorted(objects.items()) if rows})
 
 
-def write(directory, objects):
-    """Write the sidecar into *directory* when any component was recorded; returns whether a file was written."""
+def write(directory, objects, *, game=None, evidence=None):
+    """Stage one material document. An explicit empty evidence table retires stale proofs."""
     value = document(objects)
-    if not value["objects"]:
+    if not value["objects"] and evidence is None:
         return False
-    data = (json.dumps(value, indent=2) + "\n").encode("utf-8")
+    if game:
+        value["game"] = game
+    if evidence is not None:
+        value.update(evidence)
+    data = json.dumps(value, separators=(",", ":"), allow_nan=False).encode()
     if len(data) > MAX_BYTES:
-        raise ValueError("Generated opacity metadata exceeds the viewer's size limit.")
+        raise OverflowError("Generated material metadata exceeds the viewer's size limit.")
     with open(os.path.join(directory, FILENAME), "wb") as stream:
         stream.write(data)
     return True
@@ -87,7 +105,7 @@ def write(directory, objects):
 
 def _integer(value):
     if type(value) is not int or value < 0:
-        raise ValueError("Opacity.json has an invalid index range.")
+        raise ValueError("Material data has an invalid index range.")
     return value
 
 
@@ -100,9 +118,18 @@ def _real(value, low, high, field, inclusive_low):
     else:
         valid = (low <= value if inclusive_low else low < value) and value <= high
     if not valid:
-        raise ValueError(f"Opacity.json {field} must be a number in "
+        raise ValueError(f"Material data {field} must be a number in "
                          f"{'[' if inclusive_low else '('}{low:g}, {high:g}].")
     return float(value)
+
+
+def _ramp(value):
+    if not isinstance(value, dict) or not isinstance(value.get("rgb"), str):
+        return None
+    strength = value.get("strength")
+    if type(strength) in (int, float) and 0 < strength <= 1 and re.fullmatch("[0-9a-f]{3072}", value["rgb"]):
+        return dict(rgb=value["rgb"], strength=strength)
+    return None
 
 
 def validate(raw):
@@ -112,55 +139,86 @@ def validate(raw):
     *mask_width* in (0, 4]; the viewer remaps the light map's red channel (or the diffuse alpha) by them.
     """
     objects = raw.get("objects") if isinstance(raw, dict) else None
-    if not isinstance(raw, dict) or raw.get("format") != FORMAT or raw.get("version") != 1 or not isinstance(objects, dict):
-        raise ValueError("Opacity.json is not a supported opacity document.")
+    if not isinstance(raw, dict) or type(raw.get("version")) is not int or not isinstance(objects, dict) or (
+            (raw.get("format"), raw["version"]) not in ((FORMAT, VERSION), (LEGACY_FORMAT, 1))):
+        raise ValueError("Material data is not a supported opacity document.")
     result = {}
     for key, rows in objects.items():
         if not isinstance(key, str) or not isinstance(rows, list):
-            raise ValueError("Opacity.json objects must map folders to component lists.")
+            raise ValueError("Material objects must map folders to component lists.")
         for row in rows:
             if not isinstance(row, dict) or row.get("blend_mode") not in BLEND_MODES:
-                raise ValueError("Opacity.json components need a supported blend mode.")
+                raise ValueError("Material components need a supported blend mode.")
             opacity = _real(row.get("opacity"), 0.0, 1.0, "opacity", True)
             identity = key, _integer(row.get("index_offset")), _integer(row.get("index_count"))
             if identity in result:
-                raise ValueError("Opacity.json lists a component twice.")
+                raise ValueError("Material data lists a component twice.")
             if "translucent_mask" in row:
-                raise ValueError("Opacity.json names a mask texture file; run the game extraction again.")
+                raise ValueError("Material data names a mask texture file; run the game extraction again.")
             mask_offset = _real(row.get("mask_offset"), -1.0, 1.0, "mask_offset", True)
             mask_width = _real(row.get("mask_width"), 0.0, 4.0, "mask_width", False)
             light_map_mask = row.get("light_map_mask", False)
             diffuse_alpha_mask = row.get("diffuse_alpha_mask", False)
             if type(light_map_mask) is not bool or type(diffuse_alpha_mask) is not bool or (
                     light_map_mask and diffuse_alpha_mask):
-                raise ValueError("Opacity.json light_map_mask and diffuse_alpha_mask are exclusive booleans.")
+                raise ValueError("Material data light_map_mask and diffuse_alpha_mask are exclusive booleans.")
             if (light_map_mask or diffuse_alpha_mask) and (row["blend_mode"] != "masked"
                                                           or mask_offset is None or mask_width is None):
-                raise ValueError("Opacity.json light_map_mask and diffuse_alpha_mask need a masked component "
+                raise ValueError("Material data light_map_mask and diffuse_alpha_mask need a masked component "
                                  "with mask_offset and mask_width.")
+            cutoff = _real(row.get("alpha_cutoff"), 0.0, 1.0, "alpha_cutoff", True)
+            if cutoff is not None and (row["blend_mode"] != "masked" or light_map_mask or diffuse_alpha_mask):
+                raise ValueError("Alpha cutoffs require a masked component without a see-through mask.")
             depth_write = row.get("depth_write", False)
             if type(depth_write) is not bool or (depth_write and row["blend_mode"] != "translucent"):
-                raise ValueError("Opacity.json depth_write is a boolean of a translucent component.")
+                raise ValueError("Material data depth_write is a boolean of a translucent component.")
             result[identity] = Component(
-                row["blend_mode"], opacity, light_map_mask, mask_offset, mask_width, diffuse_alpha_mask, depth_write)
+                row["blend_mode"], opacity, light_map_mask, mask_offset, mask_width, diffuse_alpha_mask,
+                depth_write, cutoff, _ramp(row.get("shading_ramp")))
             if len(result) > MAX_ENTRIES:
-                raise ValueError("Opacity.json lists too many components.")
+                raise ValueError("Material data lists too many components.")
     return result
 
 
-def read(root, asset_path):
-    """The validated sidecar of an Asset folder, or None when it has none. Raises ValueError when it is unusable."""
+def read_document(root, asset_path, *, legacy=False):
+    """Read bounded material data through the Asset sandbox. Never fall back on a broken file."""
     directory = paths.safe_asset_dir(root, asset_path) if asset_path else root
-    file = paths.safe_asset_path(directory, FILENAME) if directory else None
+    if not directory:
+        return None
+    filename, fmt, versions, limit = FILENAME, FORMAT, (1, VERSION), MAX_BYTES
+    if legacy:
+        filename, fmt, versions, limit = LEGACY_FILENAME, LEGACY_FORMAT, (1,), LEGACY_MAX_BYTES
+    file = paths.safe_asset_path(directory, filename)
     if not file:
+        if os.path.lexists(os.path.join(directory, filename)):
+            raise ValueError(f"{filename} could not be read.")
         return None
     try:
-        if os.path.getsize(file) > MAX_BYTES:
-            raise ValueError("Opacity.json exceeds the viewer's size limit.")
-        with open(file, encoding="utf-8-sig") as stream:
-            return validate(json.load(stream))
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
-        raise ValueError("Opacity.json could not be read.") from error
+        with open(file, "rb") as stream:
+            raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError(f"{filename} exceeds the viewer's size limit.")
+        value = json.loads(raw)
+    except (OSError, UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        raise ValueError(f"{filename} could not be read.") from error
+    if (not isinstance(value, dict) or value.get("format") != fmt
+            or type(value.get("version")) is not int or value["version"] not in versions):
+        raise ValueError(f"{filename} is not a supported material document.")
+    return value
+
+
+def read(root, asset_path):
+    """Version 1 Materials files held only native evidence and used a separate opacity file."""
+    value = read_document(root, asset_path)
+    if value is None or value["version"] == 1:
+        value = read_document(root, asset_path, legacy=True)
+    if value is None:
+        return None
+    try:
+        return validate(value)
+    except ValueError as error:
+        filename = LEGACY_FILENAME if value["format"] == LEGACY_FORMAT else FILENAME
+        raise ValueError(f"{filename} ignored: {error}") from error
 
 
 def for_draw(binding, cache):
@@ -186,10 +244,14 @@ def for_draw(binding, cache):
     if row is None:
         return None
     value = dict(blend_mode=row.blend_mode, opacity=row.opacity)
+    if row.shading_ramp:
+        value["shading_ramp"] = row.shading_ramp
+    if row.alpha_cutoff is not None:
+        value["alpha_cutoff"] = row.alpha_cutoff
     if row.depth_write:
         value["depth_write"] = True
-    if mask(row):
-        value["translucent_mask"] = mask(row)
+    if coverage := mask(row):
+        value["translucent_mask"] = coverage
     return value
 
 

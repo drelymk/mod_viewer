@@ -58,6 +58,8 @@ class AssetMeshPart:
     # or the diffuse alpha ({"source": "diffuse_alpha", "offset", "width"}).
     translucent_mask: dict | None = None
     unreal: dict | None = None
+    alpha_cutoff: float | None = None
+    shading_ramp: dict | None = None
 
     @property
     def asset_source(self):
@@ -188,6 +190,10 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
             "fill_reason": ("missing_mod_coverage" if asset_fill
                             else None),
         }
+        if part.shading_ramp:
+            entry["shading_ramp"] = part.shading_ramp
+        if part.alpha_cutoff is not None:
+            entry["alpha_cutoff"] = part.alpha_cutoff
         for role, texture in part.textures.items():
             textures[texture.key] = texture.uri or texture.key
             field = {

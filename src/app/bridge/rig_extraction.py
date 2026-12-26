@@ -9,7 +9,7 @@ import uuid
 
 import webview
 
-from app.assets import material_evidence, opacity as asset_opacity
+from app.assets import opacity as asset_opacity
 from app.assets import paths as asset_paths
 from app.assets.game_extract import archive_runtime, backends
 from core.games.registry import asset_spec
@@ -20,15 +20,13 @@ from app.settings import config, game_folders
 
 _OUTPUTS = ("Rig.json", "Animation", "RigExtraction.json")
 # Written only by games whose rig extraction reads component materials; an Asset that already has one keeps it otherwise.
-_OPTIONAL_OUTPUTS = (asset_opacity.FILENAME, material_evidence.FILENAME)
-# Older extractions kept game textures in this folder; a new Opacity.json, whose textures live in the object
-# folders, sets it aside.
-_RETIRED = "GameTextures"
+_OPTIONAL_OUTPUTS = (asset_opacity.FILENAME,)
+_RETIRED = ("GameTextures", asset_opacity.LEGACY_FILENAME)
 
 
 def sidecar_revision(asset):
     result = {}
-    for name in (*_OUTPUTS, *_OPTIONAL_OUTPUTS, _RETIRED):
+    for name in (*_OUTPUTS, *_OPTIONAL_OUTPUTS, *_RETIRED):
         path = Path(asset) / name
         if path.is_symlink():
             raise ValueError("Rig extraction cannot replace linked sidecars.")
@@ -62,12 +60,13 @@ def install_package(asset, output, stage):
             # the sidecars still inherit it and are reset individually below.
             pass
         names = [*_OUTPUTS, *(name for name in _OPTIONAL_OUTPUTS if (output / name).exists())]
-        stale = asset / _RETIRED
-        if asset_opacity.FILENAME in names and stale.exists():
+        for name in _RETIRED if asset_opacity.FILENAME in names else ():
+            stale = asset / name
             if stale.is_symlink():
                 raise ValueError("Rig extraction output changed before installation.")
-            stale.rename(backup / _RETIRED)
-            saved.append((stale, backup / _RETIRED))
+            if stale.exists():
+                stale.rename(backup / name)
+                saved.append((stale, backup / name))
         moves = [(output / name, asset / name, backup / name) for name in names]
         files = output / ASSET_FILES
         for source in sorted(files.rglob("*")) if files.is_dir() else ():

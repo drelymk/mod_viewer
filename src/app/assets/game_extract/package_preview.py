@@ -78,7 +78,7 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
     blob, entries, meshes, textures = GeometryBlob(), {}, [], {}
 
     def add_section(key, package, label, ordinal, first, count, refs, appearance, depth_write=False):
-        base, blend, opacity = appearance
+        base, blend, opacity, cutoff = appearance
         identity = MeshIdentity(package, label, None, count, first, 0, DrawOccurrence(key, ordinal))
         entries[key] = dict(
             refs, component=label, display_name=label, source=package, sources=[], conditions=[],
@@ -87,6 +87,8 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
             blend_mode=blend, opacity=opacity, depth_write=depth_write, skinning_available=False,
             texture_pending=bool(base),
         )
+        if cutoff is not None:
+            entries[key]["alpha_cutoff"] = cutoff
         if base:
             textures.setdefault(base, []).append(key)
 
@@ -122,6 +124,7 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
         for first, count, material, base, blend, opacity in kept:
             check_cancelled(state.cancel)
             ordinal = ordinals[first]
+            cutoff = state.reader.facts(material)["clip"] if blend == "masked" else None
             if not base:
                 slot = sections.get(first, {}).get("MaterialIndex")
                 imports = mesh.get("material_imports", ())
@@ -136,11 +139,11 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
                     continue
                 part = original.fallback(package, first, count, candidates, material or name)
                 if part:
-                    base, blend, opacity = original.appearance(part, state, replacements)
+                    base, blend, opacity, cutoff = original.appearance(part, state, replacements)
             key = f"{package}::{mesh['name']}::level{mesh.get('level', 0)}::{ordinal}"
             label = f"{mesh['name']} Component{ordinal + 1:03d} {material.rsplit('/', 1)[-1]}"
             refs, vertices = _pack_section(blob, mesh, package, first, count, reverse)
-            add_section(key, package, label, ordinal, first, count, refs, (base, blend, opacity))
+            add_section(key, package, label, ordinal, first, count, refs, (base, blend, opacity, cutoff))
             parts.append((key, vertices, first))
         if parts and not mesh.get("static"):
             meshes.append((package, mesh, _skeleton(metadata) or original.skeleton_for(package), parts))

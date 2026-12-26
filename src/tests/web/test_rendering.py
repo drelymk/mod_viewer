@@ -754,6 +754,51 @@ def test_layered_iris_preserves_unmasked_pixels_and_requires_every_layer(module_
     assert {left[:, 1].argmax(), right[:, 1].argmax()} == {37, 43}
 
 
+def test_native_ramp_tints_only_the_key_and_normal_strength_tracks_the_verified_map(module_page):
+    result = module_page.evaluate("""async profile => {
+      const T = await import('three/webgpu');
+      const M = await import('./js/mesh/material-profile.js');
+      const S = await import('./js/mesh/material-sharing.js');
+      const renderer = new T.WebGPURenderer();
+      await renderer.init();
+      const scene = new T.Scene();
+      const camera = new T.OrthographicCamera(-1,1,1,-1,0.1,10);
+      camera.position.z = 2;
+      const light = new T.DirectionalLight(0xffffff,2);
+      light.position.z = 2; scene.add(light);
+      const target = new T.RenderTarget(4,4,{depthBuffer:false});
+      renderer.setRenderTarget(target);
+      const geometry = new T.PlaneGeometry(2,2);
+      const ramp = {rgb:'00ff00'.repeat(256)+'ff0000'.repeat(256),strength:1};
+      const material = M.createGameMaterial(profile,0xffffff,{hasUv:true,ramp});
+      const mesh = new T.Mesh(geometry,material);
+      scene.add(mesh);
+      const diffuse = new T.DataTexture(new Uint8Array([180,180,180,255]),1,1);
+      diffuse.needsUpdate = true;
+      M.setFaceKeyLight(light);
+      const sample = async (enabled) => {
+        M.updateGameMaterialTextures(mesh,{diffuse,rampEnabled:enabled});
+        renderer.render(scene,camera);
+        const pixels = await renderer.readRenderTargetPixelsAsync(target,0,0,4,4);
+        return Array.from(pixels.slice(0,3));
+      };
+      const baseline = await sample(false), tinted = await sample(true), restored = await sample(false);
+      mesh.userData.materialFeatures = {textures:{_BumpMap:'normal_map::one'},features:['normal_strength'],normal_strength:0.5};
+      const strength = (key) => {
+        mesh.userData.normalMapKey = key;
+        M.updateGameMaterialTextures(mesh,{normal_map_y_sign:-1,normal_map_strength:S.normalStrength(mesh)});
+        return material.userData.gameMaterial.normalScaleNode.value.toArray();
+      };
+      const scales = [strength('normal_map::one'),strength('normal_map::two')];
+      M.disposeGameMaterial(material); material.dispose(); diffuse.dispose();
+      renderer.setRenderTarget(null); target.dispose(); geometry.dispose(); renderer.dispose();
+      return {baseline,tinted,restored,scales};
+    }""", material_profile_for('wuwa', 'wwmi').to_metadata())
+    assert result["baseline"] == result["restored"]
+    assert result["tinted"][0] > result["tinted"][1] + 20
+    assert result["scales"] == [[0.5, -0.5], [1, -1]]
+
+
 def test_face_sdf_mirrors_linear_map_and_restores_unbound_lighting(module_page):
     samples = module_page.evaluate("""async profile => {
       const T = await import('three/webgpu');
@@ -1133,12 +1178,15 @@ def test_translucent_and_see_through_masked_materials_blend_over_what_is_behind_
         const textureAlpha = await sample({translucent:true,opacity:1},0);
         const unset = await sample({translucent:true},255);
         const constant = await sample({translucent:true,constant:true,opacity:0.5},0);
+        const cutout = await sample({cutoff:0.5},127);
+        const kept = await sample({cutoff:0.5},128);
+        const full = await sample({cutoff:1},255);
         const maskedSolid = await masked(255);
         const maskedHalf = await masked(128);
         const maskedCut = await masked(0);
         const alphaSolid = await masked(255, 'diffuse_alpha');
         const alphaCut = await masked(0, 'diffuse_alpha');
-        return {opaque,solid,half,deep,textureAlpha,unset,constant,maskedSolid,maskedHalf,maskedCut,alphaSolid,alphaCut,
+        return {cutout,kept,full,opaque,solid,half,deep,textureAlpha,unset,constant,maskedSolid,maskedHalf,maskedCut,alphaSolid,alphaCut,
                 webgpu:renderer.backend.isWebGPUBackend===true};
       } finally {
         renderer.setRenderTarget(null); target.dispose();
@@ -1147,6 +1195,10 @@ def test_translucent_and_see_through_masked_materials_blend_over_what_is_behind_
     }""")
     assert result['webgpu']
     assert (result['opaque']['transparent'], result['opaque']['depthWrite']) == (False, True)
+    assert not result['cutout']['transparent'] and result['cutout']['depthWrite']
+    assert result['cutout']['blue'] > 100 and result['cutout']['red'] < 10
+    assert result['kept']['red'] > 100 and result['kept']['blue'] < 10
+    assert result['full']['red'] > 100 and result['full']['blue'] < 10
     assert (result['half']['transparent'], result['half']['depthWrite']) == (True, False)
     # A blended part the game also writes depth for blends the same but keeps depth writes (sorts like an opaque one).
     assert (result['deep']['transparent'], result['deep']['depthWrite']) == (True, True)

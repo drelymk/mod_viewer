@@ -38,6 +38,7 @@ export function blendFromPayload(data, hasUv = !!data.uv) {
   return normalizeBlend(
     {
       translucent: data.blend_mode === 'translucent',
+      cutoff: data.blend_mode === 'masked' ? data.alpha_cutoff : null,
       opacity: data.opacity,
       constant: data.opacity_constant,
       depthWrite: data.depth_write,
@@ -56,6 +57,10 @@ export function normalizeBlend(raw = {}, hasUv = true) {
   const seeThrough = hasUv && !translucent ? seeThroughRemap(raw.seeThrough) : null;
   return Object.freeze({
     translucent,
+    cutoff:
+      hasUv && !translucent && !seeThrough && Number.isFinite(raw.cutoff) && raw.cutoff > 0 && raw.cutoff <= 1
+        ? raw.cutoff
+        : null,
     opacity: unitOpacity(raw.opacity),
     // A mod's constant blend factor is the whole alpha: the diffuse alpha never reaches that blend.
     constant: raw.constant === true,
@@ -91,7 +96,7 @@ export function blendPlan(blend) {
     // A translucent part blends over what is behind it and never hides it by depth, unless the game's material
     // writes depth too (its layers then sort by depth like opaque parts). A split part always writes depth.
     depthWrite: split || (blend.translucent && blend.depthWrite),
-    alphaTest: split ? 0.001 : 0,
+    alphaTest: split || blend.cutoff != null ? 0.001 : 0,
     order: ranked ? (blend.rank + 1) * BLEND_RANK_STEP : 0,
   });
 }

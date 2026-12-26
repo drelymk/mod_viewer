@@ -21,6 +21,18 @@ LOCATOR_KEYS = ("block", "offset", "cab", "file_ordinal", "path_id")
 SCAN_BATCH = 16
 # Block scans are CPU-bound per process; more helpers than this stop scaling on typical disks.
 MAX_SCAN_WORKERS = 4
+
+
+def block_snapshot(reader, folder):
+    """Fingerprint the exact validated archive list that the scanner will consume."""
+    root, files = reader.inventory(folder)
+    digest = hashlib.sha256(reader.INDEX_VERSION.encode())
+    for file in files:
+        info = file.stat()
+        digest.update(f"{file.relative_to(root).as_posix()}|{info.st_size}|{info.st_mtime_ns}\n".encode())
+    return digest.hexdigest(), files
+
+
 def block_time(root, row):
     """Modification time (ns) of ``row``'s block under ``root``; None when unknown or unsafe."""
     block = Path(row["block"])

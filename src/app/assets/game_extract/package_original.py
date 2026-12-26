@@ -146,7 +146,8 @@ class Original:
             if matching:
                 first_part = matching[0]
                 if all(p.unreal == first_part.unreal and p.textures.get("diffuse") == first_part.textures.get("diffuse")
-                       and (p.blend_mode, p.opacity) == (first_part.blend_mode, first_part.opacity) for p in matching):
+                       and (p.blend_mode, p.opacity, p.alpha_cutoff) ==
+                       (first_part.blend_mode, first_part.opacity, first_part.alpha_cutoff) for p in matching):
                     return first_part
             return None
         exact = [p for p in self._of(self.parts, package, ())
@@ -155,7 +156,7 @@ class Original:
 
     def appearance(self, part, state, replacements):
         """Prefer a mounted material override, then a replacement of its original diffuse, then the Asset."""
-        blend, opacity = part.blend_mode, part.opacity
+        blend, opacity, cutoff = part.blend_mode, part.opacity, part.alpha_cutoff
         if part.unreal:
             material = replacements.get(part.unreal["material"].casefold())
             if material:
@@ -163,20 +164,21 @@ class Original:
                     facts = state.reader.facts(material)
                     override = facts["params"].get(state.base_color)
                     blend, opacity = materials.blend_mode(facts["blend"]), facts["opacity"]
+                    cutoff = facts["clip"] if blend == "masked" else None
                 except runtime.ExtractionCancelled:
                     raise
                 except (ValueError, OSError):
                     override = None
                 if override and override.casefold() in replacements:
-                    return replacements[override.casefold()], blend, opacity
+                    return replacements[override.casefold()], blend, opacity, cutoff
             source = part.unreal["textures"].get(state.base_color)
             if source and source.casefold() in replacements:
-                return replacements[source.casefold()], blend, opacity
+                return replacements[source.casefold()], blend, opacity, cutoff
         texture = part.textures.get("diffuse")
         if texture:
             self.textures[texture.key] = texture.path
-            return texture.key, blend, opacity
-        return None, blend, opacity
+            return texture.key, blend, opacity, cutoff
+        return None, blend, opacity, cutoff
 
     def skin(self, data, missing, cancel):
         cache, dumps = {}, {}

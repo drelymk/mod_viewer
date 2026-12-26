@@ -1099,9 +1099,10 @@ def test_gi_component_blend_comes_from_the_materials_every_renderer_draws_it_wit
         component = evidence["components"][0]
         assert len(component["sources"]) == len(renderers)
         assert evidence["materials"][component["material"]]["name"] == "Material01"
-    written = output / "Opacity.json"
+    assert not (output / "Opacity.json").exists()
+    assert evidence["game"] == "gi" and evidence["version"] == 2
     recorded = [{key: value for key, value in row.items() if key not in ("index_offset", "index_count")}
-                for rows_ in (json.loads(written.read_text())["objects"].values() if written.exists() else [])
+                for rows_ in evidence["objects"].values()
                 for row in rows_]
     assert recorded == entries and report["opacity_components"] == len(entries) and "opacity_error" not in report
     assert [unread in item["reason"] for item in report["unread_opacity"]] == ([True] if unread else [])

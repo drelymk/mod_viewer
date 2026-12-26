@@ -53,6 +53,8 @@ def test_material_selects_distinct_texture_exports_in_one_package(tmp_path, monk
         read("Wrong")
     assert read("First") == bytes([0])
     assert read("Second") == bytes([3])
+    assert state.reader.facts("Second")["native"]["textures"]["Color"] == dict(
+        package="Client/Content/Shared", export_index=3, export_name="Second")
     assert calls == [(3, "Second"), (1, "Wrong"), (0, "First")]
 
 
@@ -127,6 +129,8 @@ def test_character_index_reuses_install_and_preserves_previous_snapshot_on_failu
 
         def search(self, query, kind, under):
             assert under == "Client/Content/Synthetic/Anim/Hero01"
+            if not self.selective:
+                assert not self.export_dir.exists()
             self.discovered = True
             return [] if self.selective and drift else [under + "/" + kind]
 
@@ -141,6 +145,9 @@ def test_character_index_reuses_install_and_preserves_previous_snapshot_on_failu
 
     def build(client, character_id, meshes, output, cancel, **options):
         assert character_id == character["id"] and meshes == character["meshes"]
+        if not client.selective:
+            client.export_dir = options["work"]
+            (client.export_dir / "metadata.json").write_bytes(b"{}")
         output.mkdir()
         (output / "mesh.bin").write_bytes(b"different" if drift and client.selective else b"mesh")
         return {"components": 1}

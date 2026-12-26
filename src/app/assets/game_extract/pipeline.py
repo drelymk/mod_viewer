@@ -16,6 +16,7 @@ from app.assets import animation_keys, opacity as opacity_sidecar
 from app.assets.animations import read_clip
 from app.assets.rig import local_transform_matrix, validate_rig
 from . import component_textures, facial_layers, montage_sequences, shared_layers, skin_reuse
+from .unreal_materials import MaterialExport
 from .materials import MaterialReader, blend_mode, mesh_sections, section_material
 from .native import capture, float_noise_bound, make_rig, match_components, read_mesh, read_limited
 from .runtime import EXTRACTION, ExtractionCancelled, check_cancelled, list_packages, package_root
@@ -649,8 +650,9 @@ class Layout:
     extra_search_roots: tuple = ()
     # Whether morph targets carry the game's normal deltas (NTE's lip-corner pairs make them swing; see game-extract-nte.md).
     morph_normals: bool = True
-    # The material scalar holding a section's opacity; set when rig extraction writes Opacity.json (NTE writes it with its Asset).
+    # The material scalar holding a section's opacity; set when rig extraction writes Materials.json (NTE writes it with its Asset).
     opacity_scalar: Optional[str] = None
+    ramp: Optional[Callable] = None
     # The material texture parameter holding a translucent section's base color, extracted from the game as its Diffuse.
     diffuse_parameter: Optional[str] = None
     # The game's own static switch for a see-through garment: a masked section with it on records its see-through mask.
@@ -888,7 +890,7 @@ MAX_GAME_TEXTURE_BYTES = 64 * 1024 * 1024
 
 
 def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, diffuse=None, read_texture=None, switch=None,
-                      mask_parameter=None, mask_range=(0.0, 1.0), has_diffuse=frozenset()):
+                      mask_parameter=None, mask_range=(0.0, 1.0), has_diffuse=frozenset(), materials=None, ramp=None):
     """The blend mode and opacity of each proven captured component, read from its game section's material.
 
     *sources* maps a captured component index to ``(mesh package, native first index)`` and *mesh_rows* holds
@@ -938,6 +940,7 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
                                reason=str(error) if isinstance(error, ValueError) else failure))
             return None
 
+    pending_ramps = []
     for index in sorted(sources):
         package, first = sources[index]
         component = captured[index]
@@ -955,6 +958,8 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
             unread.append(dict(object=component["object"], index_offset=component["first_index"],
                                reason=str(error) if isinstance(error, ValueError) else "The material could not be read."))
             continue
+        if materials is not None:
+            materials.add(component, package, first, facts)
         mode = blend_mode(facts["blend"])
         texture = (facts["params"].get(diffuse)
                    if diffuse and mode == "translucent" and index not in has_diffuse else None)
@@ -972,10 +977,18 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
         remapped = bool(mask or alpha_mask)
         # The mask alone controls a see-through garment's intensity, so its opacity scalar is not recorded.
         opacity = None if remapped else facts["opacity"]
-        objects.setdefault(component["object"], []).append(opacity_sidecar.entry(
+        row = opacity_sidecar.entry(
             component["first_index"], component["index_count"], mode, opacity,
             material.rsplit("/", 1)[-1], light_map_mask=bool(mask), diffuse_alpha_mask=alpha_mask,
-            mask_offset=mask_range[0] if remapped else None, mask_width=mask_range[1] if remapped else None))
+            mask_offset=mask_range[0] if remapped else None, mask_width=mask_range[1] if remapped else None)
+        objects.setdefault(component["object"], []).append(row)
+        if ramp:
+            pending_ramps.append((component, facts, row))
+    # Give masks and missing base colors first use of the shared texture budget.
+    for component, facts, row in pending_ramps:
+        curve = ramp(facts, lambda package: stored_texture(component, package, "The shading ramp could not be read."))
+        if curve:
+            row["shading_ramp"] = curve
     return objects, unread, roles
 
 
@@ -1113,6 +1126,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
             head["physics_settings"] = settings is not None
         head["physics_bones"] = len(physics[0]) if physics else 0
     opacity_objects, opacity_unread, opacity_roles, opacity_error = {}, [], {}, None
+    materials = MaterialExport()
     if layout.opacity_scalar:
         # A failed material read never blocks clips: the viewer then draws every component as opaque.
         try:
@@ -1123,11 +1137,19 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                 diffuse=layout.diffuse_parameter, read_texture=_game_texture_reader(client, cancel),
                 switch=layout.translucent_switch, mask_parameter=layout.translucent_mask_parameter,
                 mask_range=layout.translucent_mask_range,
-                has_diffuse=component_textures.with_role(asset, captured, "diffuse"))
+                has_diffuse=component_textures.with_role(asset, captured, "diffuse"), materials=materials, ramp=layout.ramp)
         except ExtractionCancelled:
             raise
         except (ValueError, KeyError, TypeError, OSError) as error:
             opacity_error = str(error) if isinstance(error, ValueError) else "The component materials could not be read."
+        # A skin that reuses another rig's clips still owns its section materials.
+        game_textures = []
+        if opacity_objects:
+            output.mkdir(parents=True, exist_ok=True)
+            head.update(materials.write(output, opacity_objects, layout.game))
+            game_textures = component_textures.stage(asset, captured, fingerprints, opacity_roles, output)
+        head.update(opacity_components=sum(len(rows) for rows in opacity_objects.values()), unread_opacity=opacity_unread,
+                    game_textures=sorted(game_textures), **({"opacity_error": opacity_error} if opacity_error else {}))
     progress("animations", 0, 0)
 
     facial_meshes = {index: morph_meshes[package] for index, (package, _) in companions.items() if package in morph_meshes}
@@ -1537,10 +1559,6 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     manifest.update(_physics_fields(physics))
     write_document(library / "manifest.json", manifest, 1024 * 1024)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
-    game_textures = []
-    if opacity_sidecar.write(output, opacity_objects):
-        # See-through masks and missing base colors become texture roles, installed with the sidecars.
-        game_textures = component_textures.stage(asset, captured, fingerprints, opacity_roles, output)
     report = dict(head, animations=provenance,
                   bones=len(rig["bones"]), clips=len(entries), imported=imported, secondary=secondary,
                   skipped=len(skipped_items), skipped_layers=sum(item["kind"] == "layer" for item in skipped_items.values()),
@@ -1550,9 +1568,5 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                   shared_layers=len(layers),
                   **({"shared_from": original[0]["asset"], "shared_clips": len(original[1]["clips"])} if original else {}),
                   props=report_props(props), skipped_props=skipped_props, **({"prop_error": prop_error} if prop_error else {}))
-    if layout.opacity_scalar:
-        report.update(opacity_components=sum(len(rows) for rows in opacity_objects.values()), unread_opacity=opacity_unread,
-                      game_textures=sorted(game_textures),
-                      **({"opacity_error": opacity_error} if opacity_error else {}))
     (output / "RigExtraction.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report, fingerprints
