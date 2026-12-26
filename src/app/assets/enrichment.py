@@ -858,7 +858,6 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
         for identity, candidate in inventory.items()
         if candidate["source"] == "mod"}
     asset_names = {}
-    original_files = {}
     declarations_by_ini = {}
     for group, group_bindings in zip(groups, bindings):
         for binding in group_bindings:
@@ -911,26 +910,23 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
         _associate_textures(
             group, records, inventory, filename_matches, asset_names,
             [index, *texture_indexes])
+        located = {}
         for draw, binding, evidence, slots in records:
-            trace = next((item.replay[0] for item in draw.slot_textures if item.replay), None)
-            located_evidence = []
-            for item in evidence:
-                cache_key = (id(group), binding, item)
-                needs_file = item.role or (trace and trace.formats and item.slot is not None)
-                if needs_file and cache_key not in original_files:
-                    original_files[cache_key] = _locate_texture(
-                        binding, item, group["texture_candidates"])
-                located_evidence.append(replace(item, file=original_files.get(cache_key)))
-            evidence = located_evidence
             if binding.status == "not_found" and not include_not_found:
                 continue
             draw.asset_binding = binding
-            if binding.status == "not_found":
+            if not asset_textures.exact_texture_binding(binding):
                 continue
-            if (binding.status != "exact"
-                    or binding.component_status != "exact"
-                    or binding.range_status != "exact"):
-                continue
+
+            trace = next((item.replay[0] for item in draw.slot_textures if item.replay), None)
+            needs_formats = bool(trace and trace.formats)
+            cache_key = (binding, needs_formats)
+            if cache_key not in located:
+                located[cache_key] = [
+                    replace(item, file=_locate_texture(binding, item, group["texture_candidates"]))
+                    if item.role or (needs_formats and item.slot is not None) else item
+                    for item in evidence]
+            evidence = located[cache_key]
 
             # Recompute automatic defaults so a newly resolved mod diffuse
             # cannot retain maps from an earlier Asset fallback.
