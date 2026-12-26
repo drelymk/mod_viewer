@@ -25,6 +25,8 @@
   declares only the UV channels a mesh carries (the matcher compares declared channels). Shared Unreal
   extraction records each component’s `unreal.material` and `unreal.textures` parameter map in Metadata.json
   even if the corresponding DDS could not be exported. Use canonical Client/Content/ package paths.
+  For archive Diffuse extraction retain the material's Texture2D name and zero-based package export index
+  through selection, caching and DDS grouping. A package alone must resolve to exactly one texture.
 - Registration and rebuild share a persistent character catalog per extraction adapter and canonical install.
   Its fingerprint includes the index version (`runtime.INDEX_VERSION`, not the helper `VERSION`) and profile,
   every archive's relative path, size and mtime, and the selected key and mappings inputs. The
@@ -33,7 +35,8 @@
   for a known compatible version pair with a matching full fingerprint. Per-input stamps explain rebuilds
   (`changed_inputs`); they never authorize reuse. Nested mod changes under flat roots must leave the cache intact.
 - Profiles with `selective_mount_base_folders` trace each character's package and payload archive use in one full
-  index session and record the digest of the staged Asset. Unbuildable characters have no archive plan. Add and
+  index session and record the digest of the staged Asset. Bump `archive_index.SELECTIVE_FORMAT` when extraction
+  changes staged bytes or traced dependencies even if discovery is unchanged. Unbuildable characters have no archive plan. Add and
   Update first ensure the index, then mount only the character's traced archives and profile base folders. Verify
   the resulting staged Asset against the index before installation. Missing paths or a digest mismatch fail without
   falling back to a full mount. The helper accepts only paths in the authorized archive inventory and profile roots.

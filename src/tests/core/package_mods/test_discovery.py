@@ -9,8 +9,8 @@ from tests.support.package_mods import write_container
 FILES = ["Game/Content/Characters/Hero/Hero.uasset"]
 
 
-def _find(folder, **options):
-    return find_containers(DirectoryModSource(str(folder)), **options)
+def _find(folder):
+    return find_containers(DirectoryModSource(str(folder)))
 
 
 def test_container_discovery_lifecycle(tmp_path):
@@ -21,18 +21,16 @@ def test_container_discovery_lifecycle(tmp_path):
     write_container(mod, "orphan_P", FILES, cas=False)
 
     found = _find(mod)
-    assert [(c.name, c.enabled) for c in found.containers] == [("alpha_P.utoc", True), ("legacy_P.utoc", True)]
-    assert found.disabled == 1 and not found.has_ini
+    assert not found.has_ini
     assert {(w["code"], w["name"]) for w in found.warnings} == {
         ("pak_content_ignored", "legacy_P.utoc"), ("missing_ucas", "orphan_P.utoc")}
 
-    with_disabled = _find(mod, include_disabled=True)
-    assert [(c.name, c.enabled) for c in with_disabled.containers] == [
+    assert [(c.name, c.enabled) for c in found.containers] == [
         ("alpha_P.utoc", True), ("legacy_P.utoc", True), ("beta_P.utoc", False)]
-    assert all(c.cas.name.endswith(".ucas") and c.cas.is_file() for c in with_disabled.containers)
+    assert all(c.cas.name.endswith(".ucas") and c.cas.is_file() for c in found.containers)
 
     (mod / "mod.ini").write_text("[Constants]\n", encoding="utf-8")
-    ini = _find(mod, include_disabled=True)
+    ini = _find(mod)
     assert ini.has_ini and ini.containers == ()
 
 

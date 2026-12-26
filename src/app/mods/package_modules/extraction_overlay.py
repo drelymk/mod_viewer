@@ -46,11 +46,11 @@ def _stat(path):
 
 
 def _overlay_source(plan):
-    containers = [container.toc for container in plan.package_set.containers if container.enabled]
+    containers = [container.toc for container in plan.package_set.containers]
     if not containers:
-        raise ValueError("No enabled package containers to show.")
+        raise ValueError("No package containers to show.")
     source = {"path": os.path.commonpath([path.parent for path in containers])}
-    relabels = {old: new for item in plan.package_set.containers if item.enabled for old, new in item.relabels}
+    relabels = {old: new for item in plan.package_set.containers for old, new in item.relabels}
     if relabels:
         source["relabels"] = relabels
     spec = asset_spec(plan.asset_type)
@@ -64,7 +64,7 @@ def _overlay_source(plan):
 def _inputs(plan, character, source, view, cancel):
     containers = [
         {"stat": _stat(container.toc), "sha256": _file_digest(container.toc), "cas": _stat(container.cas)}
-        for container in plan.package_set.containers if container.enabled]
+        for container in plan.package_set.containers]
     asset = character.asset
     original = None
     if asset is not None:

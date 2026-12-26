@@ -21,6 +21,7 @@ from .dnf import (DNF_TRUE, build_bool_alias_map, dnf_and, next_branch, open_bra
                   guard_fully_traceable, normalize_dnf, parse_branch_dnf)
 from .menu import extract_menu_var_names
 from .path_values import PathValues
+from .simulation.textures import TextureTrace, texture_inputs
 from .state import extract_state_rules
 from .toggles import extract_toggle_var_names
 from .texture_roles import (
@@ -288,26 +289,29 @@ def _required_guards(expression):
         yield match[1].casefold(), int(match[2])
 
 
-def _filter_index_hashes(commands):
-    """Map each `filter_index` marker to the one IB hash that declares it.
-
-    A marker declared by several TextureOverride sections, or by a section with
-    no or several hashes, identifies no geometry.
-    """
+def _filter_indices(commands):
+    """Index override markers in both directions, preserving conflicting owners."""
     owners = {}
+    filters = {}
     for name, section_commands in commands.items():
-        if not name.casefold().startswith("textureoverride"):
+        kind = name.casefold()
+        if not kind.startswith(("textureoverride", "shaderoverride")):
             continue
+        shader = kind.startswith("shaderoverride")
         texts = [command.text for command in section_commands]
-        markers = {int(match[1]) for text in texts
-                   if (match := re.fullmatch(r"filter_index\s*=\s*(\d+)", text, re.I))}
-        hashes = {normalize_geometry_hash(match[1]) for text in texts
+        markers = {match[1] for text in texts
+                   if (match := re.fullmatch(r"filter_index\s*=\s*(\S+)", text, re.I))}
+        hashes = {match[1].lower().removeprefix("0x") for text in texts
                   if (match := re.fullmatch(r"hash\s*=\s*(\S+)", text, re.I))}
-        for marker in markers:
-            owners.setdefault(marker, []).append(
-                next(iter(hashes)) if len(hashes) == 1 else None)
-    return {marker: found[0] for marker, found in owners.items()
-            if len(found) == 1 and found[0]}
+        value = next(iter(hashes)) if len(hashes) == 1 else None
+        if value and markers:
+            filters.setdefault((shader, value), set()).update(markers)
+        if not shader:
+            for marker in {int(text) for text in markers if text.isdecimal()}:
+                owners.setdefault(marker, []).append(normalize_geometry_hash(value))
+    geometry = {marker: found[0] for marker, found in owners.items()
+                if len(found) == 1 and found[0]}
+    return geometry, filters
 
 
 def _guarded_geometry_match(base, cond_stack, filter_hashes):
@@ -334,6 +338,43 @@ def _guarded_geometry_match(base, cond_stack, filter_hashes):
         geometry_hash,
         facts.get("first_index", base.first_index if same else None),
         facts.get("index_count", base.index_count if same else None))
+
+
+def _partition_binding_guards(authored, histories, visibility_vars):
+    """Split a draw only where ordered buffer assignments change its guard."""
+    draws = [authored]
+    for assignments in histories:
+        resolved = []
+        for draw in draws:
+            remaining = draw.binding_conditions
+            branches = []
+            for item in reversed(assignments):
+                applicable = [group for group in dnf_and(
+                    remaining or DNF_TRUE, item["conditions"] or DNF_TRUE)
+                    if _condition_group_is_consistent(group)]
+                if not applicable:
+                    continue
+                unknown = normalize_dnf(item["conditions"], {
+                    clause["var"] for group in item["conditions"] for clause in group
+                    if clause["var"] not in visibility_vars})
+                if unknown and _condition_difference(draw.binding_conditions, unknown) is not None:
+                    # An unknown write cannot prove a replacement; retain earlier
+                    # supported alternatives instead of the last scanned resource.
+                    continue
+                branches.append(replace(
+                    draw, binding_conditions=applicable,
+                    conditions=normalize_dnf(applicable, visibility_vars)))
+                remaining = _condition_difference(remaining, item["conditions"])
+                if remaining is None:
+                    break
+            else:
+                if remaining is not None:
+                    branches.append(replace(
+                        draw, binding_conditions=remaining,
+                        conditions=normalize_dnf(remaining, visibility_vars)))
+            resolved.extend(reversed(branches))
+        draws = resolved
+    return draws
 
 
 def _index_draws_at_join(authored, history, visibility_vars, vertex_history,
@@ -377,39 +418,9 @@ def _index_draws_at_join(authored, history, visibility_vars, vertex_history,
     ordinary_vertices = {
         slot: [split(item)[1] for item in vertex_histories.get(slot, ())]
         for slot in authored.vertex_resources}
-    draws = [authored]
     index_assignments = [] if index_dominates else [ordinary_history]
-    for assignments in [*index_assignments, *ordinary_vertices.values()]:
-        resolved = []
-        for draw in draws:
-            remaining = draw.binding_conditions
-            branches = []
-            for item in reversed(assignments):
-                applicable = [group for group in dnf_and(
-                    remaining or DNF_TRUE, item["conditions"] or DNF_TRUE)
-                    if _condition_group_is_consistent(group)]
-                if not applicable:
-                    continue
-                unknown = normalize_dnf(item["conditions"], {
-                    clause["var"] for group in item["conditions"] for clause in group
-                    if clause["var"] not in visibility_vars})
-                if unknown and _condition_difference(draw.binding_conditions, unknown) is not None:
-                    # An unknown write cannot prove a replacement; retain earlier
-                    # supported alternatives instead of the last scanned resource.
-                    continue
-                branches.append(replace(
-                    draw, binding_conditions=applicable,
-                    conditions=normalize_dnf(applicable, visibility_vars)))
-                remaining = _condition_difference(remaining, item["conditions"])
-                if remaining is None:
-                    break
-            else:
-                if remaining is not None:
-                    branches.append(replace(
-                        draw, binding_conditions=remaining,
-                        conditions=normalize_dnf(remaining, visibility_vars)))
-            resolved.extend(reversed(branches))
-        draws = resolved
+    draws = _partition_binding_guards(
+        authored, [*index_assignments, *ordinary_vertices.values()], visibility_vars)
     # Select every binding from the same guard. An absent slot stays untouched;
     # an explicit null remains an occupied slot.
     missing = object()
@@ -483,7 +494,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
     alias_map = (condition_aliases if condition_aliases is not None
                  else build_bool_alias_map(sections))
     draw_constants = immutable_draw_constants(sections)
-    filter_hashes = _filter_index_hashes(commands)
+    filter_hashes, filters = _filter_indices(commands)
+    inputs = texture_inputs(commands, filters, tracked_vars, alias_map, var_prefix, qualified_vars)
     texture_override_index = _collect_texture_override_index(
         sections, toggle_vars, alias_map, var_prefix, qualified_vars)
     if resources is not None:
@@ -574,6 +586,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                         "mod_slot_mapping" if structural_role
                         else "legacy_slot_mapping" if legacy_role else None),
                     conditions=_freeze_dnf(assignment["conditions"]),
+                    replay=trace.snapshot(assignment["offset"]) if trace else (),
                 ))
         for assignment in info["_filter_texture_history"]:
             result.append(SlotTextureBinding(
@@ -666,6 +679,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
              execution_path=()):
         values = info["_path_values"]
         scope = values.enter_scope(section_locals(section_name))
+        if trace and scope:
+            trace.add("enter", tuple(scope))
         outer_opacity = info.get("_cur_blend_opacity")
         if section_name.casefold().startswith("customshader"):
             # A custom shader that sets no blend key keeps the caller's state.
@@ -677,6 +692,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                       execution_path, values)
         info["_cur_blend_opacity"] = outer_opacity
         values.leave_scope(scope)
+        if trace and scope:
+            trace.add("leave")
 
     local_names = {}
 
@@ -791,6 +808,9 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 info["src"] = line_source(raw)
             low = line.lower()
             match_elif = re.match(r"(?:else\s+if|elif)\s+(.*)$", line, re.I)
+            if trace and cond_stack and (match_elif or low in ("else", "endif")):
+                trace.add("close" if low == "endif" else "branch",
+                          match_elif[1].strip() if match_elif else None)
             if match_elif:
                 if cond_stack:
                     frame = cond_stack[-1]
@@ -812,6 +832,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                          "traceable": guard_fully_traceable(line[3:].strip(), alias_map),
                          "branches": [line], "guard": line[3:],
                          "ib_rebound": "_cur_ib" in info}
+                if trace:
+                    trace.add("open", line[3:].strip())
                 values.open(frame, cond_stack, line[3:].strip())
                 _stream_out_enter(info, frame)
                 cond_stack.append(frame)
@@ -840,6 +862,10 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             if not values.active(cond_stack):
                 continue
             values.assign(line)
+            if trace and low.startswith(("$", "local ", "global ")):
+                trace.add("assign", line)
+            elif trace and low.startswith("resource"):
+                trace.save_reference(line)
             ref = low.startswith("commandlist") and _COMMAND_LIST_REF.fullmatch(line)
             if ref:
                 slot = section_lookup.get(ref[1].lower())
@@ -882,10 +908,12 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     info["_mask_calls"][:] = calls_after_write(
                         info["_mask_calls"], path_conditions(combined))
                     info["_mask_write"] = (phase, _branch_scope(cond_stack))
-                if not conditions and not cond_stack and resource.lower() != "null":
+                offset = trace.add("write", "unless_null" in low.split()) if trace else None
+                if (not conditions and not cond_stack and resource.lower() != "null"
+                        and not (trace and trace.enabled)):
                     history.clear()
                 history.append({"resource": None if resource.lower() == "null" else resource,
-                                "conditions": conditions})
+                                "conditions": conditions, "offset": offset})
                 if resource.lower() != "null":
                     # Manual candidates retain every authored branch, independent
                     # of the effective slot snapshot and semantic role bindings.
@@ -1030,6 +1058,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             run_match = re.match(r"run\s*=\s*(\S+)", line, re.I)
             builtin = run_match and line.split("=", 1)[1].strip().casefold()
             if builtin in TEXTURE_SNAPSHOT_BUILTINS:
+                if trace:
+                    trace.add(builtin)
                 # XXMI built-ins that only save/restore ps-t bindings. A restore
                 # drops earlier Filter bindings for the draws that follow; a
                 # conditional restore drops them too (falls back, never invents).
@@ -1125,6 +1155,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             "_path_values": PathValues(
                 {*tracked_vars, *(qualified_vars or {})}),
         }
+        trace = TextureTrace(inputs) if inputs else None
         mask_consumed = False
         for phase in ("pre", "post"):
             references = {}

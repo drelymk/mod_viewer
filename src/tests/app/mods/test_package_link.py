@@ -72,18 +72,21 @@ def test_a_package_labeled_outside_the_player_root_is_relabeled_only_by_its_id(t
     proven, unrelated = "Client/Content/Characters/Hero/Mesh/Hero_skin", "Client/Content/Characters/Other/Mesh/Other_skin"
     # Packed without every folder of the root: labeled straight below the content root.
     shallow = "Client/Content/Hero/Mesh/Hero_hat"
+    suffix = "Client/Content/Player/Hero/Mesh/Accessory"
     container = PackageContainer(
-        "mod_P.utoc", None, None, True, (proven, unrelated, shallow),
+        "mod_P.utoc", None, None, True, (proven, unrelated, shallow, suffix),
         (package_id("/Game/Characters/Player/Hero/Mesh/Hero_skin"), package_id("/Game/Elsewhere/Mesh/Other_skin"),
-         package_id("/Game/Characters/Player/Hero/Mesh/Hero_hat")))
+         package_id("/Game/Characters/Player/Hero/Mesh/Hero_hat"),
+         package_id("/Game/Characters/Player/Hero/Mesh/Accessory")))
 
     plan = _link(PackageSet((container,), ()))
 
     assert [(item.id, item.replaced_mesh, item.asset and item.asset.path) for item in plan.characters] == [("Hero", True, "Hero")]
     assert plan.package_set.containers[0].packages == (
-        f"{ROOT}/Hero/Mesh/Hero_skin", unrelated, f"{ROOT}/Hero/Mesh/Hero_hat")
+        f"{ROOT}/Hero/Mesh/Hero_skin", unrelated, f"{ROOT}/Hero/Mesh/Hero_hat", f"{ROOT}/Hero/Mesh/Accessory")
     assert plan.package_set.containers[0].relabels == (
-        (proven, f"{ROOT}/Hero/Mesh/Hero_skin"), (shallow, f"{ROOT}/Hero/Mesh/Hero_hat"))
+        (proven, f"{ROOT}/Hero/Mesh/Hero_skin"), (shallow, f"{ROOT}/Hero/Mesh/Hero_hat"),
+        (suffix, f"{ROOT}/Hero/Mesh/Accessory"))
 
 
 def test_two_matching_assets_are_ambiguous_and_disabled_folders_are_ignored(tmp_path, registry):
@@ -100,9 +103,14 @@ def test_two_matching_assets_are_ambiguous_and_disabled_folders_are_ignored(tmp_
     assert plan.characters[0].warnings == ({"code": "ambiguous_link", "character": "Hero"},)
 
 
-def test_disabled_containers_select_no_characters(tmp_path, registry):
+def test_manager_status_does_not_filter_characters(tmp_path, registry):
     registry(tmp_path / "assets", [])
-    assert _link(_package_set(f"{ROOT}/Hero/Mesh/Hero_skin", enabled=False)).characters == ()
+    disabled = _package_set(f"{ROOT}/Hero/Mesh/Hero_skin", enabled=False).containers
+    preview = _link(PackageSet(disabled, ()))
+    assert [item.id for item in preview.characters] == ["Hero"]
+    active = _package_set(f"{ROOT}/Other/Mesh/Body").containers
+    mixed = _link(PackageSet(active + disabled, ()))
+    assert [item.id for item in mixed.characters] == ["Hero", "Other"]
 
 
 def test_non_character_folders_are_dropped_only_when_the_game_list_is_known(tmp_path, registry):
@@ -127,7 +135,7 @@ def test_shared_package_replacements_link_by_full_asset_dependency(tmp_path, reg
     file.write_text(json.dumps(metadata), encoding="utf-8")
     registry(root, [record])
     assert not _link(_package_set("Client/Content/Other/Diffuse")).characters
-    assert not _link(_package_set(texture, enabled=False)).characters
+    assert _link(_package_set(texture, enabled=False)).characters == _link(_package_set(texture)).characters
     for package in (material, texture.upper()):
         character, = _link(_package_set(package)).characters
         assert character.asset.path == "Hero" and not character.replaced_mesh

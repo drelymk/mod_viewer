@@ -8,7 +8,11 @@ import { createCameraFrame } from './camera-frame.js';
 import { createCharacterShadowController } from './character-shadow-controller.js';
 import { createEnvironmentController } from './environment.js';
 import { createKeyLightController } from './key-light-controller.js';
-import { resetOutlineProjectionReference, updateOutlineProjectionScale } from './outline-renderer.js';
+import {
+  resetOutlineProjectionReference,
+  updateOutlineLight,
+  updateOutlineProjectionScale,
+} from './outline-renderer.js';
 import { holdRendering, keepRendering, requestRender, setRenderCallback } from './render-scheduler.js';
 import { setCharacterShadowGeometryInvalidator, setCharacterShadowMapInvalidator } from './shadow-invalidation.js';
 import { createViewportRenderPipeline } from './viewport-render-pipeline.js';
@@ -264,6 +268,7 @@ function renderFrame() {
   characterShadowController.update();
   cameraFrame.updateViewport();
   cameraFrame.updateClipping();
+  updateOutlineLight(keyLight, camera);
   updateOutlineProjectionScale(camera, controls.target, renderer.domElement.clientHeight, renderer.getPixelRatio());
   viewGizmoController.updateAxes();
   withAnimationGpuAccess(() => viewportRenderPipeline.render());

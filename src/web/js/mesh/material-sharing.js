@@ -10,6 +10,7 @@
 // or a copy. Groups stay alive while the model is loaded, so switching a toggle
 // back reuses already-built shaders.
 
+import { studioRoughness } from './character-lighting.js';
 import { normalizeColorAdjustment, isNeutralColorAdjustment } from './color-adjustment.js';
 import {
   cloneGameMaterial,
@@ -94,6 +95,7 @@ function sharingKey(mesh, material) {
     profileId(source.profile),
     source.fallbackColor ?? null,
     source.hasUv,
+    studioRoughness(data),
     packedFeatures(mesh),
     source.iris,
     irisKeys(mesh),

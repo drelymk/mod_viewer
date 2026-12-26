@@ -98,8 +98,6 @@ def _characters(package_set, roots):
     """``{casefolded id: (id, packages)}`` of the folders below the player roots."""
     found = {}
     for container in package_set.containers:
-        if not container.enabled:
-            continue
         for package in container.packages:
             for root in roots:
                 prefix = root.casefold() + "/"
@@ -129,6 +127,10 @@ def _proven_paths(package_set, roots):
         while (parent + "/").casefold().startswith(VIRTUAL_PREFIX.casefold()):
             prefixes.append((root, parent + "/"))
             parent = parent.rpartition("/")[0]
+        # Some indexes retain the end of the player root but omit its leading folders.
+        parts = root[len(VIRTUAL_PREFIX):].split("/")
+        for start in range(1, len(parts)):
+            prefixes.append((root, VIRTUAL_PREFIX + "/".join(parts[start:]) + "/"))
     containers = []
     for container in package_set.containers:
         packages = list(container.packages)
@@ -160,11 +162,11 @@ class ExtractionSourceLink:
         folders = _asset_folders(asset_type)
         assets = list(_extracted_assets(folders, asset_type, profile.asset.extraction))
         # A shared material or texture may live outside every character folder.
-        enabled = {path.casefold() for item in package_set.containers if item.enabled for path in item.packages}
+        packages_in_mod = {path.casefold() for item in package_set.containers for path in item.packages}
         for _, sources in assets:
             for source in sources:
                 name = source["character"]
-                if isinstance(name, str) and name and not enabled.isdisjoint(source["dependencies"]):
+                if isinstance(name, str) and name and not packages_in_mod.isdisjoint(source["dependencies"]):
                     replaced.setdefault(name.casefold(), (name, set()))
         # When the game's own character list is known (kept in the Asset Folder index), a folder below a
         # player root that it does not list and no Asset names is no character (shared folders sit there too).

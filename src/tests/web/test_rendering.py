@@ -790,6 +790,7 @@ def test_face_sdf_mirrors_linear_map_and_restores_unbound_lighting(module_page):
       result.push(await sample(0,1,sdf));
       light.intensity = 0;
       scene.add(new T.AmbientLight(0xffffff,0.4));
+      await new Promise(requestAnimationFrame);
       result.push(await sample(0,1,sdf),await sample(0,1,null));
       M.disposeGameMaterial(material); material.dispose(); diffuse.dispose(); sdf.dispose();
       renderer.setRenderTarget(null); target.dispose(); geometry.dispose(); renderer.dispose();
@@ -849,7 +850,20 @@ def test_character_fill_tracks_camera_and_tints_shaded_normals(module_page):
         const grazing = await sample(0);
         setCharacterLighting('diffuseWrap',100);
         const wrapped = await sample(0);
-        return {shade,fill,warm,before,after,fixed,rolled,neutral,dim,restored,grazing,wrapped};
+        scene.remove(key);
+        const color = M.createGameMaterial(null,0xd49b82);
+        M.setGameMaterialRimEnabled(color,false);
+        mesh.material = color;
+        try {
+          const studio = await sample(Math.PI);
+          setCharacterLighting('studioShading',0);
+          const original = await sample(Math.PI);
+          setCharacterLighting('studioShading',100);
+          const full = await sample(Math.PI);
+          return {shade,fill,warm,before,after,fixed,rolled,neutral,dim,restored,grazing,wrapped,studio,original,full};
+        } finally {
+          M.disposeGameMaterial(color); color.dispose();
+        }
       } finally {
         renderer.setRenderTarget(null); target.dispose(); mesh.geometry.dispose();
         M.disposeGameMaterial(material); material.dispose(); renderer.dispose();
@@ -867,6 +881,67 @@ def test_character_fill_tracks_camera_and_tints_shaded_normals(module_page):
     assert max(samples['neutral']) - min(samples['neutral']) <= 1
     assert min(samples['neutral']) > max(samples['dim']) + 50
     assert samples['wrapped'][0] > samples['grazing'][0] + 20
+    original, studio, full = samples['original'], samples['studio'], samples['full']
+    assert original[0] + 8 < studio[0] < full[0] < 255, samples
+    assert studio[0] * original[2] > original[0] * studio[2], samples
+
+
+def test_studio_shading_shapes_key_highlights_and_lit_hulls(module_page):
+    samples = module_page.evaluate("""async () => {
+      const T = await import('three/webgpu');
+      const M = await import('./js/mesh/material-profile.js');
+      const O = await import('./js/scene/outline-renderer.js');
+      const {setCharacterLighting} = await import('./js/mesh/character-lighting.js');
+      const renderer = new T.WebGPURenderer();
+      await renderer.init();
+      const scene = new T.Scene(), camera = new T.OrthographicCamera(-1,1,1,-1,0.1,10);
+      camera.position.z = 2;
+      const key = new T.DirectionalLight(0xffffff,1);
+      key.position.set(0,0,1);
+      M.setFaceKeyLight(key);
+      const material = M.createGameMaterial(null,0x404040);
+      M.setGameMaterialRimEnabled(material,false);
+      const mesh = new T.Mesh(new T.PlaneGeometry(4,4),material);
+      scene.add(mesh,key,new T.AmbientLight(0xffffff,0.55));
+      const target = new T.RenderTarget(4,4);
+      renderer.setRenderTarget(target);
+      const sample = async (strength,kind='unknown') => {
+        setCharacterLighting('studioShading',strength);
+        Object.assign(mesh.userData,{materialKind:kind,materialKindReliable:true});
+        M.updateGameMaterialTextures(mesh,{});
+        O.updateOutlineLight(key,camera);
+        renderer.render(scene,camera);
+        return (await renderer.readRenderTargetPixelsAsync(target,1,1,1,1))[0];
+      };
+      try {
+        const original = await sample(0), cloth = await sample(100);
+        const skin = await sample(100,'face'), hair = await sample(100,'hair');
+        const restored = await sample(0,'hair');
+        key.position.z = -1;
+        const back = await sample(0), shaded = await sample(100);
+        // Isolate the inverted hull from its owner's depth and color.
+        mesh.rotation.y = Math.PI;
+        material.colorWrite = material.depthWrite = false;
+        material.needsUpdate = true;
+        O.attachOutline(mesh);
+        O.setOutlinesEnabled(true);
+        const lit = await sample(100), ink = await sample(0);
+        key.position.z = 1;
+        const dark = await sample(100);
+        O.setMeshSelectionOutline(mesh,true);
+        const selected = await sample(100);
+        return {original,cloth,skin,hair,restored,back,shaded,lit,ink,dark,selected};
+      } finally {
+        O.detachOutline(mesh);
+        renderer.setRenderTarget(null); target.dispose(); mesh.geometry.dispose();
+        M.disposeGameMaterial(material); material.dispose(); renderer.dispose();
+      }
+    }""")
+    assert samples['original'] == samples['restored'], samples
+    assert samples['cloth'] < samples['skin'] < samples['hair'], samples
+    assert samples['shaded'] < samples['back'], samples
+    assert samples['dark'] < samples['lit'] - 10, samples
+    assert samples['ink'] <= 2 and samples['selected'] == 255, samples
 
 
 def test_verified_packed_channels_modify_independent_lighting_terms(module_page):

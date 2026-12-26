@@ -15,7 +15,7 @@ from .bundle import runtime_directory
 
 EXTRACTION = "wuwa"  # game-folder extraction id; also the persisted report `game`
 PARSER_COMMIT = "cb909733773daea9015a67f6955d6f2ec24d3629"
-VERSION = "direct-26-" + PARSER_COMMIT[:12]
+VERSION = "direct-27-" + PARSER_COMMIT[:12]
 # Helper changes that leave discovery metadata unchanged keep existing game indexes valid.
 INDEX_VERSION = "direct-4-" + PARSER_COMMIT[:12]
 # Every game's packages appear under this virtual prefix, whatever the archive mount root is.
@@ -277,8 +277,13 @@ class Client:
             raise ValueError("The game texture tier is not installed.")
         return self._export_texture(package, destination, tier)
 
-    def _export_texture(self, package, destination, tier):
-        result = self.call("export", kind="texture", path=package, outDir=str(destination), tier=tier)
+    def _export_texture(self, package, destination, tier, reference=None):
+        selector = {} if reference is None else dict(exportIndex=reference[0], exportName=reference[1])
+        result = self.call("export", kind="texture", path=package, outDir=str(destination), tier=tier, **selector)
+        if result.get("textureError") == "missing":
+            raise ValueError("The referenced Texture2D export was not found.")
+        if result.get("textureError") == "ambiguous":
+            raise ValueError("Multiple Texture2D exports match the material reference.")
         files = self._files(result, destination)
         texture = result.get("texture")
         if (len(files) != 1 or not isinstance(texture, dict) or not isinstance(texture.get("format"), str)

@@ -214,6 +214,7 @@ def test_cache_respects_display_pin_byte_and_entry_limits():
 
 @pytest.mark.parametrize("kind, engine, archived", [
     ("pak", "ue5", False), ("iostore", "GAME_UE4_26", False), ("iostore", "ue4", False),
+    ("pak.disabled", "ue5", False), ("pak.disabled", "ue5", True),
     ("pak", "ue5", True), ("iostore", "ue4", True),
 ])
 def test_standalone_preview_uses_only_discovered_mesh_choices(tmp_path, monkeypatch, kind, engine, archived):
@@ -221,8 +222,8 @@ def test_standalone_preview_uses_only_discovered_mesh_choices(tmp_path, monkeypa
 
     folder = tmp_path / "bundle"
     folder.mkdir()
-    if kind == "pak":
-        (folder / "sample.pak").write_bytes(b"fixture")
+    if kind.startswith("pak"):
+        (folder / f"sample.{kind}").write_bytes(b"fixture")
     else:
         write_container(folder, "sample", ["Shape.uasset"], mount="../../../Project/Content/Items/", version=2)
     selected = folder
@@ -238,13 +239,17 @@ def test_standalone_preview_uses_only_discovered_mesh_choices(tmp_path, monkeypa
 
     class Client:
         def __init__(self, root, files, work, cancel):
-            if archived:
+            if kind == "pak.disabled":
+                assert root != folder.resolve()
+                assert next(root.rglob("*.pak")).read_bytes() == b"fixture"
+                assert (folder / "sample.pak.disabled").is_file()
+            elif archived:
                 assert root != folder.resolve()
                 assert sorted(path.name for path in root.rglob("*") if path.is_file()) == sorted(
                     path.name for path in folder.iterdir())
             else:
                 assert root == folder.resolve()
-            assert len(files) == 1 and files[0].endswith(".pak" if kind == "pak" else ".utoc")
+            assert len(files) == 1 and files[0].endswith(".pak" if kind.startswith("pak") else ".utoc")
             self.work = work
 
         def discover(self, candidate):
@@ -286,7 +291,8 @@ def test_standalone_preview_uses_only_discovered_mesh_choices(tmp_path, monkeypa
         preview.clear_loaded_model()
 
 
-def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monkeypatch):
+@pytest.mark.parametrize("pak", ["stub", "disabled"])
+def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monkeypatch, pak):
     from app.assets.game_extract import archive_runtime, backends
     from core.games.registry import game_profile
 
@@ -298,7 +304,7 @@ def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monk
     root = spec.character_roots[0] + "/" + spec.folder(spec.character_meshes, name)
     mesh = root + "/Shape"
     internal = mesh.replace("Client/Content/", profile.asset.package_mods.content_root)
-    toc = write_container(folder, "sample", [internal + ".uasset"], version=7)
+    toc = write_container(folder, "sample", [internal + ".uasset"], version=7, pak=pak)
     monkeypatch.setattr(game_folders, "load_game_source", lambda _: pytest.fail("game access"))
     monkeypatch.setattr(game_folders, "load_mappings", lambda _: None)
     monkeypatch.setattr(extraction_source.asset_folders, "load_registry", lambda: [])
@@ -337,6 +343,8 @@ def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monk
         result = preview.load_if_package(str(folder))
         assert "error" not in result, result.get("error")
         info = result["metadata"]["package_mod"]
+        assert info["containers"] == [{"name": toc.name, "enabled": pak == "stub"}]
+        assert info["characters"][0]["replaced_mesh"]
         assert info["profile"] == profile.id and info["character"] == name
         assert preview._direct.job.finished.wait(5)
         scene = preview._direct.job.snapshot()

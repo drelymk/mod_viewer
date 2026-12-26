@@ -177,9 +177,9 @@
   more than 45 degrees under the ground centre; the mirror stays floor-only. Selecting a game-rig clip seats its height once on
   the Avatar ground (y = 0 through the `mesh-space` root); stopping restores the
   rest base. Shadow frustums grow in model-scaled steps and snap to texels.
-- Outlines are child inverted hulls sharing geometry; wireframe/debug suppression
-  keeps the user's preference. Normal and selection hulls need slope-aware raster
-  depth bias scaled to display pixel density.
+- Child inverted hulls share geometry and use slope- and pixel-density-aware
+  depth bias. Wireframe/debug keep outline preferences. The key tints Studio
+  outlines. Selection stays yellow with a width floor.
 - Tabs and library expansion live only in localStorage; the left dock, right dock,
   viewport toolbar and top environment tabs (one text tab per preset; the selected tab
   is `aria-busy` until shown) are docked open by default. The "Hide panels" toggle (left

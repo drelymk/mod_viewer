@@ -280,6 +280,7 @@ export default {
   'render.shadowTint': '그림자 색조',
   'render.diffuseWrap': '빛 감싸기',
   'render.highlightCompression': '하이라이트 압축',
+  'render.studioShading': '스튜디오 셰이딩',
   'render.selfShadow': '자체 그림자 강도',
   'render.emissionBloom': '발광 블룸: {state}',
   'render.bloomUnavailable': '발광 블룸을 사용할 수 없음: GlowMap이 감지되지 않음',

@@ -62,9 +62,8 @@ class PathValues:
         except (ArithmeticError, TypeError, ValueError, RecursionError):
             return None
 
-    @classmethod
-    def _truth(cls, node, state):
-        result = cls._value(node, state)
+    def _truth(self, node, state):
+        result = self._value(node, state)
         return frozenset(bool(value) for value in result) if result else _UNKNOWN
 
     @staticmethod

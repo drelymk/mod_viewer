@@ -281,6 +281,7 @@ export default {
   'render.shadowTint': '影の色味',
   'render.diffuseWrap': '光の回り込み',
   'render.highlightCompression': 'ハイライトの圧縮',
+  'render.studioShading': 'スタジオシェーディング',
   'render.selfShadow': 'セルフシャドウの強さ',
   'render.emissionBloom': '発光ブルーム：{state}',
   'render.bloomUnavailable': '発光ブルームを利用できません：GlowMapがありません',

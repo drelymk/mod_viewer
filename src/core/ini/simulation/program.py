@@ -171,19 +171,30 @@ class Expression:
 
 
 _INVALID = Expression(False, None, frozenset())
+SLOT_FORMAT = re.compile(r"\bps-t(\d+)\s*->\s*format\b", re.I)
+
+
+def runtime_expression(text):
+    """Keep format reads as runtime operands even in frames without GPU evidence."""
+    return SLOT_FORMAT.sub(r"format_t\1", text.lower())
 
 
 def compile_expression(text, declared):
     try:
-        node = C.parse(text.lower())
+        node = C.parse(runtime_expression(text))
     except C.ConditionError:
         return _INVALID
     if node is None:
         return _INVALID
+    return compile_node(node, declared)
+
+
+def compile_node(node, declared=None):
+    """Compile a parsed condition, optionally checking declared globals."""
     reads = set()
     evaluate = _compile(node, reads)
-    undeclared = any(not name.startswith(("\\", "@")) and name not in declared
-                     for name in reads)
+    undeclared = declared is not None and any(
+        not name.startswith(("\\", "@")) and name not in declared for name in reads)
     return Expression(not undeclared, evaluate, frozenset(reads))
 
 

@@ -3,6 +3,7 @@
 import json
 import shutil
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -11,6 +12,50 @@ from core.games.registry import PROFILE_DIRECTORY, extraction_profile, use_profi
 
 
 KEY = "0x" + "ab" * 32
+
+
+def test_material_selects_distinct_texture_exports_in_one_package(tmp_path, monkeypatch):
+    client = object.__new__(archive_runtime.Client)
+    state = archive_assets.AssetState(client, "Example", threading.Event(), "sample", "Color", None, tmp_path)
+    calls = []
+
+    def rows(material, folder):
+        index = {"First": 0, "Second": 3, "Wrong": 1}[material]
+        ref = dict(ObjectPath=f"/Game/Shared.{index}", ObjectName=f"Texture2D'{material}'")
+        param = dict(ParameterInfo=dict(Name="Color"), ParameterValue=ref)
+        return [dict(Type="MaterialInstanceConstant", Properties=dict(TextureParameterValues=[param]))]
+
+    def call(operation, **args):
+        assert args["path"] == "Client/Content/Shared"
+        if "exportIndex" not in args:
+            return dict(textureError="ambiguous")
+        pair = args["exportIndex"], args["exportName"]
+        calls.append(pair)
+        if pair not in ((0, "First"), (3, "Second")):
+            return dict(textureError="missing")
+        folder = Path(args["outDir"])
+        folder.mkdir(parents=True)
+        file = folder / "shared.mip"
+        file.write_bytes(bytes([pair[0]]))
+        return dict(rootFiles=[str(file)], texture=dict(width=1, height=1, format="PF_G8", srgb=False))
+
+    monkeypatch.setattr(client, "call", call)
+    state.reader = archive_assets.MaterialReader(rows, tmp_path, None)
+
+    def read(material):
+        package = state.reader.facts(material)["params"]["Color"]
+        return state.texture(*state.texture_key(material, package))["data"]
+
+    with pytest.raises(ValueError, match="Multiple Texture2D"):
+        state.texture("Client/Content/Shared")
+    assert read("Second") == bytes([3])
+    with pytest.raises(ValueError, match="not found"):
+        read("Wrong")
+    assert read("First") == bytes([0])
+    assert read("Second") == bytes([3])
+    assert calls == [(3, "Second"), (1, "Wrong"), (0, "First")]
+
+
 HEROES = "Client/Content/Synthetic/Heroes"
 ARCHIVE = {
     "engine": "GAME_UE5_4",
@@ -185,6 +230,16 @@ def test_character_index_reuses_install_and_preserves_previous_snapshot_on_failu
     assert adapter.indexed_characters(source, tmp_path, cancel) == [character]
     assert calls.count("scan") == 6
     assert json.loads(index_file.read_bytes())["changed_inputs"] == ["version"]
+    # A catalog from before texture export selection must retrace even with unchanged archives.
+    stale = json.loads(index_file.read_bytes())
+    with monkeypatch.context() as old:
+        old.setattr(archive_index, "SELECTIVE_FORMAT", 4)
+        _, stale["fingerprint"], _, stale["inputs"] = archive_index._snapshot(adapter, source)
+    stale["plans"][character["id"]]["digest"] = "0" * 64
+    index_file.write_text(json.dumps(stale), encoding="utf-8")
+    adapter.extract_source_asset(source, character["id"], tmp_path, tmp_path / "refresh", cancel)
+    assert calls.count("scan") == 7
+    assert json.loads(index_file.read_bytes())["changed_inputs"] == ["format"]
 
 
 def test_unresolved_animation_import_reports_missing_skeleton(tmp_path):

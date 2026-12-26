@@ -18,7 +18,7 @@ from .wuwa_props import _dds
 
 def _characters(client, plan, selected, cancel, assets):
     replaced = {p.casefold() for container in plan.package_set.containers
-                if container.enabled for p in container.packages}
+                for p in container.packages}
     found = {}
     choices = []
     for item in plan.characters:
@@ -90,7 +90,7 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
         if base:
             textures.setdefault(base, []).append(key)
 
-    replacements = {p.casefold(): p for item in plan.package_set.containers if item.enabled for p in item.packages}
+    replacements = {p.casefold(): p for item in plan.package_set.containers for p in item.packages}
     listed = set()
     for number, package in enumerate(packages):
         check_cancelled(state.cancel)

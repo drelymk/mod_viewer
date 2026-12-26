@@ -162,7 +162,7 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
         qualified_vars=qualified_vars, section_info=section_info,
         resource_source=resource_source, external_neutral=external_neutral,
         handlers=handlers, unformatted_blend=unformatted_blend,
-        diagnostics=draw_diagnostics)
+        diagnostics=draw_diagnostics, simulation_outcomes=getattr(toggles, "outcomes", None))
     return IniAnalysis(
         sections=sections,
         canonical_vars=canonical_vars,

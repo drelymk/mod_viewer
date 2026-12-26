@@ -102,6 +102,17 @@
 
 ## Simulated toggle discovery
 
+- Slot and mouse helpers use the key simulator's preview globals and inferred
+  variant guards. When static action resolution fails, simulate the isolated
+  click with the shared bounded loop detector. Require self-contained reads
+  and complete tuple writes in every branch, preserving reset columns.
+
+- Inherited conditional vertex streams use ordered per-slot histories and the
+  same guard partition as direct writes. Split shared draws only on visible,
+  simulated cycle variables. When IB stems differ, corroborate the override
+  family with both selected Position and Texcoord resources. Direct writes
+  (including null) win. Reuse discovery outcomes within one INI.
+
 - `toggle_discovery: xxmi_simulation` (`core.ini.simulation`) presses each key in
   a simulated XXMI frame: firing draws (pre, post), `[Present]` pre, the key, then
   `[Present]` post. Draws fire only for TextureOverrides sharing a hash with the
@@ -160,7 +171,12 @@
   from the latest bind's own or an enclosing branch after it. The slot number alone proves nothing.
 - Ordered, conditional slot writes are kept separately from material roles. Only
   semantic or unambiguous component hash evidence promotes them to role rules; an
-  ambiguous numeric slot stays a manual choice. The one exception is the
+  ambiguous numeric slot stays a manual choice. For exact Asset draws, replay
+  runtime-guarded slot histories at their draw boundaries with the simulator's
+  expressions and path-local branch joins. Resolve shader and texture filter
+  indices per INI, fold GPU guards before deriving toggle DNFs, and preserve
+  prior bindings for missing unless_null writes and snapshot restores.
+  Unresolved shader routes stay manual. Outside replay the exception is the
   metadata-proven diffuse slot with several unconditional files (untracked runtime
   routes): keep the route naming the labelled hash, else the first, never the Asset
   fallback. Exported slot declarations need

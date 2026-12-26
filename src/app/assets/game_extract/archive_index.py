@@ -14,6 +14,8 @@ from . import archive_runtime, runtime
 
 
 FORMAT = 4
+# Selective plans also bind the extracted bytes, including material-selected texture exports.
+SELECTIVE_FORMAT = 5
 MAX_BYTES = 16 * 1024 * 1024
 SEGMENT = r"[A-Za-z0-9_-]{1,256}"
 _BUILD_LOCK = Lock()
@@ -28,7 +30,8 @@ def _digest(value):
 def _snapshot(adapter, source):
     root, archives = archive_runtime.installation(source["path"], adapter.spec, adapter.label)
     # INDEX_VERSION, not the helper VERSION: helper changes that keep discovery valid keep the index.
-    inputs = [FORMAT, runtime.INDEX_VERSION, repr(adapter.spec), sorted(archives.items())]
+    catalog_format = SELECTIVE_FORMAT if adapter.spec.selective_mount_base_folders else FORMAT
+    inputs = [catalog_format, runtime.INDEX_VERSION, repr(adapter.spec), sorted(archives.items())]
     manifest = source.get("key_manifest")
     inputs.append(archive_runtime.read_key_manifest(manifest) if manifest else source["key"])
     mappings = source.get("mappings")
@@ -37,9 +40,9 @@ def _snapshot(adapter, source):
         inputs.append((str(mappings), stat.st_size, stat.st_mtime_ns))
     fingerprint = _digest(inputs)
     legacy_version = _LEGACY_VERSIONS.get(runtime.INDEX_VERSION)
-    legacy = _digest([FORMAT, legacy_version, *inputs[2:]]) if legacy_version else None
+    legacy = _digest([catalog_format, legacy_version, *inputs[2:]]) if legacy_version else None
     # Keep enough evidence to explain the next rebuild without storing paths or key material.
-    stamps = dict(format=FORMAT, version=runtime.INDEX_VERSION, profile=_digest(inputs[2]),
+    stamps = dict(format=catalog_format, version=runtime.INDEX_VERSION, profile=_digest(inputs[2]),
                   archives=_digest(inputs[3]), mappings=_digest(inputs[5:]), keys=_digest(inputs[4]))
     cache_key = hashlib.sha256(os.path.normcase(str(root)).encode()).hexdigest()[:32]
     cache = Path(paths.asset_index_dir()) / f"game-{adapter.asset_type.lower()}-{cache_key}.json"

@@ -269,6 +269,7 @@ export default {
   'render.shadowTint': 'Shadow tint',
   'render.diffuseWrap': 'Light wrap',
   'render.highlightCompression': 'Highlight compression',
+  'render.studioShading': 'Studio shading',
   'render.selfShadow': 'Self-shadow strength',
   'render.emissionBloom': 'Emission bloom: {state}',
   'render.bloomUnavailable': 'Emission bloom unavailable: no GlowMap detected',

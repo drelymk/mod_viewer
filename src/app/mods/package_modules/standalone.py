@@ -11,13 +11,14 @@ from .models import CharacterPlan, DirectView, LinkPlan, PackageContainer, Packa
 
 
 def detect(source):
-    found = find_containers(source, include_disabled=True)
+    found = find_containers(source)
     return bool(found.standalone or found.containers or found.warnings)
 
 
-def plan_for(source, disabled):
-    found = find_containers(source, include_disabled=disabled)
-    containers = [PackageContainer(path.name, path, None, True, ()) for path in found.standalone]
+def plan_for(source):
+    found = find_containers(source)
+    containers = [PackageContainer(path.name, path, None, path.suffix.lower() == ".pak", ())
+                  for path in found.standalone]
     owners = set()
     failure = None
     for item in found.containers:
@@ -33,7 +34,7 @@ def plan_for(source, disabled):
         if owners.intersection(packages):
             raise ValueError("Several containers replace the same Unreal package.")
         owners.update(packages)
-        containers.append(PackageContainer(item.name, item.toc, item.cas, True, tuple(sorted(packages))))
+        containers.append(PackageContainer(item.name, item.toc, item.cas, item.enabled, tuple(sorted(packages))))
     if not containers:
         if failure:
             raise ValueError(failure)
@@ -41,10 +42,8 @@ def plan_for(source, disabled):
             if warning["code"] in ("missing_ucas", "missing_utoc"):
                 extension = warning["code"].split("_")[1]
                 raise ValueError(f"{warning['name']}: Missing matching .{extension} file.")
-        if found.disabled:
-            raise ValueError("All Unreal package containers are disabled.")
     if not 0 < len(containers) <= MAX_CONTAINERS:
-        raise ValueError("Choose a folder with enabled Unreal mod containers.")
+        raise ValueError("Choose a folder with Unreal mod containers.")
     # The mounted reader proves the choices before a requested package can be opened.
     return LinkPlan("unknown", "UNREAL", PackageSet(tuple(containers), found.warnings), ())
 
@@ -72,7 +71,28 @@ class Preview:
         paths = [item.toc.resolve(strict=True) for item in containers]
         if any(not path.is_relative_to(self.root) for path in paths):
             raise ValueError("The Unreal container is outside the selected folder.")
+        if any(path.name.lower().endswith(".pak.disabled") for path in paths):
+            # The native reader requires .pak filenames and one common root for the entire mount.
+            root = work / "containers"
+            staged = []
+            for number, (item, path) in enumerate(zip(containers, paths)):
+                directory = root / str(number)
+                directory.mkdir(parents=True)
+                target = directory / (f"mod{number}.utoc" if item.cas else f"mod{number}.pak")
+                self._copy(path, target, cancel)
+                if item.cas:
+                    self._copy(item.cas.resolve(strict=True), target.with_suffix(".ucas"), cancel)
+                staged.append(str(target))
+            return Client(root, staged, work, cancel)
         return Client(self.root, list(map(str, paths)), work, cancel)
+
+    def _copy(self, path, target, cancel):
+        if not path.is_relative_to(self.root):
+            raise ValueError("The Unreal container is outside the selected folder.")
+        with path.open("rb") as source, target.open("xb") as output:
+            while chunk := source.read(1024 * 1024):
+                runtime.check_cancelled(cancel)
+                output.write(chunk)
 
     def direct(self, client, plan, character, job):
         iostore = any(item.cas for item in plan.package_set.containers)

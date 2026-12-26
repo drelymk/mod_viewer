@@ -90,6 +90,8 @@ class SlotTextureBinding:
     # runtime picks the slot by ``(format name or None, dhash, confidence)``.
     filter: str | None = None
     filter_match: tuple = ()
+    # Shared execution trace, write offset and draw boundary. Never render identity.
+    replay: tuple = field(default=(), compare=False, repr=False)
 
     def __post_init__(self):
         hashes = self.texture_hashes

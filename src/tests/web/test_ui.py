@@ -1497,7 +1497,7 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
     settings = {
         'environment': 'sunset', 'wireframe': True, 'outlines': True,
         'ambientFill': 40, 'bloom': True, 'glossy': 50,
-        'diffuseWrap': 0, 'grid': False, 'smoothShading': False,
+        'diffuseWrap': 0, 'studioShading': 0, 'grid': False, 'smoothShading': False,
         'textureMode': 'diffuse', 'environmentLight': True,
         'keyLightIntensity': 0.75, 'navigationGizmo': False,
     }
@@ -1551,12 +1551,12 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
     page.locator('#light-btn').click()
     page.locator('#lighting-btn').click()
     lighting = page.get_by_role('dialog', name='Character lighting', exact=True)
-    assert lighting.locator('input').evaluate_all('els => els.map(e => e.valueAsNumber)') == [40, 100, 0, 100, 0, 100, 62]
+    assert lighting.locator('input').evaluate_all('els => els.map(e => e.valueAsNumber)') == [40, 100, 0, 100, 0, 100, 0, 62]
     lighting.get_by_label('Shadow tint', exact=True).fill('150')
     assert lighting.locator('output').nth(3).inner_text() == '150%'
     lighting.get_by_label('Warmth', exact=True).fill('100')
     lighting.get_by_role('button', name='Reset').click()
-    assert lighting.locator('input').evaluate_all('els => els.map(e => e.valueAsNumber)') == [100, 100, 0, 100, 28, 100, 62]
+    assert lighting.locator('input').evaluate_all('els => els.map(e => e.valueAsNumber)') == [100, 100, 0, 100, 28, 100, 65, 62]
     assert lighting.get_by_role('button', name='Reset').is_disabled()
     lighting.get_by_label('Ambient fill', exact=True).fill('0')
     lighting.get_by_label('Warmth', exact=True).fill('65')
@@ -1569,13 +1569,13 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
       }
     }""")
     page.wait_for_function("""() => Object.keys(Object.assign({}, ...window.__bridge.calls
-      .filter(call => call.name === 'preferencesSave').map(call => call.args[0]))).length === 15""")
+      .filter(call => call.name === 'preferencesSave').map(call => call.args[0]))).length === 16""")
     patches = bridge_calls(page, 'preferencesSave')
     saved = {name: value for args in patches for name, value in args[0].items()}
     expected = {
         'environment': 'default', 'wireframe': False, 'outlines': False,
         'ambientFill': 0, 'warmth': 65, 'shadowTint': 100, 'bloom': False, 'glossy': 0,
-        'diffuseWrap': 28, 'grid': True, 'smoothShading': True,
+        'diffuseWrap': 28, 'studioShading': 65, 'grid': True, 'smoothShading': True,
         'textureMode': 'all', 'keyLightIntensity': 0, 'environmentLight': False, 'navigationGizmo': True,
     }
     assert saved == expected

@@ -8,12 +8,23 @@ export const lightingControls = {
   shadowTint: { initial: 100, max: 200 },
   diffuseWrap: { initial: 28, max: 100 },
   highlightCompression: { initial: 100, max: 200 },
+  studioShading: { initial: 65, max: 100 },
   selfShadow: { initial: 62, max: 100 },
 };
 
 export const lighting = Object.fromEntries(
   Object.entries(lightingControls).map(([name, { initial }]) => [name, uniform(initial / 100)]),
 );
+
+// Broad cloth-like reflections are the safe fallback for unclassified surfaces.
+// A body may contain several materials, so only narrow the lobe with evidence.
+export function studioRoughness(data) {
+  const kind = data.materialKindOverride || (data.materialKindReliable && data.materialKind);
+  if (kind === 'hair') return 0.42;
+  if (kind === 'face') return 0.62;
+  if (kind === 'eye') return 0.3;
+  return 0.82;
+}
 
 export function setCharacterLighting(name, value) {
   if (!Object.hasOwn(lightingControls, name) || !Number.isFinite(value)) return;

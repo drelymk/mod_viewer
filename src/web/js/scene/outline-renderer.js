@@ -1,7 +1,17 @@
 // Shared WebGPU/TSL inverted-hull silhouette outlines.
 
 import * as THREE from 'three/webgpu';
-import { cameraProjectionMatrix, normalViewGeometry, positionView, uniform, vec3, vec4 } from 'three/tsl';
+import {
+  cameraProjectionMatrix,
+  mix,
+  normalViewGeometry,
+  positionView,
+  smoothstep,
+  uniform,
+  vec3,
+  vec4,
+} from 'three/tsl';
+import { lighting } from '../mesh/character-lighting.js';
 import { requestRender } from './render-scheduler.js';
 
 const REFERENCE_OUTLINE_WIDTH_PIXELS = 0.75;
@@ -12,10 +22,9 @@ const outlineViewDepth = positionView.z.negate().max(0.000001);
 const outlineWidthView = outlineViewDepth.mul(outlineScalePerDepthNode);
 // Keep vertex depth; the raster depth bias below also covers sloped surfaces.
 const outlineNormalView = vec3(normalViewGeometry.xy, 0);
-const displacedOutlinePositionView = positionView.add(outlineNormalView.mul(outlineWidthView));
-const outlineVertexNode = cameraProjectionMatrix.mul(vec4(displacedOutlinePositionView, 1));
+const selectionScalePerDepth = uniform(0);
 
-function createOutlineMaterial(color) {
+function createOutlineMaterial(color, width = outlineWidthView) {
   const material = new THREE.MeshBasicNodeMaterial({
     color,
     side: THREE.BackSide,
@@ -31,12 +40,24 @@ function createOutlineMaterial(color) {
     polygonOffsetUnits: 1,
   });
   material.toneMapped = false;
-  material.vertexNode = outlineVertexNode;
+  const displaced = positionView.add(outlineNormalView.mul(width));
+  material.vertexNode = cameraProjectionMatrix.mul(vec4(displaced, 1));
   return material;
 }
 
 const outlineMaterial = createOutlineMaterial(0x111318);
-const selectionOutlineMaterial = createOutlineMaterial(0xffd60a);
+const keyView = uniform(new THREE.Vector3());
+const keyTint = uniform(new THREE.Color(0));
+const litEdge = smoothstep(-0.25, 0.85, normalViewGeometry.dot(keyView));
+const ink = vec3(...outlineMaterial.color.toArray());
+outlineMaterial.colorNode = mix(ink, ink.mul(0.5).add(keyTint.mul(litEdge)), lighting.studioShading);
+
+export function updateOutlineLight(light, camera) {
+  keyView.value.subVectors(light.position, light.target.position).transformDirection(camera.matrixWorldInverse);
+  keyTint.value.copy(light.color).multiplyScalar(0.095 * light.intensity);
+}
+
+const selectionOutlineMaterial = createOutlineMaterial(0xffd60a, outlineViewDepth.mul(selectionScalePerDepth));
 
 const attachedOutlines = new Set();
 let outlinesEnabled = false;
@@ -167,6 +188,7 @@ export function updateOutlineProjectionScale(camera, target, viewportHeight, pix
   const currentSpan = fov ? projectionSpan(camera, target, fov.radians) : 0;
   if (!camera || !Number.isFinite(height) || height <= 0 || !fov || currentSpan <= 0) {
     outlineScalePerDepthNode.value = 0;
+    selectionScalePerDepth.value = 0;
     outlineViewportHeight = 0;
     outlineEffectiveFov = 0;
     outlineEffectiveWidthPixels = 0;
@@ -192,6 +214,8 @@ export function updateOutlineProjectionScale(camera, target, viewportHeight, pix
     }
   }
   outlineScalePerDepthNode.value = Number.isFinite(scalePerDepth) ? scalePerDepth : 0;
+  // Subpixel yellow over bright surfaces can disappear during antialiasing.
+  selectionScalePerDepth.value = outlineScalePerDepthNode.value * Math.max(1, 1.35 / effectiveWidthPixels);
   outlineViewportHeight = height;
   outlineEffectiveFov = fov.degrees;
   outlineEffectiveWidthPixels = effectiveWidthPixels;

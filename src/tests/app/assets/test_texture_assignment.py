@@ -82,7 +82,9 @@ def test_native_wwmi_uses_ordinal_candidates_and_exact_role_references(tmp_path,
     path.write_text(json.dumps(raw), encoding="utf-8")
     (asset / "TextureUsage.json").write_text(json.dumps({
         f"Component {ordinal}": {"ps-t3": ["aaaaaaaa-vs=12345678-ps=87654321"],
-                                  "ps-t1": ["cccccccc-vs=12345678-ps=87654321"]}
+                                  "ps-t1": ["cccccccc-vs=12345678-ps=87654321"],
+                                  "ps-t6": ["aaaaaaaa-vs=11112222-ps=33334444",
+                                            "aaaaaaaa-vs=55556666-ps=77778888"]}
         for ordinal in range(2)}), encoding="utf-8")
     sibling = asset.parent / "22222222"
     sibling.mkdir()
@@ -124,6 +126,10 @@ __BINDING__
 drawindexed = 3,0,0
 """
     text += "[ResourceOwned]\nfilename = owned.dds\n"
+    color_pass = "[ShaderOverrideColor]\nhash = 12345678\nfilter_index = 41\n"
+    text += "[ShaderOverrideFirst]\nhash = 11112222\nfilter_index = 42\n"
+    text += "[ShaderOverrideSecond]\nhash = 77778888\nfilter_index = 43\n"
+    text += "[ResourceMissing]\nfilename = missing.dds\n"
     text += "[ResourceSlot]\nfilename = Components-0-1 t=replacement.dds\n"
     text += "[ResourceOther]\nfilename = Components-0-1 t=conflicting.dds\n"
     text += "[ResourceForeign]\nfilename = Components-2 t=foreign.dds\n"
@@ -131,6 +137,20 @@ drawindexed = 3,0,0
     for binding, selected in (("", None), (r"Resource\WWMI\Diffuse = ResourceOwned", "owned.dds"),
                               ("ps-t3 = ResourceSlot", "Components-0-1 t=replacement.dds"),
                               ("ps-t3 = ResourceOwned", "owned.dds"),
+                              ("if vs == 42\nps-t6 = ResourceOwned\nelif ps == 43\n"
+                               "ps-t6 = ResourceOwned\nendif", "owned.dds"),
+                              ("if vs == 42\nps-t6 = ResourceOwned\nelif ps == 43\n"
+                               "ps-t6 = ResourceOther\nendif", None),
+                              ("ps-t6 = ResourceOwned unless_null", None),
+                              ("ps-t3 = ResourceSlot\nif vs == 42 || ps == 43\n"
+                               "ps-t6 = ResourceOwned\nendif", "Components-0-1 t=replacement.dds"),
+                              ("if ps == 41\nps-t3 = ResourceOther\nelif vs == 41\n"
+                               "ps-t3 = ref ResourceMissing unless_null\nendif", None),
+                              ("if vs == 41\nps-t3 = ResourceOwned\nelse\nps-t3 = ResourceOther\nendif",
+                               "owned.dds"),
+                              ("if vs == 41\nps-t3 = ResourceSlot\nif $mode == 1\n"
+                               "ps-t3 = ResourceOther\nelif $mode == 2\nps-t3 = null\nendif\n"
+                               "else\nps-t3 = ResourceForeign\nendif", "Components-0-1 t=replacement.dds"),
                               ("ps-t3 = ResourceForeign", "Components-2 t=foreign.dds"),
                               (r"Resource\WWMI\Diffuse = ResourceOwned" + "\nps-t3 = ResourceSlot", "owned.dds"),
                               ("ps-t1 = ResourceSlot", None),
@@ -140,7 +160,8 @@ drawindexed = 3,0,0
                                "elif $mode == 2\nps-t3 = null\nendif", "owned.dds"),
                               ("ps-t3 = ResourceSlot\nif $native_pass\nps-t3 = ResourceOther\nendif",
                                "Components-0-1 t=replacement.dds")):
-        ini.write_text(text.replace("__BINDING__", binding), encoding="utf-8")
+        overrides = "" if "ps-t6" in binding else color_pass
+        ini.write_text(text.replace("__BINDING__", binding) + "\n" + overrides, encoding="utf-8")
         context = ModLoadContext(str(mod), build_mod_ini_snapshot([str(ini)], str(mod)),
                                  asset_folders=[{"type": "WWMI", "path": str(root), "enabled": True}])
         payload = load_mod(context=context, geometry=GeometryBlob(),

@@ -19,7 +19,7 @@ import re
 
 from ..sections import canonical_var_names, line_source
 from ..toggles import _toggle_entry, extract_toggle_keys
-from .machine import Abort, Machine
+from .machine import Abort, Machine, preview_globals
 from .program import (
     MISSING, UNKNOWN, f32, format_value, global_initial_values, parse_key, sscanf_float)
 
@@ -128,10 +128,16 @@ def _key_cycle(machine, name, start, draw_vars):
     draw_vars = set(draw_vars) | {var for var in spec.vars
                                   if not var.startswith(("\\", "@"))}
     machine.work = 0
+    return _action_cycle(start, draw_vars, lambda st: machine.settle(st, press=name),
+                         spec.vars if spec.type == "cycle" else ())
+
+
+def _action_cycle(start, draw_vars, advance, reset_columns):
+    """Collect one bounded loop, keeping aligned reset columns and initial order."""
     st = dict(start)
     seen, states, volatile_all = {}, [], set()
     for _ in range(MAX_PRESSES):
-        st, volatile = machine.settle(st, press=name)
+        st, volatile = advance(st)
         volatile_all |= volatile
         snap = frozenset((var, value) for var, value in st.items()
                          if var not in volatile_all)
@@ -155,9 +161,9 @@ def _key_cycle(machine, name, start, draw_vars):
         return None, None                      # one-state loop: sets fixed values
     # A cycle can also reset other columns to their defaults on every press.
     # They remain part of its tuple even when they never move from rest.
-    if spec.type == "cycle":
+    if reset_columns:
         changing = sorted(set(changing) | {
-            var for var in spec.vars if var in draw_vars
+            var for var in reset_columns if var in draw_vars
             and all(s.get(var, UNKNOWN) is not UNKNOWN for s in cycle)})
     tuples = [tuple(s[var] for var in changing) for s in cycle]
     here = tuple(start.get(var) for var in changing)
@@ -165,6 +171,60 @@ def _key_cycle(machine, name, start, draw_vars):
         index = tuples.index(here)
         tuples = tuples[index:] + tuples[:index]
     return changing, tuples
+
+
+class MenuSimulation:
+    """Simulate isolated click actions without firing unrelated keys or Present."""
+
+    def __init__(self, sections):
+        self.variants = _outer_guards(sections)
+        self.constants = {k: v for k, v in sections.items() if k.casefold() == "constants"}
+        self.machine = None
+
+    def guard_defaults(self, names, defaults):
+        if not any(name.startswith("\\") for name in names):
+            return defaults
+        preview_globals(names, self.variants)
+        return {**defaults, **{k: format_value(self.variants[k]) for k in names if k in self.variants}}
+
+    def cycle(self, lines):
+        try:
+            return self._cycle(lines)
+        except (Abort, RecursionError, ArithmeticError):
+            return None
+
+    def _cycle(self, lines):
+        if self.machine is None:
+            self.machine = Machine(self.constants, draw_sections=(), draw_types=(),
+                                   work_budget=INI_WORK_BUDGET)
+        machine = self.machine
+        nodes = machine.compile_action(lines)
+        if len(nodes) != 1 or nodes[0]["t"] != "if":
+            return None
+        block = nodes[0]
+        if any(c is not None and not c.evaluate for c in block["cc"]):
+            return None
+        writers = machine.writes(nodes, "pre")
+        if not writers or not machine.reads(nodes, "pre") <= writers:
+            return None
+        # Every outcome must assign the same complete tuple exactly once.
+        for _, body in block["br"]:
+            if (len(body) != len(writers) or any(n.get("mode") != "eval" for n in body)
+                    or machine.writes(body, "pre") != writers):
+                return None
+
+        def click(st):
+            machine.exec(nodes, st, "pre", 0)
+            return st, set()
+
+        initial = machine.initial()
+        start = {var: initial.get(var, UNKNOWN) for var in writers}
+        names, states = _action_cycle(start, writers, click, writers)
+        if not names or set(names) != writers:
+            return None
+        columns = dict(zip(names, zip(*states)))
+        return [(n["var"], list(map(format_value, columns[n["var"]])), [])
+                for n in block["br"][0][1]]
 
 
 class _SimulatedToggles(dict):
@@ -398,6 +458,7 @@ def discover_toggles(sections, var_prefix=None, source=None, canonical_vars=None
     try:
         result = _SimulatedToggles()
         outcomes = simulate_keys(sections, mod_globals, helper_gates=result.helper_gates)
+        result.outcomes = outcomes
     except (RecursionError, ArithmeticError):
         # Excessive nesting or an unrepresentable expression proves no cycle.
         return static

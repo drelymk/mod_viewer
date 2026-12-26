@@ -273,6 +273,7 @@ export default {
   'render.shadowTint': '阴影色调',
   'render.diffuseWrap': '光照包裹度',
   'render.highlightCompression': '高光压缩',
+  'render.studioShading': '摄影棚着色',
   'render.selfShadow': '自身阴影强度',
   'render.emissionBloom': '发光 Bloom：{state}',
   'render.bloomUnavailable': '发光 Bloom 不可用：未检测到 GlowMap',

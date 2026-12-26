@@ -32,7 +32,7 @@ def test_unsupported_games_resolve_to_none_modules_that_refuse():
     index = package_modules.resolve("unknown", "package_index")
     assert index.detect(None, None) is False
     with pytest.raises(UnsupportedPackageMod):
-        index.index(None, None, False)
+        index.index(None, None)
     with pytest.raises(UnsupportedPackageMod):
         package_modules.resolve(None, "asset_link").link(None, None)
     with pytest.raises(UnsupportedPackageMod):
@@ -43,20 +43,17 @@ def test_iostore_index_lifecycle(tmp_path):
     module = package_modules.resolve("nte", "package_index")
     mod = tmp_path / "mod"
     write_container(mod, "alpha_P", FILES)
-    write_container(mod, "beta_P", FILES[:1] + [f"{CONTENT}Characters/Player/Other/Other.uasset"], pak="disabled")
+    write_container(mod, "beta_P", [f"{CONTENT}Characters/Player/Other/Other.uasset"], pak="disabled")
     source = DirectoryModSource(str(mod))
 
     assert module.detect(source, _spec())
-    found = module.index(source, _spec(), False)
-    assert [(item.name, item.enabled) for item in found.containers] == [("alpha_P.utoc", True)]
+    found = module.index(source, _spec())
+    assert [(item.name, item.enabled) for item in found.containers] == [
+        ("alpha_P.utoc", True), ("beta_P.utoc", False)]
     assert found.containers[0].packages == (
         "Client/Content/Characters/Player/Hero/Hero",
         "Client/Content/Characters/Player/Hero/Materials/Skin")
     assert {warning["code"] for warning in found.warnings} == {"outside_content_root"}
-
-    # The disabled container does not claim packages, so the same package is no conflict.
-    with_disabled = module.index(source, _spec(), True)
-    assert [item.name for item in with_disabled.containers] == ["alpha_P.utoc", "beta_P.utoc"]
 
 
 def test_iostore_index_rejects_conflicts_and_unusable_folders(tmp_path):
@@ -65,13 +62,17 @@ def test_iostore_index_rejects_conflicts_and_unusable_folders(tmp_path):
     write_container(mod, "alpha_P", FILES)
     write_container(mod, "beta_P", FILES)
     with pytest.raises(ValueError, match="alpha_P.utoc and beta_P.utoc"):
-        module.index(DirectoryModSource(str(mod)), _spec(), False)
+        module.index(DirectoryModSource(str(mod)), _spec())
 
     disabled = tmp_path / "off"
     write_container(disabled, "gamma_P", FILES, pak="disabled")
     assert module.detect(DirectoryModSource(str(disabled)), _spec())
-    with pytest.raises(ValueError, match="switched off"):
-        module.index(DirectoryModSource(str(disabled)), _spec(), False)
+    source = DirectoryModSource(str(disabled))
+    preview = module.index(source, _spec())
+    assert not preview.containers[0].enabled
+    write_container(disabled, "second_P", FILES)
+    with pytest.raises(ValueError, match="replace the same package"):
+        module.index(source, _spec())
 
     empty = tmp_path / "empty"
     empty.mkdir()
@@ -83,4 +84,4 @@ def test_iostore_index_rejects_conflicts_and_unusable_folders(tmp_path):
     write_container(encrypted, "echo_P", FILES, flags=8 | 2)
     assert not module.detect(DirectoryModSource(str(encrypted)), _spec())
     with pytest.raises(ValueError, match="No readable"):
-        module.index(DirectoryModSource(str(encrypted)), _spec(), False)
+        module.index(DirectoryModSource(str(encrypted)), _spec())

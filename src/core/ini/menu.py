@@ -10,6 +10,7 @@ import re
 from . import condition
 from .control_flow import ControlFlow
 from .sections import ResourceTable, canonical_var_names, first_source, line_source
+from .simulation.discovery import MenuSimulation
 
 # A branch head that dispatches on an integer slot: `$clickedSlot == 3`.
 _SLOT_RE = re.compile(r'\$(\w+)\s*={2,3}\s*(\d+)$')
@@ -625,7 +626,7 @@ def _resolved_steps(nodes, flow, section):
 
 def _resolve_actions(nodes, blocks, defaults, *, allow_effects=False,
                      require_finite=True, active=(), budget=None,
-                     helper_context=False, flow=None, section=None):
+                     helper_context=False, flow=None, section=None, simulation=None):
     """Resolve finite actions, following only bounded, pure local helper calls."""
     budget = [128] if budget is None else budget
     budget[0] -= 1
@@ -683,7 +684,8 @@ def _resolve_actions(nodes, blocks, defaults, *, allow_effects=False,
                 return None
             actions = _resolve_actions(blocks[target][1], blocks, defaults,
                                        active=(*active, target), budget=budget,
-                                       helper_context=True, flow=flow, section=target)
+                                       helper_context=True, flow=flow, section=target,
+                                       simulation=simulation)
         else:
             aligned = _aligned_cycle(node)
             if aligned:
@@ -699,13 +701,16 @@ def _resolve_actions(nodes, blocks, defaults, *, allow_effects=False,
                                            require_finite=require_finite,
                                            active=active, budget=budget,
                                            helper_context=helper_context,
-                                           flow=flow, section=section)
+                                           flow=flow, section=section, simulation=simulation)
                 names = {name.casefold() for name in guard.variables()}
-                guard_ok = (_satisfied(guard, defaults) if helper_context
-                            else not _inactive(guard, defaults))
+                known = simulation.guard_defaults(names, defaults) if simulation else defaults
+                guard_ok = (_satisfied(guard, known) if helper_context
+                            else not _inactive(guard, known))
                 if (not guard_ok
                         or actions and any(var.casefold() in names for var, _values, _effects in actions)):
                     return None
+            elif simulation and syntax and node["branches"][-1]["condition"] is None:
+                actions = simulation.cycle(list(_body_lines(group)))
             else:
                 return None
         if not actions:
@@ -889,7 +894,7 @@ def _satisfied(guard, defaults):
         if name.casefold() in defaults}) == condition.TRUE
 
 
-def _mouse_button_items(sections, blocks, defaults, pressed):
+def _mouse_button_items(sections, blocks, defaults, pressed, simulation):
     """Discover inline and helper actions through the same mouse hit regions."""
     if not pressed:
         return []
@@ -917,7 +922,8 @@ def _mouse_button_items(sections, blocks, defaults, pressed):
             for name in guard.variables())
         if not activated:
             continue
-        actions = _resolve_actions(branch["body"], lookup, defaults, allow_effects=True)
+        actions = _resolve_actions(branch["body"], lookup, defaults, allow_effects=True,
+                                   simulation=simulation)
         if not actions:
             continue
         consumed[section] = branch["end"]
@@ -1087,6 +1093,7 @@ def extract_menu_toggles(sections, var_prefix=None, source=None,
     flow_blocks = {**blocks, **{
         name: _conditional_blocks(lines) for name, lines in sections.items()
         if name.casefold().startswith('key')}}
+    simulation = MenuSimulation(sections)
     defaults, pressed = _static_numeric_defaults(sections), _mouse_press_vars(sections)
     renderers = {name for name, lines in sections.items()
                  if name.casefold().startswith('customshader') and any(
@@ -1155,7 +1162,8 @@ def extract_menu_toggles(sections, var_prefix=None, source=None,
             parsed = []
             for slot_var, slot_value, _body, nodes in chain:
                 actions = _resolve_actions(nodes, lookup, defaults, allow_effects=True,
-                                           require_finite=False, flow=flow, section=name)
+                                           require_finite=False, flow=flow, section=name,
+                                           simulation=simulation)
                 if actions:
                     parsed.append((slot_var, slot_value, actions, nodes))
             if len(parsed) < _MIN_SLOTS:
@@ -1178,7 +1186,7 @@ def extract_menu_toggles(sections, var_prefix=None, source=None,
                     if image:
                         entry["image_file"] = image
 
-    mouse_items = _mouse_button_items(sections, blocks, defaults, pressed)
+    mouse_items = _mouse_button_items(sections, blocks, defaults, pressed, simulation)
     mouse_arrows = {}
     for index, item in enumerate(mouse_items):
         _slot, section, actions, _src, _region_value = item
