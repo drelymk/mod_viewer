@@ -23,13 +23,14 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
 - Two enabled containers replacing one package are an error naming both. Legacy `.pak` content beyond a stub is ignored
   (`pak_content_ignored`), as are files outside the content root.
 - A directory index only labels a package; the game loads it by package id (CityHash64 of the lowercase UTF-16
-  `/Game/...` name, `core.package_mods.package_id`), which `read_toc` reads from each chunk. Relabel a package below a player
-  root's parent folder (`Characters/<id>/` for `Characters/Player/<id>/`) only when the relabeled name hashes to its id
+  `/Game/...` name, `core.package_mods.package_id`), which `read_toc` reads from each chunk. Relabel a package below any
+  folder above a player root, nearest first down to the content root (`Characters/<id>/` or `<id>/` for
+  `Characters/Player/<id>/`), only when the relabeled name hashes to its id
   (`extraction_source._proven_paths`). The standalone mount receives those pairs as `relabels`, and the helper re-verifies
   every hash before serving the package under its proven path.
 
 - Package previews mount only discovered mod files, never game archives. Only profiles with
-  `mappings` in `asset.folder_fields` (NTE) use the configured .usmap and include its digest in cache keys.
+  `mappings` in `asset.folder_fields` use the configured .usmap (required for NTE, optional for Silver Palace) and include its digest in cache keys.
   Never pass game keys or installation paths to the standalone reader. The standalone provider supplies standard Unreal script
   imports from their normalized engine identifiers, without a game global container.
 - A linked Asset can supply unchanged meshes by recorded package identity, captured weights and rig,
@@ -73,7 +74,8 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
   `previewMesh` for a bounded descriptor and binary buffer. Never run UEFormat export, Asset
   conversion, indexing of a generated Asset, or captured-geometry matching for this path.
 - Direct preview allows 500,000 vertices and 3,000,000 indices per mesh within 64 MiB.
-  Report unreadable meshes in partial previews so these scenes cannot be cached as complete.
+  Report unreadable meshes in partial previews so these scenes cannot be cached as complete. A replaced
+  mesh package the linked Asset records but the reader's search omits counts as unreadable, not absent.
 - Resolve section visibility (including masked mip evidence) before publication. Apply winding
   before first-use remapping. Recover fully clipped materials from the linked extraction report only
   for a verified mesh and material import, unless the material or recorded BaseColor is replaced.

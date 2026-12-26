@@ -463,19 +463,127 @@ def _game_bone_mapping(bone_map, bone_ids, offset=0):
     return mapping, sorted({int(bone) for bone in bone_ids if str(bone) not in mapping})
 
 
-def unmapped_joint_fallback(bone_map, unmapped_ids, weight_stats):
+# Unmapped-ID fallback: neighbourhood radius in joint-tree hops, and the largest accepted distance
+# (alignment of the mod to the rig, and centroid to joint) as a fraction of the rig's rest extent.
+_FALLBACK_HOPS = 2
+_FALLBACK_DISTANCE_RATIO = 0.05
+_FALLBACK_ALIGNMENT_SAMPLES = 8
+
+
+def local_transform_matrix(translation, rotation, scale):
+    """Compose a local transform from a unit XYZW quaternion and per-axis scale."""
+    x, y, z, w = rotation
+    local = np.eye(4)
+    local[:3, :3] = np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]) * scale
+    local[:3, 3] = translation
+    return local
+
+
+def rest_joint_frame(bones):
+    """Rest world positions (``(n, 3)``) and parent indices of a normalized rig skeleton."""
+    world = np.empty((len(bones), 4, 4))
+    for index, bone in enumerate(bones):
+        local = local_transform_matrix(bone["translation"], bone["rotation"], bone["scale"])
+        world[index] = local if bone["parent"] < 0 else world[bone["parent"]] @ local
+    return world[:, :3, 3].copy(), [bone["parent"] for bone in bones]
+
+
+def _joint_neighbourhood(parents, seeds, hops):
+    """Non-root joints within ``hops`` joint-tree edges of any seed joint."""
+    children = {}
+    for joint, parent in enumerate(parents):
+        if parent >= 0:
+            children.setdefault(parent, []).append(joint)
+    reached, frontier = set(seeds), set(seeds)
+    for _ in range(hops):
+        step = set()
+        for joint in frontier:
+            step.update(children.get(joint, ()))
+            if parents[joint] >= 0:
+                step.add(parents[joint])
+        frontier = step - reached
+        reached |= step
+    return sorted(joint for joint in reached if parents[joint] >= 0)
+
+
+def _spatial_unmapped_joints(bone_map, unmapped_ids, ranked_ids, frame, positions, indices, weights, influence_count):
+    """Nearest nearby joint to each unmapped ID's weighted rest centroid, ``{str(id): joint}``.
+
+    Only mod meshes that provably sit on the rig qualify: the heaviest mapped IDs' centroids must
+    lie near their own joints. Each unmapped ID may only pick a joint within ``_FALLBACK_HOPS`` of
+    the mapped joints that share its vertices, so a spread-out bone cannot jump across the body.
+    IDs that fail any check are omitted.
+    """
+    joints, parents = frame
+    if not influence_count or not positions or len(positions) % 12 or not len(joints):
+        return {}
+    count = len(positions) // 12
+    size = count * influence_count * 4
+    if len(indices) != size or len(weights) != size:
+        return {}
+    points = np.frombuffer(positions, "<f4").reshape(count, 3).astype(np.float64)
+    ids = np.frombuffer(indices, "<u4").reshape(count, influence_count)
+    weight = np.frombuffer(weights, "<f4").reshape(count, influence_count)
+    if not np.isfinite(points).all():
+        return {}
+    limit = _FALLBACK_DISTANCE_RATIO * float(np.linalg.norm(joints.max(axis=0) - joints.min(axis=0)))
+
+    def centroid(bone):
+        share = np.where((ids == bone) & (weight > 0), weight, 0.0).sum(axis=1)
+        total = float(share.sum())
+        return (share @ points / total if total > 0 else None), share
+
+    offsets = []
+    for bone in ranked_ids[:_FALLBACK_ALIGNMENT_SAMPLES]:
+        center, _share = centroid(int(bone))
+        if center is not None:
+            offsets.append(float(np.linalg.norm(center - joints[bone_map[bone]])))
+    if not offsets or float(np.median(offsets)) > limit:
+        return {}
+    result = {}
+    for bone in unmapped_ids:
+        center, share = centroid(bone)
+        if center is None:
+            continue
+        rows = share > 0
+        partners = np.unique(ids[rows][weight[rows] > 0])
+        seeds = {bone_map[str(int(other))] for other in partners if str(int(other)) in bone_map}
+        candidates = _joint_neighbourhood(parents, seeds, _FALLBACK_HOPS) if seeds else []
+        if not candidates:
+            continue
+        distances = np.linalg.norm(joints[candidates] - center, axis=1)
+        nearest = int(np.argmin(distances))
+        if distances[nearest] <= limit:
+            result[str(bone)] = candidates[nearest]
+    return result
+
+
+def unmapped_joint_fallback(bone_map, unmapped_ids, weight_stats, *, frame=None, positions=b"",
+                            indices=b"", weights=b"", influence_count=0):
     """Unproven fallback joint for IDs a proven palette lacks, as ``{str(id): joint}``.
 
-    Every such ID follows the joint of the mapped ID carrying the most total weight in
-    the mesh (lowest ID on ties), so its weight moves with the mesh instead of holding
-    the bind pose. Empty when no mapped ID has weight.
+    An ID whose vertices share weight with mapped joints takes the nearby joint closest to
+    those vertices' weighted rest centroid (see ``_spatial_unmapped_joints``). Every other
+    such ID follows the joint of the mapped ID carrying the most total weight in the mesh
+    (lowest ID on ties), so its weight moves with the mesh instead of holding the bind
+    pose. Empty when no mapped ID has weight.
     """
-    ranked = [(stats.get("total_weight", 0), -int(bone)) for bone, stats in weight_stats.items()
-              if bone in bone_map and stats.get("total_weight", 0) > 0]
-    if not unmapped_ids or not ranked:
+    if not unmapped_ids:
         return {}
-    joint = bone_map[str(-max(ranked)[1])]
-    return {str(bone): joint for bone in unmapped_ids}
+    ranked = sorted((bone for bone in weight_stats if bone in bone_map and weight_stats[bone].get("total_weight", 0) > 0),
+                    key=lambda bone: (-weight_stats[bone]["total_weight"], int(bone)))
+    if not ranked:
+        return {}
+    joint = bone_map[ranked[0]]
+    result = {str(bone): joint for bone in unmapped_ids}
+    if frame is not None:
+        result.update(_spatial_unmapped_joints(
+            bone_map, unmapped_ids, ranked, frame, positions, indices, weights,
+            influence_count))
+    return result
 
 
 def _merged_family_bone_map(rig, family):

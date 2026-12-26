@@ -215,6 +215,7 @@ class ModViewerAPI:
              "addAssetFields": list(profile.asset.add_fields) if profile.asset else [],
              "folderFields": list(profile.asset.folder_fields) if profile.asset else [],
              "settingsFields": list(profile.asset.settings_fields) if profile.asset else [],
+             "optionalFields": list(profile.asset.optional_fields) if profile.asset else [],
              "view": {"uprightRotation": profile.view.upright_rotation,
                       "initialRotationYDeg": profile.view.initial_rotation_y_deg}}
             for profile in game_profiles()]}

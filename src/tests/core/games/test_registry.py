@@ -106,7 +106,9 @@ def test_bundled_profiles_define_the_supported_games():
     assert game_profile("hsr").asset is None
     archive = asset_spec("SVP").unreal_archive
     assert extraction_profile("silver_palace").asset_type == "SVP" and asset_spec("NTE").unreal_archive is None
-    assert asset_spec("SVP").folder_fields == ("game_folder", "key_manifest")
+    assert asset_spec("SVP").folder_fields == ("game_folder", "key_manifest", "mappings")
+    assert asset_spec("SVP").optional_fields == ("mappings",) and not asset_spec("SVP").requires("mappings")
+    assert asset_spec("NTE").requires("mappings")
     assert archive.allow_extra_chains
     assert archive.engine.startswith("GAME_") and archive.archive_folders and archive.recursive_archives is True
     assert [archive.recursive_for(folder) for folder in archive.archive_folders] == [False, True, True]
@@ -395,6 +397,15 @@ def _extraction_fields(backend):
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
                                            "settings_fields": ["folder"]}),
                  "asset.settings_fields", id="unknown-settings-field"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           "optional_fields": [[]]}),
+                 "asset.optional_fields", id="optional-field-invalid-type"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           "optional_fields": ["mappings"]}),
+                 "asset.optional_fields", id="optional-field-not-listed"),
+    pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
+                                           "folder_fields": ["game_folder"], "optional_fields": ["game_folder"]}),
+                 "asset.optional_fields", id="optional-field-not-optional"),
     pytest.param(lambda d: d.update(asset=dict(_archive_asset({}), package_mods={"content_root": "AB/Content/"})),
                  "asset.package_mods", id="archive-duplicate-package-root"),
     *[pytest.param(lambda d, change=change: d.update(asset=_archive_asset(change)), fragment, id=name)

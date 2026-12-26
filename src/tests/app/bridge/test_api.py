@@ -210,11 +210,13 @@ def test_game_profiles_bridge_is_a_read_only_profile_listing():
     assert [game["id"] for game in games] == ["genshin", "zzz", "wuwa", "hsr", "nte", "silver_palace"]
     assert by_id["zzz"] == {"id": "zzz", "label": "Zenless Zone Zero", "assetType": "ZZMI",
                             "addAssetFields": ["dump_folder"], "folderFields": [],
-                            "settingsFields": ["default_animation"],
+                            "settingsFields": ["default_animation"], "optionalFields": [],
                             "view": {"uprightRotation": True, "initialRotationYDeg": 0.0}}
     assert by_id["hsr"]["assetType"] is None
-    assert (by_id["silver_palace"]["assetType"], by_id["silver_palace"]["folderFields"]) == ("SVP", ["game_folder", "key_manifest"])
-    assert by_id["silver_palace"]["settingsFields"] == ["default_animation", "key_manifest"]
+    assert (by_id["silver_palace"]["assetType"], by_id["silver_palace"]["folderFields"]) == (
+        "SVP", ["game_folder", "key_manifest", "mappings"])
+    assert by_id["silver_palace"]["settingsFields"] == ["default_animation", "key_manifest", "mappings"]
+    assert by_id["silver_palace"]["optionalFields"] == ["mappings"]
 
 
 def test_viewer_preferences_bridge_round_trip_and_invalid_config(tmp_path, monkeypatch):

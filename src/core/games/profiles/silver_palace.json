@@ -7,8 +7,9 @@
   "asset": {
     "type": "SVP",
     "add_fields": ["character"],
-    "folder_fields": ["game_folder", "key_manifest"],
-    "settings_fields": ["default_animation", "key_manifest"],
+    "folder_fields": ["game_folder", "key_manifest", "mappings"],
+    "settings_fields": ["default_animation", "key_manifest", "mappings"],
+    "optional_fields": ["mappings"],
     "layout": "component_metadata",
     "extraction": "silver_palace",
     "rig_rest_positions": true,
@@ -39,7 +40,7 @@
       "companion_rest": "skinned",
       "notes": [
         "Unreal Engine 5.4 IoStore (toc v7) and pak v11 archives; the main AES key opens the main archives with plain AES. The parser's own SilverPalace version (a custom cipher) fails on the Global build, so the stock Unreal Engine 5.4 version is used.",
-        "Most data is downloaded below Saved; the shipped Content/Paks folder is the one that must exist. Packages have versioned properties, so no mappings file is needed.",
+        "Most data is downloaded below Saved; the shipped Content/Paks folder is the one that must exist. The game's packages have versioned properties, so a mappings file is optional; it is needed only for mod packages cooked with unversioned properties.",
         "Some modular hero mesh archives require a per-container key. Their version 4 IoStore headers have a soft-reference trailer the standard reader cannot read. Extraction needs the package store and redirects, which come before that trailer.",
         "A hero's outfit meshes (body, face, hair, hat) share the body Skeleton's bone names; the face has more sections than the body, so the rig mesh is picked by name (geometry still proves it).",
         "Animation Skeletons include extra branches absent from the body mesh. Retained bones must still match by name and parent.",

@@ -3,6 +3,7 @@
 from dataclasses import replace
 import struct
 
+from core.games.registry import asset_spec
 from core.geometry.conventions import geometry_convention_for
 from core.geometry.identity import DrawOccurrence, MeshIdentity
 from core.geometry.migoto_dump import pack_indices
@@ -90,8 +91,10 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
             textures.setdefault(base, []).append(key)
 
     replacements = {p.casefold(): p for item in plan.package_set.containers if item.enabled for p in item.packages}
+    listed = set()
     for number, package in enumerate(packages):
         check_cancelled(state.cancel)
+        listed.add(package.casefold())
         candidates = original.materials(package)
         try:
             mesh = state.client.preview_mesh(package, **({"materials": list(candidates)} if candidates else {}))
@@ -143,6 +146,9 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
             meshes.append((package, mesh, _skeleton(metadata) or original.skeleton_for(package), parts))
     for package, components in original.parts.items():
         if package.casefold() in replacements:
+            # The reader can omit an unreadable replacement from its search entirely.
+            if failed is not None and package.casefold() not in listed:
+                failed.append(package)
             continue
         for part in components:
             check_cancelled(state.cancel)
@@ -174,8 +180,12 @@ def publish(state, plan, chosen, choices, packages, job, *, standalone=False):
     geometry, entries, profiles, meshes, textures = _geometry(
         state, plan, packages, original, missing, standalone=standalone, failed=failed)
     job.geometry(chosen, choices, geometry, entries, profiles)
+    spec = asset_spec(plan.asset_type)
+    hint = (" Mod packages saved with unversioned properties need a mappings (.usmap) file; choose one in the "
+            "game settings." if spec and "mappings" in spec.folder_fields
+            and not getattr(state.client, "mappings", None) else "")
     for package in failed:
-        job.warning("mesh_error", f"Could not read mesh {package}. The preview is incomplete.")
+        job.warning("mesh_error", f"Could not read mesh {package}. The preview is incomplete.{hint}")
     for package in sorted(textures, key=lambda p: p not in state.textures):
         check_cancelled(job.cancel)
         try:

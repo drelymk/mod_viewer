@@ -24,9 +24,14 @@ export function gameProfile(id) {
   return games.find((game) => game.id === key) || null;
 }
 
-const DIALOG_FIELDS = { addAsset: 'addAssetFields', folder: 'folderFields', settings: 'settingsFields' };
+const DIALOG_FIELDS = {
+  addAsset: 'addAssetFields',
+  folder: 'folderFields',
+  settings: 'settingsFields',
+  optional: 'optionalFields',
+};
 
-// Dialog fields a profile lists for an Asset type ('addAsset', 'folder' or 'settings'); unlisted fields are never shown.
+// Fields listed for each dialog and the subset that may stay empty.
 export function assetFields(type, dialog) {
   const game = games.find((item) => item.assetType === type);
   return new Set(game?.[DIALOG_FIELDS[dialog]] ?? []);

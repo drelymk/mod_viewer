@@ -108,6 +108,22 @@ def test_unreadable_mesh_warns_in_partial_preview(package, monkeypatch):
     assert any(w["code"] == "mesh_error" and "Unreadable" in w["message"] for w in warnings)
 
 
+def test_a_replaced_asset_mesh_the_reader_cannot_list_is_reported_unreadable():
+    from types import SimpleNamespace
+
+    from app.assets.game_extract import package_preview
+    from app.mods.package_modules.models import PackageContainer, PackageSet
+
+    replaced = CHARACTER + "/Replaced_body"
+    container = PackageContainer("mod_P.utoc", None, None, True, (replaced.upper(),))
+    plan = SimpleNamespace(game="nte", asset_type="NTE", package_set=PackageSet((container,), ()))
+    original = SimpleNamespace(parts={replaced: [object()]})
+    failed = []
+    with pytest.raises(ValueError, match="Could not read mesh"):
+        package_preview._geometry(SimpleNamespace(cancel=threading.Event()), plan, [], original, [], failed=failed)
+    assert failed == [replaced]
+
+
 @pytest.mark.parametrize("has_empty_library", [False, True])
 def test_direct_geometry_texture_rig_then_cached_reopen(package, has_empty_library, monkeypatch, tmp_path):
     if has_empty_library:
@@ -284,6 +300,7 @@ def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monk
     internal = mesh.replace("Client/Content/", profile.asset.package_mods.content_root)
     toc = write_container(folder, "sample", [internal + ".uasset"], version=7)
     monkeypatch.setattr(game_folders, "load_game_source", lambda _: pytest.fail("game access"))
+    monkeypatch.setattr(game_folders, "load_mappings", lambda _: None)
     monkeypatch.setattr(extraction_source.asset_folders, "load_registry", lambda: [])
     monkeypatch.setattr(archive_runtime.PackageView, "signature", lambda *_: {})
     rows, materials, texture = _rows()

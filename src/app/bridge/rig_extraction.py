@@ -205,11 +205,12 @@ class RigExtraction:
     def saved_source_values(self, kind):
         """The validated saved ``{"path", "mappings", "key"}`` of a game source, or a ValueError.
 
-        ``mappings`` is None for a game whose profile does not ask for one."""
+        ``mappings`` is None for a game whose profile does not ask for one or leaves it optional and unset."""
         backends.require_backend(kind)
         saved = game_folders.load_game_source(kind)
-        fields = asset_spec(kind).folder_fields
-        needs_mappings = "mappings" in fields
+        spec = asset_spec(kind)
+        fields = spec.folder_fields
+        needs_mappings = spec.requires("mappings")
         needs_manifest = "key_manifest" in fields
         if needs_manifest and (not saved["path"] or not saved.get("key_manifest")):
             raise ValueError("Choose the game folder and AES key file for this Asset Folder first.")
@@ -217,7 +218,8 @@ class RigExtraction:
             raise ValueError("Choose the game folder, mappings file and AES key for this Asset Folder first."
                              if needs_mappings else "Choose the game folder and AES key for this Asset Folder first.")
         backends.validate_folder(kind, saved["path"])
-        source = {"path": saved["path"], "mappings": archive_runtime.validate_mappings(saved["mappings"]) if needs_mappings else None,
+        mappings = saved["mappings"] if "mappings" in fields else None
+        source = {"path": saved["path"], "mappings": archive_runtime.validate_mappings(mappings) if mappings else None,
                   "key": None if needs_manifest else archive_runtime.validate_key(saved["key"])}
         if needs_manifest:
             source["key_manifest"] = saved["key_manifest"]
@@ -226,14 +228,17 @@ class RigExtraction:
     def resolve_source(self, kind, folder_token, mappings_token, key, key_manifest_token=None):
         """Validated ``{"path", "mappings", "key"}`` for a game-source form; tokens must match *kind*.
 
-        A game whose profile does not ask for a mappings file takes none (``mappings`` is None)."""
+        A game whose profile does not ask for a mappings file, or leaves it optional and unchosen, takes none
+        (``mappings`` is None)."""
         backends.require_backend(kind)
         with self._lock:
             folder = self._games.get(folder_token) if isinstance(folder_token, str) else None
         if not folder or folder["kind"] != kind:
             raise ValueError("Choose the game folder through the native picker first.")
-        fields = asset_spec(kind).folder_fields
-        mappings = self.mappings_path(kind, mappings_token) if "mappings" in fields else None
+        spec = asset_spec(kind)
+        fields = spec.folder_fields
+        wants_mappings = spec.requires("mappings") or ("mappings" in fields and mappings_token is not None)
+        mappings = self.mappings_path(kind, mappings_token) if wants_mappings else None
         backends.validate_folder(kind, folder["path"])
         if "key_manifest" in fields:
             return {"path": folder["path"], "mappings": mappings, "key": None,

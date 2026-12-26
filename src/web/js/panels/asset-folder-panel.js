@@ -395,9 +395,10 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
       const keyManifest = fields.has('key_manifest') ? gameGrants.keyManifest : null;
       const folder = fields.has('game_folder') ? gameGrants.folder : null;
       const mappings = fields.has('mappings') ? gameGrants.mappings : null;
+      const mappingsRequired = fields.has('mappings') && !assetFields(typeInput.value, 'optional').has('mappings');
       if (
         (fields.has('game_folder') && !folder) ||
-        (fields.has('mappings') && !mappings) ||
+        (mappingsRequired && !mappings) ||
         (fields.has('aes_key') && !key) ||
         (fields.has('key_manifest') && !keyManifest)
       ) {

@@ -14,7 +14,7 @@ from app.assets.animation_conversion import (ReferencePoseMismatch, convert_clip
 from core.games.registry import extraction_profile
 from app.assets import animation_keys, opacity as opacity_sidecar
 from app.assets.animations import read_clip
-from app.assets.rig import validate_rig
+from app.assets.rig import local_transform_matrix, validate_rig
 from . import component_textures, facial_layers, montage_sequences, shared_layers, skin_reuse
 from .materials import MaterialReader, blend_mode, mesh_sections, section_material
 from .native import capture, float_noise_bound, make_rig, match_components, read_mesh, read_limited
@@ -772,15 +772,7 @@ def rest_worlds(bones, *, affine=False):
         if (abs(length - 1) > .001 or np.min(np.abs(scale)) < 1e-6
                 or (not affine and np.any(np.abs(scale - scale[0]) > .002 * abs(scale[0])))):
             raise ValueError("Invalid companion reference rotation or scale.")
-        x, y, z, w = rotation / length
-        matrix = np.eye(4)
-        matrix[:3, :3] = np.array([
-            [1 - 2 * (y*y + z*z), 2 * (x*y - z*w), 2 * (x*z + y*w)],
-            [2 * (x*y + z*w), 1 - 2 * (x*x + z*z), 2 * (y*z - x*w)],
-            [2 * (x*z - y*w), 2 * (y*z + x*w), 1 - 2 * (x*x + y*y)],
-        ]) * scale
-        matrix[:3, 3] = translation
-        local.append(matrix)
+        local.append(local_transform_matrix(translation, rotation / length, scale))
         parents.append(parent)
     worlds = [None] * len(bones)
     for index in range(len(bones)):

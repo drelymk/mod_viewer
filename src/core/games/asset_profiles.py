@@ -26,10 +26,12 @@ ASSET_CAPABILITIES = _HASH_ONLY_CAPABILITIES + ("rig_rest_positions",)
 ASSET_ADD_FIELDS = frozenset({"dump_folder", "character"})
 ASSET_FOLDER_FIELDS = frozenset({"game_folder", "aes_key", "mappings", "key_manifest"})
 GAME_SETTINGS_FIELDS = frozenset({"default_animation", "aes_key", "mappings", "key_manifest"})
+# Folder/settings fields a profile may offer without requiring a value.
+OPTIONAL_FIELDS = frozenset({"mappings"})
 _ASSET_KEYS = frozenset({
     "type", "layout", "index_dialect", "texture_api", "clip_label_pattern",
     "extraction", "extraction_paths", "extraction_materials", "unreal_archive",
-    "capture", "add_fields", "folder_fields", "settings_fields", "package_mods", "notes",
+    "capture", "add_fields", "folder_fields", "settings_fields", "optional_fields", "package_mods", "notes",
     *ASSET_CAPABILITIES})
 _PACKAGE_MOD_KEYS = frozenset({"content_root", "engine", "notes"})
 _CONTENT_ROOT_RE = re.compile(r"[A-Za-z0-9_]+/Content/")
@@ -65,7 +67,12 @@ class AssetSpec:
     add_fields: tuple = ()  # Add/Update Asset dialog fields (ASSET_ADD_FIELDS)
     folder_fields: tuple = ()  # Add Asset Folder dialog fields (ASSET_FOLDER_FIELDS)
     settings_fields: tuple = ()  # Game settings dialog fields (GAME_SETTINGS_FIELDS)
+    optional_fields: tuple = ()  # listed fields that may stay empty (OPTIONAL_FIELDS)
     package_mods: PackageModSpec | None = None  # archive-container mods (optional)
+
+    def requires(self, field):
+        """Whether the game source must have *field*: listed in the folder form and not optional."""
+        return field in self.folder_fields and field not in self.optional_fields
 
 
 def _parse_package_mods(value, source, layout, extraction, archive):
@@ -158,7 +165,7 @@ def parse_asset(value, source):
 
     fields = {}
     for name, allowed in (("add_fields", ASSET_ADD_FIELDS), ("folder_fields", ASSET_FOLDER_FIELDS),
-                          ("settings_fields", GAME_SETTINGS_FIELDS)):
+                          ("settings_fields", GAME_SETTINGS_FIELDS), ("optional_fields", OPTIONAL_FIELDS)):
         listed = asset.get(name, [])
         if (not isinstance(listed, list) or not all(isinstance(item, str) and item in allowed for item in listed)
                 or len(set(listed)) != len(listed)):
@@ -166,6 +173,8 @@ def parse_asset(value, source):
         fields[name] = tuple(listed)
         if "key_manifest" in listed and (archive is None or "aes_key" in listed):
             _fail(source, f"asset.{name}", "key_manifest requires an unreal_archive profile and replaces aes_key")
+    if not set(fields["optional_fields"]).issubset(fields["folder_fields"]):
+        _fail(source, "asset.optional_fields", "must be listed in folder_fields")
 
     package_mods = _parse_package_mods(asset.get("package_mods"), source, layout, asset.get("extraction"), archive)
 
