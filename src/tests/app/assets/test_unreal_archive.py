@@ -49,6 +49,7 @@ def _mesh(character, name):
 
 
 def test_character_index_reuses_install_and_preserves_previous_snapshot_on_failure(adapter, tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime, "INDEX_VERSION", "direct-4-cb909733773d")
     install = tmp_path / "Launcher" / "Install"
     game_archives = install / ARCHIVE["archive_folders"][0]
     game_archives.mkdir(parents=True)
@@ -107,6 +108,28 @@ def test_character_index_reuses_install_and_preserves_previous_snapshot_on_failu
     assert adapter.extract_source_asset(source, character["id"], tmp_path, tmp_path / "add", cancel) == {"components": 1}
     source["path"] = install  # The same resolved install, regardless of which folder was picked.
     assert adapter.indexed_characters(source, tmp_path, cancel) == [character]
+    index_file, = cache.glob("game-synthetic-*.json")
+    current = json.loads(index_file.read_bytes())
+    legacy = dict(current)
+    legacy.pop("inputs")
+    with monkeypatch.context() as old:
+        old.setattr(runtime, "INDEX_VERSION", "direct-26-cb909733773d")
+        legacy["fingerprint"] = archive_index._snapshot(adapter, source)[1]
+    index_file.write_text(json.dumps(legacy), encoding="utf-8")
+    assert adapter.indexed_characters(source, tmp_path, cancel) == [character]
+    assert json.loads(index_file.read_bytes()) == current
+    previous = index_file.read_bytes()
+    mods = game_archives / "Mods"
+    mods.mkdir()
+    replacement = mods / "replacement.utoc"
+    for content in (b"mod", b"updated mod", None):
+        if content is None:
+            replacement.unlink()
+        else:
+            replacement.write_bytes(content)
+        assert adapter.indexed_characters(source, tmp_path, cancel) == [character]
+        assert calls.count("scan") == 1
+        assert index_file.read_bytes() == previous
     assert adapter.extract_source_asset(source, character["id"], tmp_path, tmp_path / "update", cancel) == {"components": 1}
     assert calls == [("mount", None, True), "scan", "close", ("mount", [archive], False), "close",
                      ("mount", [archive], False), "close"]
@@ -114,8 +137,6 @@ def test_character_index_reuses_install_and_preserves_previous_snapshot_on_failu
     with pytest.raises(ValueError, match="did not reproduce"):
         adapter.extract_source_asset(source, character["id"], tmp_path, tmp_path / "mismatch", cancel)
     assert calls[-2:] == [("mount", [archive], False), "close"]
-    index_file, = cache.glob("game-synthetic-*.json")
-    previous = index_file.read_bytes()
     payload.write_bytes(b"incomplete")
     with pytest.raises(ValueError, match="changed game files"):
         adapter.indexed_characters(source, tmp_path, cancel)
@@ -123,10 +144,12 @@ def test_character_index_reuses_install_and_preserves_previous_snapshot_on_failu
     payload.write_bytes(b"updated")
     assert adapter.indexed_characters(source, tmp_path, cancel) == [character]
     assert index_file.read_bytes() != previous
+    assert json.loads(index_file.read_bytes())["changed_inputs"] == ["archives"]
     manifest.write_text(json.dumps(dict(mainKey="0x" + "cd" * 32, dynamicKeys=[])), encoding="utf-8")
     assert adapter.indexed_characters(source, tmp_path, cancel) == [character]
     assert calls.count(("mount", None, True)) == calls.count("scan") == 4
     assert KEY.encode() not in index_file.read_bytes()
+    assert json.loads(index_file.read_bytes())["changed_inputs"] == ["keys"]
 
     plan = json.loads(index_file.read_bytes())["plans"][character["id"]]
     assert plan["archives"] == [archive]
@@ -158,6 +181,10 @@ def test_character_index_reuses_install_and_preserves_previous_snapshot_on_failu
     monkeypatch.setattr(runtime, "VERSION", runtime.VERSION + "-next")
     assert adapter.indexed_characters(source, tmp_path, cancel) == [character]
     assert calls.count("scan") == 5
+    monkeypatch.setattr(runtime, "INDEX_VERSION", runtime.INDEX_VERSION + "-next")
+    assert adapter.indexed_characters(source, tmp_path, cancel) == [character]
+    assert calls.count("scan") == 6
+    assert json.loads(index_file.read_bytes())["changed_inputs"] == ["version"]
 
 
 def test_unresolved_animation_import_reports_missing_skeleton(tmp_path):

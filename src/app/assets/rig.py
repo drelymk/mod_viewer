@@ -470,17 +470,23 @@ _FALLBACK_DISTANCE_RATIO = 0.05
 _FALLBACK_ALIGNMENT_SAMPLES = 8
 
 
+def local_transform_matrix(translation, rotation, scale):
+    """Compose a local transform from a unit XYZW quaternion and per-axis scale."""
+    x, y, z, w = rotation
+    local = np.eye(4)
+    local[:3, :3] = np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]) * scale
+    local[:3, 3] = translation
+    return local
+
+
 def rest_joint_frame(bones):
     """Rest world positions (``(n, 3)``) and parent indices of a normalized rig skeleton."""
     world = np.empty((len(bones), 4, 4))
     for index, bone in enumerate(bones):
-        x, y, z, w = bone["rotation"]
-        local = np.eye(4)
-        local[:3, :3] = np.array([
-            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]) * np.asarray(bone["scale"])
-        local[:3, 3] = bone["translation"]
+        local = local_transform_matrix(bone["translation"], bone["rotation"], bone["scale"])
         world[index] = local if bone["parent"] < 0 else world[bone["parent"]] @ local
     return world[:, :3, 3].copy(), [bone["parent"] for bone in bones]
 
@@ -532,9 +538,9 @@ def _spatial_unmapped_joints(bone_map, unmapped_ids, ranked_ids, frame, position
 
     offsets = []
     for bone in ranked_ids[:_FALLBACK_ALIGNMENT_SAMPLES]:
-        center, _share = centroid(bone)
+        center, _share = centroid(int(bone))
         if center is not None:
-            offsets.append(float(np.linalg.norm(center - joints[bone_map[str(bone)]])))
+            offsets.append(float(np.linalg.norm(center - joints[bone_map[bone]])))
     if not offsets or float(np.median(offsets)) > limit:
         return {}
     result = {}
@@ -565,15 +571,17 @@ def unmapped_joint_fallback(bone_map, unmapped_ids, weight_stats, *, frame=None,
     (lowest ID on ties), so its weight moves with the mesh instead of holding the bind
     pose. Empty when no mapped ID has weight.
     """
-    ranked = sorted(((stats.get("total_weight", 0), -int(bone)) for bone, stats in weight_stats.items()
-                     if bone in bone_map and stats.get("total_weight", 0) > 0), reverse=True)
-    if not unmapped_ids or not ranked:
+    if not unmapped_ids:
         return {}
-    joint = bone_map[str(-ranked[0][1])]
+    ranked = sorted((bone for bone in weight_stats if bone in bone_map and weight_stats[bone].get("total_weight", 0) > 0),
+                    key=lambda bone: (-weight_stats[bone]["total_weight"], int(bone)))
+    if not ranked:
+        return {}
+    joint = bone_map[ranked[0]]
     result = {str(bone): joint for bone in unmapped_ids}
     if frame is not None:
         result.update(_spatial_unmapped_joints(
-            bone_map, unmapped_ids, [-item[1] for item in ranked], frame, positions, indices, weights,
+            bone_map, unmapped_ids, ranked, frame, positions, indices, weights,
             influence_count))
     return result
 

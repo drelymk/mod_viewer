@@ -3,7 +3,7 @@
 import { confirmDialog } from '../ui/dialogs.js';
 import { bridgeReady } from '../app/bridge.js';
 import { bindGameSource } from './game-source.js';
-import { assetFields, assetTypes, optionalAssetFields } from '../app/game-profiles.js';
+import { assetFields, assetTypes } from '../app/game-profiles.js';
 import { createFolderRegistryPanel } from './folder-registry-panel.js';
 import { createIcon } from '../ui/ui-icons.js';
 import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
@@ -395,7 +395,7 @@ export function initAssetFolderPanel({ switchAsset = null, getCurrentSource = ()
       const keyManifest = fields.has('key_manifest') ? gameGrants.keyManifest : null;
       const folder = fields.has('game_folder') ? gameGrants.folder : null;
       const mappings = fields.has('mappings') ? gameGrants.mappings : null;
-      const mappingsRequired = fields.has('mappings') && !optionalAssetFields(typeInput.value).has('mappings');
+      const mappingsRequired = fields.has('mappings') && !assetFields(typeInput.value, 'optional').has('mappings');
       if (
         (fields.has('game_folder') && !folder) ||
         (mappingsRequired && !mappings) ||

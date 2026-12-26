@@ -29,7 +29,9 @@
   Its fingerprint includes the index version (`runtime.INDEX_VERSION`, not the helper `VERSION`) and profile,
   every archive's relative path, size and mtime, and the selected key and mappings inputs. The
   `game-{type}-{path hash}.json` cache stores discovery and the Asset Folder index carries its picker snapshot.
-  Publish the catalog atomically only after a complete, stable scan.
+  Publish a new catalog atomically only after a complete, stable scan. Upgrade a helper-version catalog only
+  for a known compatible version pair with a matching full fingerprint. Per-input stamps explain rebuilds
+  (`changed_inputs`); they never authorize reuse. Nested mod changes under flat roots must leave the cache intact.
 - Profiles with `selective_mount_base_folders` trace each character's package and payload archive use in one full
   index session and record the digest of the staged Asset. Unbuildable characters have no archive plan. Add and
   Update first ensure the index, then mount only the character's traced archives and profile base folders. Verify

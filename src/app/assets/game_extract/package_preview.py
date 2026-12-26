@@ -91,13 +91,10 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
             textures.setdefault(base, []).append(key)
 
     replacements = {p.casefold(): p for item in plan.package_set.containers if item.enabled for p in item.packages}
-    if failed is not None:
-        # The search lists only packages the reader can load. A replaced mesh the linked Asset records but the
-        # search omits is unreadable (an unversioned mod package without mappings), not absent.
-        listed = {p.casefold() for p in packages}
-        failed.extend(p for p in original.parts if p.casefold() in replacements and p.casefold() not in listed)
+    listed = set()
     for number, package in enumerate(packages):
         check_cancelled(state.cancel)
+        listed.add(package.casefold())
         candidates = original.materials(package)
         try:
             mesh = state.client.preview_mesh(package, **({"materials": list(candidates)} if candidates else {}))
@@ -149,6 +146,9 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
             meshes.append((package, mesh, _skeleton(metadata) or original.skeleton_for(package), parts))
     for package, components in original.parts.items():
         if package.casefold() in replacements:
+            # The reader can omit an unreadable replacement from its search entirely.
+            if failed is not None and package.casefold() not in listed:
+                failed.append(package)
             continue
         for part in components:
             check_cancelled(state.cancel)
@@ -180,7 +180,7 @@ def publish(state, plan, chosen, choices, packages, job, *, standalone=False):
     geometry, entries, profiles, meshes, textures = _geometry(
         state, plan, packages, original, missing, standalone=standalone, failed=failed)
     job.geometry(chosen, choices, geometry, entries, profiles)
-    spec = asset_spec(getattr(plan, "asset_type", None))
+    spec = asset_spec(plan.asset_type)
     hint = (" Mod packages saved with unversioned properties need a mappings (.usmap) file; choose one in the "
             "game settings." if spec and "mappings" in spec.folder_fields
             and not getattr(state.client, "mappings", None) else "")

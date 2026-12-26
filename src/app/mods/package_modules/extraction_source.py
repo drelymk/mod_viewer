@@ -115,16 +115,6 @@ def _name_id(package):
     return package_id("/Game/" + package[len(VIRTUAL_PREFIX):])
 
 
-def _root_ancestors(root):
-    """The folders above ``root`` down to the content root, nearest first."""
-    ancestors = []
-    parent = root.rpartition("/")[0]
-    while len(parent) + 1 >= len(VIRTUAL_PREFIX) and parent.casefold().startswith(VIRTUAL_PREFIX[:-1].casefold()):
-        ancestors.append(parent)
-        parent = parent.rpartition("/")[0]
-    return ancestors
-
-
 def _proven_paths(package_set, roots):
     """Relabel packages whose id proves they replace a package below a player root.
 
@@ -132,6 +122,13 @@ def _proven_paths(package_set, roots):
     without some of the root's folders (``Characters/<id>/...`` or just ``<id>/...``) still replaces
     ``Characters/Player/<id>/...``, and only a matching id says so.
     """
+    # Try the nearest parent first, ending at the content root.
+    prefixes = []
+    for root in roots:
+        parent = root.rpartition("/")[0]
+        while (parent + "/").casefold().startswith(VIRTUAL_PREFIX.casefold()):
+            prefixes.append((root, parent + "/"))
+            parent = parent.rpartition("/")[0]
     containers = []
     for container in package_set.containers:
         packages = list(container.packages)
@@ -140,15 +137,14 @@ def _proven_paths(package_set, roots):
             if identity is None or identity == _name_id(package):
                 continue
             folded = package.casefold()
-            candidate = next((
-                root + package[len(ancestor):]
-                for root in roots if not folded.startswith(root.casefold() + "/")
-                for ancestor in _root_ancestors(root)
-                if folded.startswith(ancestor.casefold() + "/") and _name_id(root + package[len(ancestor):]) == identity
-            ), None)
-            if candidate is not None:
-                packages[position] = candidate
-                relabels.append((package, candidate))
+            for root, prefix in prefixes:
+                if not folded.startswith(prefix.casefold()) or folded.startswith(root.casefold() + "/"):
+                    continue
+                candidate = root + package[len(prefix) - 1:]
+                if _name_id(candidate) == identity:
+                    packages[position] = candidate
+                    relabels.append((package, candidate))
+                    break
         containers.append(dataclasses.replace(container, packages=tuple(packages), relabels=tuple(relabels)))
     return dataclasses.replace(package_set, containers=tuple(containers))
 

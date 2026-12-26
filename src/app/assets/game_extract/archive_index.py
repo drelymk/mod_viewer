@@ -17,6 +17,12 @@ FORMAT = 4
 MAX_BYTES = 16 * 1024 * 1024
 SEGMENT = r"[A-Za-z0-9_-]{1,256}"
 _BUILD_LOCK = Lock()
+# Only this helper-based catalog shared the discovery rules of the corresponding index version.
+_LEGACY_VERSIONS = {"direct-4-cb909733773d": "direct-26-cb909733773d"}
+
+
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, separators=(",", ":")).encode()).hexdigest()
 
 
 def _snapshot(adapter, source):
@@ -29,9 +35,15 @@ def _snapshot(adapter, source):
     if mappings:
         stat = Path(mappings).stat()
         inputs.append((str(mappings), stat.st_size, stat.st_mtime_ns))
-    fingerprint = hashlib.sha256(json.dumps(inputs, separators=(",", ":")).encode()).hexdigest()
+    fingerprint = _digest(inputs)
+    legacy_version = _LEGACY_VERSIONS.get(runtime.INDEX_VERSION)
+    legacy = _digest([FORMAT, legacy_version, *inputs[2:]]) if legacy_version else None
+    # Keep enough evidence to explain the next rebuild without storing paths or key material.
+    stamps = dict(format=FORMAT, version=runtime.INDEX_VERSION, profile=_digest(inputs[2]),
+                  archives=_digest(inputs[3]), mappings=_digest(inputs[5:]), keys=_digest(inputs[4]))
     cache_key = hashlib.sha256(os.path.normcase(str(root)).encode()).hexdigest()[:32]
-    return Path(paths.asset_index_dir()) / f"game-{adapter.asset_type.lower()}-{cache_key}.json", fingerprint
+    cache = Path(paths.asset_index_dir()) / f"game-{adapter.asset_type.lower()}-{cache_key}.json"
+    return cache, fingerprint, legacy, stamps
 
 
 def _valid(characters, spec):
@@ -53,13 +65,13 @@ def _valid(characters, spec):
     return True
 
 
-def _read(cache, fingerprint, spec):
+def _read(cache, spec):
     try:
         with cache.open("rb") as stream:
             payload = stream.read(MAX_BYTES + 1)
         if len(payload) <= MAX_BYTES:
             value = json.loads(payload)
-            if isinstance(value, dict) and value.get("fingerprint") == fingerprint and _valid(value.get("characters"), spec):
+            if isinstance(value, dict) and _valid(value.get("characters"), spec):
                 plans = value.get("plans")
                 if not spec.selective_mount_base_folders or _valid_plans(value["characters"], plans):
                     return value
@@ -175,24 +187,38 @@ def _scan(adapter, source, work, cancel):
 def ensure(adapter, source, work, cancel):
     """Reuse discovery across Asset Folders, or publish a complete scan atomically."""
     runtime.check_cancelled(cancel)
-    cache, fingerprint = _snapshot(adapter, source)
-    index = _read(cache, fingerprint, adapter.spec)
-    if index is not None:
+    cache, fingerprint, _, _ = _snapshot(adapter, source)
+    index = _read(cache, adapter.spec)
+    if index and index.get("fingerprint") == fingerprint and "inputs" in index:
         return index
     with _BUILD_LOCK:
-        cache, fingerprint = _snapshot(adapter, source)
-        index = _read(cache, fingerprint, adapter.spec)
-        if index is not None:
+        snapshot = _snapshot(adapter, source)
+        cache, fingerprint, legacy, stamps = snapshot
+        index = _read(cache, adapter.spec)
+        previous = index.get("fingerprint") if index else None
+        if previous == fingerprint and "inputs" in index:
             return index
-        index = _scan(adapter, source, work, cancel)
-        if _snapshot(adapter, source) != (cache, fingerprint):
-            raise ValueError("The game source changed while building the character index. Try again.")
+        reuse = previous == fingerprint or (legacy is not None and previous == legacy)
+        if not reuse:
+            before = index.get("inputs") if index else None
+            index = _scan(adapter, source, work, cancel)
+            if isinstance(before, dict):
+                index["changed_inputs"] = [name for name, stamp in stamps.items() if before.get(name) != stamp]
+            if _snapshot(adapter, source) != snapshot:
+                raise ValueError("The game source changed while building the character index. Try again.")
         runtime.check_cancelled(cancel)
         index["fingerprint"] = fingerprint
+        index["inputs"] = stamps
         payload = json.dumps(index, ensure_ascii=False).encode("utf-8")
         if len(payload) > MAX_BYTES:
+            if reuse:
+                return index
             raise ValueError("The game character index exceeds its size limit.")
-        with config.transaction():
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            config.write_bytes_atomic(os.fspath(cache), payload)
+        try:
+            with config.transaction():
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                config.write_bytes_atomic(os.fspath(cache), payload)
+        except OSError:
+            if not reuse:  # A metadata upgrade is optional for an already verified catalog.
+                raise
         return index

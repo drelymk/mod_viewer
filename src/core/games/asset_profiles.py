@@ -165,7 +165,7 @@ def parse_asset(value, source):
 
     fields = {}
     for name, allowed in (("add_fields", ASSET_ADD_FIELDS), ("folder_fields", ASSET_FOLDER_FIELDS),
-                          ("settings_fields", GAME_SETTINGS_FIELDS)):
+                          ("settings_fields", GAME_SETTINGS_FIELDS), ("optional_fields", OPTIONAL_FIELDS)):
         listed = asset.get(name, [])
         if (not isinstance(listed, list) or not all(isinstance(item, str) and item in allowed for item in listed)
                 or len(set(listed)) != len(listed)):
@@ -173,13 +173,8 @@ def parse_asset(value, source):
         fields[name] = tuple(listed)
         if "key_manifest" in listed and (archive is None or "aes_key" in listed):
             _fail(source, f"asset.{name}", "key_manifest requires an unreal_archive profile and replaces aes_key")
-    optional = asset.get("optional_fields", [])
-    if (not isinstance(optional, list) or len(set(optional)) != len(optional)
-            or not all(isinstance(item, str) and item in OPTIONAL_FIELDS and item in fields["folder_fields"]
-                       for item in optional)):
-        _fail(source, "asset.optional_fields",
-              f"must be a list of distinct folder_fields values from {sorted(OPTIONAL_FIELDS)}")
-    fields["optional_fields"] = tuple(optional)
+    if not set(fields["optional_fields"]).issubset(fields["folder_fields"]):
+        _fail(source, "asset.optional_fields", "must be listed in folder_fields")
 
     package_mods = _parse_package_mods(asset.get("package_mods"), source, layout, asset.get("extraction"), archive)
 
