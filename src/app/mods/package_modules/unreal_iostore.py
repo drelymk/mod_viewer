@@ -30,7 +30,7 @@ class IoStorePackageIndex:
         """Whether the folder holds a readable container with packages under the game's content root."""
         if not isinstance(source, DirectoryModSource):
             return False
-        found = find_containers(source, include_disabled=True)
+        found = find_containers(source)
         for container in found.containers:
             try:
                 toc = read_toc(container.toc)
@@ -40,12 +40,10 @@ class IoStorePackageIndex:
                 return True
         return False
 
-    def index(self, source, spec, include_disabled):
-        found = find_containers(source, include_disabled=include_disabled)
+    def index(self, source, spec):
+        found = find_containers(source)
         if not found.containers:
-            raise ValueError(
-                "All package containers in this folder are switched off." if found.disabled
-                else "No package containers were found in this folder.")
+            raise ValueError("No package containers were found in this folder.")
         containers, owners, warnings = [], {}, list(found.warnings)
         for container in found.containers:
             try:
@@ -56,12 +54,11 @@ class IoStorePackageIndex:
             packages, identities, outside = _packages(toc, spec.content_root)
             if outside:
                 warnings.append({"code": "outside_content_root", "name": container.name})
-            if container.enabled:
-                for package in packages:
-                    other = owners.setdefault(package.casefold(), container.name)
-                    if other != container.name:
-                        raise ValueError(
-                            f"Package containers {other} and {container.name} replace the same package.")
+            for package in packages:
+                other = owners.setdefault(package.casefold(), container.toc)
+                if other != container.toc:
+                    raise ValueError(
+                        f"Package containers {other.name} and {container.name} replace the same package.")
             containers.append(PackageContainer(
                 container.name, container.toc, container.cas, container.enabled, packages, identities))
         if not containers:

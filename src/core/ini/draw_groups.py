@@ -4,6 +4,7 @@ import re
 import hashlib
 import json
 from dataclasses import replace
+from functools import cache
 
 from ..games.handlers import HANDLER_IDS
 from ..geometry.buffers import DEFAULT_UV_OFFSET, POSITION_STRIDE, _res_get
@@ -19,7 +20,11 @@ from .draw_resources import (
 )
 from .animation_resources import _read_resource_bytes, _resource_size, _shader_path
 from .dnf import DNF_FALSE, DNF_TRUE, dnf_and, dnf_or
-from .draw_scan import _buffer_resource_at_draw, _scan_sections_for_draws
+from .draw_scan import (
+    _buffer_resource_at_draw, _partition_binding_guards, _scan_sections_for_draws,
+    gating_var_names,
+)
+from .simulation.discovery import simulate_keys
 from .effects_mask import mask_bindings_at_draw
 from .sections import ResourceTable, first_source
 from .skeleton_programs import native_component_palettes, merged_skeleton_layouts
@@ -270,6 +275,36 @@ def _auto_families(section_info):
     return result
 
 
+def _conditional_stream_draws(draws, histories, binding_vars):
+    """Join inherited writes only on controls proven to cycle in a simulated frame."""
+    slots = {}
+    for role, history in histories.items():
+        for item in history:
+            slot = item["slot"]
+            if slot in (0, 1, 2):
+                slots.setdefault(slot, {}).setdefault(role, []).append(item)
+    candidates = []
+    for owners in slots.values():
+        if len(owners) != 1:
+            continue
+        writes = next(iter(owners.values()))
+        names = {clause["var"] for item in writes for group in item["conditions"] for clause in group}
+        if names and len({item["resource"] for item in writes}) > 1:
+            visible, cycling = binding_vars()
+            if names <= cycling:
+                candidates.append(writes)
+    if not candidates:
+        return draws
+    result = []
+    for draw in draws:
+        if any(draw.animation_conditions) or draw.animation_bindings:
+            result.append(draw)
+            continue
+        pending = [writes for writes in candidates if writes[0]["slot"] not in draw.vertex_resources]
+        result.extend(_partition_binding_guards(draw, pending, visible))
+    return result
+
+
 def _stream_variant_draws(draws, variants):
     """Repeat each streamless draw once per proven guarded stream alternative.
 
@@ -299,7 +334,7 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                       gating_vars=None, animation_vars=None,
                       qualified_vars=None, *, section_info=None, resource_source=None,
                       external_neutral=frozenset(), handlers=HANDLER_IDS,
-                      unformatted_blend=None, diagnostics=None):
+                      unformatted_blend=None, diagnostics=None, simulation_outcomes=None):
     """Build resolved component groups while preserving authored draw snapshots.
 
     ``external_neutral`` holds qualified sibling-INI pixel/draw lists that
@@ -459,6 +494,22 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
             return []
         return owner["bindings"]
 
+    @cache
+    def binding_vars():
+        outcomes = simulation_outcomes
+        if outcomes is None:
+            try:
+                outcomes = simulate_keys(sections)
+            except (RecursionError, ArithmeticError):
+                outcomes = {}
+        tracked = gating_vars if gating_vars is not None else gating_var_names(sections)
+        visible = {f"{var_prefix or ''}{name}" for name in tracked}
+        visible.update((qualified_vars or {}).values())
+        cycling = {f"{var_prefix or ''}{var}".casefold()
+                   for outcome in outcomes.values() if outcome[0] == "cycle"
+                   for var in outcome[1]}
+        return visible, {name for name in visible if name.casefold() in cycling}
+
     groups = []
     compatibility = _BranchCompatibility()
     for section_name, info in draw_sections:
@@ -561,6 +612,18 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
         )]
         authored_draws = _stream_variant_draws(
             authored_draws, (stream_set or {}).get("variants"))
+        # IB resource stems may omit the override prefix or include a variant
+        # suffix. Corroborate the override family with both selected streams.
+        family_history = _lookup_component_value(component_vertex_binding_history, display_name) or {}
+        if family_history:
+            positions = family_history.get("position") or family_history.get("blend", [])
+            texcoords = family_history.get("texcoord", [])
+            if not (any(item["resource"] == buffers["position"] for item in positions)
+                    and any(item["resource"] == buffers["texcoord"] for item in texcoords)):
+                family_history = {}
+        inherited = _lookup_component_value(component_vertex_binding_history, component) or family_history
+        if inherited:
+            authored_draws = _conditional_stream_draws(authored_draws, inherited, binding_vars)
         auto_sources = (info.get("auto_sources") or
                         family_auto_sources.get(family, []))
         draws = []
@@ -600,7 +663,7 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
 
             histories = _lookup_component_value(
                 component_vertex_binding_history, _ib_res_to_component(effective_ib)
-            ) or _lookup_component_value(component_vertex_binding_history, component) or {}
+            ) or inherited
             # Select resources only when the authored guard proves one binding.
             # Layout interpretation and direct/null overrides stay below.
             for role, fallback in (("position", effective_position_resource),
@@ -761,6 +824,8 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                         blend_conditions, resource)
                     for slot, resource in (lookup_component_blend_vertex_resources(
                         _ib_res_to_component(effective_ib), effective_ib)
+                        or (lookup_component_blend_vertex_resources(display_name)
+                            if family_history and histories is family_history else {})
                         or (stream_set or {}).get("vertex_resources", {})).items()
                     if slot not in occupied_slots
                 }

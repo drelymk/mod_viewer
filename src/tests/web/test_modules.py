@@ -655,6 +655,15 @@ def test_equal_mesh_inputs_share_one_material_and_split_or_rejoin_on_change(modu
       setMeshTextureState(b, base, {render: false});
       if (a.userData.materialFeatures !== evidence) throw Error('missing restored features');
       const rejoined = a.material === shared && b.material === shared && !disposed.has(variant);
+      b.userData.materialKind = 'hair';
+      refreshMeshTexture(b, {render:false});
+      if (b.material !== shared) throw Error('weak kind changed reflections');
+      b.userData.materialKindReliable = true;
+      refreshMeshTexture(b, {render:false});
+      if (b.material === shared) throw Error('hair changed shared reflections');
+      b.userData.materialKindReliable = false;
+      refreshMeshTexture(b, {render:false});
+      if (b.material !== shared) throw Error('reflection group did not rejoin');
       setMeshColorAdjustment(c, {brightness: 0.5}, {render: false});
       const adjusted = track(c.material);
       const brightness = material => material.userData.gameMaterial.colorBrightnessNode.value;

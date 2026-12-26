@@ -946,6 +946,68 @@ def test_menu_drivers_share_inline_and_helper_action_semantics(driver, helper, a
                                    {"var": "Accent", "values": ["0", "1", "2"]}] if paired else None)
 
 
+@pytest.mark.parametrize("driver", ["slot", "press", "press-elif", "release"])
+@pytest.mark.parametrize("helper", [False, True], ids=["inline", "helper"])
+def test_simulated_menu_cycle_preserves_negative_states_and_variant(driver, helper):
+    action = """if $Mode == 0
+$Mode = 2
+elif $Mode == 2
+$Mode = -1
+elif $Mode == -1
+$Mode = 0
+else
+$Mode = 0
+endif"""
+    variant = r"if $\Group\Selector == 7"
+    if helper:
+        action = f"{variant}\n{action}\nendif"
+    text = _action_menu(action, driver, helper)
+    text += f"[TextureOverrideExample]\n{variant}\ndraw = 3, 0\nendif\n"
+    controls = {item["var"]: item for item in _menu(text).values()}
+    assert controls["Mode"]["values"] == ["0", "2", "-1"]
+    assert controls["Mode"]["effects"] == []
+    if helper:
+        inactive = text.replace("== 7", "== 8", 1)
+        assert {item["var"] for item in _menu(inactive).values()} == {"anchor", "guide"}
+
+
+def test_simulated_menu_preserves_aligned_reset_column():
+    action = """if $Mode == 0
+$Mode = -1
+$Accent = 1
+elif $Mode == -1
+$Mode = 0
+$Accent = 1
+else
+$Mode = 0
+$Accent = 1
+endif"""
+    menu = _menu(_action_menu(action, "slot", True))
+    entry = next(item for item in menu.values() if item["slot"] == 4)
+    assert entry["cycles"] == [{"var": "Mode", "values": ["0", "-1"]},
+                               {"var": "Accent", "values": ["1", "1"]}]
+
+
+def test_simulated_arithmetic_click_uses_preview_global_and_initial_state():
+    action = r"""if $\Group\Enabled
+if $Mode < 4
+$Mode = $Mode + 2
+else
+$Mode = 0
+endif
+endif"""
+    text = _action_menu(action, "press", True).replace("persist $Mode = 0", "persist $Mode = 2")
+    controls = {item["var"]: item for item in _menu(text).values()}
+    assert controls["Mode"]["values"] == ["2", "4", "0"]
+
+
+@pytest.mark.parametrize("step", ["2", "$missing", "$Accent - 1", "$Mode + 2"])
+def test_menu_simulation_rejects_fixed_unknown_dependent_or_unbounded_steps(step):
+    action = f"if $Mode == 0\n$Mode = 2\nelse\n$Mode = {step}\nendif"
+    menu = _menu(_action_menu(action, "press", True))
+    assert {item["var"] for item in menu.values()} == {"anchor", "guide"}
+
+
 def test_menu_recognizes_literal_cycle_with_nested_shader_calls():
     text = _action_menu("""if $Mode == 0
 $Mode = 1

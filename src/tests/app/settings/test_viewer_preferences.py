@@ -23,7 +23,7 @@ def test_viewer_preferences_explicit_lifecycle_preserves_other_config(tmp_path):
     settings = {
         "environment": "sunset", "wireframe": True, "outlines": True,
         "ambientFill": 40, "cameraFill": 50, "warmth": 65, "shadowTint": 130,
-        "diffuseWrap": 75, "selfShadow": 25, "bloom": True, "glossy": 73,
+        "diffuseWrap": 75, "studioShading": 0, "selfShadow": 25, "bloom": True, "glossy": 73,
         "highlightCompression": 200, "grid": False, "smoothShading": False,
         "environmentLight": True,
         "textureMode": "diffuse", "keyLightIntensity": 0.75,
@@ -42,7 +42,7 @@ def test_viewer_preferences_explicit_lifecycle_preserves_other_config(tmp_path):
     defaults = {
         "environment": "default", "wireframe": False, "outlines": False,
         "ambientFill": 100, "cameraFill": 100, "warmth": 0, "shadowTint": 100,
-        "diffuseWrap": 28, "selfShadow": 62, "bloom": False, "glossy": 0,
+        "diffuseWrap": 28, "studioShading": 65, "selfShadow": 62, "bloom": False, "glossy": 0,
         "highlightCompression": 100, "grid": True, "smoothShading": True,
         "textureMode": "all", "keyLightIntensity": 1, "environmentLight": False,
         "navigationGizmo": True, "autoRestoreMissingAssetParts": False,
@@ -115,7 +115,7 @@ def test_legacy_auto_load_weight_rig_migrates_to_split_preferences(tmp_path):
     {"autoLoadRig": "true"}, {"autoLoadRig": 1},
     {"autoLoadAnimation": "true"}, {"autoLoadAnimation": 1},
     {"environment": "unknown"}, {"textureMode": "unknown"},
-    {"ambientFill": True}, {"diffuseWrap": -1}, {"shadowTint": 201},
+    {"ambientFill": True}, {"studioShading": 101}, {"diffuseWrap": -1}, {"shadowTint": 201},
     {"warmth": 101}, {"selfShadow": 101}, {"cameraFill": 0.5}, {"keyLightIntensity": 1.6},
     {"keyLightIntensity": float("nan")}, {"keyLightIntensity": float("inf")},
     {"keyLightIntensity": 10 ** 1000},

@@ -1498,3 +1498,73 @@ filename = part.ib
 
     match = draw.geometry_match
     assert (match.hash, match.first_index, match.index_count) == expected
+
+
+@pytest.mark.parametrize("discovery", ["static", "simulation"])
+def test_inherited_toggle_streams_follow_draw_and_shared_guards(discovery):
+    from core.ini.analysis import analyze_ini
+    from core.ini.simulation import discover_toggles
+
+    resources = standard_component_resources() + """
+[ResourceComponent01Blend]
+stride = 32
+filename = component01-blend.buf
+"""
+    sections = parse_sections("source.ini", text="""[Constants]
+global $Mode = 0
+[KeyMode]
+key = k
+type = cycle
+$Mode = 0, 1
+[CommandListDefaults]
+vb0 = ResourceComponent02Position
+vb1 = ResourceComponent02Texcoord
+[TextureOverrideGroupBlend]
+hash = 11111111
+if $mode == 1
+    vb2 = ResourceComponent02Blend
+    if DRAW_TYPE == 1
+        vb0 = ResourceComponent02Position
+    endif
+else
+    vb2 = ResourceComponent01Blend
+    if DRAW_TYPE == 1
+        vb0 = ResourceComponent01Position
+    endif
+endif
+[TextureOverrideGroupTexcoord]
+hash = 22222222
+if $mode == 1
+    vb1 = ResourceComponent02Texcoord
+else
+    vb1 = ResourceComponent01Texcoord
+endif
+[TextureOverrideGroupA]
+hash = 33333333
+ib = ResourceComponent01IB
+drawindexed = 3, 0, 0
+if $mode == 1
+    ib = ResourceComponent02IB
+    drawindexed = 3, 3, 0
+else
+    drawindexed = 3, 6, 0
+endif
+vb0 = ResourceComponent01Position
+vb1 = ResourceComponent01Texcoord
+vb2 = null
+drawindexed = 3, 9, 0
+""" + resources + resources.replace("01", "02"))
+    options = {"toggle_discovery": discover_toggles} if discovery == "simulation" else {}
+    draws = analyze_ini(sections, var_prefix="scope.", **options).draw_groups[0]["draws"]
+    for mode, stem, start in (("0", "component01", 6), ("1", "component02", 3)):
+        shared, guarded, direct = [draw for draw in draws if visible(draw.conditions, {"scope.Mode": mode})]
+        assert (shared.start, guarded.start, direct.start) == (0, start, 9)
+        assert shared.ib_file == "component01.ib"
+        assert guarded.ib_file == stem + ".ib"
+        for draw in (shared, guarded):
+            assert draw.position_file == stem + "-position.buf"
+            assert draw.texcoord_file == stem + "-texcoord.buf"
+            assert draw.skinning_source.file == stem + "-blend.buf"
+        assert direct.position_file == "component01-position.buf"
+        assert direct.texcoord_file == "component01-texcoord.buf"
+        assert direct.skinning_source is None

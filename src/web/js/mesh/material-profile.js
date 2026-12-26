@@ -26,7 +26,7 @@ import {
   tintHexFromRgb,
   tintRgbFromHex,
 } from './color-adjustment.js';
-import { lighting } from './character-lighting.js';
+import { lighting, studioRoughness } from './character-lighting.js';
 import { bindIris, irisLighting } from './iris.js';
 import { headLightDirection } from './face-frame.js';
 import { SOLID_ALPHA, blendPlan, normalizeBlend } from './blend-state.js';
@@ -500,7 +500,8 @@ function setStableMaterialNodes(material, state, fallbackColor) {
       // Mid-gray is neutral. Restrict the authored contact term to indirect
       // light so the direct band and cast shadows aren't attenuated again.
       const visibility = smoothstep(0, 0.5, state.packed.visibility);
-      material.aoNode = mix(float(1), visibility, state.packed.ao.mul(0.16));
+      const strength = lighting.studioShading.mul(0.32).add(0.16);
+      material.aoNode = mix(float(1), visibility, state.packed.ao.mul(strength));
     }
   } else {
     baseColor = color(fallbackColor);
@@ -669,7 +670,9 @@ function tintedShade(neutral, tint) {
 function wrappedDiffuse(direction) {
   const wrap = lighting.diffuseWrap;
   const facing = normalView.dot(direction).add(wrap).div(wrap.add(1)).clamp(0, 1);
-  return mix(tintedShade(0.08, vec3(0.06, 0.08, 0.13)), vec3(1), facing);
+  // Broaden the key-lit band while keeping a soft transition into shadow.
+  const response = mix(facing, smoothstep(0.18, 0.78, facing), lighting.studioShading);
+  return mix(tintedShade(0.08, vec3(0.06, 0.08, 0.13)), vec3(1), response);
 }
 
 function characterLight({ lightNode, lightColor }) {
@@ -707,14 +710,36 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
       .max(0)
       .mul(smoothstep(-0.6, 1, facing))
       .mul(lighting.cameraFill);
-    const fill = base.mul(lighting.ambientFill).add(camera);
+    let fill = base.mul(lighting.ambientFill).add(camera);
+    const key = builder.context.characterKey;
+    if (key) {
+      // Keep the frontal softbox, but let forms turn away from it. Use the
+      // smooth surface normal so texture detail doesn't break up the bands.
+      const shade = smoothstep(-0.45, 0.65, orientedGeometryNormal.dot(key.direction)).oneMinus();
+      const falloff = shade.mul(0.62).add(0.18);
+      fill = fill.mul(lighting.studioShading.mul(key.power).mul(falloff).oneMinus());
+    }
     irradiance.addAssign(fill.mul(smoothstep(0, 0.12, irradiance)));
+    // Reuse the key's filtered shadow at overlaps. Reduce the softbox and
+    // ambient together, fading the effect out with the key or self-shadows.
+    if (key) {
+      const contact = key.blocked.mul(lighting.selfShadow).mul(lighting.studioShading).mul(0.12);
+      irradiance.mulAssign(contact.oneMinus());
+    }
     super.indirect(builder);
 
     // Balance linear RGB around neutral luminance. Leave highlights and emission intact.
     const warmth = mix(vec3(1), vec3(1.24, 0.97, 0.6), lighting.warmth);
-    reflectedLight.directDiffuse.mulAssign(warmth);
-    reflectedLight.indirectDiffuse.mulAssign(warmth);
+    const { directDiffuse, indirectDiffuse } = reflectedLight;
+    const diffuse = directDiffuse.add(indirectDiffuse).clamp(0, 1).toVar();
+    // Lift midtones into the remaining headroom. Give weaker channels less
+    // lift so muted colors gain chroma while equal channels stay equal.
+    const brightest = diffuse.r.max(diffuse.g).max(diffuse.b);
+    const lift = brightest.oneMinus().max(0).mul(0.42);
+    const gain = lift.sub(brightest.sub(diffuse).mul(0.22)).mul(lighting.studioShading).add(1);
+    const balance = warmth.mul(gain).toVar();
+    directDiffuse.mulAssign(balance);
+    indirectDiffuse.mulAssign(balance);
 
     // Roll off the combined highlight after all authored gates and sheen.
     const specular = reflectedLight.directSpecular;
@@ -732,11 +757,20 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
     const wrapped = wrappedDiffuse(lightDirection);
     const factor =
       packed && state.profile.hair_shadow_threshold != null ? hairDiffuse(state, lightDirection, wrapped) : wrapped;
-    const irradiance =
-      bindings.face_sdf && lightData.lightNode.light === faceKeyLight
-        ? faceIrradiance(state, lightData, factor)
-        : characterLight(lightData).mul(factor);
-    const diffuse = irradiance.mul(BRDF_Lambert({ diffuseColor: diffuseContribution }));
+    const isKey = lightData.lightNode.light === faceKeyLight;
+    let direct =
+      bindings.face_sdf && isKey ? faceIrradiance(state, lightData, factor) : characterLight(lightData).mul(factor);
+    if (isKey) {
+      const source = lightData.lightNode.baseColorNode || lightColor;
+      const power = source.dot(vec3(1 / 3)).clamp(0, 1);
+      const blocked = source
+        .sub(lightColor)
+        .dot(vec3(1 / 3))
+        .clamp(0, 1);
+      builder.context.characterKey = { power, blocked, direction: lightDirection };
+      direct = direct.mul(lighting.studioShading.mul(0.2).add(1));
+    }
+    const diffuse = direct.mul(BRDF_Lambert({ diffuseColor: diffuseContribution }));
     reflectedLight.directDiffuse.assign(diffuseBefore.add(diffuse));
 
     if (packed) {
@@ -746,7 +780,7 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
       const alignment = normalView.dot(half).clamp(0, 1);
       const spread = alignment.pow(mix(float(14), float(6), specularAreaNode));
       const visibility = smoothstep(0.08, 0.5, packed.visibility);
-      const sheen = spread.mul(visibility).mul(packed.hair).mul(0.17);
+      const sheen = spread.mul(visibility).mul(packed.hair).mul(lighting.studioShading.mul(0.12).add(0.17));
       reflectedLight.directSpecular.addAssign(lightColor.mul(diffuseColor.rgb).mul(sheen));
     }
   }
@@ -936,6 +970,7 @@ export function copyGameMaterialTextures(source, target) {
     next.enabledNode.value = binding.enabledNode.value;
   }
   to.normalScaleNode.value.copy(from.normalScaleNode.value);
+  to.studioRoughness.value = from.studioRoughness.value;
   if (to.packed && from.packed) to.packed.flags.value.copy(from.packed.flags.value);
 }
 
@@ -968,6 +1003,7 @@ export function configureGameMaterial(material, profile, options = {}) {
     blend: normalizeBlend(options.blend, hasUv),
     bindings: createBindings(hasUv),
     normalScaleNode: uniform(new Vector2(1, -1)),
+    studioRoughness: uniform(studioRoughness({})),
     bodySpecularPowerNode: uniform(numericOr(profile?.body_specular_power, 1.0)),
     bodyToonSpecularCutoffNode: uniform(numericOr(profile?.body_toon_specular_cutoff, 0.1)),
     bodySpecularMaskCutoffNode: uniform(numericOr(profile?.body_specular_mask_cutoff, 0.5)),
@@ -1053,6 +1089,12 @@ export function configureGameMaterial(material, profile, options = {}) {
   }
   material.userData.gameMaterial = state;
   setStableMaterialNodes(material, state, options.fallbackColor ?? material.color);
+  // Keep the user's Glossy setting when it is already smoother.
+  const surface = material.metalnessNode
+    ? mix(state.studioRoughness, float(0.26), material.metalnessNode)
+    : state.studioRoughness;
+  const roughness = TSL.materialRoughness;
+  material.roughnessNode = mix(roughness, min(roughness, surface), lighting.studioShading);
   return material;
 }
 
@@ -1069,7 +1111,9 @@ function updateBinding(binding, value, enabled = !!value) {
 export function updateGameMaterialTextures(mesh, maps = {}, options = {}) {
   const state = mesh.material?.userData?.gameMaterial;
   if (!state) return false;
-  let changed = false;
+  const roughness = studioRoughness(mesh.userData);
+  let changed = state.studioRoughness.value !== roughness;
+  state.studioRoughness.value = roughness;
   for (const [role, binding] of Object.entries(state.bindings)) {
     if (!Object.hasOwn(maps, role)) continue;
     const value = maps[role];

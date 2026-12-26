@@ -98,14 +98,14 @@ class PackageModPreview:
         """The viewer payload for a package mod folder, or None when it is an ordinary mod folder."""
         found = self.detect(folder_path)
         return None if found is None else self._load(
-            *found, disabled_ini=disabled_ini, character=character, progressive=progressive)
+            *found, character=character, progressive=progressive)
 
     def load_character(self, folder_path, character, disabled_ini=False, *, progressive=False):
         """Show another character of an open package mod."""
         payload = self.load_if_package(folder_path, disabled_ini, character, progressive=progressive)
         return {"error": "This folder is not a package mod."} if payload is None else payload
 
-    def _load(self, source, profile, *, disabled_ini, character, progressive):
+    def _load(self, source, profile, *, character, progressive):
         cancel, generation = self._begin()
         if self._announce is not None:
             self._announce()
@@ -115,11 +115,11 @@ class PackageModPreview:
 
         try:
             if profile is None:
-                plan = replace(standalone.plan_for(source, disabled_ini), staging=source)
+                plan = replace(standalone.plan_for(source), staging=source)
                 built = standalone.Preview(source).build(plan, character, cancel)
             else:
                 spec = profile.asset.package_mods
-                index = package_modules.resolve(profile.id, "package_index").index(source, spec, disabled_ini)
+                index = package_modules.resolve(profile.id, "package_index").index(source, spec)
                 plan = package_modules.resolve(profile.id, "asset_link").link(index, profile.id)
                 if not plan.characters:
                     raise ValueError(f"These containers replace no {profile.label} character packages.")

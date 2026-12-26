@@ -25,6 +25,13 @@ MAX_DEPTH = 32
 MAX_SETTLE = 16
 
 
+def preview_globals(names, assume):
+    """Enable missing namespaced inputs without overwriting known variants."""
+    for var in names:
+        if var.startswith("\\"):
+            assume.setdefault(var, 1.0)
+
+
 class Abort(Exception):
     """The simulation cannot decide this question; the caller falls back."""
 
@@ -73,10 +80,13 @@ class Machine:
     def _preview_condition(self, text):
         """Preview an active mod, keeping known sibling and variant values."""
         compiled = self.expression(text)
-        for var in compiled.reads:
-            if var.startswith("\\"):
-                self.assume.setdefault(var, 1.0)
+        preview_globals(compiled.reads, self.assume)
         return compiled
+
+    def compile_action(self, lines):
+        nodes = parse_block(lines, "commandlist")
+        self._prepare(nodes)
+        return nodes
 
     def _prepare(self, nodes):
         for n in nodes:

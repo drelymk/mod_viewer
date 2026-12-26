@@ -155,8 +155,8 @@ class BaseArchiveClient(runtime.Client):
     def command(self):
         return [str(self.executable), "--game", "archive", "--root", str(self.root), "--work", str(self.work)]
 
-    def texture(self, package, destination):
-        return self._export_texture(package, destination, "base")
+    def texture(self, package, destination, *, reference=None):
+        return self._export_texture(package, destination, "base", reference)
 
     def preview_mesh(self, package, *, materials=()):
         """Consume the helper's single-use buffer before the next command."""

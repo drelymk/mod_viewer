@@ -24,7 +24,7 @@ def test_every_listed_module_is_implemented_and_every_profile_resolves():
         for slot in game_modules.LOAD_MOD_SLOTS:
             module = load_modules.resolve(game, slot)
             expected = ("xxmi_simulation" if slot == "toggle_discovery"
-                        and game in {"genshin", "hsr", "zzz"} else defaults[slot])
+                        and game in {"genshin", "hsr", "wuwa", "zzz"} else defaults[slot])
             assert module is load_modules._registry[slot][expected]
     assert tuple(defaults) == game_modules.LOAD_MOD_SLOTS
 

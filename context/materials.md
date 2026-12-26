@@ -7,7 +7,10 @@
   component names or filenames never activate specialized semantics.
 - Character lighting is viewer-wide. Share uniforms across current and future
   materials. Keep defaults and slider limits in `mesh/character-lighting.js`.
-  Warmth affects direct and indirect diffuse lighting only. Preserve highlights,
+  Warmth affects diffuse lighting only. Zero Studio shading restores the original
+  lighting. Studio shading varies roughness by reliable or overridden kind (part of
+  sharing), existing metalness and Glossy. Reuse the key shadow for indirect
+  contact and keep verified AO indirect. Preserve authored highlight gates,
   emission, diagnostic views and the environment.
   Only emission bloom needs a viewport postprocessing pass.
   Character fill follows the camera in view space and enters indirect irradiance

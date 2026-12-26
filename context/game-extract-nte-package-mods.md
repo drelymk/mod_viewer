@@ -19,13 +19,14 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
 - For INI-free folders with only invalid or incomplete IoStore pairs, report the package failure before INI fallback.
   Skip seed tables from v4, overflow tables from v5 and per-entry patch flags on patch containers from v11.
 - `read_toc` walks the fixed layout (header, chunk tables, directory index); it never searches bytes and is bounded (16 MiB,
-  1,000,000 entries, 1,024-byte names). Disabled containers load only with the disabled-INI action (`include_disabled`).
-- Two enabled containers replacing one package are an error naming both. Legacy `.pak` content beyond a stub is ignored
+  1,000,000 entries, 1,024-byte names). The `.pak.disabled` suffix records manager status only.
+  Preview every discovered IoStore pair through the same pipeline regardless of the INI action.
+- Two previewed containers replacing one package are an error naming both. Legacy `.pak` content beyond a stub is ignored
   (`pak_content_ignored`), as are files outside the content root.
 - A directory index only labels a package; the game loads it by package id (CityHash64 of the lowercase UTF-16
   `/Game/...` name, `core.package_mods.package_id`), which `read_toc` reads from each chunk. Relabel a package below any
   folder above a player root, nearest first down to the content root (`Characters/<id>/` or `<id>/` for
-  `Characters/Player/<id>/`), only when the relabeled name hashes to its id
+  `Characters/Player/<id>/`), or below a retained suffix of the root (`Player/<id>/`), only when the relabeled name hashes to its id
   (`extraction_source._proven_paths`). The standalone mount receives those pairs as `relabels`, and the helper re-verifies
   every hash before serving the package under its proven path.
 
@@ -37,12 +38,13 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
   and material bindings from each component's `unreal.material` and `unreal.textures` (parameter to full
   virtual package path). Verify IoStore package and export identity for new metadata. Only legacy Assets
   may use a unique export or section range. Prefer a mounted material override, then a mod replacement
-  of the original base color package, then the Asset DDS. Match enabled packages by full path only.
+  of the original base color package, then the Asset DDS. Match packages by full path only.
   Keep replacements authoritative, leave missing dependencies absent and keep readable geometry visible.
   The extraction report's mesh and companion list can nominate a skeleton for named-joint library proof.
   Compare the mesh package with the Asset's recorded one case-insensitively. A mod section with no material
   import and an empty slot takes the one original material its `MaterialSlotName` names.
-- Without a matching profile, try only discovered, enabled standalone pak files and validated IoStore pairs.
+- Without a matching profile, try only discovered standalone pak files and validated IoStore pairs.
+  For a standalone .pak.disabled file, stage the mount privately under the worker root with native extensions.
   Mount an explicit file list without game keys, require one project Content root, and offer proven mesh package
   paths as choices. Never accept a browser-supplied path as a package or guess a game or animation library.
 

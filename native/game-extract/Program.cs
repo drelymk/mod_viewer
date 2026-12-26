@@ -404,7 +404,8 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         if (kind == "texture")
         {
             if (operation != "export") throw new InvalidDataException();
-            return await ExportTexture(await Tier((string?)request["tier"]), Contract.Package((string?)request["path"]), destination);
+            return await ExportTexture(await Tier((string?)request["tier"]), Contract.Package((string?)request["path"]), destination,
+                (int?)request["exportIndex"], (string?)request["exportName"]);
         }
         var paths = operation == "batch" ? request["paths"]?.ToObject<string[]>() : [(string?)request["path"] ?? ""];
         if (paths is null || paths.Length is < 1 or > 500) throw new InvalidDataException();
@@ -467,11 +468,18 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
     }
 
     // The stored top mip of one Texture2D, unchanged: no image decoding or conversion.
-    private async Task<object> ExportTexture(DefaultFileProvider source, string path, string destination)
+    private async Task<object> ExportTexture(DefaultFileProvider source, string path, string destination, int? exportIndex, string? exportName)
     {
-        var textures = Load(source, path).ExportsLazy.Select(export => export.Value).OfType<UTexture2D>().ToArray();
-        if (textures.Length != 1 || textures[0].PlatformData?.Mips is not { Length: > 0 } mips) throw new InvalidDataException();
+        var exports = Load(source, path).ExportsLazy;
+        // ObjectPath indexes the entire export table, including non-texture exports.
+        var candidates = exportIndex is int index
+            ? exports.Where((_, i) => i == index)
+            : exports.AsEnumerable();
+        var textures = candidates.Select(export => export.Value).OfType<UTexture2D>()
+            .Where(item => exportName is null || item.Name == exportName).Take(2).ToArray();
+        if (textures.Length != 1) return new { textureError = textures.Length == 0 ? "missing" : "ambiguous" };
         var texture = textures[0];
+        if (texture.PlatformData?.Mips is not { Length: > 0 } mips) throw new InvalidDataException();
         Contract.Segment(texture.Name);
         var mip = texture.GetFirstMip();
         // A missing top level (streamed elsewhere) is never replaced by a smaller one.

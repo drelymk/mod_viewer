@@ -6,6 +6,7 @@ instance's parent chain; the scalar and texture parameters come from the instanc
 """
 
 import hashlib
+import re
 
 
 MAX_MATERIAL_DEPTH = 4
@@ -98,7 +99,7 @@ class MaterialReader:
             return self._cache[package]
         folder = self._work / "materials" / hashlib.sha256(package.encode("utf-8")).hexdigest()[:12]
         rows = self._rows(package, folder)
-        params, opacity = {}, None
+        params, references, opacity = {}, {}, None
         for row in rows:
             for entry in properties(row).get("ScalarParameterValues") or []:
                 if isinstance(entry, dict) and (entry.get("ParameterInfo") or {}).get("Name") == self._opacity_scalar:
@@ -107,9 +108,14 @@ class MaterialReader:
                 if not isinstance(entry, dict):
                     continue
                 name = (entry.get("ParameterInfo") or {}).get("Name")
-                value = package_name((entry.get("ParameterValue") or {}).get("ObjectPath"))
+                ref = entry.get("ParameterValue") or {}
+                path = ref.get("ObjectPath")
+                value = package_name(path)
                 if isinstance(name, str) and value:
                     params[name] = value
+                    index = re.search(r"\.([0-9]{1,9})'?$", path)
+                    obj = re.fullmatch(r"Texture2D'([^']+)'", str(ref.get("ObjectName")))
+                    references[name] = (int(index[1]) if index else None, obj[1] if obj else None)
         clip = clip_value(overrides(instance(rows)).get("OpacityMaskClipValue"))
         blend, switch, current = None, None, rows
         for _ in range(MAX_MATERIAL_DEPTH):
@@ -127,6 +133,6 @@ class MaterialReader:
             if not parent:
                 break
             current = self._rows(parent, folder)
-        facts = dict(blend=blend or OPAQUE_BLEND, clip=clip, params=params, opacity=opacity, switch=switch)
+        facts = dict(blend=blend or OPAQUE_BLEND, clip=clip, params=params, references=references, opacity=opacity, switch=switch)
         self._cache[package] = facts
         return facts

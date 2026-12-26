@@ -96,7 +96,8 @@
   to a role in that component/range's metadata; only those authored records bypass
   filename membership. Native TextureUsage slots stay candidate evidence; a
   labelled diffuse hash may establish its component's slot for unambiguous
-  bindings; conflicting untracked routes stay manual.
+  bindings. Replay numeric writes before role promotion, preserving manual
+  candidates even when no runtime branch is proven.
 - A texture-map (non-diffuse) hash that several of the mod's exact Asset components
   carry (native hashes can collapse across components) cannot attribute a hash
   replacement alone: it then applies only to the component its file name proves
@@ -118,7 +119,12 @@
 - For every Asset format, a primary-pass row (`TextureSlotNN`) carrying the
   Diffuse role proves the slot when the exact draw's metadata gives one unique
   diffuse slot. Variant and extra rows never prove a slot. TextureUsage mixes
-  every pass and stays diagnostics and candidate hashes.
+  every pass and never proves roles. For GPU guards, intersect its shader
+  pairs across matching primary slot/hash rows of that exact component.
+  If no primary shader matches an INI filter and the diffuse is untouched,
+  follow its unique labelled hash across separately replayed, shader-matched
+  passes only when they agree on the replacement. An unchanged numeric write
+  cannot establish a role. Read DDS headers only when a format guard needs them.
 - Filename associations give choices, never roles. Selection (semantic, slot,
   conditional) runs once per draw in authored order, keeping no-mod-diffuse Asset
   eligibility and game-specific normal transport. Asset defaults pick unique files

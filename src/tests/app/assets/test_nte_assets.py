@@ -309,7 +309,8 @@ def test_list_characters_across_player_roots(tmp_path):
         nte_assets.build_asset(client, "twice", tmp_path / "asset", threading.Event())
 
 
-def test_extracted_packages_drive_offline_replacements(tmp_path, monkeypatch):
+@pytest.mark.parametrize("disabled", [False, True])
+def test_extracted_packages_drive_offline_replacements(tmp_path, monkeypatch, disabled):
     from app.assets.game_extract import package_preview
     from app.assets.game_extract.package_original import Original
     from app.mods.package_modules import extraction_source
@@ -336,8 +337,9 @@ def test_extracted_packages_drive_offline_replacements(tmp_path, monkeypatch):
             return dict(_mesh(), material_imports=[name if name in materials else None for name in imports])
 
     def load(packages):
-        container = PackageContainer("bundle", None, None, True, packages)
-        plan = extraction_source.ExtractionSourceLink().link(PackageSet((container,), ()), "nte")
+        container = PackageContainer("bundle", None, None, not disabled, packages)
+        indexed = PackageSet((container,), ())
+        plan = extraction_source.ExtractionSourceLink().link(indexed, "nte")
         linked = plan.characters[0].asset
         assert linked
         original = Original(linked, "nte", cancel)

@@ -282,6 +282,7 @@ export default {
   'render.shadowTint': 'Оттенок теней',
   'render.diffuseWrap': 'Обволакивающий свет',
   'render.highlightCompression': 'Сжатие бликов',
+  'render.studioShading': 'Студийное затенение',
   'render.selfShadow': 'Сила собственных теней',
   'render.emissionBloom': 'Свечение эмиссии: {state}',
   'render.bloomUnavailable': 'Свечение эмиссии недоступно: GlowMap не найден',

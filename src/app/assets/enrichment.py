@@ -13,6 +13,8 @@ from core.ini.parser import (TextureOverrideIndex, _condition_difference,
 from core.ini.dnf import DNF_TRUE, dnf_and, dnf_or
 from core.textures import split_texture_key
 from core.textures.dhash import match_filter
+from core.textures.dds import inspect_dds, inspect_dds_header
+from core.ini.simulation.textures import replay_slots
 
 from . import paths as asset_paths
 from . import textures as asset_textures
@@ -257,6 +259,80 @@ def _component_slot_evidence(binding, cache):
         if parsed:
             result[int(match.group(1))] = parsed
     return result
+
+
+def _primary_inputs(evidence, slots, file_format):
+    """Associate shader pairs with the primary pass by exact slot/hash agreement."""
+    primary = {}
+    for item in evidence:
+        if item.slot is not None and item.texture_hash:
+            primary.setdefault(item.slot, set()).add(item.texture_hash.lower())
+    pairs = None
+    for slot, hashes in primary.items():
+        if not slots.get(slot):
+            continue
+        matches = {(row["vs_hash"], row["ps_hash"]) for row in slots[slot]
+                   if row["texture_hash"] in hashes}
+        pairs = matches if pairs is None else pairs & matches
+    shaders = {stage: {pair[index] for pair in pairs or ()}
+               for index, stage in enumerate(("vs", "ps"))}
+    textures = {}
+    for slot, hashes in primary.items():
+        formats = {file_format(item.file) if file_format and item.file else None
+                   for item in evidence if item.slot == slot}
+        textures[slot] = hashes, next(iter(formats)) if len(formats) == 1 else None
+    return shaders, textures
+
+
+def _replay_texture_slots(bindings, trace, evidence, slots, exists, file_format):
+    """Prefer the primary pass. Other captured passes can relocate its labelled diffuse."""
+    shaders, textures = _primary_inputs(evidence, slots, file_format if trace.formats else None)
+
+    def replay(stages, inputs):
+        return replay_slots(bindings, stages, inputs, exists,
+                            lambda name: file_format(name, mod=True))
+
+    primary = replay(shaders, textures)
+    diffuse = {(item.slot, item.texture_hash) for item in evidence
+               if item.role == "diffuse" and item.slot is not None and item.texture_hash}
+    if len(diffuse) != 1 or not all(shaders.values()):
+        return primary
+    target, texture_hash = diffuse.pop()
+    if (any(item.slot == target for item in primary)
+            or any(trace.matches_shader(values) for values in shaders.values())):
+        return primary
+
+    # TextureUsage mixes passes. Never combine slots across shader pairs or
+    # infer a role from a slot number. Only follow the exact labelled hash.
+    passes = {}
+    for slot, rows in slots.items():
+        for row in rows:
+            pair = row["vs_hash"], row["ps_hash"]
+            passes.setdefault(pair, {}).setdefault(slot, set()).add(row["texture_hash"])
+    formats = {next(iter(hashes)): fmt for hashes, fmt in textures.values()
+               if len(hashes) == 1 and fmt}
+    agreed = None
+    for pair, layout in passes.items():
+        matches = [slot for slot, hashes in layout.items() if texture_hash in hashes]
+        if not matches or not trace.matches_shader(pair):
+            continue
+        if len(matches) != 1 or len(layout[matches[0]]) != 1:
+            return primary
+        slot = matches[0]
+        if not any(item.slot == slot for item in bindings):
+            return primary
+        inputs = {n: (hashes, formats.get(next(iter(hashes))) if len(hashes) == 1 else None)
+                  for n, hashes in layout.items()}
+        result = replay({"vs": {pair[0]}, "ps": {pair[1]}}, inputs)
+        # An unconditional write already present on the primary pass is
+        # not evidence that this mod targets a different pass.
+        writes = [replace(item, slot=target) for item in result
+                  if item.slot == slot and item not in primary]
+        if (not writes or any(item.role_hint not in (None, "diffuse") for item in writes)
+                or (agreed is not None and writes != agreed)):
+            return primary
+        agreed = writes
+    return primary + (agreed or [])
 
 
 def _has_mod_texture(draw, role):
@@ -540,8 +616,7 @@ def _apply_slot_hashes(draw, evidence, declarations=(), geometry_hash=None,
     by_hash = {}
     for item in evidence:
         by_hash.setdefault(item.texture_hash, []).append(item)
-    # Only the Metadata names the primary pass's diffuse slot; TextureUsage mixes
-    # every captured pass and is diagnostics only.
+    # Only Metadata names the primary diffuse slot. Replay projects onto it.
     diffuse_slots = {item.slot for item in evidence
                      if item.role == "diffuse" and item.slot is not None}
     diffuse_slot = next(iter(diffuse_slots)) if len(diffuse_slots) == 1 else None
@@ -597,6 +672,9 @@ def _apply_slot_hashes(draw, evidence, declarations=(), geometry_hash=None,
         if _has_mod_texture(draw, role):
             continue
         conditions = binding.dnf
+        if (binding.replay and draw.conditions and conditions
+                and _condition_difference(draw.conditions, conditions) is None):
+            conditions = []
         if draw.conditions and conditions and not any(
                 _condition_group_is_consistent([*left, *right])
                 for left in draw.conditions for right in conditions):
@@ -752,6 +830,25 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
         path = registry.resolve(filename)
         return bool(path) and registry.key(path) is not None
 
+    formats = {}
+
+    def file_format(filename, mod=False):
+        key = (filename, mod)
+        if key not in formats:
+            path = registry.resolve(filename) if mod and registry else filename
+            info = None
+            if mod and registry is None:
+                return None
+            if path and mod and source is not None:
+                try:
+                    info = inspect_dds_header(source.read_prefix(path, 148))
+                except (OSError, ValueError):
+                    pass
+            elif path:
+                info = inspect_dds(path)
+            formats[key] = getattr(info, "format", None)
+        return formats[key]
+
     names = {id(group): asset_textures.component_texture_name(
         group, component_metadata=component_metadata)
              for group in groups}
@@ -815,10 +912,12 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
             group, records, inventory, filename_matches, asset_names,
             [index, *texture_indexes])
         for draw, binding, evidence, slots in records:
+            trace = next((item.replay[0] for item in draw.slot_textures if item.replay), None)
             located_evidence = []
             for item in evidence:
                 cache_key = (id(group), binding, item)
-                if item.role and cache_key not in original_files:
+                needs_file = item.role or (trace and trace.formats and item.slot is not None)
+                if needs_file and cache_key not in original_files:
                     original_files[cache_key] = _locate_texture(
                         binding, item, group["texture_candidates"])
                 located_evidence.append(replace(item, file=original_files.get(cache_key)))
@@ -840,6 +939,21 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
                     draw.texture_provenance.pop(role)
             draw.asset_texture_defaults.clear()
 
+            effective_slots = draw.slot_textures
+            if trace:
+                # Slot-derived rules were provisionally promoted before the
+                # primary pass was known. Rebuild them from the replayed writes.
+                for role, provenance in list(draw.texture_provenance.items()):
+                    if provenance in ("mod_slot_semantic", "mod_slot_legacy") and any(
+                            item.role_hint == role and item.replay for item in draw.slot_textures):
+                        draw.set_texture_default(role, None)
+                        draw.set_texture_variants(role, [])
+                        draw.texture_hashes.pop(role, None)
+                        draw.texture_provenance.pop(role)
+                        if role == "diffuse":
+                            draw.texture_assignments = []
+                effective_slots = _replay_texture_slots(
+                    draw.slot_textures, trace, evidence, slots, mod_file_exists, file_format)
             _drop_missing_mod_textures(draw, mod_file_exists)
 
             role_hint_evidence = []
@@ -879,7 +993,7 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
 
             # Explicit semantic slot hints remain authoritative without
             # inspecting replacement image pixels.
-            for item in draw.slot_textures:
+            for item in effective_slots:
                 if item.role_hint:
                     role_hint_evidence.extend(
                         TextureSemanticEvidence(
@@ -900,7 +1014,7 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
                 filter_slots, filter_evidence = _filter_slot_bindings(draw, evidence)
                 draw.asset_slot_evidence.extend(filter_evidence)
             _apply_slot_hashes(draw, evidence + role_hint_evidence, declarations,
-                               binding.geometry_hash, [*draw.slot_textures, *filter_slots])
+                               binding.geometry_hash, [*effective_slots, *filter_slots])
             _apply_hash_replacements(draw, all_evidence, index, allowed)
             _clear_null_texture_assignments(draw)
             # Use the existing Asset defaults only in states with no applicable

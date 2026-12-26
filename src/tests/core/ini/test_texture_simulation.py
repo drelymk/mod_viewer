@@ -1,0 +1,62 @@
+"""GPU predicates and user controls share the same per-draw slot history."""
+
+from dataclasses import replace
+
+from core.ini.draw_scan import _scan_sections_for_draws
+from core.ini.simulation.textures import replay_slots
+
+
+def test_shader_and_texture_guards_replay_at_each_draw():
+    sections = {
+        "ShaderOverrideMain": ["hash = 0123456789abcdef", "filter_index = 7"],
+        "TextureOverrideColor": ["hash = abcdef01", "filter_index = 9"],
+        "TextureOverrideMesh": [
+            "hash = 11111111",
+            "$saved = ps-t2",
+            "local $layout = ps-t2->Format == DXGI_FORMAT_BC7_UNORM_SRGB",
+            "if $layout && $saved == 9",
+            "ps-t2 = ref ResourceBase",
+            "endif",
+            "ResourceSaved = ref ps-t2",
+            "run = SnapshotInitialTextures",
+            "run = CommandListSelect",
+            "drawindexed = 3,0,0",
+            "run = RestoreInitialTextures",
+            "ps-t2 = ref ResourceAbsent unless_null",
+            "drawindexed = 3,3,0",
+            "if ps-t2->Format == DXGI_FORMAT_BC3_UNORM",
+            "ps-t2 = ResourceLast",
+            "endif",
+            "drawindexed = 3,6,0",
+            "ps-t2 = ref ResourceSaved",
+            "drawindexed = 3,9,0",
+        ],
+        "CommandListSelect": [
+            "if ps == 7 && $mode == 1",
+            "ps-t2 = ResourceChoice",
+            "elif ps == 7",
+            "ps-t2 = ResourceOther",
+            "else",
+            "ps-t2 = ResourceWrong",
+            "endif",
+        ],
+    }
+    draws = _scan_sections_for_draws(
+        sections, gating_vars={"mode"}, var_prefix="part.")["TextureOverrideMesh"]["draws"]
+
+    def replay(draw, shaders):
+        items = [replace(item, file=item.resource) for item in draw.slot_textures]
+        return replay_slots(items, {"ps": shaders}, {2: ({"abcdef01"}, "bc7_srgb")},
+                            lambda name: name != "ResourceAbsent", lambda _: "bc3_unorm")
+
+    primary = {"0123456789abcdef"}
+    choices, restored, final, copied = [replay(draw, primary) for draw in draws]
+    assert [(item.resource, item.conditions) for item in choices] == [
+        ("ResourceChoice", ((("part.mode", "1", False),),)),
+        ("ResourceOther", ((("part.mode", "1", True),),)),
+    ]
+    assert [item.resource for item in restored] == ["ResourceBase"]
+    assert [item.resource for item in final] == ["ResourceLast"]
+    assert copied == restored
+    assert [item.resource for item in replay(draws[0], {"fedcba9876543210"})] == ["ResourceWrong"]
+    assert not replay(draws[0], primary | {"fedcba9876543210"})

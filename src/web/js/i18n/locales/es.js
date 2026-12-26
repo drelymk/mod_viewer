@@ -284,6 +284,7 @@ export default {
   'render.shadowTint': 'Tinte de sombras',
   'render.diffuseWrap': 'Luz envolvente',
   'render.highlightCompression': 'Compresión de brillos',
+  'render.studioShading': 'Sombreado de estudio',
   'render.selfShadow': 'Sombras propias',
   'render.emissionBloom': 'Bloom de emisión: {state}',
   'render.bloomUnavailable': 'Bloom de emisión no disponible: no se detectó GlowMap',

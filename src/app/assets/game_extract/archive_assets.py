@@ -165,18 +165,30 @@ class AssetState:
             raise ValueError("The game metadata is incomplete.")
         return rows
 
-    def texture(self, package):
-        """The decoded top mip of one texture (cached); raises ValueError with a portable reason."""
-        if package not in self.textures:
+    def texture_key(self, material, package):
+        from .archive_runtime import Client
+
+        if package and isinstance(self.client, Client):
+            reference = self.reader.facts(material)["references"].get(self.base_color)
+            if reference and reference != (None, None):
+                return package, reference
+        return package, None
+
+    def texture(self, package, reference=None):
+        """Cache each material-selected export separately, including failures."""
+        key = package, reference
+        if key not in self.textures:
             check_cancelled(self.cancel)
             try:
-                file, info = self.client.texture(package, self.work / "tex" / hashlib.sha256(package.encode("utf-8")).hexdigest()[:12])
-                self.textures[package] = dict(info, data=Path(file).read_bytes())
+                folder = self.work / "tex" / hashlib.sha256(repr(key).encode("utf-8")).hexdigest()[:12]
+                selector = {} if reference is None else dict(reference=reference)
+                file, info = self.client.texture(package, folder, **selector)
+                self.textures[key] = dict(info, data=Path(file).read_bytes())
             except ExtractionCancelled:
                 raise
             except ValueError as error:
-                self.textures[package] = str(error)
-        entry = self.textures[package]
+                self.textures[key] = str(error)
+        entry = self.textures[key]
         if isinstance(entry, str):
             raise ValueError(entry)
         return entry
@@ -208,7 +220,7 @@ def _sections(state, package, mesh, metadata, *, partial=False):
         reason, texture = None, None
         try:
             if facts["blend"] == MASKED_BLEND and base:
-                texture = state.texture(base)
+                texture = state.texture(*state.texture_key(material, base))
             reason = skip_reason(facts["blend"], facts["clip"], texture)
         except ExtractionCancelled:
             raise
@@ -239,23 +251,23 @@ def _write_object(state, package, payload):
         if len(palette) > MAX_PALETTE:
             raise ValueError("A game mesh part uses more bones than one component can hold.")
         slots = {bone: number for number, bone in enumerate(palette)}
-        parts.append(dict(ordinal=ordinal, count=count, native=native, material=material, base=base, mode=mode, opacity=opacity,
+        parts.append(dict(ordinal=ordinal, count=count, native=native, material=material, base=state.texture_key(material, base), mode=mode, opacity=opacity,
                           vb=_vertex_buffer(mesh, native, slots),
                           ib=struct.pack(f"<{count}I", *(local[index] for index in indices))))
     # One file per texture per object, named by the ordinals of the components that reference it.
     users = {}
     for part in parts:
-        if part["base"]:
+        if part["base"][0]:
             users.setdefault(part["base"], []).append(part["ordinal"])
     textures = {}
     for texture_package, ordinals in users.items():
         try:
-            info = state.texture(texture_package)
+            info = state.texture(*texture_package)
             dds = _dds(info, info["srgb"])
         except ExtractionCancelled:
             raise
         except ValueError as error:
-            state.texture_warnings.append(dict(texture=texture_package, reason=str(error)))
+            state.texture_warnings.append(dict(texture=texture_package[0], reason=str(error)))
             continue
         digest = hashlib.sha256(info["data"]).hexdigest()[:8]
         name = "Components-" + "-".join(map(str, ordinals)) + f" t={digest}.dds"

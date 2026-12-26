@@ -29,7 +29,6 @@ class Discovery:
     containers: tuple
     warnings: tuple
     has_ini: bool = False
-    disabled: int = 0  # containers left out because their pak is switched off
     standalone: tuple = ()  # pak files without an IoStore companion
 
 
@@ -59,7 +58,7 @@ def _walk(root):
         yield directory, files
 
 
-def find_containers(source, include_disabled=False):
+def find_containers(source):
     """List the containers of a directory source; ``ValueError`` for an archive source.
 
     A folder holding any ``.ini`` is a normal mod: ``has_ini`` is set and nothing is listed.
@@ -67,7 +66,7 @@ def find_containers(source, include_disabled=False):
     if not isinstance(source, DirectoryModSource):
         raise ValueError("Stage archives before filesystem container discovery.")
     standalone = []
-    containers, warnings, seen, disabled = [], [], set(), 0
+    containers, warnings, seen = [], [], set()
     for directory, files in _walk(source.root):
         if any(name.lower().endswith(".ini") for name in files):
             return Discovery((), (), has_ini=True)
@@ -75,8 +74,9 @@ def find_containers(source, include_disabled=False):
         for name in files:
             if name.lower().endswith(".ucas") and name[:-5].lower() + ".utoc" not in lowered:
                 warnings.append({"code": "missing_utoc", "name": name})
-            if name.lower().endswith(".pak") and name[:-4].lower() + ".utoc" not in lowered:
-                if name[:-4].lower() + ".ucas" in lowered and (directory / name).stat().st_size <= STUB_PAK_BYTES:
+            pak_name = name.lower().removesuffix(".disabled")
+            if pak_name.endswith(".pak") and pak_name[:-4] + ".utoc" not in lowered:
+                if pak_name[:-4] + ".ucas" in lowered and (directory / name).stat().st_size <= STUB_PAK_BYTES:
                     continue
                 standalone.append(directory / name)
                 if len(standalone) > MAX_CONTAINERS:
@@ -91,9 +91,6 @@ def find_containers(source, include_disabled=False):
             pak = lowered.get(stem.lower() + ".pak")
             disabled_pak = lowered.get(stem.lower() + ".pak.disabled")
             enabled = pak is not None or disabled_pak is None
-            if not enabled and not include_disabled:
-                disabled += 1
-                continue
             stub = pak or disabled_pak
             if stub and (directory / stub).stat().st_size > STUB_PAK_BYTES:
                 warnings.append({"code": "pak_content_ignored", "name": name})
@@ -104,4 +101,4 @@ def find_containers(source, include_disabled=False):
             containers.append(Container(name, directory / name, directory / cas, enabled))
             if len(containers) > MAX_CONTAINERS:
                 raise ValueError("This folder holds too many package containers.")
-    return Discovery(tuple(containers), tuple(warnings), disabled=disabled, standalone=tuple(standalone))
+    return Discovery(tuple(containers), tuple(warnings), standalone=tuple(standalone))

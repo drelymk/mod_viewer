@@ -9,7 +9,7 @@ bridge asks ``resolve(game, slot)`` for the module the game's profile selects.
 Slot contracts (every module of a slot implements the same methods):
 
 - ``package_index``: ``detect(source, spec)`` returns whether a directory source
-  holds this game's containers; ``index(source, spec, include_disabled)`` returns
+  holds this game's containers; ``index(source, spec)`` returns
   a ``PackageSet`` (containers, the packages they replace, warnings).
 - ``asset_link``: ``link(package_set, game)`` returns a ``LinkPlan``: the
   characters whose packages the mod replaces and the extracted Asset linked to
