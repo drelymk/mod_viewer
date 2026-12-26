@@ -222,26 +222,9 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             overlays.Add(reader);
             if (reader.IsEncrypted || !reader.HasDirectoryIndex) throw new InvalidDataException();
             reader.Mount(StringComparer.OrdinalIgnoreCase);
-            var (files, ids) = ProvenPaths(mounted, reader);
-            mounted.Files.AddFiles(files, TopReadOrder + index, ids);
+            mounted.Files.AddFiles(reader.Files, TopReadOrder + index, reader.PackageIdIndex);
         }
         if (overlay.Length > 0) PreferPatchedPackages(mounted);
-    }
-
-    // A directory index only labels a package; the game loads it by id. A mod packed under another folder than the
-    // package it replaces (Characters/<id>/ for Characters/Player/<id>/) is relabeled with the path of the game's own
-    // package of the same id, so path lookups reach the replacement as they would for the game. Only an id match counts.
-    private static (IReadOnlyDictionary<string, GameFile>, Dictionary<FPackageId, GameFile>) ProvenPaths(
-        DefaultFileProvider mounted, IoStoreReader reader)
-    {
-        var stems = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var file in reader.Files.Values)
-            if (file is FIoStoreEntry { IsPackageData: true, IsOptionalPackage: false } entry
-                && mounted.FilesById.TryGetValue(entry.ChunkId.AsPackageId(), out var original)
-                && original.IsUePackage
-                && !string.Equals(original.PathWithoutExtension, entry.PathWithoutExtension, StringComparison.OrdinalIgnoreCase))
-                stems[entry.PathWithoutExtension] = original.PathWithoutExtension;
-        return Relabeled(reader, stems);
     }
 
     private static (IReadOnlyDictionary<string, GameFile>, Dictionary<FPackageId, GameFile>) Relabeled(
@@ -267,8 +250,8 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         return (files, byId);
     }
 
-    // A standalone mod has no game to compare with, so the caller names the packages to relabel. Each new label
-    // must hash to the package's own id, which is what proves the mod replaces that package.
+    // A directory index only labels a package; the game loads it by id. The caller names the packages to serve under
+    // another path, and each new label must hash to the package's own id, which proves the mod replaces that package.
     private void Relabel(DefaultFileProvider mounted)
     {
         var stems = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
