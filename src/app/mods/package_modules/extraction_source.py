@@ -115,12 +115,22 @@ def _name_id(package):
     return package_id("/Game/" + package[len(VIRTUAL_PREFIX):])
 
 
+def _root_ancestors(root):
+    """The folders above ``root`` down to the content root, nearest first."""
+    ancestors = []
+    parent = root.rpartition("/")[0]
+    while len(parent) + 1 >= len(VIRTUAL_PREFIX) and parent.casefold().startswith(VIRTUAL_PREFIX[:-1].casefold()):
+        ancestors.append(parent)
+        parent = parent.rpartition("/")[0]
+    return ancestors
+
+
 def _proven_paths(package_set, roots):
     """Relabel packages whose id proves they replace a package below a player root.
 
     A container's directory index only labels its packages; the game loads them by id. A mod packed
-    without the root folder (``Characters/<id>/...``) still replaces ``Characters/Player/<id>/...``,
-    and only a matching id says so.
+    without some of the root's folders (``Characters/<id>/...`` or just ``<id>/...``) still replaces
+    ``Characters/Player/<id>/...``, and only a matching id says so.
     """
     containers = []
     for container in package_set.containers:
@@ -130,14 +140,15 @@ def _proven_paths(package_set, roots):
             if identity is None or identity == _name_id(package):
                 continue
             folded = package.casefold()
-            for root in roots:
-                parent = root.rpartition("/")[0]
-                if folded.startswith(parent.casefold() + "/") and not folded.startswith(root.casefold() + "/"):
-                    candidate = root + package[len(parent):]
-                    if _name_id(candidate) == identity:
-                        packages[position] = candidate
-                        relabels.append((package, candidate))
-                        break
+            candidate = next((
+                root + package[len(ancestor):]
+                for root in roots if not folded.startswith(root.casefold() + "/")
+                for ancestor in _root_ancestors(root)
+                if folded.startswith(ancestor.casefold() + "/") and _name_id(root + package[len(ancestor):]) == identity
+            ), None)
+            if candidate is not None:
+                packages[position] = candidate
+                relabels.append((package, candidate))
         containers.append(dataclasses.replace(container, packages=tuple(packages), relabels=tuple(relabels)))
     return dataclasses.replace(package_set, containers=tuple(containers))
 

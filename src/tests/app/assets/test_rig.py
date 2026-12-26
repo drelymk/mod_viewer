@@ -344,6 +344,35 @@ def test_unmapped_joint_fallback_follows_dominant_mapped_joint():
     assert unmapped_joint_fallback({"1": 4}, [9], {"9": {"total_weight": 1.0}}) == {}
 
 
+def test_unmapped_joint_fallback_prefers_nearby_joint_only_for_aligned_meshes():
+    import struct
+
+    from app.assets.rig import rest_joint_frame, unmapped_joint_fallback
+
+    def bone(parent, x):
+        return dict(name=f"b{x}", parent=parent, translation=[x, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1])
+
+    # A chain along X plus one distant joint; the unmapped IDs sit by the chain's end and far off it.
+    frame = rest_joint_frame([bone(-1, 0), bone(0, 1), bone(1, 1), bone(2, 1), bone(0, 10)])
+    assert frame[0][3].tolist() == [3, 0, 0] and frame[1] == [-1, 0, 1, 2, 0]
+    bone_map = {"0": 1, "1": 2}
+    stats = {"0": {"total_weight": 2.0}, "1": {"total_weight": 1.3}}
+    vertices = [((1, 0, 0), (0, 0), (1, 0)), ((1, 0, 0), (0, 0), (1, 0)), ((2, 0, 0), (1, 1), (1, 0)),
+                ((3.05, 0, 0), (1, 9), (.3, .7)), ((7, 0, 0), (1, 10), (.01, .5))]
+
+    def call(shift=0.0):
+        positions = b"".join(struct.pack("<3f", x + shift, y, z) for (x, y, z), _ids, _w in vertices)
+        indices = b"".join(struct.pack("<2I", *ids) for _p, ids, _w in vertices)
+        weights = b"".join(struct.pack("<2f", *w) for _p, _ids, w in vertices)
+        return unmapped_joint_fallback(bone_map, [9, 10], stats, frame=frame, positions=positions,
+                                       indices=indices, weights=weights, influence_count=2)
+
+    # ID 9 takes the joint beside its vertices; ID 10 is too far from every nearby joint.
+    assert call() == {"9": 3, "10": 1}
+    # A mesh that does not sit on the rig keeps the dominant-joint fallback.
+    assert call(shift=3.0) == {"9": 1, "10": 1}
+
+
 @pytest.mark.parametrize("case", ["half", "float", "uv", "topology", "count", "missing", "no_uv", "invalid_uv", "truncated",
                                   "duplicate", "duplicate_missing"])
 def test_morph_topology_fallback_preserves_modified_rest_positions(tmp_path, monkeypatch, case):

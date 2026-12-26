@@ -154,6 +154,10 @@ def test_character_index_reuses_install_and_preserves_previous_snapshot_on_failu
         archive_index.verify_source(adapter, client, fingerprint)
     rig_session()
     assert calls.count("scan") == 5 and calls[-1] == ("mount", plan["rig_archives"], False)
+    # A helper-only version change keeps the discovery index.
+    monkeypatch.setattr(runtime, "VERSION", runtime.VERSION + "-next")
+    assert adapter.indexed_characters(source, tmp_path, cancel) == [character]
+    assert calls.count("scan") == 5
 
 
 def test_unresolved_animation_import_reports_missing_skeleton(tmp_path):
@@ -356,3 +360,9 @@ def test_bridge_game_source_needs_a_mappings_file_only_when_the_profile_lists_on
     assert service.saved_source_values(archive_kind) == manifest_source
     saved = service.saved_source(archive_kind)
     assert saved["keyManifest"]["path"] == str(manifest) and saved["key"] is None and KEY not in repr(saved)
+    # An optional mappings file is used once one is saved.
+    usmap = tmp_path / "game.usmap"
+    usmap.write_bytes(b"\xc4\x30data")
+    game_folders.save_game_source(archive_kind, manifest_source["path"], None, str(usmap),
+                                  key_manifest=manifest_source["key_manifest"])
+    assert service.saved_source_values(archive_kind) == dict(manifest_source, mappings=str(usmap.resolve()))

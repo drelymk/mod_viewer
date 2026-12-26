@@ -70,15 +70,20 @@ def test_a_package_labeled_outside_the_player_root_is_relabeled_only_by_its_id(t
     root = tmp_path / "assets"
     registry(root, [_write_asset(root, "Hero", "Hero", [f"{ROOT}/Hero/Mesh/Hero_skin"])])
     proven, unrelated = "Client/Content/Characters/Hero/Mesh/Hero_skin", "Client/Content/Characters/Other/Mesh/Other_skin"
+    # Packed without every folder of the root: labeled straight below the content root.
+    shallow = "Client/Content/Hero/Mesh/Hero_hat"
     container = PackageContainer(
-        "mod_P.utoc", None, None, True, (proven, unrelated),
-        (package_id("/Game/Characters/Player/Hero/Mesh/Hero_skin"), package_id("/Game/Elsewhere/Mesh/Other_skin")))
+        "mod_P.utoc", None, None, True, (proven, unrelated, shallow),
+        (package_id("/Game/Characters/Player/Hero/Mesh/Hero_skin"), package_id("/Game/Elsewhere/Mesh/Other_skin"),
+         package_id("/Game/Characters/Player/Hero/Mesh/Hero_hat")))
 
     plan = _link(PackageSet((container,), ()))
 
     assert [(item.id, item.replaced_mesh, item.asset and item.asset.path) for item in plan.characters] == [("Hero", True, "Hero")]
-    assert plan.package_set.containers[0].packages == (f"{ROOT}/Hero/Mesh/Hero_skin", unrelated)
-    assert plan.package_set.containers[0].relabels == ((proven, f"{ROOT}/Hero/Mesh/Hero_skin"),)
+    assert plan.package_set.containers[0].packages == (
+        f"{ROOT}/Hero/Mesh/Hero_skin", unrelated, f"{ROOT}/Hero/Mesh/Hero_hat")
+    assert plan.package_set.containers[0].relabels == (
+        (proven, f"{ROOT}/Hero/Mesh/Hero_skin"), (shallow, f"{ROOT}/Hero/Mesh/Hero_hat"))
 
 
 def test_two_matching_assets_are_ambiguous_and_disabled_folders_are_ignored(tmp_path, registry):

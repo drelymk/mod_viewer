@@ -26,7 +26,7 @@ from core.textures.profiles import texture_profile_for
 from core.games.registry import asset_types
 
 from app.assets import folders as asset_folders, material_evidence
-from app.assets.rig import resolve_game_rig, unmapped_joint_fallback
+from app.assets.rig import resolve_game_rig, rest_joint_frame, unmapped_joint_fallback
 from app.mods import loader as mod_loader
 from app.bridge import mesh_edit
 from app.mods import metadata
@@ -420,6 +420,7 @@ class ModPreview:
             meshes = {}
             game_rigs = {}
             rig_cache = {}
+            joint_frames = {}
             enabled_roots = {os.path.normcase(item["path"]) for item in
                              [item for asset_type in asset_types()
                               for item in asset_folders.enabled_entries_for_type(
@@ -465,11 +466,17 @@ class ModPreview:
                         entry["game_rig_id"] = rig_id
                         entry["game_bone_map"] = game_rig["bone_map"]
                         if game_rig["unmapped_bone_ids"]:
-                            # Used IDs the proven palette lacks follow the mesh's dominant mapped
-                            # joint (unproven, so reported apart) instead of holding the bind pose.
+                            # Used IDs the proven palette lacks follow a nearby joint, else the mesh's
+                            # dominant mapped joint (unproven, so reported apart), instead of holding
+                            # the bind pose.
                             entry["game_unmapped_bone_ids"] = game_rig["unmapped_bone_ids"]
+                            if rig_id not in joint_frames:
+                                joint_frames[rig_id] = rest_joint_frame(game_rig["bones"])
                             fallback = unmapped_joint_fallback(
-                                game_rig["bone_map"], game_rig["unmapped_bone_ids"], entry["weight_stats"])
+                                game_rig["bone_map"], game_rig["unmapped_bone_ids"], entry["weight_stats"],
+                                frame=joint_frames[rig_id], positions=selected.positions,
+                                indices=decoded.indices, weights=decoded.weights,
+                                influence_count=decoded.influence_count)
                             if fallback:
                                 entry["game_bone_map"] = {**game_rig["bone_map"], **fallback}
                                 entry["game_fallback_bone_ids"] = game_rig["unmapped_bone_ids"]

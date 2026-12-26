@@ -9,7 +9,7 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   one model-wide blob with per-mesh ranges from the loaded model's retained
   manifest (never rebuild geometry); failures degrade the feature, not loading.
   Inputs: GIMI float/u32, WWMI R8 (4/8 influences), R16 and rigid u32, all as
-  one u32/float runtime form.
+  one u32/float form.
 - Bone identity is mod-relative Blend source plus resolved offset, namespace and
   verified layout domain; IBs only preserve compact vertex mapping. Selection is
   exact-source-scoped and persists without dropping unrelated metadata or
@@ -32,7 +32,7 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   panel statistics apart from the Rig graph. Deduplicate exact members for
   evidence but keep provenance.
 - Without authored data, infer only conservative maximum-spanning topology from
-  overlap/centers: Blend data has no names, hierarchy, bind pose or animation.
+  overlap/centers; Blend data has no names, hierarchy, bind pose or animation.
 
 ## Authored skeletons (`Rig.json`)
 
@@ -64,14 +64,15 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   has no range: never exact evidence for an Asset, but when the mod's exact parts
   prove one Asset it binds to it with an unknown range. Its rig prefers the one native
   stream every captured component of that hash shares (no attachment, no conflicting
-  stream), else the first palette, and carries no morph reference. A first index matching no captured
-  range binds like a hash-only draw.
+  stream), else the first palette, and carries no morph reference. A first index
+  matching no captured range binds like a hash-only draw.
 - Retain every proof in the loaded manifest/skinning source; never reread INIs on
   Weight access. Admission never depends on character/mod names or numeric ID
   ranges, and generic admission verifies every referenced captured VB/IB.
 - A proven palette missing some used IDs still binds, reporting them in
-  `game_unmapped_bone_ids`. Mod meshes give them the heaviest mapped joint (unproven,
-  `game_fallback_bone_ids`); Asset captures keep them at rest.
+  `game_unmapped_bone_ids`. Mod meshes give them an unproven joint
+  (`game_fallback_bone_ids`): nearest within two hops when aligned with the rig, else
+  the heaviest mapped one. Asset captures keep them at rest.
 - Meshes sharing a weight source may carry different sparse subsets of its bone
   map: merge them for source-Rig admission, keep each mesh's exact palette for
   playback, require every mapped ID to name a valid joint, reject conflicting
@@ -143,14 +144,14 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   stream whose captured palette maps that segment. The drawn stream must be a
   segment; uncaptured segments stay unmapped; nothing else in the closure rebinds
   `vb0`/`vb2`. Never infer a namespace from numeric IDs or offsets.
-- ZZMI v2 mods otherwise prove a palette by an exact Blend-content fingerprint or a same-INI
-  file-backed vb2 binding whose captured position/Blend hashes all name one captured
-  stream (uncaptured hashes are not evidence). Any raw-ID Blend layout qualifies
-  (32-byte, packed 8/16-byte, rigid 4-byte); only 32-byte is inferred from Position
-  files. A stream's mapping is the union of all its captured components (conflicting
-  joints reject), applying even when another override draws it (that one gets no
-  morph binding). Use canonical binding history; names and statement order are not
-  evidence. Reject conflicting Blend writers/aliases, custom matrix/vertex programs
+- ZZMI v2 mods otherwise prove a palette by an exact Blend-content fingerprint or a
+  same-INI file-backed vb2 binding whose captured position/Blend hashes all name one
+  captured stream. Any raw-ID Blend layout
+  qualifies (32-byte, packed 8/16-byte, rigid 4-byte); only 32-byte is inferred from
+  Position files. A stream's mapping is the union of all its captured components
+  (conflicting joints reject), applying even when another override draws it (that one
+  gets no morph binding). Use canonical binding history; names and statement order
+  are not evidence. Reject conflicting Blend writers/aliases, custom matrix/vertex programs
   and unknown helpers in the Blend pass closure; later overrides drawing the stream
   never gate it (ZZZ and GIMI). Menu shaders and position-only shape compute do not
   change palette identity. Absent hash-Asset ordinals resolve only through a unique
@@ -176,8 +177,8 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   source binding independently to the same humanoid controls.
 - Each source joint picks its nearest eligible control before local inheritance;
   partial sources never fill unrelated controls to reserve anchors. Explicit
-  mappings claim their exact joint (the control stays eligible for other
-  disconnected joints in that source). Never infer bone equivalence or cross-source
+  mappings claim their exact joint (the control stays eligible elsewhere in that
+  source). Never infer bone equivalence or cross-source
   attachments from vertex proximity; missing references never prove equivalence.
   Build deterministic spanning forests and never rewrite authored indices/weights.
 - `ModelJoint` signatures sort canonical source-bone keys; deterministic `joint_id`s

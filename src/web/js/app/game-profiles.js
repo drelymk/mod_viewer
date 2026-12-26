@@ -32,6 +32,12 @@ export function assetFields(type, dialog) {
   return new Set(game?.[DIALOG_FIELDS[dialog]] ?? []);
 }
 
+// Listed fields that may stay empty (a mappings file only some mods need).
+export function optionalAssetFields(type) {
+  const game = games.find((item) => item.assetType === type);
+  return new Set(game?.optionalFields ?? []);
+}
+
 export function assetTypes() {
   return games.map((game) => game.assetType).filter(Boolean);
 }

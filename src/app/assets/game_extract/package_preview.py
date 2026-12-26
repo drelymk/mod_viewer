@@ -3,6 +3,7 @@
 from dataclasses import replace
 import struct
 
+from core.games.registry import asset_spec
 from core.geometry.conventions import geometry_convention_for
 from core.geometry.identity import DrawOccurrence, MeshIdentity
 from core.geometry.migoto_dump import pack_indices
@@ -90,6 +91,11 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
             textures.setdefault(base, []).append(key)
 
     replacements = {p.casefold(): p for item in plan.package_set.containers if item.enabled for p in item.packages}
+    if failed is not None:
+        # The search lists only packages the reader can load. A replaced mesh the linked Asset records but the
+        # search omits is unreadable (an unversioned mod package without mappings), not absent.
+        listed = {p.casefold() for p in packages}
+        failed.extend(p for p in original.parts if p.casefold() in replacements and p.casefold() not in listed)
     for number, package in enumerate(packages):
         check_cancelled(state.cancel)
         candidates = original.materials(package)
@@ -174,8 +180,12 @@ def publish(state, plan, chosen, choices, packages, job, *, standalone=False):
     geometry, entries, profiles, meshes, textures = _geometry(
         state, plan, packages, original, missing, standalone=standalone, failed=failed)
     job.geometry(chosen, choices, geometry, entries, profiles)
+    spec = asset_spec(getattr(plan, "asset_type", None))
+    hint = (" Mod packages saved with unversioned properties need a mappings (.usmap) file; choose one in the "
+            "game settings." if spec and "mappings" in spec.folder_fields
+            and not getattr(state.client, "mappings", None) else "")
     for package in failed:
-        job.warning("mesh_error", f"Could not read mesh {package}. The preview is incomplete.")
+        job.warning("mesh_error", f"Could not read mesh {package}. The preview is incomplete.{hint}")
     for package in sorted(textures, key=lambda p: p not in state.textures):
         check_cancelled(job.cancel)
         try:

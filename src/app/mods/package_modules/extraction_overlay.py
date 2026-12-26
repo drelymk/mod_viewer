@@ -55,7 +55,9 @@ def _overlay_source(plan):
         source["relabels"] = relabels
     spec = asset_spec(plan.asset_type)
     if spec and "mappings" in spec.folder_fields:
-        source["mappings"] = archive_runtime.validate_mappings(game_folders.load_mappings(plan.asset_type))
+        mappings = game_folders.load_mappings(plan.asset_type)
+        if mappings or spec.requires("mappings"):
+            source["mappings"] = archive_runtime.validate_mappings(mappings)
     return source, containers
 
 

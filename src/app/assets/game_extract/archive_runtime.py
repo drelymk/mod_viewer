@@ -188,6 +188,7 @@ class PackageClient(BaseArchiveClient):
         self.files = files
 
     def mount(self, engine, *, mappings=None, soft_references=True, relabels=None):
+        self.mappings = mappings
         self.call("standalone", files=self.files, engine=engine, mappings=mappings,
                   readContainerSoftReferences=soft_references, **({"relabels": relabels} if relabels else {}))
 

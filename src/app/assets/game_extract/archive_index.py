@@ -21,7 +21,8 @@ _BUILD_LOCK = Lock()
 
 def _snapshot(adapter, source):
     root, archives = archive_runtime.installation(source["path"], adapter.spec, adapter.label)
-    inputs = [FORMAT, runtime.VERSION, repr(adapter.spec), sorted(archives.items())]
+    # INDEX_VERSION, not the helper VERSION: helper changes that keep discovery valid keep the index.
+    inputs = [FORMAT, runtime.INDEX_VERSION, repr(adapter.spec), sorted(archives.items())]
     manifest = source.get("key_manifest")
     inputs.append(archive_runtime.read_key_manifest(manifest) if manifest else source["key"])
     mappings = source.get("mappings")

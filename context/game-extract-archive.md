@@ -17,7 +17,8 @@
   `non_recursive_archive_folders` stay top-level only for discovery, full mounts and selective mounts so nested
   mods cannot override game packages. Other roots follow `recursive_archives`.
 - Mappings: optional per profile. The bridge requires one only when the profile's `folder_fields` lists
-  `mappings`; versioned (unversioned-property-free) packages need none.
+  `mappings` and `optional_fields` does not; an optional file is passed only once saved. Versioned
+  (unversioned-property-free) game packages need none, but a mod package cooked unversioned does.
 - Characters: folder names under `character_roots` whose `character_meshes` folder (direct children only) holds
   skeletal meshes not matching `exclude_meshes`. A name holding meshes under two roots is ambiguous and left out.
   The Asset build reads materials' `base_color_parameter` (and optional `opacity_scalar`) texture/scalar, and
@@ -25,9 +26,10 @@
   extraction records each component’s `unreal.material` and `unreal.textures` parameter map in Metadata.json
   even if the corresponding DDS could not be exported. Use canonical Client/Content/ package paths.
 - Registration and rebuild share a persistent character catalog per extraction adapter and canonical install.
-  Its fingerprint includes the runtime and profile, every archive's relative path, size and mtime, and the selected
-  key and mappings inputs. The `game-{type}-{path hash}.json` cache stores discovery and the Asset Folder index
-  carries its picker snapshot. Publish the catalog atomically only after a complete, stable scan.
+  Its fingerprint includes the index version (`runtime.INDEX_VERSION`, not the helper `VERSION`) and profile,
+  every archive's relative path, size and mtime, and the selected key and mappings inputs. The
+  `game-{type}-{path hash}.json` cache stores discovery and the Asset Folder index carries its picker snapshot.
+  Publish the catalog atomically only after a complete, stable scan.
 - Profiles with `selective_mount_base_folders` trace each character's package and payload archive use in one full
   index session and record the digest of the staged Asset. Unbuildable characters have no archive plan. Add and
   Update first ensure the index, then mount only the character's traced archives and profile base folders. Verify
