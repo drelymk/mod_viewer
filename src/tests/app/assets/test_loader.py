@@ -720,17 +720,19 @@ def test_hash_asset_loads_both_metadata_sources_for_shared_geometry_hash(tmp_pat
         "Asset01/hash.json", "Asset01/Face/hash.json"}
 
 
-@pytest.mark.parametrize("rows, expected, invalid", [
+@pytest.mark.parametrize("rows, expected, invalid, cutoff", [
+    ({".": [{"index_offset": 0, "index_count": 3, "blend_mode": "masked", "alpha_cutoff": 0.4}]},
+     {"Body": ("masked", None), "Face": (None, None)}, False, 0.4),
     ({".": [{"index_offset": 0, "index_count": 3, "blend_mode": "translucent", "opacity": 0.6}]},
-     {"Body": ("translucent", 0.6), "Face": (None, None)}, False),
+     {"Body": ("translucent", 0.6), "Face": (None, None)}, False, None),
     # Each object folder keys its own components; another folder's key or range names another component.
     ({"Face": [{"index_offset": 0, "index_count": 3, "blend_mode": "opaque"}],
       ".": [{"index_offset": 0, "index_count": 6, "blend_mode": "translucent", "opacity": 0.6}]},
-     {"Body": (None, None), "Face": ("opaque", None)}, False),
+     {"Body": (None, None), "Face": ("opaque", None)}, False, None),
     ({".": [{"index_offset": 0, "index_count": 3, "blend_mode": "additive"}]},
-     {"Body": (None, None), "Face": (None, None)}, True),
+     {"Body": (None, None), "Face": (None, None)}, True, None),
 ])
-def test_hash_asset_blend_comes_from_the_sidecar_by_object_folder_and_range(tmp_path, rows, expected, invalid):
+def test_hash_asset_blend_comes_from_the_sidecar_by_object_folder_and_range(tmp_path, rows, expected, invalid, cutoff):
     root = tmp_path / "assets"
     asset = root / "Asset01"
     nested = asset / "Face"
@@ -743,11 +745,15 @@ def test_hash_asset_blend_comes_from_the_sidecar_by_object_folder_and_range(tmp_
             ((0, 0, 0), (0, 0, 1), (0, 0)), ((1, 0, 0), (0, 0, 1), (1, 0)), ((0, 1, 0), (0, 0, 1), (0, 1))])
         (folder / f"{name}-ib=87654321.txt").write_text(
             "first index: 0\nindex count: 3\ntopology: trianglelist\n0 1 2\n", encoding="utf-8")
-    _write_json(asset / "Opacity.json", {"format": "mod-viewer-opacity", "version": 1, "objects": rows})
+    if cutoff is None:
+        _write_json(asset / "Opacity.json", {"format": "mod-viewer-opacity", "version": 1, "objects": rows})
+    else:
+        _write_json(asset / "Materials.json", {"format": "mod-viewer-materials", "version": 2, "objects": rows})
 
     result = load_asset("GIMI", str(root), build_index("GIMI", str(root))["assets"][0], geometry=GeometryBlob())
 
     assert {part.component_name: (part.blend_mode, part.opacity) for part in result.parts} == expected
+    assert {part.component_name: part.alpha_cutoff for part in result.parts} == {"Body": cutoff, "Face": None}
     reasons = [item["reason"] for item in result.payload["metadata"]["asset"]["warnings"]]
     assert ("opacity_invalid" in reasons) is invalid
 

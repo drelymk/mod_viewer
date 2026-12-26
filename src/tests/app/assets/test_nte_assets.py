@@ -255,6 +255,35 @@ def test_build_asset_skips_sections_with_empty_material_slots(tmp_path, monkeypa
         nte_assets.build_asset(client, "synthetic_char", tmp_path / "empty", threading.Event())
 
 
+def test_material_parameters_belong_to_one_export(tmp_path):
+    package, texture = f"{CHARACTER}/Child", f"{CHARACTER}/Diffuse"
+    other = _material(OPAQUE, f"{CHARACTER}/Other", 1)[0]
+    other["Type"] = "OtherExport"
+    rows = _material(TRANSLUCENT, texture, 0.4) + [other]
+    reader = materials.MaterialReader(lambda package, folder: rows, tmp_path, "Opacity")
+    facts = reader.facts(package)
+    assert facts["opacity"] == 0.4
+    assert facts["params"]["BaseColor"] == facts["native"]["textures"]["BaseColor"]["package"] == texture
+    other["Type"] = "MaterialInstanceConstant"
+    with pytest.raises(ValueError, match="unique material"):
+        materials.MaterialReader(lambda package, folder: rows, tmp_path, "Opacity").facts(package)
+
+
+@pytest.mark.parametrize("override, expected", [
+    ({}, 0.6),
+    ({"OpacityMaskClipValue": 0.0}, 0.0),
+    ({"OpacityMaskClipValue": 0.2, "bOverride_OpacityMaskClipValue": False}, 0.6),
+])
+def test_masked_cutoff_follows_enabled_overrides(tmp_path, override, expected):
+    child, parent = f"{CHARACTER}/Child", f"{CHARACTER}/Parent"
+    rows = {child: _material(MASKED), parent: [dict(Type="Material", Properties=dict(OpacityMaskClipValue=0.6))]}
+    props = rows[child][0]["Properties"]
+    props["Parent"] = dict(ObjectPath=_object(parent))
+    props["BasePropertyOverrides"].update(override)
+    facts = materials.MaterialReader(lambda package, folder: rows[package], tmp_path, None).facts(child)
+    assert facts["clip"] == facts["native"]["clip"] == expected
+
+
 def test_build_asset_writes_one_texture_per_object_and_names_by_components(tmp_path, monkeypatch):
     rows, materials, shared = _rows()
     rows[materials[2]] = _material(MASKED, shared)

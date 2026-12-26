@@ -52,6 +52,10 @@ class Component(NamedTuple):
     alpha_cutoff: Optional[float] = None
     shading_ramp: Optional[dict] = None
 
+    def part_fields(self):
+        return dict(blend_mode=self.blend_mode, opacity=self.opacity, depth_write=self.depth_write,
+                    alpha_cutoff=self.alpha_cutoff, shading_ramp=self.shading_ramp, translucent_mask=mask(self))
+
 
 def entry(index_offset, index_count, blend, opacity=None, material=None,
           light_map_mask=False, mask_offset=None, mask_width=None, diffuse_alpha_mask=False, depth_write=False,
@@ -246,8 +250,8 @@ def for_draw(binding, cache):
         value["alpha_cutoff"] = row.alpha_cutoff
     if row.depth_write:
         value["depth_write"] = True
-    if mask(row):
-        value["translucent_mask"] = mask(row)
+    if coverage := mask(row):
+        value["translucent_mask"] = coverage
     return value
 
 

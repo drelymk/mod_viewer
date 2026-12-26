@@ -11,14 +11,10 @@ def _number(value):
     return value
 
 
-def describe(package, rows, facts):
+def describe(package, props, facts):
     """Keep instance overrides separate from resolved blend settings. Reject ambiguous parameters."""
     from .pipeline import package_name
 
-    candidates = [row for row in rows if isinstance(row, dict) and row.get("Type") in ("MaterialInstanceConstant", "Material")]
-    if len(candidates) != 1:
-        return None
-    props = candidates[0].get("Properties") or {}
     result = dict(name=package.rsplit("/", 1)[-1], package=package, blend=facts["blend"], clip=facts["clip"],
                   parent=package_name((props.get("Parent") or {}).get("ObjectPath")) or None)
     for kind, field in (("Scalar", "floats"), ("Vector", "vectors"), ("Texture", "textures"), ("StaticSwitch", "switches")):

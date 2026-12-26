@@ -811,9 +811,7 @@ def load_hash_asset(asset_type, root, record, *, texture_source=None,
                 texture_candidates=texture_candidates, metadata_path=item.metadata_path,
                 metadata_entry=item.entry_index, texture_range=ordinal,
                 skinning=skinning, attachment=attachment,
-                blend_mode=authored_row.blend_mode, opacity=authored_row.opacity,
-                depth_write=authored_row.depth_write,
-                translucent_mask=asset_opacity.mask(authored_row)))
+                **authored_row.part_fields()))
     if not parts:
         raise AssetLoadError("Asset contains no complete renderable parts.")
     return AssetAdapterResult(tuple(parts), tuple(warnings))

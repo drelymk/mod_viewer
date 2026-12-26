@@ -400,7 +400,6 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
             authored_row = (authored or {}).get(
                 (asset_opacity.object_key(record.get("path"), metadata_relative), first_index, index_count),
                 asset_opacity.Component())
-            blend_mode, opacity = authored_row.blend_mode, authored_row.opacity
             label = name or f"Part {ordinal + 1}"
             source_path = record.get("path")
             key = f"{source_path}::{label}::{geometry_hash or 'unknown'}::{ordinal}"
@@ -412,8 +411,6 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                     root, metadata_relative, component, ordinal, component_files, texture_source,
                     asset_paths.safe_asset_dir(root, record.get("path", "")), authored_only=raw.get("format") != FORMAT,
                     texture=texture)
-            # The see-through mask is a channel of the component's own light map or diffuse; nothing else is published.
-            translucent_mask = asset_opacity.mask(authored_row)
             parts.append(AssetMeshPart(
                 key=key, label=label, asset_type=asset_type, asset_path=source_path,
                 geometry_hash=geometry_hash, component_name=name,
@@ -424,9 +421,7 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                 uvs=uv, normals=normal, textures=textures, texture_candidates=candidates,
                 metadata_path=metadata_relative, metadata_entry=ordinal,
                 skinning=capture_skinning(root, files["vb"], layout, used_vertices),
-                blend_mode=blend_mode, opacity=opacity, depth_write=authored_row.depth_write,
-                alpha_cutoff=authored_row.alpha_cutoff, shading_ramp=authored_row.shading_ramp,
-                translucent_mask=translucent_mask, unreal=unreal_references(component)))
+                unreal=unreal_references(component), **authored_row.part_fields()))
     if not parts:
         raise AssetLoadError("Component-metadata Asset contains no renderable components.")
     return AssetAdapterResult(tuple(parts), tuple(warnings))

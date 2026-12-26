@@ -113,8 +113,9 @@ Rules every game backend follows. Per-game proof lives in
   blend, `opacity` and see-through mask (`app.assets.opacity.for_draw`, set on the draw by
   `mods.enrichment.apply_asset_opacity`); partial or unbound draws stay opaque. The mask is a channel of
   the draw's own resolved texture, so a mod's light map (hash, `ps-tN` or RabbitFX) is its mask.
-- Material facts come from `game_extract/materials.py` (blend family through the parent chain,
-  scalar from the instance). NTE writes the file with its Asset; WuWa, ZZZ and Genshin rig extraction
+- Material facts require one material export per package. Resolve blend and masked cutoff independently
+  through enabled parent overrides, keeping scalar and texture parameters local to the selected export.
+  NTE writes the file with its Asset; WuWa, ZZZ and Genshin rig extraction
   write it as an optional sidecar installed with the others and kept when a run writes none. A failed
   read is reported (`opacity_error`, `unread_opacity`) and never blocks clips.
 - Genshin (`gi_opacity.py`) reads each proven component's section material through every renderer drawing
