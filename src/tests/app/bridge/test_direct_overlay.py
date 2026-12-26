@@ -300,6 +300,7 @@ def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monk
     internal = mesh.replace("Client/Content/", profile.asset.package_mods.content_root)
     toc = write_container(folder, "sample", [internal + ".uasset"], version=7)
     monkeypatch.setattr(game_folders, "load_game_source", lambda _: pytest.fail("game access"))
+    monkeypatch.setattr(game_folders, "load_mappings", lambda _: None)
     monkeypatch.setattr(extraction_source.asset_folders, "load_registry", lambda: [])
     monkeypatch.setattr(archive_runtime.PackageView, "signature", lambda *_: {})
     rows, materials, texture = _rows()
