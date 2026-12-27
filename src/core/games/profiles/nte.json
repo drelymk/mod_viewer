@@ -11,9 +11,18 @@
     "settings_fields": ["default_animation", "aes_key", "mappings"],
     "layout": "component_metadata",
     "extraction": "nte",
+    "surface_map": {
+      "parameter": "LightMap",
+      "encoding": "bc7",
+      "parents": [
+        "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Lit_MatCap",
+        "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Lit_awaken"
+      ]
+    },
     "extraction_materials": {
       "opacity_scalar": "Opacity",
-      "diffuse_parameter": "BaseColor"
+      "diffuse_parameter": "BaseColor",
+      "normal_parameter": "NomralMap"
     },
     "notes": "Character and prop materials use BaseColor for the diffuse texture. Character sections read the instance Opacity scalar.",
     "extraction_paths": {
@@ -62,13 +71,18 @@
   },
   "texture": {
     "normal_y_sign": -1,
-    "bind_normal_map": false,
+    "bind_normal_map": true,
     "normal_transport_role": "normal_map",
-    "notes": "Assets are built from game archives with base color only; normal and light maps are not bound until their packing is modeled."
+    "notes": "NomralMap is the cooked parameter spelling. Its linear TC_Normalmap BC5 exports carry tangent X and Y."
   },
   "geometry": {
     "reverse_winding": true
   },
-  "materials": [],
+  "materials": [
+    {
+      "texture_apis": "*",
+      "fields": { "normal_xy": ["r", "g"], "specular": "material_map.r" }
+    }
+  ],
   "notes": "Assets are built from the game archives (no 3DMigoto runtime): components follow the WWMI component_metadata layout in the UEFormat convention of the WuWa extraction, so winding matches it."
 }

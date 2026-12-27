@@ -243,8 +243,14 @@ rigs and animations.
    metadata or disables the removed folder with a `DISABLED_` prefix.
 6. **Build Neverness To Everness Assets:** `Assets` > `+`, choose `NTE`, browse to
    the game folder, enter its AES key and choose the game's `.usmap` mappings file,
-   then `Add`. The character list is read once and stored in the Asset Folder;
-   `Rebuild asset index` re-reads it. Right-click an NTE Asset Folder > `Add asset`,
+   then `Add`. NTE and SVP share one character list per game installation across
+   Asset Folders. Adding a folder builds the list if needed. Refresh it with
+   `Settings` > `Game directory` > `Index game files`. `Rebuild asset index` scans
+   only local Assets. SVP lists characters without extracting Assets. The first
+   Add or Update after indexing records the selected character's archives while
+   building the Asset. Later updates verify the output using that archive list.
+   SVP discovers animations for the selected character during
+   `Extract Rig/Animation`. Right-click an NTE Asset Folder > `Add asset`,
    choose a character and `OK` to build it from the game files. The key stays in
    local settings only. Right-click the built Asset > `Extract Rig/Animation` for
    its rig, clips, props spawned by clip notifies and equipped weapon, and outfit

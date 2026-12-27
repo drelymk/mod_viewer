@@ -23,6 +23,22 @@ from .program import (
 
 MAX_DEPTH = 32
 MAX_SETTLE = 16
+_REGISTER = r"commandlist\wwmiv1\registermod"
+
+
+def _register_wwmi(assume):
+    """Model the external WWMIv1 registration contract in the ordinary VM."""
+    # Preview a compatible host when its version is unavailable. Keep actual
+    # sibling inputs authoritative and run the checks at the call site.
+    checks = [r"$\wwmiv1\required_wwmi_version < 0.6"]
+    if r"\wwmiv1\wwmi_version" in assume:
+        checks.append(r"$\wwmiv1\wwmi_version < $\wwmiv1\required_wwmi_version")
+    if r"\wwmiv1\enable_compatibility_mode" in assume:
+        checks.append(r"($\wwmiv1\required_wwmi_version < 0.7 && !$\wwmiv1\enable_compatibility_mode)")
+    return parse_block([
+        r"$\wwmiv1\mod_id = 1", "if " + " || ".join(checks),
+        r"$\wwmiv1\mod_id = -1", "endif",
+    ], _REGISTER)
 
 
 def preview_globals(names, assume):
@@ -46,12 +62,26 @@ class Machine:
             low = name.casefold()
             if low.startswith(COMMAND_ROOTS):
                 self.blocks[low] = parse_block(lines, low)
+        # Preview a complete frame with both native CBs available. Only the
+        # validated merger is externalized. Its caller still controls whether
+        # it runs, copies the result, publishes it and resets the next frame.
+        self.frame_flags = frozenset()
+        if draw_sections and any(r"customshader\wwmiv1\skeletonmerger" in str(line).casefold()
+                                 for lines in sections.values() for line in lines):
+            from ..skeleton_programs import merged_skeleton_layouts
+
+            layouts = merged_skeleton_layouts(sections, draw_bindings=True)
+            proof = next(iter(layouts.values()), None)
+            if proof and proof.merge_state and proof.merger and proof.frame_flags:
+                self.frame_flags = proof.frame_flags
+                self.blocks[proof.merger] = parse_block([f"{proof.merge_state} = 2"], proof.merger)
         self.keys = {name: parse_key(name, lines) for name, lines in sections.items()
                      if name.casefold().startswith("key")}
         self.presets = {name: presets(spec) for name, spec in self.keys.items()}
         self.draw_sections = tuple(draw_sections)
         self.draw_types = tuple(draw_types)
         self.assume = dict(assume or {})
+        self._uses_registration = False
         self.draw_helpers = None
         self.work = 0
         self.work_budget = work_budget
@@ -64,6 +94,9 @@ class Machine:
         self._deps = None
         for body in self.blocks.values():
             self._prepare(body)
+        if self._uses_registration and _REGISTER not in self.blocks and r"\wwmiv1\mod_id" not in (assume or {}):
+            self.blocks[_REGISTER] = _register_wwmi(assume or {})
+            self._prepare(self.blocks[_REGISTER])
         for presets_for_key in self.presets.values():
             for preset in presets_for_key:
                 if preset.condition:
@@ -90,7 +123,9 @@ class Machine:
 
     def _prepare(self, nodes):
         for n in nodes:
-            if n["t"] == "if":
+            if n["t"] == "run" and n["target"] == _REGISTER:
+                self._uses_registration = True
+            elif n["t"] == "if":
                 n["cc"] = [None if cond is None else self._preview_condition(cond)
                            for cond, _body in n["br"]]
                 n["ok0"] = n["cc"][0] is None or n["cc"][0].valid

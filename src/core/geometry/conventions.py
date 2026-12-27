@@ -8,6 +8,7 @@ class GeometryConvention:
     """Geometry transforms required before publishing a source mesh."""
 
     reverse_winding: bool = False
+    packed_half_uvs: bool = False
 
 
 def geometry_convention_for(game):

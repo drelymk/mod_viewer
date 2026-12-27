@@ -71,18 +71,34 @@ function applyTextures(status) {
   for (const mesh of activeMeshes) {
     const data = mesh.userData;
     const key = status.bindings[data.semanticKey];
-    if (key && key !== data.defaultTexKey) {
+    let mapChanged = false;
+    for (const [bindings, slot, field] of [
+      [status.normal_bindings, 'defaultNormalMapKey', 'normal_map_key'],
+      [status.material_bindings, 'defaultMaterialMapKey', 'material_map_key'],
+      [status.emission_bindings, 'defaultEmissionMapKey', 'emission_map_key'],
+    ]) {
+      const map = bindings?.[data.semanticKey];
+      if (!map || data[slot] === map) continue;
+      data[slot] = map;
+      data.assetEntry[field] = map;
+      mapChanged = true;
+    }
+    const diffuseChanged = key && key !== data.defaultTexKey;
+    if (diffuseChanged) {
       const file = key.split('/').pop();
       if (!data.texturePool.some((item) => item.tex_key === key)) {
         data.texturePool.push({ tex_key: key, file, label: file.slice(0, -4) });
       }
       data.defaultTexKey = key;
       data.assetEntry.tex_key = key;
-      applyTextureVariant(mesh, { render: false });
-    } else if (status.textures_complete && !key && data.pendingAlpha) {
+    }
+    const missingDiffuse = status.textures_complete && !key && data.pendingAlpha;
+    if (missingDiffuse) {
       data.pendingAlpha = false;
       mesh.geometry.setDrawRange(0, Infinity);
-    } else continue;
+    }
+    if (diffuseChanged || mapChanged) applyTextureVariant(mesh, { render: false });
+    else if (!missingDiffuse) continue;
     changed.push(mesh);
   }
   if (changed.length) {

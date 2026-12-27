@@ -61,6 +61,7 @@ class MaterialInterpretation:
     shadow_mask: ChannelRef | None = None
     material_id: ChannelRef | None = None
     material_id_decoder: str | None = None
+    roughness: ChannelRef | None = None
     metalness: ChannelRef | None = None
     specular: ChannelRef | None = None
     specular_area: ChannelRef | None = None
@@ -97,7 +98,7 @@ class MaterialInterpretation:
         if self.direct_specular_model not in (None, "packed_body_specular"):
             raise ValueError(
                 f"Unknown direct specular model: {self.direct_specular_model}")
-        if self.emission_source not in (None, "emission_map_rgb"):
+        if self.emission_source not in (None, "emission_map_rgb", "diffuse_times_alpha"):
             raise ValueError(f"Unknown emission source: {self.emission_source}")
 
     def to_metadata(self):
@@ -122,6 +123,7 @@ class MaterialInterpretation:
             "material_id": (self.material_id.to_metadata()
                             if self.material_id else None),
             "material_id_decoder": self.material_id_decoder,
+            "roughness": self.roughness.to_metadata() if self.roughness else None,
             "metalness": (self.metalness.to_metadata()
                           if self.metalness else None),
             "specular": (self.specular.to_metadata()

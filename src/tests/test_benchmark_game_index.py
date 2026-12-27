@@ -101,7 +101,6 @@ def test_character_catalog_reuse_and_failure_cleanup(monkeypatch):
     adapter = SimpleNamespace(
         indexed_characters=discover,
         list_characters=None,
-        build_indexed_meshes=None,
         open_source_client=None,
     )
     monkeypatch.setattr(bench.backends, "require_backend", lambda kind: adapter)

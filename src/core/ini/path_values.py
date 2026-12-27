@@ -130,14 +130,17 @@ class PathValues:
                      expression is None)
 
     def close(self, frame):
+        """Join live exits and report whether the entry can fall through."""
         self._close_branch(frame)
         outs = frame["outs"]
+        fallthrough = None
         if frame["outer"] and not frame["has_else"]:
             fallthrough = self._reaching(frame, None)
             if fallthrough is not None:
                 outs.append(fallthrough)
         if outs:
             self.values = _join(outs)
+        return fallthrough is not None
 
     def assign(self, line):
         """Track a variable write."""

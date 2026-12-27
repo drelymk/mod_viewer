@@ -376,3 +376,35 @@ def test_reserved_present_stays_available_to_the_preset_editor_only():
     assert "KeyModViewerPresent" not in simulation_discovery.simulate_keys(sections)
     assert discover_toggles(sections)["KeyModViewerPresent"] == (
         extract_toggle_keys(sections)["KeyModViewerPresent"])
+
+
+@pytest.mark.parametrize("host, expected", [
+    ({}, True),
+    ({r"\wwmiv1\wwmi_version": "0.8"}, False),
+    ({r"\wwmiv1\mod_id": "-1"}, False),
+])
+def test_external_registration_controls_key_discovery(host, expected):
+    text = r"""
+[Constants]
+global $active = 0
+global $choice = 0
+global $result = -1
+global $request = 1
+[Present]
+if !$active
+    $\WWMIv1\required_wwmi_version = $request
+    run = CommandList\WWMIv1\RegisterMod
+    $result = $\WWMIv1\mod_id
+    if $result >= 0
+        $active = 1
+    endif
+endif
+[KeyChoice]
+key = a
+condition = $active
+run = CommandListStep
+[CommandListStep]
+$choice = 1 - $choice
+"""
+    result = simulation_discovery.simulate_keys(_sections(text + _body("$choice == 1")), host)
+    assert result["KeyChoice"][0] == ("cycle" if expected else "inert")

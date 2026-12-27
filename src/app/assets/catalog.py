@@ -40,7 +40,7 @@ def _commit_index_and_entries(asset_type, folder_path, index, entries):
 
 
 @config.transaction()
-def add(asset_type, folder_path, *, characters=None, allow_empty=False):
+def add(asset_type, folder_path, *, allow_empty=False):
     try:
         entries = asset_folders.load_registry()
         entry = asset_folders.validate_folder_entry(
@@ -50,8 +50,7 @@ def add(asset_type, folder_path, *, characters=None, allow_empty=False):
                 "That Asset Folder path is already registered.")
         new_entries = entries + [entry]
         index = asset_index.build_index(asset_type, entry["path"],
-                                        allow_empty=allow_empty, allow_empty_root=True,
-                                        characters=characters)
+                                        allow_empty=allow_empty, allow_empty_root=True)
         _commit_index_and_entries(
             asset_type, entry["path"], index, new_entries)
         return new_entries
@@ -60,7 +59,7 @@ def add(asset_type, folder_path, *, characters=None, allow_empty=False):
 
 
 @config.transaction()
-def edit(original_path, asset_type, folder_path, *, characters=None, allow_empty=False):
+def edit(original_path, asset_type, folder_path, *, allow_empty=False):
     try:
         entries = asset_folders.load_registry()
         original_index = next(
@@ -81,8 +80,7 @@ def edit(original_path, asset_type, folder_path, *, characters=None, allow_empty
         new_entries = list(entries)
         new_entries[original_index] = entry
         index = asset_index.build_index(asset_type, entry["path"],
-                                        allow_empty=allow_empty, allow_empty_root=True,
-                                        characters=characters)
+                                        allow_empty=allow_empty, allow_empty_root=True)
         _commit_index_and_entries(
             asset_type, entry["path"], index, new_entries)
     except (asset_folders.AssetFolderError, asset_index.AssetIndexError) as error:
@@ -121,7 +119,7 @@ def set_enabled(folder_path, enabled):
 
 
 @config.transaction()
-def rebuild(folder_path, *, characters=None, allow_empty=False):
+def rebuild(folder_path, *, allow_empty=False):
     try:
         entries = asset_folders.load_registry()
         entry = next(
@@ -131,8 +129,7 @@ def rebuild(folder_path, *, characters=None, allow_empty=False):
                 "That Asset Folder is not registered.")
         previous = asset_index.snapshot_index(entry["type"], folder_path)
         index = asset_index.build_index(entry["type"], folder_path,
-                                        allow_empty=allow_empty, allow_empty_root=True,
-                                        characters=characters)
+                                        allow_empty=allow_empty, allow_empty_root=True)
         asset_index.save_index(index)
     except (asset_folders.AssetFolderError, asset_index.AssetIndexError) as error:
         raise _error(error, index_preserved=(

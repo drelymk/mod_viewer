@@ -989,6 +989,53 @@ def test_studio_shading_shapes_key_highlights_and_lit_hulls(module_page):
     assert samples['ink'] <= 2 and samples['selected'] == 255, samples
 
 
+def test_archive_surface_channels_and_unbinding(module_page):
+    result = module_page.evaluate("""async profiles => {
+      const T = await import('three/webgpu');
+      const M = await import('./js/mesh/material-profile.js');
+      const renderer = new T.WebGPURenderer();
+      await renderer.init();
+      const scene = new T.Scene(), camera = new T.OrthographicCamera(-1,1,1,-1,0.1,10);
+      camera.position.z = 2;
+      const key = new T.DirectionalLight(0xffffff,1);
+      key.position.set(0,0,2);
+      scene.add(key);
+      const target = new T.RenderTarget(4,4,{depthBuffer:false});
+      renderer.setRenderTarget(target);
+      const diffuse = new T.DataTexture(new Uint8Array([100,60,30,255]),1,1);
+      diffuse.needsUpdate = true;
+      const map = new T.DataTexture(new Uint8Array(4),1,1);
+      const geometry = new T.PlaneGeometry(2,2);
+      const results = [];
+      for (const profile of profiles) {
+        const material = M.createGameMaterial(profile,0xffffff);
+        M.setGameMaterialRimEnabled(material,false);
+        const mesh = new T.Mesh(geometry,material);
+        scene.add(mesh);
+        const sample = async (channels,emit=false) => {
+          if(channels) {map.image.data.set(channels); map.needsUpdate=true;}
+          M.updateGameMaterialTextures(mesh,{diffuse,material_map:channels?map:null,emission_map:emit?map:null});
+          renderer.render(scene,camera);
+          const pixels = await renderer.readRenderTargetPixelsAsync(target,0,0,4,4);
+          return Array.from(pixels.slice(0,3));
+        };
+        results.push([await sample(null),await sample([0,210,0,0]),await sample([255,210,0,0]),
+          await sample([0,128,0,0]),await sample([0,210,0,255],true),await sample(null)]);
+        scene.remove(mesh); M.disposeGameMaterial(material); material.dispose();
+      }
+      geometry.dispose(); map.dispose(); diffuse.dispose();
+      renderer.setRenderTarget(null); target.dispose(); renderer.dispose();
+      return results;
+    }""", [material_profile_for(game, api).to_metadata() for game, api in (("silver_palace", "svp"), ("nte", "nte"))])
+    for initial, _, _, _, _, reset in result:
+        assert initial == reset
+    _, base, metal, polished, glow, _ = result[0]
+    assert metal != base and sum(polished) > sum(base) and sum(glow) > sum(base)
+    _, matte, shiny, green, alpha, _ = result[1]
+    assert sum(shiny) > sum(matte)
+    assert matte == green == alpha
+
+
 def test_verified_packed_channels_modify_independent_lighting_terms(module_page):
     samples = module_page.evaluate("""async profile => {
       const T = await import('three/webgpu');
@@ -1392,12 +1439,13 @@ def test_shared_texture_uploads_preserve_role_specific_color_spaces(viewer):
     assert result == {'shared': True, 'separate': True, 'color': 'srgb', 'data': ''}
 
 
-@pytest.mark.parametrize('asset_type', ['GIMI', 'ZZMI'])
+@pytest.mark.parametrize('asset_type', ['GIMI', 'ZZMI', 'NTE', 'SVP'])
 def test_asset_packed_normal_shading_handles_empty_rg_and_retains_detail(viewer, tmp_path, asset_type):
     key = 'normal_map::texture-01.png'
-    # Native asset axes differ; keep the triangle facing the preview camera.
-    last_vertex = (0, 1, 0) if asset_type == 'GIMI' else (0, 0, 1)
-    normal = (0, 0, 1) if asset_type == 'GIMI' else (0, -1, 0)
+    # The browser fixture rotates only ZZMI upright among these profiles.
+    upright = asset_type == 'ZZMI'
+    last_vertex = (0, 0, 1) if upright else (0, 1, 0)
+    normal = (0, -1, 0) if upright else (0, 0, 1)
     part = AssetMeshPart(
         key='part-01', label='Component01', asset_type=asset_type,
         asset_path='Asset01', geometry_hash='12345678',
@@ -1423,7 +1471,7 @@ def test_asset_packed_normal_shading_handles_empty_rg_and_retains_detail(viewer,
       const light = scene.children.find(object => object.isDirectionalLight && object.castShadow);
       light.position.copy(controls.target); light.position.x -= 0.4; light.position.y += 0.6; light.position.z += 0.3;
     }""")
-    sample = [[0.25, 0.25, 0] if asset_type == 'GIMI' else [0.25, 0, 0.25]]
+    sample = [[0.25, 0, 0.25] if upright else [0.25, 0.25, 0]]
     packed = mesh_pixels(page, sample)[0]
     page.evaluate("""async () => {
       const {updateGameMaterialTextures} = await import('./js/mesh/material-profile.js');

@@ -71,7 +71,7 @@ def read_key_manifest(manifest):
     return main_key, [{"guid": guid, "key": key} for guid, key in keys.items()]
 
 
-def _archives(root, folder, recursive):
+def archive_inventory(root, folder, recursive):
     if not folder.is_dir():
         return {}
     if not folder.resolve().is_relative_to(root):
@@ -112,7 +112,7 @@ def installation(game_folder, spec, label):
         canonical = candidate.resolve()
         if not canonical.is_relative_to(root):
             continue
-        archives = _archives(canonical, canonical / first, spec.recursive_for(first))
+        archives = archive_inventory(canonical, canonical / first, spec.recursive_for(first))
         if any(not name.lower().endswith(".ucas") for name in archives):
             matches.append((canonical, archives))
             if len(matches) > 1:
@@ -121,7 +121,7 @@ def installation(game_folder, spec, label):
         raise ValueError(f"Choose the {label} installation folder (the one containing {spec.archive_folders[0]}).")
     found, archives = matches[0]
     for relative in spec.archive_folders[1:]:
-        archives.update(_archives(found, found / relative, spec.recursive_for(relative)))
+        archives.update(archive_inventory(found, found / relative, spec.recursive_for(relative)))
     return found, archives
 
 
@@ -246,7 +246,7 @@ class Client(BaseArchiveClient):
         self.rig_source = None
 
     def configure_archives(self, observed=None, *, trace=False):
-        """Trace an index build or restrict a fresh helper to an indexed archive set."""
+        """Trace a full extraction or restrict a fresh helper to an indexed archive set."""
         if self.serial or not self.spec.selective_mount_base_folders:
             raise ValueError("This session cannot configure selective archive mounting.")
         options = {"traceArchives": trace}

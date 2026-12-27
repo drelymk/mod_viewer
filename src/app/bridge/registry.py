@@ -2,7 +2,6 @@
 
 import os
 from pathlib import Path
-import shutil
 import tempfile
 import threading
 
@@ -134,30 +133,15 @@ class AssetFolderRegistry:
         backend = backends.backend_for(asset_type)
         return backend if backend is not None and getattr(backend, "game_source", False) else None
 
-    @staticmethod
-    def _list_characters(backend, source):
-        """Read the character list through a temporary session; the session and its files never outlive the call."""
-        work = Path(tempfile.mkdtemp(prefix="mod-viewer-game-"))
-        client = None
-        try:
-            cancel = threading.Event()
-            indexed = getattr(backend, "indexed_characters", None)
-            if indexed is not None:
-                return indexed(source, work, cancel)
-            client = backend.open_source_client(source, work, cancel)
-            return backend.list_characters(client, cancel)
-        finally:
-            if client is not None:
-                client.close()
-            shutil.rmtree(work, ignore_errors=True)
-
     def _listed_source(self, backend, asset_type, game):
         """Validate a submitted game form and read its character list (outside any config transaction)."""
         if not isinstance(game, dict):
             raise ValueError("Choose the game folder and complete its game source fields first.")
         source = self._rig_extraction.resolve_source(
             asset_type, game.get("folder"), game.get("mappings"), game.get("key"), game.get("keyManifest"))
-        return source, self._list_characters(backend, source)
+        with tempfile.TemporaryDirectory(prefix="mod-viewer-game-") as work:
+            backend.indexed_characters(source, Path(work), threading.Event())
+        return source
 
     def _commit_with_game_source(self, asset_type, game, commit):
         """Run a registry/index *commit*; for a game-source type, save its game source with it.
@@ -166,16 +150,12 @@ class AssetFolderRegistry:
         backend = self._game_backend(asset_type)
         if backend is None:
             return commit()
-        source, characters = self._listed_source(backend, asset_type, game)
+        source = self._listed_source(backend, asset_type, game)
         with config.transaction():
-            entries = commit(characters=characters, allow_empty=True)
+            entries = commit(allow_empty=True)
             game_folders.save_game_source(asset_type, source["path"], source["key"], source["mappings"],
                                           key_manifest=source.get("key_manifest"))
         return entries
-
-    @staticmethod
-    def _indexed_characters(index):
-        return list(index.get("characters") or []) if index else []
 
     def list_game_characters(self, folder_path):
         requested = asset_folders.normalize_path(folder_path)
@@ -192,8 +172,9 @@ class AssetFolderRegistry:
             relative = relative_asset_path(entry["path"], requested)
             record = asset_index.find_asset_by_path(index, relative) if relative and relative != "." else None
             selected = backend.recorded_character(entry["path"], record) if record is not None else None
-            return {"characters": self._indexed_characters(index), "selected": selected}
-        except ValueError as error:
+            source = self._rig_extraction.saved_source_values(entry["type"])
+            return {"characters": backend.cached_characters(source), "selected": selected}
+        except (OSError, ValueError) as error:
             return {"error": str(error)}
 
     def open_folder(self, folder_path):
@@ -276,11 +257,10 @@ class AssetFolderRegistry:
             backend = self._game_backend(entry["type"])
             if backend is None:
                 raise ValueError("This Asset Folder has no game characters.")
-            if not isinstance(character_id, str) or not any(
-                    item.get("id") == character_id
-                    for item in self._indexed_characters(asset_index.load_index(entry["type"], entry["path"]))):
-                raise ValueError("Choose a character from the game list.")
             source = self._rig_extraction.saved_source_values(entry["type"])
+            if not isinstance(character_id, str) or not any(
+                    item["id"] == character_id for item in backend.cached_characters(source)):
+                raise ValueError("Choose a character from the game list.")
             stage = Path(tempfile.mkdtemp(prefix=".asset-extract-", dir=entry["path"]))
             work, payload = stage / "work", stage / "payload"
             work.mkdir()
@@ -333,12 +313,8 @@ class AssetFolderRegistry:
             entry = next((item for item in asset_folders.load_registry()
                           if item["path"] == folder_path), None)
             backend = self._game_backend(entry["type"]) if entry else None
-            extra = {}
-            if backend is not None:
-                # Re-read the game's character list from the saved game source.
-                source = self._rig_extraction.saved_source_values(entry["type"])
-                extra = dict(characters=self._list_characters(backend, source), allow_empty=True)
-            entries = asset_catalog.rebuild(folder_path, **extra)
+            options = {"allow_empty": True} if backend is not None else {}
+            entries = asset_catalog.rebuild(folder_path, **options)
         except asset_catalog.AssetCatalogError as error:
             return {
                 "error": f"Could not rebuild Asset index: {error}",

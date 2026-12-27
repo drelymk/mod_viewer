@@ -26,7 +26,7 @@ _SCHEMAS = {
          "ramp_texture", "ramp_enabled", "ramp_index", "ramp_intensity", "ramp_mask", "ramp_id_mask", "ramp_curve")),
     "nte": _Schema(
         ("content_candidates", "archive_dirs", "player_roots", "physics_root", "weapon_root", "blueprint_root"),
-        ("opacity_scalar", "diffuse_parameter")),
+        ("opacity_scalar", "diffuse_parameter", "normal_parameter")),
 }
 ASSET_EXTRACTION_BACKENDS = frozenset(_SCHEMAS)
 _PATH_LISTS = {"block_dirs", "paks_candidates", "content_candidates", "archive_dirs", "player_roots", "body_folders"}

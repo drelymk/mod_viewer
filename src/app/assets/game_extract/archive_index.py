@@ -8,14 +8,15 @@ import re
 from tempfile import TemporaryDirectory
 from threading import Lock
 
-from app.assets.index.index import MAX_CHARACTER_ID, MAX_CHARACTER_MESHES, MAX_CHARACTERS
-from app.settings import config, paths
+from app.settings import config, game_folders, paths
 from . import archive_runtime, runtime
+from .archive_assets import MAX_CHARACTERS, MAX_CHARACTER_MESHES
 
 
+MAX_CHARACTER_ID = 200
 FORMAT = 4
 # Selective plans also bind the extracted bytes, including material-selected texture exports.
-SELECTIVE_FORMAT = 6
+SELECTIVE_FORMAT = 11
 MAX_BYTES = 16 * 1024 * 1024
 SEGMENT = r"[A-Za-z0-9_-]{1,256}"
 _BUILD_LOCK = Lock()
@@ -23,12 +24,34 @@ _BUILD_LOCK = Lock()
 _LEGACY_VERSIONS = {"direct-4-cb909733773d": "direct-26-cb909733773d"}
 
 
+class CharacterCatalog:
+    def indexed_characters(self, source, work, cancel):
+        return ensure(self, source, work, cancel)["characters"]
+
+    def cached_characters(self, source):
+        return read(self, source)
+
+    def index_status(self, folder):
+        return status(self, dict(game_folders.load_game_source(self.asset_type), path=folder))
+
+    def remove_index(self, folder):
+        remove(self, folder)
+
+    def rebuild_characters(self, source, work, cancel):
+        return ensure(self, source, work, cancel, rebuild=True)["characters"]
+
+
 def _digest(value):
     return hashlib.sha256(json.dumps(value, separators=(",", ":")).encode()).hexdigest()
 
 
+def _path(adapter, root):
+    cache_key = hashlib.sha256(os.path.normcase(str(root)).encode()).hexdigest()[:32]
+    return Path(paths.asset_index_dir()) / f"game-{adapter.asset_type.lower()}-{cache_key}.json"
+
+
 def _snapshot(adapter, source):
-    root, archives = archive_runtime.installation(source["path"], adapter.spec, adapter.label)
+    root, archives = adapter.installation(source["path"])
     # INDEX_VERSION, not the helper VERSION: helper changes that keep discovery valid keep the index.
     catalog_format = SELECTIVE_FORMAT if adapter.spec.selective_mount_base_folders else FORMAT
     inputs = [catalog_format, runtime.INDEX_VERSION, repr(adapter.spec), sorted(archives.items())]
@@ -44,9 +67,33 @@ def _snapshot(adapter, source):
     # Keep enough evidence to explain the next rebuild without storing paths or key material.
     stamps = dict(format=catalog_format, version=runtime.INDEX_VERSION, profile=_digest(inputs[2]),
                   archives=_digest(inputs[3]), mappings=_digest(inputs[5:]), keys=_digest(inputs[4]))
-    cache_key = hashlib.sha256(os.path.normcase(str(root)).encode()).hexdigest()[:32]
-    cache = Path(paths.asset_index_dir()) / f"game-{adapter.asset_type.lower()}-{cache_key}.json"
-    return cache, fingerprint, legacy, stamps
+    return _path(adapter, root), fingerprint, legacy, stamps
+
+
+def read(adapter, source):
+    cache, fingerprint, _, _ = _snapshot(adapter, source)
+    index = _read(cache, adapter.spec)
+    if not index or index.get("fingerprint") != fingerprint:
+        raise ValueError("Index this game folder in Settings first.")
+    return index["characters"]
+
+
+def status(adapter, source):
+    cache, fingerprint, _, _ = _snapshot(adapter, source)
+    index = _read(cache, adapter.spec)
+    if not index or index.get("fingerprint") != fingerprint:
+        return {"state": "stale" if cache.exists() else "missing", "meshes": 0}
+    rows = index["characters"]
+    return {"state": "ready", "characters": len(rows), "meshes": sum(len(row["meshes"]) for row in rows)}
+
+
+def remove(adapter, folder):
+    try:
+        root = adapter.validate_folder(folder)
+    except (OSError, ValueError):
+        return
+    with _BUILD_LOCK:
+        _path(adapter, root).unlink(missing_ok=True)
 
 
 def _valid(characters, spec):
@@ -86,12 +133,21 @@ def _read(cache, spec):
 def _valid_plans(characters, plans):
     if not isinstance(plans, dict) or plans.keys() != {row["id"] for row in characters}:
         return False
-    return all(plan is None or (isinstance(plan, dict) and _valid_archives(plan.get("archives"))
-                                and _valid_archives(plan.get("rig_archives"))
-                                and set(plan["archives"]).issubset(plan["rig_archives"])
-                                and all(isinstance(plan.get(key), str) and re.fullmatch(r"[0-9a-f]{64}", plan[key])
-                                        for key in ("digest", "rig_digest")))
-               for plan in plans.values())
+    for plan in plans.values():
+        if plan is None:
+            continue
+        if (not isinstance(plan, dict) or not _valid_archives(plan.get("archives"))
+                or not _valid_digest(plan.get("digest"))):
+            return False
+        if "rig_archives" in plan or "rig_digest" in plan:
+            if (not _valid_archives(plan.get("rig_archives")) or not _valid_digest(plan.get("rig_digest"))
+                    or not set(plan["archives"]).issubset(plan["rig_archives"])):
+                return False
+    return True
+
+
+def _valid_digest(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
 
 
 def _valid_archives(archives):
@@ -106,16 +162,59 @@ def _animation_packages(adapter, client, character, cancel):
     return packages, hashlib.sha256(json.dumps(identities).encode()).hexdigest()
 
 
+def _trace_rig(adapter, client, character, index, cancel):
+    """Discover just this character's animation dependencies on first rig extraction."""
+    source = client.rig_source
+    plan = index["plans"][character]
+    with TemporaryDirectory(prefix="rig-index-", dir=client.work.parent) as work:
+        trace = adapter.open_source_client(source, Path(work), cancel)
+        try:
+            trace.configure_archives(trace=True)
+            _, digest = _animation_packages(adapter, trace, character, cancel)
+            archives = trace.call("archiveUsage", reset=True).get("archives")
+        finally:
+            trace.close()
+    if archives != [] and not _valid_archives(archives):
+        raise ValueError("The game returned an incomplete rig archive trace.")
+    rig_archives = sorted(set(plan["archives"]).union(archives))
+    updated = dict(plan, rig_digest=digest, rig_archives=rig_archives)
+    store_plan(adapter, source, index, character, updated, cancel)
+    return updated
+
+
+def store_plan(adapter, source, index, character, updated, cancel):
+    """Merge one trace without overwriting work published by another extraction."""
+    with _BUILD_LOCK:
+        cache, fingerprint, _, _ = _snapshot(adapter, source)
+        current = _read(cache, adapter.spec)
+        if (not current or fingerprint != index["fingerprint"] or current.get("fingerprint") != fingerprint
+                or current["characters"] != index["characters"]
+                or current["plans"][character] != index["plans"][character]):
+            raise ValueError("The game index changed during extraction. Try again.")
+        current["plans"][character] = updated
+        if not _valid_plans(current["characters"], current["plans"]):
+            raise ValueError("The game returned an incomplete archive trace.")
+        runtime.check_cancelled(cancel)
+        _publish(cache, current)
+
+
 def rig_packages(adapter, client, character, cancel):
     """Mount the rig subset from the shared catalog and verify discovery before conversion."""
     index = ensure(adapter, client.rig_source, client.work.parent, cancel)
-    plan = index["plans"].get(character)
-    if not plan:
-        raise ValueError("The game index has no archive plan for this character. Rebuild the Asset Folder index.")
+    if character not in index["plans"]:
+        raise ValueError("The character is no longer in the game index. Re-index the game in Settings.")
+    plan = index["plans"][character]
+    if plan is None:
+        # An installed Asset can outlive its trace. Keep the full provider for this rig session.
+        client.configure_archives()
+        packages, _ = _animation_packages(adapter, client, character, cancel)
+        return packages, index["fingerprint"]
+    if "rig_archives" not in plan:
+        plan = _trace_rig(adapter, client, character, index, cancel)
     client.configure_archives(plan["rig_archives"])
     packages, digest = _animation_packages(adapter, client, character, cancel)
     if digest != plan["rig_digest"]:
-        raise ValueError("The indexed archives did not reproduce the animation packages. Rebuild the Asset Folder index.")
+        raise ValueError("The indexed archives did not reproduce the animation packages. Re-index the game in Settings.")
     return packages, index["fingerprint"]
 
 
@@ -135,71 +234,33 @@ def payload_digest(payload, cancel):
     return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
 
 
-def _trace_plans(adapter, client, characters, cancel):
-    plans = {}
-    client.call("archiveUsage", reset=True)  # Discard package reads made during discovery.
-    for row in characters:
-        character, meshes = row["id"], row["meshes"]
-        runtime.check_cancelled(cancel)
-        with (TemporaryDirectory(prefix="trace-", dir=client.work.parent) as stage,
-              TemporaryDirectory(prefix="exports-", dir=client.work) as exports):
-            payload = Path(stage) / "payload"
-            try:
-                adapter.build_indexed_meshes(client, character, meshes, payload, cancel, work=Path(exports))
-            except runtime.ExtractionCancelled:
-                raise
-            except ValueError:
-                if client.process is None:
-                    raise
-                plans[character] = None
-            else:
-                plans[character] = {"digest": payload_digest(payload, cancel)}
-        # Animation searches must not repeatedly walk the consumed mesh and texture exports.
-        usage = client.call("archiveUsage", reset=True)
-        if plans[character] is not None:
-            plan = plans[character]
-            plan["archives"] = usage.get("archives")
-            # Native type discovery loads each animation package and records its payload containers.
-            _, plan["rig_digest"] = _animation_packages(adapter, client, character, cancel)
-            traced = client.call("archiveUsage", reset=True).get("archives")
-            if not _valid_archives(plan["archives"]) or (traced != [] and not _valid_archives(traced)):
-                raise ValueError("The game returned an incomplete rig archive trace.")
-            plan["rig_archives"] = sorted(set(plan["archives"]).union(traced))
-    if not _valid_plans(characters, plans):
-        raise ValueError("The game returned an incomplete character archive index.")
-    return plans
-
-
 def _scan(adapter, source, work, cancel):
     with TemporaryDirectory(prefix="character-index-", dir=work) as work:
         native_work = Path(work) / "native"
         native_work.mkdir()
         client = adapter.open_source_client(source, native_work, cancel)
         try:
-            selective = adapter.spec.selective_mount_base_folders
-            if selective:
-                client.configure_archives(trace=True)
             characters = adapter.list_characters(client, cancel)
             if not _valid(characters, adapter.spec):
                 raise ValueError("The game returned an invalid character index.")
-            plans = _trace_plans(adapter, client, characters, cancel) if selective and characters else {}
+            plans = dict.fromkeys(row["id"] for row in characters) if adapter.spec.selective_mount_base_folders else {}
             return dict(characters=characters, plans=plans)
         finally:
             client.close()
 
 
-def ensure(adapter, source, work, cancel):
+def ensure(adapter, source, work, cancel, *, rebuild=False):
     """Reuse discovery across Asset Folders, or publish a complete scan atomically."""
     runtime.check_cancelled(cancel)
     cache, fingerprint, _, _ = _snapshot(adapter, source)
     index = _read(cache, adapter.spec)
-    if index and index.get("fingerprint") == fingerprint and "inputs" in index:
+    if not rebuild and index and index.get("fingerprint") == fingerprint and "inputs" in index:
         return index
     with _BUILD_LOCK:
         snapshot = _snapshot(adapter, source)
         cache, fingerprint, legacy, stamps = snapshot
         index = _read(cache, adapter.spec)
-        previous = index.get("fingerprint") if index else None
+        previous = index.get("fingerprint") if index and not rebuild else None
         if previous == fingerprint and "inputs" in index:
             return index
         reuse = previous == fingerprint or (legacy is not None and previous == legacy)
@@ -213,16 +274,18 @@ def ensure(adapter, source, work, cancel):
         runtime.check_cancelled(cancel)
         index["fingerprint"] = fingerprint
         index["inputs"] = stamps
-        payload = json.dumps(index, ensure_ascii=False).encode("utf-8")
-        if len(payload) > MAX_BYTES:
-            if reuse:
-                return index
-            raise ValueError("The game character index exceeds its size limit.")
         try:
-            with config.transaction():
-                cache.parent.mkdir(parents=True, exist_ok=True)
-                config.write_bytes_atomic(os.fspath(cache), payload)
-        except OSError:
+            _publish(cache, index)
+        except (OSError, ValueError):
             if not reuse:  # A metadata upgrade is optional for an already verified catalog.
                 raise
         return index
+
+
+def _publish(cache, index):
+    payload = json.dumps(index, ensure_ascii=False).encode("utf-8")
+    if len(payload) > MAX_BYTES:
+        raise ValueError("The game character index exceeds its size limit.")
+    with config.transaction():
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        config.write_bytes_atomic(os.fspath(cache), payload)

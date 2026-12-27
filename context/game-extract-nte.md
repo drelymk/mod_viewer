@@ -1,8 +1,7 @@
 # Neverness To Everness extraction
 
-Shared rules are in [game-extract.md](game-extract.md). NTE builds Assets straight from
-the game archives (no 3DMigoto runtime); its adapter is `game_extract/nte.py`, its layout
-is `nte_layout.LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
+See [shared extraction rules](game-extract.md). NTE reads game archives directly through
+`nte.py`, `nte_layout.LAYOUT` and `nte_assets.py`.
 
 ## Key, mappings and folder
 
@@ -12,7 +11,7 @@ is `nte_layout.LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
   it, echo it in errors, or pass it on a command line; the helper receives it in its first
   `key` request over stdin. Profile-driven archive games also use a user-supplied key.
 - Game folder and mappings grants are native-picker tokens of the same kind. The Asset Folder
-  form saves them only after Add/Edit succeeds; rebuilds re-validate the saved values.
+  form saves them only after Add/Edit succeeds; Settings indexing validates them again.
 - A mappings file must be a `.usmap` file with the Unreal magic bytes and a bounded size.
 
 ## Archive access
@@ -26,21 +25,20 @@ is `nte_layout.LAYOUT`, and its Asset builder is `game_extract/nte_assets.py`.
   ambiguous, so it is not listed and builds refuse it. A folder offers its `skin`-named meshes, or
   every one when it has none (some outfits name the body after the folder; a `skin` folder's other
   meshes are props). Rig builds search `Player/<id>/` under both roots and let geometry pick the
-  mesh (`Layout.extra_search_roots`). `TagPatchPaks` holds only voice audio and is not mounted. The list is stored in the
-  Asset Folder's index as `characters`, so rebuilds re-read it and extraction only offers
-  listed ids. The index has no geometry, so `index_status` reports `unsupported`.
+  mesh (`Layout.extra_search_roots`). `TagPatchPaks` holds only voice audio and is not mounted. Store the list in
+  `game-nte-{hash}.json` keyed by canonical content directory, tracking both archive directories,
+  key and mappings. Folder registration ensures it, Settings forces a rescan, and the picker and
+  extraction use the same validated catalog. Asset index rebuilds never read the game.
 
 ## Asset contents
 
-- Each skeletal mesh of a character becomes one object folder (WWMI component layout,
-  stride 68, eight influences, a local bone palette of at most 256). Components follow the
-  mesh's own sections; `Metadata.json.source` records `game`, `character` and `mesh` so
-  rig extraction can find the character again.
-- Object folder names and `vb0_hash` are synthetic: the first 8 hex digits of SHA-256 of the
-  game package path. They identify a package for this viewer and are never 3DMigoto hashes.
-- Texture files are `Components-<ordinals> t=<sha256 of mip bytes>.dds`, one per texture per
-  object, listing exactly the components that reference it. Only BaseColor is bound;
-  normal and light maps are not modeled.
+- One WWMI object per skeletal mesh, one component per section (stride 68, eight influences,
+  local palette ≤256). Rig extraction uses `Metadata.json.source` fields `game`, `character`, `mesh`.
+- Object folder and `vb0_hash` use the first 8 hex digits of SHA-256 of the package path.
+  These synthetic IDs never represent 3DMigoto hashes.
+- Write each texture once per object as `Components-<ordinals> t=<sha256 of mip bytes>.dds`
+  listing exactly its users. Bind BaseColor and linear BC5 `TC_Normalmap` from `NomralMap`.
+  Leave LightMap and anisotropic masks unassigned.
 - `extraction_report.json` in the Asset root lists meshes, skipped sections and texture
   warnings with package paths only.
 

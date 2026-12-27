@@ -4,7 +4,7 @@ import dataclasses
 import re
 from typing import Mapping
 
-from .archive_extraction import ArchiveSpec, parse_archive, parse_engine
+from .archive_extraction import SurfaceMap, parse_surface, ArchiveSpec, parse_archive, parse_engine
 from .extraction import ASSET_EXTRACTION_BACKENDS, parse_extraction_materials, parse_extraction_paths
 from .formats import RESERVED_IDS, _ID_RE, _check_notes, _fail, _object, _required
 
@@ -30,7 +30,7 @@ GAME_SETTINGS_FIELDS = frozenset({"default_animation", "aes_key", "mappings", "k
 OPTIONAL_FIELDS = frozenset({"mappings"})
 _ASSET_KEYS = frozenset({
     "type", "layout", "index_dialect", "texture_api", "clip_label_pattern",
-    "extraction", "extraction_paths", "extraction_materials", "unreal_archive",
+    "extraction", "extraction_paths", "extraction_materials", "unreal_archive", "surface_map",
     "capture", "add_fields", "folder_fields", "settings_fields", "optional_fields", "package_mods", "notes",
     *ASSET_CAPABILITIES})
 _PACKAGE_MOD_KEYS = frozenset({"content_root", "engine", "notes"})
@@ -62,6 +62,7 @@ class AssetSpec:
     extraction: str | None = None
     extraction_paths: Mapping[str, str | tuple[str, ...]] | None = None
     extraction_materials: Mapping[str, str] | None = None
+    surface_map: SurfaceMap | None = None
     unreal_archive: ArchiveSpec | None = None
     capture: str | None = None
     add_fields: tuple = ()  # Add/Update Asset dialog fields (ASSET_ADD_FIELDS)
@@ -187,6 +188,7 @@ def parse_asset(value, source):
         extraction=asset.get("extraction"),
         extraction_paths=None if archive is not None else parse_extraction_paths(asset, source),
         extraction_materials=None if archive is not None else parse_extraction_materials(asset, source),
+        surface_map=parse_surface(asset, source),
         unreal_archive=archive,
         capture=asset.get("capture"),
         package_mods=package_mods,

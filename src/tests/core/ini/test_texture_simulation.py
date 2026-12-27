@@ -60,3 +60,25 @@ def test_shader_and_texture_guards_replay_at_each_draw():
     assert copied == restored
     assert [item.resource for item in replay(draws[0], {"fedcba9876543210"})] == ["ResourceWrong"]
     assert not replay(draws[0], primary | {"fedcba9876543210"})
+
+
+def test_checked_hash_runs_variable_commands_at_the_current_binding():
+    sections = {
+        "TextureOverrideProbe": [
+            "hash = 22222222", "filter_index = 12", "if $slot < 0 && $enabled",
+            "$slot = $candidate", "endif", "post $slot = -1",
+        ],
+        "TextureOverrideGeometry": [
+            "hash = 11111111", "$enabled = 1", "$slot = -1", "$candidate = 2",
+            "checktextureoverride = ps-t2", "if $slot == 2",
+            "ps-t2 = ResourceFirst", "else", "ps-t2 = ResourceOther", "endif",
+            "drawindexed = 3,0,0", "$slot = -1", "checktextureoverride = ps-t2",
+            "if $slot == 2", "ps-t2 = ResourceWrong", "endif", "drawindexed = 3,3,0",
+        ],
+    }
+    draws = _scan_sections_for_draws(sections)["TextureOverrideGeometry"]["draws"]
+    for draw in draws:
+        bindings = [replace(item, file=item.resource) for item in draw.slot_textures]
+        for texture, expected in (("22222222", "ResourceFirst"), ("33333333", "ResourceOther")):
+            result = replay_slots(bindings, {}, {2: ({texture}, None)}, bool, lambda _: None)
+            assert [item.resource for item in result] == [expected]

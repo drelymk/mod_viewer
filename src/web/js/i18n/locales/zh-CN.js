@@ -367,7 +367,7 @@ export default {
   'health.incomplete': '无法完成 INI 诊断{detail}',
   'dialog.cancel': '取消',
   'dialog.ok': '确定',
-  'update.message': '3DMigoto Mod Viewer 有新版本可用：{tag}（当前版本 v{current}）。\n\n现在打开发布页面吗？',
+  'update.message': '有新版本可用：v{version}。现在打开发布页面吗？',
   'update.open': '打开发布页面',
   'update.skip': '跳过此版本',
   'update.later': '稍后',

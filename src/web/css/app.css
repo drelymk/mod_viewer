@@ -1043,7 +1043,8 @@ body:has(#right-dock.ui-visible) #view-gizmo {
 .dialog-range-hint { color: var(--text-muted); font-size: 10px; }
 #dialog-cancel, #dialog-extra { background: var(--panel-fill-control); color: var(--text); }
 #dialog-cancel:hover, #dialog-extra:hover { background: var(--panel-fill-border); }
-.dialog-box .modal-actions { flex-wrap: wrap; }
+.dialog-backdrop.has-choice .dialog-box { width: 440px; }
+.dialog-box .modal-actions { flex-wrap: nowrap; }
 #dialog-ok { background: var(--panel-fill-success); color: #fff; border-color: rgba(240,246,252,.15); }
 #dialog-ok:hover { background: var(--panel-fill-success-hover); }
 

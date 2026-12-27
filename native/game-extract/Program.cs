@@ -275,15 +275,26 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         }
     }
 
+    internal static Dictionary<string, GameFile> PathWinners(DefaultFileProvider mounted)
+    {
+        // The pinned provider enumerates in the same descending read order as TryGetValue.
+        // Keep the first entry for each path so we sort the containers only once per mount.
+        var winners = new Dictionary<string, GameFile>(mounted.Files.Count, mounted.PathComparer);
+        foreach (var (path, file) in mounted.Files) winners.TryAdd(path, file);
+        return winners;
+    }
+
     // A package imported by another (a clip's Skeleton) is found by its id, which the parser indexes in mount
     // order, while a path lookup takes the archive read last. When a live patch replaces a package (NTE's
     // PatchPaks), both must be the patched copy: a clip decoded against the base copy of a since-extended
     // Skeleton puts its tracks on the wrong bones. Point every id at the copy its path resolves to.
     private static void PreferPatchedPackages(DefaultFileProvider mounted)
     {
+        if (mounted.FilesById.Count == 0) return;
+        var winners = PathWinners(mounted);
         var corrections = new Dictionary<FPackageId, GameFile>();
-        foreach (var (id, file) in mounted.FilesById.ToArray())
-            if (mounted.Files.TryGetValue(file.Path, out var winner) && !ReferenceEquals(winner, file)
+        foreach (var (id, file) in mounted.FilesById)
+            if (winners.TryGetValue(file.Path, out var winner) && !ReferenceEquals(winner, file)
                 && winner is FIoStoreEntry { IsPackageData: true, IsOptionalPackage: false } entry && entry.ChunkId.AsPackageId().Equals(id))
                 corrections[id] = winner;
         if (corrections.Count > 0) mounted.Files.AddFiles(new Dictionary<string, GameFile>(), 0, corrections);
@@ -860,8 +871,29 @@ internal static class Contract
         return path;
     }
 
+    private static void VerifyPathWinners()
+    {
+        var versions = new VersionContainer(EGame.GAME_UE5_4);
+        using var mounted = new DefaultFileProvider(AppContext.BaseDirectory, SearchOption.TopDirectoryOnly,
+            versions, StringComparer.OrdinalIgnoreCase);
+        var info = new FileInfo(Path.Combine(AppContext.BaseDirectory, "ModViewer.GameExtract.dll"));
+        const string path = "Content/Model.uasset";
+        foreach (var order in new[] { 0, 2, 2, 1 })
+        {
+            var key = order == 2 ? path.ToUpperInvariant() : path;
+            mounted.Files.AddFiles(new Dictionary<string, GameFile>(mounted.PathComparer)
+            {
+                [key] = new OsGameFile(info, versions)
+            }, order);
+        }
+        var winners = GameSession.PathWinners(mounted);
+        if (winners.Count != 1 || !ReferenceEquals(winners[path], mounted.Files[path]))
+            throw new InvalidOperationException("Package priority differs from provider path lookup.");
+    }
+
     public static void Verify()
     {
+        VerifyPathWinners();
         Package("Client/Content/Character/Body_01");
         Key("0x" + new string('a', 64));
         foreach (var key in new[] { "", "0x", "0x" + new string('g', 64), new string('a', 66), "0x" + new string('a', 63) })

@@ -257,6 +257,11 @@ def test_get_model_skinning_preview_batches_successes_and_keeps_partial_errors(
     assert result["meshes"]["Component01Blend-1"]["status"] == "ok"
     assert result["meshes"]["BrokenBlend-1"]["status"] == "error"
     assert "Static-1" not in result["meshes"]
+    assert result["missing_meshes"] == ["Static-1"]
+    preview._active_mesh_keys[str(tmp_path)].remove("BrokenBlend-1")
+    incomplete = preview.get_model_skinning_preview(str(tmp_path))
+    assert incomplete["status"] == "partial"
+    assert incomplete["missing_meshes"] == ["Static-1"]
     assert result["data"]["url"] == "/geometry/model-skin-test"
     assert result["data"]["length"] == len(published[0][0])
     assert published[0][1] is False

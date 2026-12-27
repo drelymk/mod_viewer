@@ -344,13 +344,11 @@ _HASH_INDEX_PARSERS = {"gimi": gimi, "zzmi": zzmi}
 
 
 def build_index(asset_type, root, *, exclude_paths=(), allow_empty=False,
-                allow_empty_root=False, characters=None):
+                allow_empty_root=False):
     """Validate a registered root and build a metadata-only index in memory.
 
     ``allow_empty_root`` accepts a directory with no entries. ``allow_empty`` also
-    accepts a populated directory with no valid assets.
-    ``characters`` replaces the stored game character list; None carries over the list of the
-    saved index for this root, so rebuilds that do not re-read the game keep it."""
+    accepts a populated directory with no valid assets."""
     spec = asset_spec(asset_type)
     if spec is None:
         raise AssetIndexError(asset_folders.asset_type_message())
@@ -449,40 +447,7 @@ def build_index(asset_type, root, *, exclude_paths=(), allow_empty=False,
     if warnings:
         index["warnings"] = sorted(
             warnings, key=lambda item: (item["path"].casefold(), item["path"]))
-    if characters is None:
-        characters = _saved_characters(asset_type, root)
-    else:
-        characters = _validated_characters(characters)
-    if characters is not None:
-        index["characters"] = characters
     return index
-
-
-MAX_CHARACTERS = 2000
-MAX_CHARACTER_ID = 200
-MAX_CHARACTER_MESHES = 64
-
-
-def _validated_characters(value):
-    """A game's character list: ``[{"id": str, "meshes": [package, ...]}]`` with bounded sizes."""
-    if not isinstance(value, list) or len(value) > MAX_CHARACTERS:
-        raise InvalidIndexError("Asset index characters are invalid.")
-    for item in value:
-        if (not isinstance(item, dict) or not isinstance(item.get("id"), str)
-                or not 1 <= len(item["id"]) <= MAX_CHARACTER_ID
-                or not isinstance(item.get("meshes"), list)
-                or not 1 <= len(item["meshes"]) <= MAX_CHARACTER_MESHES
-                or any(not isinstance(mesh, str) or not mesh for mesh in item["meshes"])):
-            raise InvalidIndexError("Asset index characters are invalid.")
-    return value
-
-
-def _saved_characters(asset_type, root):
-    try:
-        saved = load_index(asset_type, root)
-    except AssetIndexError:
-        return None
-    return saved.get("characters") if saved is not None else None
 
 
 def _validate_index(value, asset_type, root):
@@ -506,8 +471,7 @@ def _validate_index(value, asset_type, root):
         raise InvalidIndexError("Asset index assets are missing.")
     if not isinstance(value.get("byGeometryHash"), dict):
         raise InvalidIndexError("Asset index reverse lookup is missing.")
-    if "characters" in value:
-        _validated_characters(value["characters"])
+    value.pop("characters", None)  # Legacy picker snapshots are no longer authoritative.
     return value
 
 
@@ -645,8 +609,6 @@ def index_status(asset_type, root):
         "skippedCount": stats.get("skippedCount", 0),
         "builtAt": value.get("builtAt"),
     }
-    if "characters" in value:
-        result["characterCount"] = len(value["characters"])
     return result
 
 

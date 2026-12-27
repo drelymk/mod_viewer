@@ -285,12 +285,12 @@ class RigExtraction:
             game = str(Path(folder).resolve())
             backends.validate_folder(kind, game)
             job_id = self._begin()
-            threading.Thread(target=self._run_index, args=(job_id, game, backend), daemon=True).start()
+            threading.Thread(target=self._run_index, args=(job_id, game, backend, kind), daemon=True).start()
             return {"job_id": job_id, "status": "running"}
         except (OSError, ValueError, TypeError) as error:
             return backends.error_response(error)
 
-    def _run_index(self, job_id, game, backend):
+    def _run_index(self, job_id, game, backend, kind):
         stage = None
         client = None
         with self._lock:
@@ -304,10 +304,19 @@ class RigExtraction:
         try:
             progress("tools")
             stage = Path(tempfile.mkdtemp(prefix="mod-viewer-index-"))
-            client = backend.open_client(game, stage, cancel)
-            _, count = backend.build_index(client, game, progress, cancel)
+            if hasattr(backend, "rebuild_characters"):
+                source = self.saved_source_values(kind)
+                if Path(source["path"]).resolve() != Path(game):
+                    raise ValueError("The selected game folder changed. Try again.")
+                progress("index")
+                characters = backend.rebuild_characters(source, stage, cancel)
+                result = {"characters": len(characters), "meshes": sum(len(row["meshes"]) for row in characters)}
+            else:
+                client = backend.open_client(game, stage, cancel)
+                _, count = backend.build_index(client, game, progress, cancel)
+                result = {"meshes": count}
             with self._lock:
-                self._jobs[job_id].update(status="complete", phase="complete", result={"meshes": count})
+                self._jobs[job_id].update(status="complete", phase="complete", result=result)
         except ExtractionCancelled as error:
             with self._lock:
                 self._jobs[job_id].update(status="cancelled", error=str(error))

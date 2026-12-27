@@ -1,6 +1,7 @@
 """Read Unreal overlay sections directly into the viewport's binary geometry transport."""
 
 from dataclasses import replace
+import hashlib
 import struct
 
 from core.games.registry import asset_spec
@@ -11,7 +12,7 @@ from core.geometry.transport import GeometryBlob, canonicalize_uvs
 from core.geometry.vertex_attributes import VertexAttributeSource, decode_normals
 from core.materials.profiles import material_profile_for
 from . import archive_assets, native, pipeline
-from .package_original import Original
+from .package_original import Original, PreviewTexture, preview_texture
 from .runtime import ExtractionCancelled, check_cancelled
 from .wuwa_props import _dds
 
@@ -125,6 +126,8 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
             check_cancelled(state.cancel)
             ordinal = ordinals[first]
             cutoff = state.reader.facts(material)["clip"] if blend == "masked" else None
+            base = preview_texture(state, material, base, blend)
+            part = None
             if not base:
                 slot = sections.get(first, {}).get("MaterialIndex")
                 imports = mesh.get("material_imports", ())
@@ -144,6 +147,23 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
             label = f"{mesh['name']} Component{ordinal + 1:03d} {material.rsplit('/', 1)[-1]}"
             refs, vertices = _pack_section(blob, mesh, package, first, count, reverse)
             add_section(key, package, label, ordinal, first, count, refs, (base, blend, opacity, cutoff))
+            if mesh["uv"] and state.normal_parameter:
+                try:
+                    source = state.normal_key(material)
+                    for role, surface in state.surface_keys(material).items():
+                        textures.setdefault(PreviewTexture(*surface, role=role), []).append(key)
+                    if part and not material:
+                        for binding in original.surfaces(part, state, replacements):
+                            textures.setdefault(binding, []).append(key)
+                except ExtractionCancelled:
+                    raise
+                except (OSError, ValueError):
+                    source = None
+                normal = PreviewTexture(*source, role="normal_map") if source else None
+                if not normal and part:
+                    normal = original.normal(part, state, replacements)
+                if normal:
+                    textures.setdefault(normal, []).append(key)
             parts.append((key, vertices, first))
         if parts and not mesh.get("static"):
             meshes.append((package, mesh, _skeleton(metadata) or original.skeleton_for(package), parts))
@@ -161,6 +181,11 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
                         uv=blob.add(part.uvs) if part.uvs else None)
             add_section(key, package, part.label, part.component_ordinal, part.first_index, part.index_count,
                         refs, original.appearance(part, state, replacements), part.depth_write)
+            if part.uvs and (normal := original.normal(part, state, replacements)):
+                textures.setdefault(normal, []).append(key)
+            if part.uvs:
+                for binding in original.surfaces(part, state, replacements):
+                    textures.setdefault(binding, []).append(key)
             missing.append((key, package, part))
     if not entries:
         if failed:
@@ -189,22 +214,44 @@ def publish(state, plan, chosen, choices, packages, job, *, standalone=False):
             and not getattr(state.client, "mappings", None) else "")
     for package in failed:
         job.warning("mesh_error", f"Could not read mesh {package}. The preview is incomplete.{hint}")
-    for package in sorted(textures, key=lambda p: p not in state.textures):
+    for package in dict.fromkeys(warning["texture"] for warning in state.texture_warnings):
+        job.warning("texture_error", f"Could not resolve the base color for {package}.")
+    for binding in sorted(textures, key=lambda item: _texture_key(item) not in state.textures):
         check_cancelled(job.cancel)
+        package, reference = _texture_key(binding)
+        logical = package
+        role = binding.role if isinstance(binding, PreviewTexture) else "diffuse"
         try:
-            if package in original.textures:
-                data = native.read_limited(original.textures[package], 160 * 1024 * 1024, "Asset texture")
+            if isinstance(binding, PreviewTexture):
+                # Distinct exports and material-specific bakes need distinct in-memory DDS URLs.
+                logical += "." + hashlib.sha256(repr(binding).encode()).hexdigest()
+            if isinstance(binding, PreviewTexture) and binding.gradient_material:
+                facts = state.reader.facts(binding.gradient_material)
+                info = archive_assets._gradient_texture(state, facts, state.spec.translucent_gradient)
+                data = _dds(info, True)
+            elif binding in original.textures:
+                data = native.read_limited(original.textures[binding], 160 * 1024 * 1024, "Asset texture")
             else:
-                info = state.texture(package)
-                data = _dds(info, info["srgb"])
+                info = state.texture(package, reference)
+                if role in ("material_map", "emission_map"):
+                    if role == "emission_map" and info["format"] != "PF_DXT5":
+                        continue
+                    data = state.surface_dds(info, package, reference)
+                else:
+                    data = state.normal_dds(info, package, reference) if role == "normal_map" else _dds(info, info["srgb"])
         except ExtractionCancelled:
             raise
         except (ValueError, OSError):
-            job.warning("texture_error", f"Could not load base color texture {package}.")
+            role = role.replace("_", " ") if role != "diffuse" else "base color texture"
+            job.warning("texture_error", f"Could not load {role} {package}.")
             continue
-        job.texture(package, data, textures[package])
+        job.texture(logical, data, textures[binding], role)
     state.textures.clear()
     job.textures_complete()
     from . import package_rig
     job.rig(package_rig.build(state.client, meshes, plan.original_roots(chosen), job.cancel, on_manual=job.rig,
                               extraction=state.game, original=original, missing=missing))
+
+
+def _texture_key(binding):
+    return (binding.package, binding.reference) if isinstance(binding, PreviewTexture) else (binding, None)

@@ -153,7 +153,7 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
     section_info = _scan_sections_for_draws(
         sections, var_prefix, scan_gating_vars, animation_analysis.frame_vars,
         qualified_vars, resources=resources, condition_aliases=condition_aliases,
-        canonical_vars=canonical_vars)
+        canonical_vars=canonical_vars, frame_flags=getattr(toggles, "frame_flags", ()))
     draw_diagnostics = []
     draw_groups = build_draw_groups(
         sections, resources, var_prefix=var_prefix, source=source,

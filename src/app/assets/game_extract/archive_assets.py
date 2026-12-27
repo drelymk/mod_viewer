@@ -12,11 +12,11 @@ import json
 from pathlib import Path
 import struct
 
+from core.games.registry import extraction_profile
 from app.assets import opacity as opacity_sidecar, paths
-from app.assets.index.index import MAX_CHARACTERS
 from app.assets.loader.component_metadata import _metadata_paths
 from .unreal_materials import MaterialExport
-from .materials import MASKED_BLEND, MaterialReader, blend_mode, mesh_sections, section_material
+from .materials import MASKED_BLEND, OPAQUE_BLEND, MaterialReader, blend_mode, mesh_sections, parameter_name, section_material
 from .native import read_mesh
 from .pipeline import document
 from .runtime import ExtractionCancelled, check_cancelled
@@ -35,6 +35,10 @@ ELEMENTS = [("POSITION", 0, "R32G32B32_FLOAT", 0), ("TANGENT", 0, "R8G8B8A8_SNOR
             ("NORMAL", 0, "R8G8B8A8_SNORM", 16), ("BLENDWEIGHTS", 0, "R8G8B8A8_UNORM", 20),
             ("BLENDINDICES", 0, "R8G8B8A8_UINT", 24), ("BLENDWEIGHTS", 1, "R8G8B8A8_UNORM", 28),
             ("BLENDINDICES", 1, "R8G8B8A8_UINT", 32)] + [("TEXCOORD", i, "R32G32_FLOAT", 36 + 8 * i) for i in range(MAX_UV_CHANNELS)]
+
+
+MAX_CHARACTERS = 2000
+MAX_CHARACTER_MESHES = 64
 
 
 def check_character(character):
@@ -149,12 +153,18 @@ def _vertex_buffer(mesh, native, slots):
 class AssetState:
     """Caches and report collections for one Asset build."""
 
-    def __init__(self, client, character, cancel, game, base_color, opacity_scalar, work=None):
+    def __init__(self, client, character, cancel, game, base_color, opacity_scalar, work=None, *, spec=None, normal_parameter=None):
         self.client, self.character, self.cancel = client, character, cancel
         self.game, self.base_color = game, base_color
         self.work = work if work is not None else client.work / f"{game}-asset"
         self.textures = {}
-        self.reader = MaterialReader(self.rows, self.work, opacity_scalar)
+        self.spec = spec
+        self.normal_parameter = spec.normal_parameter if spec else normal_parameter
+        self.surface = extraction_profile(game).asset.surface_map if self.normal_parameter else None
+        self.selected = {}
+        self.texture_metadata = {}
+        self.reader = MaterialReader(self.rows, self.work, opacity_scalar,
+                                     inherit=bool(spec and spec.inherit_material_parameters))
         self.skipped, self.texture_warnings, self.meshes = [], [], []
         # Object folder -> the blend mode and opacity of each written component (the Materials.json sidecar).
         self.opacity = {}
@@ -168,13 +178,138 @@ class AssetState:
         return rows
 
     def texture_key(self, material, package):
-        from .archive_runtime import Client
+        from .archive_runtime import Client, PackageClient
 
-        if package and isinstance(self.client, Client):
-            reference = self.reader.facts(material)["references"].get(self.base_color)
+        if package and isinstance(self.client, (Client, PackageClient)):
+            reference = self.reader.facts(material)["references"].get(self.selected.get(material, self.base_color))
             if reference and reference != (None, None):
                 return package, reference
         return package, None
+
+    def normal_key(self, material):
+        if not self.normal_parameter or not material:
+            return None
+        facts = self.reader.facts(material)
+        if not facts.get("native"):
+            return None
+        name = parameter_name(facts["params"], self.normal_parameter)
+        if not name:
+            return None
+        reference = facts["references"][name]
+        return facts["params"][name], None if reference == (None, None) else reference
+
+    def section_blend(self, facts):
+        blend = facts["blend"]
+        rule = self.spec.scalar_mask if self.spec else None
+        native = facts.get("native")
+        if blend == MASKED_BLEND and rule and native:
+            family = any(parent in rule.parents for parent in facts["ancestors"])
+            if not family and not facts["complete_chain"]:
+                family = rule.matches_instance(native)
+            if family and rule.parameter.casefold() not in facts["ambiguous_scalars"] and rule.solid(facts["effective"]["floats"]):
+                return OPAQUE_BLEND
+        return blend
+
+    def surface_keys(self, material):
+        rule = self.surface
+        if not material or not rule:
+            return {}
+        facts = self.reader.facts(material)
+        native = facts.get("native")
+        if not native or native["parent"] not in rule.parents:
+            return {}
+        params = facts["params"]
+        name = parameter_name(params, rule.parameter)
+        if not name or not all(parameter_name(params, key) for key in (self.base_color, self.normal_parameter)):
+            return {}
+        # The packed channels are direct weights only with the compiled identity remaps.
+        values = facts.get("effective", native)["floats"]
+        for key, default in rule.defaults:
+            if key.casefold() in facts.get("ambiguous_scalars", ()) or values.get(parameter_name(values, key), default) != default:
+                return {}
+        reference = facts["references"][name]
+        source = params[name], None if reference == (None, None) else reference
+        result = {"material_map": source}
+        if native["parent"] == rule.emissive_parent:
+            result["emission_map"] = source
+        return result
+
+    def surface_dds(self, info, package, reference):
+        masks = self.surface.encoding == "masks"
+        formats = ("PF_DXT1", "PF_DXT5") if masks else ("PF_BC7",)
+        compression = str(self.texture_properties(package, reference).get("CompressionSettings")).split("::")[-1]
+        if info["srgb"] or info["format"] not in formats or compression != ("TC_Masks" if masks else "TC_BC7"):
+            raise ValueError("Expected a linear packed surface texture with matching compression.")
+        return _dds(info, False)
+
+    def normal_dds(self, info, package, reference):
+        if info["format"] != "PF_BC5" or info["srgb"]:
+            raise ValueError("Expected a linear BC5 normal map.")
+        props = self.texture_properties(package, reference)
+        if str(props.get("CompressionSettings")).split("::")[-1] != "TC_Normalmap":
+            raise ValueError("The texture has no normal map compression evidence.")
+        return _dds(info, False)
+
+    def texture_properties(self, package, reference):
+        if package not in self.texture_metadata:
+            folder = self.work / "texture-info" / hashlib.sha256(package.encode()).hexdigest()[:16]
+            self.texture_metadata[package] = [(row.get("Name"), row.get("Properties") or {})
+                                              for row in self.rows(package, folder)
+                                              if isinstance(row, dict) and row.get("Type") == "Texture2D"]
+        name = reference[1] if reference else None
+        rows = [props for export, props in self.texture_metadata[package] if not name or export == name]
+        if len(rows) != 1 or not isinstance(rows[0], dict):
+            raise ValueError("The texture export is ambiguous or missing.")
+        return rows[0]
+
+    def diffuse(self, material, facts):
+        if not self.spec or not facts.get("native"):
+            return facts["params"].get(self.base_color)
+        if material not in self.selected:
+            primary = parameter_name(facts["params"], self.base_color)
+            if primary in facts["params"]:
+                self.selected[material] = primary
+                return facts["params"][primary]
+            try:
+                self.selected[material] = self._alternative(facts)
+            except ExtractionCancelled:
+                raise
+            except (OSError, ValueError) as error:
+                self.texture_warnings.append(dict(texture=material, reason=str(error)))
+                self.selected[material] = None
+        return facts["params"].get(self.selected[material])
+
+    def _alternative(self, facts):
+        params = facts["params"]
+        aliases = {key.casefold() for key in self.spec.diffuse_aliases}
+        names = [key for key in params if key.casefold() in aliases]
+        effect = not names
+        if effect:
+            if (not self.spec.effect_alpha or facts["blend"] != "BLEND_Translucent"
+                    or _gradient_inputs(facts, self.spec.translucent_gradient)):
+                return None
+            names = list(params)
+        if len(names) > 8:
+            raise ValueError("Too many alternative material textures to resolve safely.")
+        candidates = {}
+        for name in names:
+            package = params[name]
+            reference = facts["references"][name]
+            key = package, None if reference == (None, None) else reference
+            props = self.texture_properties(package, reference)
+            if props.get("CompressionSettings", "TC_Default") not in ("TC_Default", "TC_BC7"):
+                continue
+            group = str(props.get("LODGroup", ""))
+            if effect and group != "TEXTUREGROUP_Effects":
+                continue
+            if any(token in group.lower() for token in ("normalmap", "specular", "shadowmap", "lightmap", "skybox", "_ui")):
+                continue
+            info = self.texture(*key)
+            if info["srgb"] and (not effect or _varying_alpha(info)):
+                candidates[key] = name
+        if len(candidates) > 1:
+            raise ValueError("Multiple material textures could supply the diffuse color.")
+        return next(iter(candidates.values()), None)
 
     def texture(self, package, reference=None):
         """Cache each material-selected export separately, including failures."""
@@ -218,12 +353,13 @@ def _sections(state, package, mesh, metadata, *, partial=False):
                 raise
             kept.append((first, count, material, None, "opaque", 1.0))
             continue
-        base = facts["params"].get(state.base_color)
+        base = state.diffuse(material, facts)
+        blend = state.section_blend(facts)
         reason, texture = None, None
         try:
-            if facts["blend"] == MASKED_BLEND and base:
+            if blend == MASKED_BLEND and base:
                 texture = state.texture(*state.texture_key(material, base))
-            reason = skip_reason(facts["blend"], facts["clip"], texture)
+            reason = skip_reason(blend, facts["clip"], texture)
         except ExtractionCancelled:
             raise
         except ValueError as error:
@@ -231,12 +367,80 @@ def _sections(state, package, mesh, metadata, *, partial=False):
         if reason:
             state.skipped.append(dict(mesh=package, material=material, reason=reason, base_color=base))
             continue
-        kept.append((first, count, material, base, blend_mode(facts["blend"]), facts["opacity"]))
+        kept.append((first, count, material, base, blend_mode(blend), facts["opacity"]))
     return kept
+
+
+def _varying_alpha(texture):
+    import io
+
+    from PIL import Image
+
+    if texture["format"] not in ("PF_DXT5", "PF_BC7", "PF_B8G8R8A8", "PF_R8G8B8A8"):
+        return False
+    if not (0 < texture["width"] <= 4096 and 0 < texture["height"] <= 4096):
+        raise ValueError("Unsupported effect texture dimensions.")
+    with Image.open(io.BytesIO(_dds(texture, False))) as image:
+        low, high = image.convert("RGBA").getchannel("A").getextrema()
+        return low < high
+
+
+def _gradient_inputs(facts, rule):
+    native = facts.get("effective", facts.get("native"))
+    if not rule or not native or facts["blend"] != "BLEND_Translucent":
+        return None
+    source = native["textures"].get(parameter_name(native["textures"], rule.texture))
+    if not source:
+        return None
+    floats, vectors = native["floats"], native["vectors"]
+    scalars = [floats.get(parameter_name(floats, key)) for key in (rule.top_opacity, rule.bottom_opacity, rule.opacity_scale)]
+    if any(value is None or not 0 <= value <= 1 for value in scalars):
+        return None
+    top, bottom, scale = scalars
+    upper, lower = (parameter_name(vectors, key) for key in (rule.top_color, rule.bottom_color))
+    if upper not in vectors or lower not in vectors:
+        return None
+    return source["package"], vectors[upper], vectors[lower], top * scale, bottom * scale
+
+
+def _gradient_texture(state, facts, rule):
+    """Approximate a translucent effect with its color texture and a static top-to-bottom UV ramp."""
+    inputs = _gradient_inputs(facts, rule)
+    if not inputs:
+        return None
+    reference = facts["references"].get(parameter_name(facts["references"], rule.texture))
+    texture = state.texture(inputs[0], None if reference == (None, None) else reference)
+    return _bake_gradient(texture, *inputs[1:])
+
+
+def _bake_gradient(texture, top, bottom, top_alpha, bottom_alpha):
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    width, height = texture["width"], texture["height"]
+    if not (0 < width <= 2048 and 0 < height <= 2048):
+        raise ValueError("Unsupported gradient texture dimensions.")
+    try:
+        # Decode the stored bytes as UNORM. Apply the sRGB transfer separately from the linear tint.
+        with Image.open(io.BytesIO(_dds(texture, False))) as image:
+            pixels = np.array(image.convert("RGBA"))
+    except (OSError, NotImplementedError) as error:
+        raise ValueError("Unsupported gradient texture format.") from error
+    tint = np.linspace([top[c] for c in "RGB"], [bottom[c] for c in "RGB"], height, dtype=np.float32)
+    rgb = pixels[:, :, :3].astype(np.float32) / 255
+    if texture["srgb"]:
+        rgb = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    rgb = np.clip(rgb * tint[:, None, :], 0, 1)
+    pixels[:, :, :3] = np.rint(255 * np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * rgb ** (1 / 2.4) - 0.055))
+    pixels[:, :, 3] = np.rint(pixels[:, :, 3] * np.linspace(top_alpha, bottom_alpha, height)[:, None])
+    return dict(width=width, height=height, format="PF_R8G8B8A8", srgb=True, data=pixels.tobytes())
 
 
 def _write_object(state, package, payload):
     """Write one mesh's object folder into *payload*; returns its report entry, or None when nothing is drawn."""
+    translucent_gradient = state.spec.translucent_gradient if state.spec else None
     check_cancelled(state.cancel)
     vb0 = hashlib.sha256(package.encode("utf-8")).hexdigest()[:8]
     folder = state.work / vb0
@@ -254,28 +458,43 @@ def _write_object(state, package, payload):
             raise ValueError("A game mesh part uses more bones than one component can hold.")
         slots = {bone: number for number, bone in enumerate(palette)}
         parts.append(dict(ordinal=ordinal, first=first, count=count, native=native, material=material, base=state.texture_key(material, base), mode=mode, opacity=opacity,
-                          vb=_vertex_buffer(mesh, native, slots),
+                          surface=state.surface_keys(material) if mesh["uv"] else {},
+                          normal=state.normal_key(material) if mesh["uv"] else None, vb=_vertex_buffer(mesh, native, slots),
                           ib=struct.pack(f"<{count}I", *(local[index] for index in indices))))
     # One file per texture per object, named by the ordinals of the components that reference it.
     users = {}
     for part in parts:
         if part["base"][0]:
-            users.setdefault(part["base"], []).append(part["ordinal"])
+            users.setdefault(("base", part["base"]), []).append(part["ordinal"])
+        if part["normal"]:
+            users.setdefault(("normal", part["normal"]), []).append(part["ordinal"])
+        if part["surface"]:
+            users.setdefault(("surface", part["surface"]["material_map"]), []).append(part["ordinal"])
+    out = payload / vb0
+    out.mkdir(parents=True)
     textures = {}
-    for texture_package, ordinals in users.items():
+    alpha_maps = set()
+    for (role, texture_package), ordinals in users.items():
         try:
             info = state.texture(*texture_package)
-            dds = _dds(info, info["srgb"])
+            if role == "surface":
+                dds = state.surface_dds(info, *texture_package)
+                if info["format"] == "PF_DXT5":
+                    alpha_maps.add(texture_package)
+            else:
+                dds = state.normal_dds(info, *texture_package) if role == "normal" else _dds(info, info["srgb"])
         except ExtractionCancelled:
             raise
+        except OSError:
+            state.texture_warnings.append(dict(texture=texture_package[0], reason="Could not read the texture export."))
+            continue
         except ValueError as error:
             state.texture_warnings.append(dict(texture=texture_package[0], reason=str(error)))
             continue
         digest = hashlib.sha256(info["data"]).hexdigest()[:8]
         name = "Components-" + "-".join(map(str, ordinals)) + f" t={digest}.dds"
-        textures[texture_package] = (digest, name, dds)
-    out = payload / vb0
-    out.mkdir(parents=True)
+        (out / name).write_bytes(dds)
+        textures[role, texture_package] = (digest, name)
     components, index_total, vertex_total = [], 0, 0
     for part in parts:
         number = part["ordinal"]
@@ -283,11 +502,30 @@ def _write_object(state, package, payload):
         (out / f"Component {number}.vb").write_bytes(part["vb"])
         (out / f"Component {number}.ib").write_bytes(part["ib"])
         rows = []
-        if part["base"] in textures:
-            digest, name, dds = textures[part["base"]]
-            (out / name).write_bytes(dds)
-            rows.append(["TextureSlot00", ".dds", digest, name, "Diffuse"])
         facts = state.reader.facts(part["material"])
+        if translucent_gradient and not part["base"][0] and part["mode"] == "translucent":
+            try:
+                baked = _gradient_texture(state, facts, translucent_gradient)
+                if baked:
+                    digest = hashlib.sha256(baked["data"]).hexdigest()[:8]
+                    name = f"Components-{number} t={digest}.dds"
+                    (out / name).write_bytes(_dds(baked, True))
+                    rows.append(["TextureSlot00", ".dds", digest, name, "Diffuse"])
+            except ExtractionCancelled:
+                raise
+            except ValueError as error:
+                name = parameter_name(facts["params"], translucent_gradient.texture)
+                state.texture_warnings.append(dict(texture=facts["params"].get(name), reason=str(error)))
+        for role, slot, label in (("base", "TextureSlot00", "Diffuse"), ("normal", "TextureExtra01", "NormalMap")):
+            if (role, part[role]) in textures:
+                digest, name = textures[role, part[role]]
+                rows.append([slot, ".dds", digest, name, label])
+        surface = part["surface"].get("material_map")
+        if ("surface", surface) in textures:
+            digest, name = textures["surface", surface]
+            rows.append(["TextureExtra02", ".dds", digest, name, "MaterialMap"])
+            if "emission_map" in part["surface"] and surface in alpha_maps:
+                rows.append(["TextureExtra03", ".dds", digest, name, "EmissionMap"])
         component = dict(component_name=f"Object_{vb0} Component{number + 1:03d} {part['material'].rsplit('/', 1)[-1]}",
                          classification="A", index_offset=index_total, index_count=part["count"],
                          vertex_count=len(part["native"]), ib_hash=vb0, texture_hashes=[rows],
@@ -310,7 +548,8 @@ def _write_object(state, package, payload):
     return dict(mesh=package, object=vb0, components=len(components), vertex_count=vertex_total, index_count=index_total)
 
 
-def build_asset(client, character, meshes, payload_dir, cancel, *, game, report_format, base_color, opacity_scalar=None, work=None):
+def build_asset(client, character, meshes, payload_dir, cancel, *, game, report_format, base_color, opacity_scalar=None,
+                work=None, spec=None, normal_parameter=None):
     """Write one object folder per skeletal mesh package in *meshes* into *payload_dir* (the Asset root).
 
     *game* is the extraction id recorded in metadata and the report, *base_color* the material texture
@@ -318,7 +557,7 @@ def build_asset(client, character, meshes, payload_dir, cancel, *, game, report_
     Returns the report dict, which is also written as ``extraction_report.json`` in that folder."""
     if not meshes:
         raise ValueError("The selected character has no skeletal meshes.")
-    state = AssetState(client, character, cancel, game, base_color, opacity_scalar, work)
+    state = AssetState(client, character, cancel, game, base_color, opacity_scalar, work, spec=spec, normal_parameter=normal_parameter)
     payload = Path(payload_dir)
     payload.mkdir(parents=True, exist_ok=True)
     for package in meshes:

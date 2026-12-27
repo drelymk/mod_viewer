@@ -647,3 +647,145 @@ def test_sibling_pixel_draw_call_keeps_merged_and_native_proofs():
         "drawindexed = 3, 6, 0\n", f"drawindexed = 3, 6, 0\n{call}\n"))
     assert native_component_palettes(native)[0] == {}
     assert len(native_component_palettes(native, external)[0]) == 2
+
+
+def test_scoped_streams_follow_bound_skeleton_and_reject_unbalanced_state():
+    text = modern_merged_skeleton_ini(remapped=True)
+    text = text.replace("ResourceProxyBlend = ref ResourcePartBlend",
+                        "run = CommandListKeep\nResourceProxyBlend = ref ResourcePartBlend")
+    text = text.replace("run = CommandListCleanup",
+                        "run = CommandListParts\nrun = CommandListCleanup\nrun = CommandListRestore")
+    text = text.replace("ResourcePartA = copy ResourceTempA", """ResourcePartA = copy ResourceTempA
+if $mode
+cs-u5 = ResourceScratch
+run = CustomShaderPosition
+cs-t37 = ResourceScratch
+cs-t37 = ResourceForward
+endif""")
+    text += """
+[ResourceSavedWeights]
+[ResourceSavedPose]
+[ResourceScratch]
+[CustomShaderPosition]
+cs = position.hlsl
+dispatch = 1, 1, 1
+cs-u5 = null
+[CommandListKeep]
+ResourceSavedWeights = ref vb4
+ResourceSavedPose = ref vs-cb3
+[CommandListRestore]
+vb4 = ref ResourceSavedWeights
+vs-cb3 = ref ResourceSavedPose
+[CommandListParts]
+run = CommandListFirst
+drawindexed = 6, 0, 0
+if $mode
+run = CommandListSecond
+drawindexed = 6, 6, 0
+endif
+[CommandListFirst]
+vb4 = ResourceFirst
+[CommandListSecond]
+vb4 = ResourceSecond
+[ResourceFirst]
+type = Buffer
+format = R8_UINT
+stride = 8
+filename = first.buf
+[ResourceSecond]
+type = Buffer
+format = R8_UINT
+stride = 8
+filename = second.buf
+"""
+    sections = parse_sections("generated.ini", text=text)
+    groups = build_draw_groups(sections, extract_resources(sections))
+    sources = [draw.skinning_source for group in groups for draw in group["draws"]]
+    assert [source.file for source in sources] == ["mesh.blend", "mesh.blend", "first.buf", "second.buf"]
+    for source in sources[2:]:
+        assert source.blend_remap.direct and source.blend_remap.remap_id == 1
+        assert source.vertex_vg_file is None
+    for before, after in [
+        ("vs-cb3 = ref ResourceSavedPose", "vs-cb4 = ref ResourceSavedPose"),
+        ("cs-t37 = ResourceForward\nendif", "cs-t37 = ResourceScratch\nendif"),
+        ("cs-u5 = ResourceScratch", "cs-u5 = ResourceForward"),
+        ("vb4 = ResourceSecond", "vb4 = ResourceSecond\nvs-cb3 = null"),
+        ("drawindexed = 6, 6, 0\nendif", "drawindexed = 6, 6, 0\nendif\ndrawindexed = 3, 0, 0"),
+    ]:
+        assert before in text
+        changed = parse_sections("generated.ini", text=text.replace(before, after))
+        assert not merged_skeleton_layouts(changed, draw_bindings=True)
+        fallback = build_draw_groups(changed, extract_resources(changed))
+        for group in fallback:
+            for draw in group["draws"]:
+                stream = draw.skinning_source
+                if stream and stream.file in {"first.buf", "second.buf"}:
+                    assert not stream.vertex_vg_file and not stream.blend_remap
+
+
+def test_frame_merge_selects_conditional_compact_streams_in_draw_order():
+    from core.geometry.semantics import deduplicate_draws
+    from core.ini.analysis import analyze_ini
+    from core.ini.simulation.discovery import discover_toggles
+
+    text = modern_merged_skeleton_ini(remapped=True)
+    text = text.replace("global $enabled = 1", "global $enabled = 1\nglobal $ready = 0\nglobal $choice = 2")
+    text = text.replace("[CommandListPublish]", """[CommandListPublish]
+$ready = 0
+if $status01 == 2 && $status02 == 2
+$ready = 1
+endif""")
+    text = text.replace("drawindexed = 3, 0, 0", """run = CommandListSelect
+if $ready == 1 && $choice > 0
+if $choice == 2
+vb4 = ResourceHigh
+else
+vb4 = ResourceLow
+endif
+endif
+drawindexed = 3, 0, 0
+run = CommandListSelect""")
+    text += """
+[KeyChoice]
+key = k
+run = CommandListStep
+[CommandListStep]
+if $choice > 0
+$choice = $choice - 1
+else
+$choice = 2
+endif
+[CommandListSelect]
+if $choice == 1
+vb4 = ResourceLow
+else
+vb4 = ResourceBase
+endif
+"""
+    for name in ("Low", "High", "Base"):
+        text += f"""
+[Resource{name}]
+type = Buffer
+format = R8_UINT
+stride = 8
+filename = {name}.buf
+"""
+    sections = parse_sections("generated.ini", text=text)
+    analysis = analyze_ini(sections, toggle_discovery=discover_toggles)
+    assert analysis.toggles.frame_flags == {"ready"}
+    assert set(analysis.toggles["KeyChoice"]["vars"]["choice"]) == {"0", "1", "2"}
+    group = analysis.draw_groups[0]
+    draws = deduplicate_draws(group)
+    for choice, expected in enumerate(("Base.buf", "Low.buf", "High.buf")):
+        active = [draw for draw in draws if draw.start == 0 and any(
+            all((clause["value"] == str(choice)) != clause["negate"] for clause in path)
+            for path in draw.conditions)]
+        assert len(active) == 1
+        source = active[0].skinning_source
+        assert source.file == expected and source.blend_remap.direct
+    assert {draw.skinning_source.file for draw in draws if draw.start == 3} == {"Base.buf", "Low.buf"}
+    first, second = [draw for draw in draws if draw.start == 0][:2]
+    second.conditions = first.conditions
+    ambiguous, = deduplicate_draws({"draws": [first, second]})
+    assert ambiguous.skinning_error == "ambiguous_skinning_source"
+    assert ambiguous.skinning_source is None

@@ -344,7 +344,7 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
     """
     resources = ResourceTable.normalize(resources)
 
-    merged_layouts = (merged_skeleton_layouts(sections, external_neutral)
+    merged_layouts = (merged_skeleton_layouts(sections, external_neutral, draw_bindings=True)
                       if "merged_skeleton_program" in handlers else {})
     native_components, native_altered = (
         native_component_palettes(sections, external_neutral)
@@ -796,6 +796,12 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
             }
             remap_resources = dict(global_compute_resources)
             remap_resources.update(authored.skinning_remap_resources)
+            # The compute dispatch writes its UAV, never a later file-backed
+            # vb4. Only a proven skeleton binding can project that stream.
+            if (35 in remap_resources and getattr(section_info, "has_blend_dispatch", False)
+                    and direct_skinning_resources.get(4)
+                    and _res_get(resources, direct_skinning_resources[4]).get("filename")):
+                remap_resources.pop(35)
             skinning_resolution = {
                 "direct_candidate_count": sum(
                     1 for resource in direct_skinning_resources.values()
@@ -886,14 +892,29 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                         skinning_source, native_palette_hashes=palette_hash, native_position_hashes=positions)
             draw.skinning_error = skinning_error
             draw.skinning_resolution = skinning_resolution
-            merged = merged_layouts.get(section_name.casefold())
-            if merged and not _merged_draw_path(authored.occurrence, section_name, merged.helpers):
+            merged = merged_layouts.get(root_section)
+            if merged and not _merged_draw_path(authored.occurrence, root_section, merged.helpers):
                 merged = None
             if merged:
+                ordinal = getattr(authored.occurrence, "ordinal", None)
+                direct = (merged.direct_blends[ordinal]
+                          if not native_path and ordinal is not None
+                          and 0 <= ordinal < len(merged.direct_blends) else None)
+                if native_path:
+                    helper = authored.occurrence.section.casefold()
+                    streams = dict(merged.helper_blends).get(helper)
+                    if streams and ordinal is not None and 0 <= ordinal < len(streams):
+                        direct = streams[ordinal]
+                active_blend = (vertex_resources.get(4) or "").casefold()
+                if active_blend in merged.bound_streams:
+                    direct = active_blend
                 proof_source, proof_error = resolve_skinning_source(
-                    {4: merged.blend_resource}, resolve_vertex_info,
+                    {4: direct or merged.blend_resource}, resolve_vertex_info,
                     bone_id_offset=authored.skinning_bone_offset,
-                    remap_resources={35: merged.remap.vertex_resource} if merged.remap else {})
+                    verified_vb4=True,
+                    remap_resources={35: merged.remap.vertex_resource} if merged.remap and not direct else {})
+                if direct and (not proof_source or active_blend != direct):
+                    proof_error = "invalid_vertex_vg_remap"
                 if proof_source and proof_source.encoding in ("wwmi_u8_4", "wwmi_u8_8"):
                     remap = None
                     if merged.remap:
@@ -901,7 +922,7 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                         reverse = resolve_vertex_info(spec.reverse_resource)
                         forward = resolve_vertex_info(spec.forward_resource)
                         no_stride_file = resolve_vertex_info(spec.no_stride_resource).get("filename")
-                        same_blend = no_stride_file == proof_source.file
+                        same_blend = bool(direct) or no_stride_file == proof_source.file
                         if no_stride_file and not same_blend:
                             original_ref = resource_source.resolve_resource(proof_source.file)
                             no_stride_ref = resource_source.resolve_resource(no_stride_file)
@@ -910,20 +931,25 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                         widths = [re.fullmatch(r"(?:DXGI_FORMAT_)?R(16|32)_UINT", str(info.get("format", "")).upper())
                                   for info in (reverse, forward)]
                         if (not same_blend or not all(widths) or not reverse.get("filename") or not forward.get("filename")
-                                or spec.influence_count != proof_source.influence_count):
+                                or (not direct and spec.influence_count != proof_source.influence_count)):
                             proof_error = "invalid_vertex_vg_remap"
                         else:
                             remap = WwmiBlendRemap(reverse["filename"], forward["filename"], spec.remap_id,
                                 spec.bone_count, spec.compact_count, spec.vertex_count,
-                                *(int(width[1]) // 8 for width in widths))
+                                *(int(width[1]) // 8 for width in widths), direct=bool(direct))
                     if not proof_error:
-                        draw.skinning_merged_layout = merged.layout
+                        domain = merged.layout
+                        if direct and remap:
+                            domain = (domain, remap.forward_file, remap.remap_id, remap.bone_count)
+                        if not merged.draw_only:
+                            draw.skinning_merged_layout = merged.layout
                         draw.skinning_source = replace(proof_source,
-                            bone_id_namespace="wwmi_vertex_vg" if remap else "wwmi_merged",
-                            bone_id_domain=hashlib.sha256(json.dumps(merged.layout).encode()).hexdigest(),
+                            bone_id_namespace="wwmi_compact" if direct and remap else "wwmi_vertex_vg" if remap else "wwmi_merged",
+                            bone_id_domain=hashlib.sha256(json.dumps(domain).encode()).hexdigest(),
                             blend_remap=remap)
                         draw.skinning_error = None
-                        draw.skinning_resolution["resolution_source"] = "verified_merged"
+                        draw.skinning_resolution["resolution_source"] = (
+                            "verified_compact" if direct and remap else "verified_merged")
                 if proof_error:
                     draw.skinning_source = None
                     draw.skinning_error = proof_error

@@ -23,6 +23,7 @@ class DirectPreview:
         self._revision = 0
         self._textures = {}
         self._bindings = {}
+        self._maps = {role: {} for role in ("normal_map", "material_map", "emission_map")}
         self._loaded = 0
 
     def close(self):
@@ -35,13 +36,14 @@ class DirectPreview:
         scene = scene or self.job.snapshot()
         if revision == scene.revision == self._revision:
             return {"unchanged": True}
-        for path, data, keys in scene.textures[self._loaded:]:
+        for path, data, keys, role in scene.textures[self._loaded:]:
             logical = path + ".dds"
             url = self.publication.register_dds_bytes(logical, data)
             if url:
-                key = "diffuse::" + logical
+                key = role + "::" + logical
                 self._textures[key] = url
-                self._bindings.update(dict.fromkeys(keys, key))
+                bindings = self._bindings if role == "diffuse" else self._maps[role]
+                bindings.update(dict.fromkeys(keys, key))
             else:
                 self.warnings.append({"code": "texture_error", "message": "Unsupported DDS texture."})
             self._loaded += 1
@@ -54,6 +56,8 @@ class DirectPreview:
                     rig_complete=scene.done, textures_complete=scene.textures_complete or scene.done,
                     rig_session=self._rig_token, skinned=self._skinned,
                     bindings=dict(self._bindings), textures=dict(self._textures),
+                    normal_bindings=dict(self._maps["normal_map"]), material_bindings=dict(self._maps["material_map"]),
+                    emission_bindings=dict(self._maps["emission_map"]),
                     warnings=[{"character": scene.character.id, **w} for w in warnings])
 
     def publish(self, plan):
@@ -65,6 +69,9 @@ class DirectPreview:
             label = key.rsplit("/", 1)[-1]
             pools[key] = [dict(tex_key=key, file=label, label=label[:-4])]
             meshes[name].update(tex_key=key, texture_pool_id=key, texture_pending=False)
+        for role, bindings in self._maps.items():
+            for name, key in bindings.items():
+                meshes[name][role + "_key"] = key
         for name in self._skinned:
             meshes[name]["skinning_available"] = True
         if scene.done:

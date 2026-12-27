@@ -83,7 +83,8 @@ def _resolve_vertex_streams(draw, group, *, mod_dir, default_streams, buffers,
             or position_stride != default_streams.position_stride
             or texcoord_stride != default_streams.texcoord_stride):
         streams = buffers.vertex_streams(
-            draw_pos_path, position_stride, draw_tc_path, texcoord_stride)
+            draw_pos_path, position_stride, draw_tc_path, texcoord_stride,
+            packed_half_uvs=default_streams.packed_half_uvs)
     else:
         streams = default_streams
     return streams, draw_pos_path, draw_tc_path
@@ -626,7 +627,7 @@ def pack_animation_topology_frame(draw, canonical, *, canonical_packed,
             index_bytes = bytes(output)
         cache[index_key] = index_bytes
     stride = draw.texcoord_stride or canonical.streams.texcoord_stride
-    uv_key = ("uv", tc_path, stride, index_key)
+    uv_key = ("uv", tc_path, stride, index_key, canonical.streams.packed_half_uvs)
     if uv_key not in cache:
         data = buffers.raw(tc_path)
         if (not vertex_offset and data == canonical.streams.texcoord_data
@@ -639,7 +640,8 @@ def pack_animation_topology_frame(draw, canonical, *, canonical_packed,
             if data == canonical.streams.texcoord_data and stride == canonical.streams.texcoord_stride:
                 uv_offset, uv_format = canonical.streams.uv_offset, canonical.streams.uv_format
             else:
-                uv_offset, uv_format = _detect_uv_best(tc_path, stride, data=data)
+                uv_offset, uv_format = _detect_uv_best(
+                    tc_path, stride, data=data, packed_half_uvs=canonical.streams.packed_half_uvs)
             uv_struct = struct.Struct(uv_format)
             output = bytearray(len(canonical.used_vertices) * 8) if data else None
             referenced = set(raw)

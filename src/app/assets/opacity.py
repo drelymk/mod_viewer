@@ -207,6 +207,45 @@ def read_document(root, asset_path, *, legacy=False):
     return value
 
 
+def _resolve_archive_masks(value, result):
+    """Repair old diffuse cutoffs in memory using the exact component's native material."""
+    from core.games.registry import extraction_profile
+    from .material_evidence import material_id
+
+    materials, components = value.get("materials"), value.get("components")
+    if ("coverage_resolved" in value or not isinstance(materials, dict) or not isinstance(components, list)
+            or len(components) > MAX_ENTRIES or not isinstance(value.get("game"), str)):
+        return
+    try:
+        spec = extraction_profile(value["game"]).asset.unreal_archive
+    except LookupError:
+        return
+    rule = spec.scalar_mask if spec else None
+    if not rule or not rule.legacy_textures:
+        return
+    bindings = {}
+    for row in components:
+        if not isinstance(row, dict) or not isinstance(row.get("object"), str):
+            continue
+        if type(row.get("first_index")) is not int or type(row.get("index_count")) is not int:
+            continue
+        key = row["object"], row["first_index"], row["index_count"]
+        bindings[key] = row.get("material") if key not in bindings else None
+    solid = set()
+    for digest, native in materials.items():
+        if not isinstance(native, dict) or native.get("blend") != "BLEND_Masked" or not rule.matches_instance(native):
+            continue
+        try:
+            if material_id(native) == digest and rule.solid(native["floats"]):
+                solid.add(digest)
+        except (ValueError, RecursionError):
+            continue
+    for key, digest in bindings.items():
+        part = result.get(key)
+        if part and part.alpha_cutoff is not None and isinstance(digest, str) and digest in solid:
+            result[key] = part._replace(blend_mode="opaque", alpha_cutoff=None)
+
+
 def read(root, asset_path):
     """Version 1 Materials files held only native evidence and used a separate opacity file."""
     value = read_document(root, asset_path)
@@ -215,7 +254,10 @@ def read(root, asset_path):
     if value is None:
         return None
     try:
-        return validate(value)
+        result = validate(value)
+        if value["format"] == FORMAT:
+            _resolve_archive_masks(value, result)
+        return result
     except ValueError as error:
         filename = LEGACY_FILENAME if value["format"] == LEGACY_FORMAT else FILENAME
         raise ValueError(f"{filename} ignored: {error}") from error

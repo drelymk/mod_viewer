@@ -233,6 +233,7 @@ class _SimulatedToggles(dict):
     def __init__(self):
         super().__init__()
         self.helper_gates = {}
+        self.frame_flags = set()
 
 
 def _helper_gates(machine, helpers, draw_vars, base):
@@ -253,7 +254,7 @@ def _helper_gates(machine, helpers, draw_vars, base):
             yield helper, (gates, wrapper)
 
 
-def simulate_keys(sections, mod_globals=None, *, helper_gates=None):
+def simulate_keys(sections, mod_globals=None, *, helper_gates=None, frame_flags=None):
     """Return ``{key section: outcome}``.
 
     Outcomes: ``("cycle", vars, tuples)``, ``("fixed",)`` for a key that only
@@ -300,6 +301,8 @@ def simulate_keys(sections, mod_globals=None, *, helper_gates=None):
     except Abort as error:
         return {name: ("undecided", str(error)) for name in keys}
 
+    if frame_flags is not None:
+        frame_flags.update(name for name in machine.frame_flags if base.get(name) == 1)
     if helper_gates is not None:
         helper_gates.update(_helper_gates(machine, helpers, draw_vars, base))
 
@@ -457,7 +460,8 @@ def discover_toggles(sections, var_prefix=None, source=None, canonical_vars=None
                                  canonical_vars=canonical_vars)
     try:
         result = _SimulatedToggles()
-        outcomes = simulate_keys(sections, mod_globals, helper_gates=result.helper_gates)
+        outcomes = simulate_keys(sections, mod_globals, helper_gates=result.helper_gates,
+                                 frame_flags=result.frame_flags)
         result.outcomes = outcomes
     except (RecursionError, ArithmeticError):
         # Excessive nesting or an unrepresentable expression proves no cycle.

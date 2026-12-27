@@ -375,8 +375,7 @@ export default {
   'health.incomplete': 'INI診断を完了できませんでした{detail}',
   'dialog.cancel': 'キャンセル',
   'dialog.ok': 'OK',
-  'update.message':
-    '3DMigoto Mod Viewer の新しいバージョンが利用できます: {tag}（現在のバージョン: v{current}）。\n\nリリースページを開きますか？',
+  'update.message': '新しいバージョン v{version} が利用できます。今すぐリリースページを開きますか？',
   'update.open': 'リリースページを開く',
   'update.skip': 'このバージョンをスキップ',
   'update.later': '後で',

@@ -5,6 +5,10 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
 
 ## Index and previews
 
+- Older archive Assets can repair diffuse cutoffs in memory only through the profile's
+  complete native parameter signature, a matching material digest and a unique object/range
+  binding. Never override `coverage_resolved` exports, soft masks or translucent layers.
+
 - An empty registered Asset Folder has a ready index with zero Assets. It can
   be edited or rebuilt before any Assets are added.
 - Index Assets from metadata only. Heavy geometry/textures load only for explicit

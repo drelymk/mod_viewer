@@ -417,6 +417,7 @@ class ModPreview:
             saved_bones = self._migrate_merged_weight_selection(saved_bones, manifest)
             requested = set(active_mesh_keys) if active_mesh_keys is not None else set(manifest)
             selected_items = {key: manifest[key] for key in requested if key in manifest}
+            missing = sorted(requested - manifest.keys())
             meshes = {}
             game_rigs = {}
             rig_cache = {}
@@ -507,6 +508,7 @@ class ModPreview:
                     "format_version": 1,
                     "saved_bones": saved_bones,
                     "meshes": meshes,
+                    "missing_meshes": missing,
                     "error": "No active mesh has usable skin weights.",
                 }
             blob = b"".join(pieces)
@@ -514,7 +516,8 @@ class ModPreview:
             if url is None:
                 return self._stale_skinning_preview()
             return {
-                "status": "ok" if all(
+                "missing_meshes": missing,
+                "status": "ok" if not missing and all(
                     entry.get("status") == "ok" for entry in meshes.values())
                     else "partial",
                 "format_version": 1,

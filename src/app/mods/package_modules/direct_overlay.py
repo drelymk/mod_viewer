@@ -125,8 +125,8 @@ class DirectJob:
             check_cancelled(self.cancel)
             self._scene = replace(self._scene, revision=self._scene.revision + 1, **changes)
 
-    def texture(self, package, data, keys):
-        self._update(textures=(*self._scene.textures, (package, data, tuple(keys))))
+    def texture(self, package, data, keys, role):
+        self._update(textures=(*self._scene.textures, (package, data, tuple(keys), role)))
 
     def rig(self, data):
         self._update(rig=data)

@@ -50,7 +50,7 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
 
 ## Link and build
 
-- A character is a first path segment below a player root (`package_view.player_roots`); the Asset Folder index's `characters`
+- A character is a first path segment below a player root (`package_view.player_roots`); the game catalog's `characters`
   list drops folders it does not list (shared folders sit there too). An Asset links only by recorded `Metadata.json.source`
   (a replaced mesh package or the character); none or several is a visible warning, never a guess. Mesh-replacing characters
   come first and the viewer shows one at a time.
@@ -83,6 +83,10 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
   for a verified mesh and material import, unless the material or recorded BaseColor is replaced.
   Legacy reports omit the BaseColor path. Preserve each rendered vertex's exact native index for weights
   and sparse morph deltas. Section identity includes package, object, source level of detail and ordinal.
+- Keep selected archive exports distinct by package, index and name. Bake profile gradients
+  per material after geometry publication, sharing the source mip.
+  Publish confirmed normal maps separately in `normal_bindings` under the normal_map role.
+  A late normal must preserve the diffuse choice and never enter its texture pool.
 - Publish the geometry blob once. The UI opts in to cumulative session/revision snapshots for
   lazy in-memory DDS bindings, skinning and then physics and clips. Synchronous clients wait
   for the same job. Reject stale updates even for a reload of the same folder and character.

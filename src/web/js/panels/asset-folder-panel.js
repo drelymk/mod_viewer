@@ -46,9 +46,7 @@ function indexSummary(entry) {
       hashes: index.geometryHashCount || 0,
       skipped,
     });
-    return Number.isFinite(index.characterCount)
-      ? `${summary} Â· ${t('folder.characters', { count: index.characterCount })}`
-      : summary;
+    return summary;
   }
   if (index.status === 'invalid') return t('folder.indexInvalid');
   return t('folder.indexRequired');

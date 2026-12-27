@@ -189,15 +189,16 @@ def test_settings_index_prompt_after_selecting_game_and_reused_by_index_button(m
     assert all(result.values()), result
 
 
-def test_settings_game_without_index_reports_extraction_and_omits_index_button(module_page):
+def test_settings_shows_index_controls_and_counts_by_capability(module_page):
     result = module_page.evaluate('''async () => {
       const html = await (await fetch('./index.html')).text();
       document.body.innerHTML = new DOMParser().parseFromString(html,'text/html').body.innerHTML;
       window.pywebview={api:{
-        get_game_profiles:async()=>({games:[{id:'direct',label:'Direct Game',assetType:'XMI'},{id:'zzz',label:'Zenless Zone Zero',assetType:'ZZMI'}]}),
-        get_game_extraction_support:async()=>({XMI:{extraction:true,index:false},ZZMI:{extraction:false,index:false}}),
+        get_game_profiles:async()=>({games:[{id:'catalog',label:'Catalog Game',assetType:'CAT'},{id:'direct',label:'Direct Game',assetType:'XMI'},{id:'zzz',label:'Zenless Zone Zero',assetType:'ZZMI'}]}),
+        get_game_extraction_support:async()=>({CAT:{extraction:true,index:true},XMI:{extraction:true,index:false},ZZMI:{extraction:false,index:false}}),
         get_viewer_preferences:async()=>({value:{}}),
-        get_game_folders:async()=>({value:{XMI:'direct-game',ZZMI:'other-game'}}),
+        get_game_folders:async()=>({value:{CAT:'catalog-game',XMI:'direct-game',ZZMI:'other-game'}}),
+        get_game_index_status:async()=>({state:'ready',characters:3,meshes:8}),
       }};
       const {initSettingsDialog}=await import('./js/ui/settings.js');
       initSettingsDialog();
@@ -208,11 +209,12 @@ def test_settings_game_without_index_reports_extraction_and_omits_index_button(m
       setLocale('ja');
       const translated=status('XMI')===t('gameExtract.noIndexNeeded');
       setLocale('en');
-      return {translated,direct:status('XMI'),directButtonHidden:row('XMI').querySelector('.settings-game-index').hidden,
+      const button=row('CAT').querySelector('.settings-game-index');
+      return {catalog:status('CAT'),enabled:!button.hidden&&!button.disabled,translated,direct:status('XMI'),directButtonHidden:row('XMI').querySelector('.settings-game-index').hidden,
         unsupported:status('ZZMI'),unsupportedButtonShown:!row('ZZMI').querySelector('.settings-game-index').hidden};
     }''')
     assert result == {
-        'translated': True, 'direct': 'No index',
+        'catalog': '3 characters', 'enabled': True, 'translated': True, 'direct': 'No index',
         'directButtonHidden': True,
         'unsupported': 'Rig/animation extraction is not available for this game yet.',
         'unsupportedButtonShown': True}
