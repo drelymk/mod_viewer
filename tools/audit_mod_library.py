@@ -214,6 +214,8 @@ def inventory(config, excluded, *, disabled_ini=False):
 
 def pipeline_signature(config):
     files = sorted((ROOT / "src").rglob("*.py"))
+    for directory in ("profiles", "format_profiles"):
+        files += sorted((ROOT / "src/core/games" / directory).rglob("*.json"))
     files += sorted((ROOT / "src/web/js").rglob("*.js"))
     files += sorted((ROOT / "src/web").rglob("*.html"))
     files += sorted((ROOT / "src/web").rglob("*.css"))
@@ -253,20 +255,9 @@ def pipeline_signature(config):
     return hasher.hexdigest()
 
 
-def summarize_payload(payload, parsed, context):
-    from core.geometry.semantics import build_mesh_semantics
-
+def summarize_payload(payload, parsed, context, builder):
     meshes = payload.get("meshes", {})
-    semantic = (
-        build_mesh_semantics(
-            parsed.groups,
-            context.mod_dir,
-            game_profile=parsed.game.game,
-            source=context.source,
-        )
-        if parsed is not None
-        else {}
-    )
+    semantic = builder.semantics(parsed, context) if parsed is not None else {}
 
     # Animation families may consolidate many draws. Compare source coverage
     # as well as identities and keep omissions as review candidates, not bugs.
@@ -330,6 +321,7 @@ def backend_audit(entry):
     def analyze(*args, **kwargs):
         parsed = original(*args, **kwargs)
         captured["parsed"] = parsed
+        captured["builder"] = loader.load_modules.resolve(parsed.game, "mesh_build")
         return parsed
 
     loader.analyze_mod_inis = analyze
@@ -357,7 +349,9 @@ def backend_audit(entry):
             if disabled_ini and not context.ini_paths
             else api.get_diagnostics(entry["path"])
         )
-        metrics = summarize_payload(payload, captured.get("parsed"), context)
+        metrics = summarize_payload(
+            payload, captured.get("parsed"), context, captured.get("builder")
+        )
         error = payload.get("error")
         review = bool(metrics["unrepresented_draws"] or metrics["identity_errors"])
         result.update(

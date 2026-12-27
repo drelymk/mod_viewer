@@ -500,8 +500,11 @@ export const setAssetResolution = () => {};
 
 def test_payload_meshes_consume_identity_for_mod_and_asset_choices(module_page):
     stubs = {
-        'mesh-factory.js': 'export const buildMesh = () => {window.built++; return {userData: {}};};',
-        'mesh-state.js': 'export const addMesh = () => {};',
+        'mesh-factory.js': """
+            export const buildMesh = () => {window.built++; return {userData: {}};};
+            export const detachTextureUser = mesh => {window.detached = mesh.userData.semanticKey;};
+        """,
+        'mesh-state.js': 'export const addMesh = () => {if (window.failAdd) throw Error("registration failed");};',
         'color-adjustment.js': 'export const normalizeColorAdjustment = value => value || null;',
         'mesh-color-session.js': 'export const syncMeshColorAdjustment = () => {};',
         'animation-runtime.js': 'export const registerAnimatedMesh = () => {};',
@@ -525,7 +528,10 @@ def test_payload_meshes_consume_identity_for_mod_and_asset_choices(module_page):
       let rejected = false;
       try {buildPayloadMeshes({'invalid-01': {component: 'Component01', drawindexed: [3,0,0]}});}
       catch {rejected = true;}
-      return {choices, rejected, built};
+      window.failAdd = true;
+      try {buildPayloadMeshes(entries);}
+      catch (error) {if (error.message !== 'registration failed') throw error;}
+      return {choices, rejected, built, detached: window.detached};
     }""")
     assert result == {
         'choices': [
@@ -533,7 +539,7 @@ def test_payload_meshes_consume_identity_for_mod_and_asset_choices(module_page):
              'adjustment': {'hue': 30}, 'identityShared': True},
             {'key': 'asset-01', 'metadataKey': 'identity-02', 'name': 'Name02',
              'adjustment': None, 'identityShared': True},
-        ], 'rejected': True, 'built': 2}
+        ], 'rejected': True, 'built': 3, 'detached': 'mesh-01'}
 
 
 def test_face_frame_tracks_palette_and_resets_without_reading_geometry(module_page):
@@ -1741,6 +1747,12 @@ def test_model_texture_completion_waits_for_requested_maps_and_releases_evicted_
       factory.addTexture('diffuse::texture01.png','/texture03.png');
       factory.refreshMeshTexture(mesh,{render:false});
       const removed=factory.waitForModelTextures(()=>true);
+      factory.detachTextureUser(mesh);
+      const material=mesh.material;
+      let touched=false;
+      Object.defineProperty(mesh,'material',{configurable:true,get(){touched=true;return material;}});
+      await Promise.resolve();
+      Object.defineProperty(mesh,'material',{value:material,writable:true});
       factory.removeTextures(['diffuse::texture01.png']);await removed;
       factory.addTexture('diffuse::texture01.png','/texture04.png');
       factory.refreshMeshTexture(mesh,{render:false});
@@ -1749,9 +1761,9 @@ def test_model_texture_completion_waits_for_requested_maps_and_releases_evicted_
       callbacks[2].ready(callbacks[2].texture);callbacks[3].error(new Error('Fixture stale texture'));
       T.TextureLoader.prototype.load=original;
       mesh.material.dispose();mesh.geometry.dispose();
-      return {deferred,ready,requests:callbacks.length};
+      return {deferred,ready,touched,requests:callbacks.length};
     }''')
-    assert result == {'deferred': True, 'ready': True, 'requests': 4}
+    assert result == {'deferred': True, 'ready': True, 'touched': False, 'requests': 4}
 
 
 def test_settings_wait_for_saved_preference_and_preserve_changes_during_load(module_page):

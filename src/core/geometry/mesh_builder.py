@@ -87,6 +87,19 @@ def _vertex_range_reader(buffers, mod_dir, source, group):
     return read
 
 
+def _rest_geometry(geometry, publication, vertices):
+    def view(field):
+        span = publication[field]
+        return memoryview(geometry.data)[span["offset"]:span["offset"] + span["length"]]
+
+    signature = topology = ()
+    if "uv" in publication:
+        signature = tuple(hashlib.sha256(view(field)).hexdigest() for field in ("idx", "uv"))
+        if vertices <= 100000 and publication["idx"]["length"] <= 1200000:
+            topology = tuple(bytes(view(field)) for field in ("idx", "uv"))
+    return bytes(view("pos")), signature, topology
+
+
 def build_mesh_result(groups, mod_dir, max_draws=0, geometry=None,
                       texture_source=None, game_profile=None, source=None,
                       animations=None, buffer_overrides=None,
@@ -149,6 +162,7 @@ def build_mesh_result(groups, mod_dir, max_draws=0, geometry=None,
         geometry.truncate(cache.geometry_start)
         cache.draws.clear()
         cache.publications.clear()
+        cache.rest_geometry.clear()
         cache.gimi_shared.clear()
 
     for group, unique, draws in plans:
@@ -259,19 +273,10 @@ def build_mesh_result(groups, mod_dir, max_draws=0, geometry=None,
                 rest_positions, morph_signature, morph_topology = b"", (), ()
                 binding = draw.asset_binding
                 if asset_capability(getattr(binding, "asset_type", None), "rig_rest_positions"):
-                    position_range = publication["pos"]
-                    rest_positions = (bytes(geometry.data[position_range["offset"]:
-                                      position_range["offset"] + position_range["length"]])
-                                      if cached is not None else packed.positions)
-                    if "uv" in publication:
-                        morph_signature = tuple(hashlib.sha256(memoryview(geometry.data)[
-                            publication[field]["offset"]:publication[field]["offset"] + publication[field]["length"]
-                        ]).hexdigest() for field in ("idx", "uv"))
-                        if (len(packed.used_vertices) <= 100000
-                                and publication["idx"]["length"] <= 1200000):
-                            morph_topology = tuple(bytes(memoryview(geometry.data)[
-                                publication[field]["offset"]:publication[field]["offset"] + publication[field]["length"]
-                            ]) for field in ("idx", "uv"))
+                    offset = publication["pos"]["offset"]
+                    if offset not in cache.rest_geometry:
+                        cache.rest_geometry[offset] = _rest_geometry(geometry, publication, len(packed.used_vertices))
+                    rest_positions, morph_signature, morph_topology = cache.rest_geometry[offset]
                 skinning_manifest[draw.label] = \
                     SkinningManifestEntry.from_vertices(
                         draw.label, draw.skinning_source,

@@ -1204,3 +1204,40 @@ def test_new_asset_type_reuses_the_hash_layout_from_its_profile(tmp_path):
         assert index["type"] == "EXMI" and index["stats"]["assetCount"] == 1
         loaded = load_asset_parts("EXMI", str(root), index["assets"][0])
     assert [part.component_name for part in loaded.parts] == ["Surface01"]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_preview_and_fill_use_declared_api_and_evidence(tmp_path, monkeypatch, enabled):
+    from app.assets.loader.models import _build_asset_payload
+    from app.assets import material_evidence
+
+    profile = json.loads((PROFILE_DIRECTORY / "genshin.json").read_text(encoding="utf-8"))
+    profile.update(id="sample", label="Sample")
+    profile["asset"].update(type="SAMPLE", native_material_evidence=enabled)
+    profile["materials"].append(dict(texture_apis=["gimi"], material_kind="hair", id="sample-hair"))
+    _write_json(tmp_path / "sample.json", profile)
+    option = AssetTexture("diffuse", "sample.dds", "diffuse::sample.dds", "sample")
+    parts = [AssetMeshPart(str(i), "part", "SAMPLE", "sample", "aaaaaaaa", "body", None, 0, 0, 3,
+                           bytes(36), bytes(12), texture_candidates=(option, option), metadata_path=str(i % 2))
+             for i in range(40)]
+    converted = []
+    original = AssetTexture.as_candidate
+    monkeypatch.setattr(AssetTexture, "as_candidate", lambda self: converted.append(self.key) or original(self))
+
+    class Evidence:
+        def asset(self, root, part, entry, *args):
+            assert enabled
+            if part.key != "0":
+                entry.update(material_kind_reliable=True, material_kind="hair")
+
+    with use_profile_directory(tmp_path):
+        assert material_evidence.enabled("SAMPLE") is enabled
+        for fill in (False, True):
+            converted.clear()
+            payload = _build_asset_payload("SAMPLE", str(tmp_path), {}, parts, geometry=GeometryBlob(),
+                                           asset_fill=fill, resolver=Evidence())
+            assert payload["metadata"]["game"]["texture_api"] == "gimi"
+            first, second, *_ = payload["meshes"].values()
+            assert first["material_profile_id"] == "sample:gimi"
+            assert second["material_profile_id"] == ("sample-hair" if enabled else "sample:gimi")
+            assert converted == [option.key] * (1 if fill else 2)

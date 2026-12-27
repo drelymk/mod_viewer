@@ -538,10 +538,6 @@ export function applyHumanoidControlRigOverrides({
   return result;
 }
 
-export function applyHumanoidControlOverrides(options = {}) {
-  return applyHumanoidControlRigOverrides(options);
-}
-
 export function validateHumanoidControlOverrides(value) {
   const raw = value?.humanoid_control_rig || value;
   if (

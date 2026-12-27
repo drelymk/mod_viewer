@@ -13,7 +13,7 @@ from core.games.registry import extraction_profile
 from . import (animator_sequences, gi_animation, gi_index, gi_materials, gi_props, gi_runtime, gi_skill_objects, twin_parts, unity_index,
                unity_morphs, unity_native, unity_props, unity_rig)
 from .mecanim import HumanSolver
-from .pipeline import (MAX_LIBRARY_BYTES, clip_id, document, manifest_props, preserve_library, report_props, rest_worlds, reusable_clip_key,
+from .pipeline import (ClipWriter, check_library, document, manifest_props, preserve_library, report_props, rest_worlds,
                        write_document)
 from .runtime import ExtractionCancelled, check_cancelled, clear_samples
 
@@ -274,6 +274,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     validated_morphs = set()
     entries = preserve_library(asset, library, rig, previous, validated_morphs=validated_morphs)
     existing = {key: document(library / entry["file"]) for key, entry in entries.items()}
+    writer = ClipWriter(library, entries, existing)
     controller_row = gi_animation.controller_row(index, chosen["family"])
     controller = client.read(controller_row)
     _base, streamer_layer = gi_animation.layers(controller)
@@ -305,11 +306,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         if (pair["state"], digest) in seen:
             continue
         seen.add((pair["state"], digest))
-        key = reusable_clip_key(entries, existing, source, pair["state"], {digest})
-        if key is None:
-            key = clip_id(pair["state"], source, set(entries))
-            if (library / (key + ".json")).exists() or (library / (key + ".bin")).exists():
-                raise ValueError("Extracted clips conflict with preserved user files.")
+        key = writer.key(source, pair["state"], {digest})
         layers = dict(state=pair["state"], body_source=gi_index.identity(pair["body"]), body_name=pair["body"]["name"],
                       body_duration=duration, streamer_source=gi_index.identity(pair["streamer"]) if streamer else None,
                       streamer_name=pair["streamer"]["name"] if streamer else None,
@@ -325,11 +322,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
             metadata["morphs"] = unity_morphs.export_glb(facial, morph, frames, duration, library)
             metadata["morphs"]["rest_weights"] = _rest_weights(facial, morph["names"])
             metadata["blend_shape_clamp"] = morph["clamp"]
-        (library / (key + ".bin")).write_bytes(binary)
-        write_document(library / (key + ".json"), metadata, 1024 * 1024)
-        entry = dict(id=key, name=pair["state"][:128], file=key + ".json", duration=duration)
-        read_clip(str(library), entry, rig, validated_morphs=validated_morphs)
-        entries[key], existing[key] = entry, metadata
+        writer.write(key, pair["state"], duration, binary, metadata, rig, validated_morphs)
         state_clips.update((index, (key, duration)) for index in pair["state_indices"])
         body = body_clips.setdefault(gi_index.identity(pair["body"]), dict(
             name=pair["body"]["name"], duration=duration, frames=frames, clips=[], points={}))
@@ -337,8 +330,6 @@ def build(client, root, record, output, query, progress, cancel, index=None):
         body["points"][key] = point_tracks
         provenance.append(dict(id=key, source=source, state=pair["state"], layers=layers))
         imported += 1
-        if len(entries) > 1024 or sum(file.stat().st_size for file in library.rglob("*") if file.is_file()) > MAX_LIBRARY_BYTES:
-            raise ValueError("The extracted animation library exceeds its size limit.")
     if not imported:
         raise ValueError(f"No compatible {gi_runtime.label()} animation clips could be converted. Existing Asset files were preserved.")
     sequences = animator_sequences.derive(controller, state_clips, animator_sequences.NORMALIZED_TIME, release=True)
@@ -356,6 +347,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     if idle_face:
         manifest["idle_face"] = idle_face
     write_document(library / "manifest.json", manifest, 1024 * 1024)
+    check_library(library)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
     material_report = gi_materials.extract(client, index, chosen, captured, routed, output, cancel)
     report = dict(format="mod-viewer-rig-extraction", version=1, game=gi_runtime.EXTRACTION, skeleton_id=rig["id"], skeleton=chosen["source"],

@@ -115,6 +115,8 @@ internal static class Program
         manager.AfterBundleLoaded = () =>
         {
             groups++;
+            BundleLookup? lookup = null;
+            BundleLookup Lookup() => lookup ??= new BundleLookup(manager.assetsFileList);
             try
             {
                 for (int ordinal = 0; ordinal < manager.assetsFileList.Count; ordinal++)
@@ -155,20 +157,20 @@ internal static class Program
                         {
                             // Static effect meshes: the same texture slots and default visibility as skinned props.
                             if (exported is not null) throw new InvalidDataException();
-                            exported = PropMaterials.Renderer(new MeshRenderer(reader), manager.assetsFileList, game);
+                            exported = PropMaterials.Renderer(new MeshRenderer(reader), Lookup(), game);
                             continue;
                         }
                         if (type == ClassIDType.SkinnedMeshRenderer && operation == "read")
                         {
                             // Prop materials: texture slots and their pointers (and, for Genshin, default visibility).
                             if (exported is not null) throw new InvalidDataException();
-                            exported = PropMaterials.Renderer(new SkinnedMeshRenderer(reader), manager.assetsFileList, game);
+                            exported = PropMaterials.Renderer(new SkinnedMeshRenderer(reader), Lookup(), game);
                             continue;
                         }
                         if (type == ClassIDType.SkinnedMeshRenderer)
                         {
                             var skinned = new SkinnedMeshRenderer(reader);
-                            var renderer = MorphSources.Renderer(skinned, manager.assetsFileList, game);
+                            var renderer = MorphSources.Renderer(skinned, Lookup(), game);
                             if (gi)
                             {
                                 // Genshin renderer rows also name their material files for the file table.
@@ -230,10 +232,10 @@ internal static class Program
                                 (true, ClassIDType.AnimationClip) => GiExport.ExportClip(new AnimationClip(reader), work, (int)request["id"]!, blendShapeClamp.Value),
                                 (false, ClassIDType.AnimatorController) => GiExport.ReadController(new AnimatorController(reader), file),
                                 (false, ClassIDType.Texture2D) => PropMaterials.Texture(new Texture2D(reader), work, (int)request["id"]!),
-                                (false, ClassIDType.Material) => PropMaterials.Describe(new Material(reader), manager.assetsFileList),
+                                (false, ClassIDType.Material) => PropMaterials.Describe(new Material(reader), Lookup()),
                                 (true, ClassIDType.AnimatorController) => GiExport.ReadController(new AnimatorController(reader), file),
                                 (true, ClassIDType.Texture2D) => PropMaterials.Texture(new Texture2D(reader), work, (int)request["id"]!),
-                                (true, ClassIDType.Material) => PropMaterials.Describe(new Material(reader), manager.assetsFileList),
+                                (true, ClassIDType.Material) => PropMaterials.Describe(new Material(reader), Lookup()),
                                 _ => throw new InvalidDataException()
                             };
                         }
@@ -323,28 +325,35 @@ internal static class Program
         var clip = animation.m_MuscleClip.m_Clip;
         if (clip.m_ACLClip is not ZZZACLClip acl) throw new InvalidDataException();
         var (values, times) = acl.IsSet ? NativeAcl.Decode(acl) : (Array.Empty<float>(), Array.Empty<float>());
+        return ClipFields(animation, work, id, blendShapeClamp, values, times, acl.CurveCount, false);
+    }
+
+    internal static object ClipFields(AnimationClip animation, string work, int id, bool? blendShapeClamp,
+        float[] values, float[] times, object count, bool mirror)
+    {
         string file = $"samples-{id}.bin";
         using (var writer = new BinaryWriter(File.Create(Path.Combine(work, file))))
             foreach (float value in values) writer.Write(value);
-        return new
+        var clip = animation.m_MuscleClip.m_Clip;
+        var fields = new Dictionary<string, object?>
         {
-            name = animation.m_Name,
-            blend_shape_clamp = blendShapeClamp,
-            start = animation.m_MuscleClip.m_StartTime,
-            stop = animation.m_MuscleClip.m_StopTime,
-            sample_rate = animation.m_SampleRate,
-            file,
-            times,
-            acl_count = acl.CurveCount,
-            bindings = animation.m_ClipBindingConstant.genericBindings.Select(b => new
+            ["name"] = animation.m_Name,
+            ["blend_shape_clamp"] = blendShapeClamp,
+            ["start"] = animation.m_MuscleClip.m_StartTime,
+            ["stop"] = animation.m_MuscleClip.m_StopTime,
+            ["sample_rate"] = animation.m_SampleRate,
+            ["file"] = file,
+            ["times"] = times,
+            ["acl_count"] = count,
+            ["bindings"] = animation.m_ClipBindingConstant.genericBindings.Select(b => new
             { path = b.path, attribute = b.attribute, type = b.typeID.ToString(), custom = b.customType, pointer = b.isPPtrCurve }),
-            streamed_count = clip.m_StreamedClip.curveCount,
-            streamed = clip.m_StreamedClip.ReadData().Select(f => new
+            ["streamed_count"] = clip.m_StreamedClip.curveCount,
+            ["streamed"] = clip.m_StreamedClip.ReadData().Select(f => new
             {
                 time = f.time,
                 keys = f.keyList.Select(k => new { index = k.index, value = k.value, incoming = k.inSlope, outgoing = k.outSlope })
             }),
-            dense = new
+            ["dense"] = new
             {
                 count = clip.m_DenseClip.m_CurveCount,
                 frames = clip.m_DenseClip.m_FrameCount,
@@ -352,8 +361,10 @@ internal static class Program
                 start = clip.m_DenseClip.m_BeginTime,
                 values = clip.m_DenseClip.m_SampleArray
             },
-            constant = clip.m_ConstantClip.data
+            ["constant"] = clip.m_ConstantClip.data
         };
+        if (mirror) fields["mirror"] = animation.m_MuscleClip.m_Mirror;
+        return fields;
     }
 }
 

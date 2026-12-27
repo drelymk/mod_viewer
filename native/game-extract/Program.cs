@@ -403,9 +403,9 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             var prefix = Contract.Package((string?)request["folder"]) + "/";
             return new
             {
-                folders = packages.Where(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                .Select(path => path[prefix.Length..].Split('/')).Where(parts => parts.Length > 1)
-                .Select(parts => parts[0]).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray()
+                folders = Under(prefix).Select(path => (path, end: path.IndexOf('/', prefix.Length)))
+                    .Where(item => item.end >= 0).Select(item => item.path[prefix.Length..item.end])
+                    .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray()
             };
         }
         if (operation == "search") return Search(request);
@@ -431,6 +431,19 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         return new { items };
     }
 
+    private IEnumerable<string> Under(string prefix)
+    {
+        int lo = 0, hi = packages.Length;
+        while (lo < hi)
+        {
+            int mid = lo + (hi - lo) / 2;
+            if (StringComparer.OrdinalIgnoreCase.Compare(packages[mid], prefix) < 0) lo = mid + 1;
+            else hi = mid;
+        }
+        for (; lo < packages.Length && packages[lo].StartsWith(prefix, StringComparison.OrdinalIgnoreCase); lo++)
+            yield return packages[lo];
+    }
+
     private object Search(JObject request)
     {
         var kind = (string?)request["type"];
@@ -439,8 +452,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             ? Contract.VirtualPrefix : Contract.Package((string?)request["under"]) + "/";
         var recursive = (bool?)request["recursive"] ?? true;
         var terms = ((string?)request["query"] ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var candidates = packages.Where(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-            && (recursive || !path[prefix.Length..].Contains('/'))
+        var candidates = Under(prefix).Where(path => (recursive || path.IndexOf('/', prefix.Length) < 0)
             && terms.All(term => path.Contains(term, StringComparison.OrdinalIgnoreCase)));
         var hits = new List<object>();
         var scanned = 0;

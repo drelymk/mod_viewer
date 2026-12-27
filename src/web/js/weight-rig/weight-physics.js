@@ -558,31 +558,6 @@ export function applyPhysicsJointLimits(physicsState, jointLimitByBoneId = null)
   return physicsState;
 }
 
-export function buildPhysicsConstraintDiagnostics(physicsState, jointLimitByBoneId, limitDiagnostics = null) {
-  const limited = jointLimitByBoneId instanceof Map;
-  let atLimitCount = 0;
-  let maxUsage = 0;
-  physicsState?.joints?.forEach((joint, boneId) => {
-    if (!limited || !hasLimitForBone(jointLimitByBoneId, boneId)) return;
-    const limit = limitForBone(jointLimitByBoneId, boneId);
-    const magnitude = vectorLength(safeVector(joint?.rotationVector));
-    const atLimit =
-      limit <= VECTOR_EPSILON
-        ? magnitude <= JOINT_LIMIT_CONTACT_EPSILON
-        : Math.abs(magnitude - limit) <= JOINT_LIMIT_CONTACT_EPSILON;
-    const usage = limit <= VECTOR_EPSILON ? 1 : clamp(magnitude / limit, 0, 1);
-    maxUsage = Math.max(maxUsage, usage);
-    if (atLimit) atLimitCount += 1;
-  });
-  return {
-    maxComponentBend: Number(limitDiagnostics?.maxComponentBend) || 0,
-    limitedJointCount: limited ? jointLimitByBoneId.size : 0,
-    atLimitCount,
-    maxUsage,
-    components: limited ? limitDiagnostics?.components || [] : [],
-  };
-}
-
 function externalAccelerationForBone(externalAccelerations, boneId) {
   return safeVector(valueForBone(externalAccelerations, boneId));
 }
@@ -762,19 +737,6 @@ export function isPhysicsSettled(physicsState, forest, targetRotation = [0, 0, 0
     );
   });
   return maxRotationErrorMagnitude < rotationTolerance && maxAngularVelocityMagnitude < velocityTolerance;
-}
-
-export function applyPhysicsKick(physicsState, forest, impulseVector, jointLimitByBoneId = null) {
-  const impulse = safeVector(impulseVector);
-  physicsState?.joints?.forEach((joint, boneId) => {
-    const component = (forest?.components || []).find((item) => nodeIdsForComponent(item).includes(Number(boneId)));
-    const maxDepth = Number(component?.maxDepth) || 0;
-    const depth = Number(component?.depthById?.[boneId]);
-    const scale = maxDepth > 0 && Number.isFinite(depth) ? Math.max(0, depth / maxDepth) : 0;
-    addJointAngularVelocity(joint, vectorScale(impulse, scale));
-  });
-  applyPhysicsJointLimits(physicsState, jointLimitByBoneId);
-  return physicsState;
 }
 
 export function resetPhysicsState(physicsState) {

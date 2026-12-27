@@ -1,9 +1,6 @@
 # Game-folder extraction (shared rules)
 
-Rules every game backend follows. Per-game proof lives in
-[game-extract-wuwa.md](game-extract-wuwa.md),
-[game-extract-zzz.md](game-extract-zzz.md) and
-[game-extract-gimi.md](game-extract-gimi.md).
+For adapter-specific proof, use the [extraction index](../context.md).
 
 ## Runtime and trust
 
@@ -38,6 +35,8 @@ Rules every game backend follows. Per-game proof lives in
 
 ## Settings and backends
 
+### Folder settings and adapters
+
 - Settings > Game directory stores native-picker folders per tool (`gameFolders` in
   config.json); Settings and extraction share one UI for every registered game,
   driven by `game_extract/backends.py` capabilities. Unregistered games keep folder
@@ -53,6 +52,11 @@ Rules every game backend follows. Per-game proof lives in
 - Unreal games (WuWa, NTE) share `pipeline.build`; each game's `Layout` (`wuwa_layout`, `nte_layout`) holds its package roots,
   flags and stage hooks (`physics_bones`, `extract_props`). The shared pipeline imports no game's stage module and has
   no default layout. `backends._ADAPTERS` must equal core `ASSET_EXTRACTION_BACKENDS` (checked at import).
+
+### Clip pairing and Unreal reuse
+
+- Local clip pairing and priority require layout hooks. A staging job owns clip names,
+  file references and byte accounting, with a final independent size check.
 - Unreal games (WuWa, NTE) reuse an original's clips for a skin whose mesh declares the original's Skeleton: its folder
   differs from the mesh's (`skin_reuse.borrows`). Such a skin installs its rig, morph targets and a pointer to the
   extracted original of the same Asset Folder (`skin_reuse.indexed_assets`), as in [game-extract-nte.md](game-extract-nte.md);
@@ -105,6 +109,8 @@ Rules every game backend follows. Per-game proof lives in
 
 ## Component materials (`Materials.json`)
 
+### Binding and evidence
+
 - The Asset folder's `Materials.json` (`app/assets/opacity.py`) holds each component's authored
   `blend_mode` and optional `opacity`, plus for a masked component `light_map_mask: true` (its light
   map's red channel is the see-through mask) or `diffuse_alpha_mask: true` (the diffuse alpha is), or for a translucent one `depth_write: true` (the game writes depth while blending), with `mask_offset` ([-1, 1]) and `mask_width` ((0, 4]) remapping it. Keyed by object folder (relative to the Asset folder) plus
@@ -122,6 +128,9 @@ Rules every game backend follows. Per-game proof lives in
   NTE writes the file with its Asset; WuWa, ZZZ and Genshin rig extraction
   write it as an optional sidecar installed with the others and kept when a run writes none. A failed
   read is reported (`opacity_error`, `unread_opacity`) and never blocks clips.
+
+### Genshin opacity
+
 - Genshin (`gi_opacity.py`) reads each proven component's section material through every renderer drawing
   its native mesh; copies and renderers must agree. Shader blend factors `_SrcBlendMode`/`_DstBlendMode` One/Zero
   record `opaque`; SrcAlpha/OneMinusSrcAlpha record `translucent` with `_MainAlpha` as opacity. Other factors
@@ -133,14 +142,20 @@ Rules every game backend follows. Per-game proof lives in
   viewer's diffuse alpha is the coverage) with `depth_write` from `_ZWrite` (1 or 0; anything else unread). Every
   prefab variant's renderer must agree and a material's block copies only on those factors and `_ZWrite`;
   disagreeing variants stay unread (opaque).
+
+### ZZZ properties
+
 - ZZZ intersects float properties and texture fingerprints over every material copy, section and renderer
   after blend proof. Drop differing or missing properties and leave a disagreeing name empty. GIMI
-  requires complete agreement. Resolve all components’ blends before optional image reads use the shared budget. Unreal exports (`unreal_materials.py`) link each drawn component range and buffer hashes
+  requires complete agreement. Resolve all componentsâ€™ blends before optional image reads use the shared budget. Unreal exports (`unreal_materials.py`) link each drawn component range and buffer hashes
   to the mesh package and native section offset. Preserve the instance's scalar, vector, switch and
   texture overrides (including package export identity) separately from resolved blend facts. These are
   descriptive only. Never use package strings as filesystem paths or infer roles from extra parameters.
   A WuWa skin still exports its own materials when it borrows clips. Oversized evidence yields empty
   material/component tables without losing blend settings.
+
+### Authored game textures
+
 - Game textures become authored `Metadata.json` roles (`game_extract/component_textures.py`): the mask
   is the `light_map` (replacing a light map with other pixels), a translucent base color fills only a
   missing Diffuse (not read when one exists). Game textures are compared in memory. A captured texture with identical pixels takes the role (keeping its hash for mods),

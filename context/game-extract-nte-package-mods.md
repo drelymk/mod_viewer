@@ -9,6 +9,8 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
 
 ## Detection and index
 
+### Containers and mount paths
+
 - For authorized ZIP, 7z and RAR sources, any INI takes precedence. Stage only bounded container members
   in private numbered sibling groups through ModSource. Keep staging alive through worker shutdown.
 - A directory source must have no `.ini` in its first four levels (symlinks skipped). A profile
@@ -23,6 +25,9 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
   Preview every discovered IoStore pair through the same pipeline regardless of the INI action.
 - Two previewed containers replacing one package are an error naming both. Legacy `.pak` content beyond a stub is ignored
   (`pak_content_ignored`), as are files outside the content root.
+
+### Directory index and overlays
+
 - A directory index only labels a package; the game loads it by package id (CityHash64 of the lowercase UTF-16
   `/Game/...` name, `core.package_mods.package_id`), which `read_toc` reads from each chunk. Relabel a package below any
   folder above a player root, nearest first down to the content root (`Characters/<id>/` or `<id>/` for
@@ -34,6 +39,9 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
   `mappings` in `asset.folder_fields` use the configured .usmap (required for NTE, optional for Silver Palace) and include its digest in cache keys.
   Never pass game keys or installation paths to the standalone reader. The standalone provider supplies standard Unreal script
   imports from their normalized engine identifiers, without a game global container.
+
+### Linked Asset fallback
+
 - A linked Asset can supply unchanged meshes by recorded package identity, captured weights and rig,
   and material bindings from each component's `unreal.material` and `unreal.textures` (parameter to full
   virtual package path). Verify IoStore package and export identity for new metadata. Only legacy Assets
@@ -72,7 +80,7 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
 
 - Profile-driven Unreal games and NTE select `model_build: direct_overlay` by default. The conversion module remains available
   with the same authorization, index and link slots.
-  One cancellable worker mounts the provider, verifies meshes under the profile’s character roots and calls
+  One cancellable worker mounts the provider, verifies meshes under the profileâ€™s character roots and calls
   `previewMesh` for a bounded descriptor and binary buffer. Never run UEFormat export, Asset
   conversion, indexing of a generated Asset, or captured-geometry matching for this path.
 - Direct preview allows 500,000 vertices and 3,000,000 indices per mesh within 64 MiB.

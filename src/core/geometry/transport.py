@@ -4,6 +4,9 @@ import math
 import struct
 
 
+_ZEROES = bytes(256 * 1024)
+
+
 class GeometryBlob:
     """Binary geometry storage shared by one model load.
 
@@ -28,7 +31,13 @@ class GeometryBlob:
         if length < 0:
             raise ValueError("Geometry reservation length must be non-negative.")
         offset = len(self.data)
-        self.data.extend(b"\0" * length)
+        if hasattr(self.data, "resize"):
+            self.data.resize(offset + length)
+        else:
+            blocks, tail = divmod(length, len(_ZEROES))
+            for _ in range(blocks):
+                self.data.extend(_ZEROES)
+            self.data.extend(memoryview(_ZEROES)[:tail])
         return {"offset": offset, "length": length}
 
     def write(self, offset, value):

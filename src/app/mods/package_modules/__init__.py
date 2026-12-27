@@ -25,9 +25,7 @@ To add a module: list its id in ``core.games.modules.PIPELINES``, implement it
 in a new file of this package, and import that file in ``_import_module_files``.
 """
 
-import threading
-
-from core.games import modules as game_modules
+from .._registry import Registry
 from core.games.registry import pipeline_module
 
 _PIPELINE = "load_package_mod"
@@ -37,24 +35,6 @@ class UnsupportedPackageMod(ValueError):
     """The game's profile selects no module for this step."""
 
 
-_registry = {slot: {} for slot in game_modules.LOAD_PACKAGE_MOD_SLOTS}
-_loaded = False
-_lock = threading.Lock()
-
-
-def register(slot, module_id):
-    """Class decorator registering one instance as ``module_id`` for ``slot``."""
-    if module_id not in game_modules.PIPELINES[_PIPELINE].get(slot, ()):
-        raise ValueError(f"unknown {_PIPELINE} module {slot}:{module_id}")
-
-    def decorate(cls):
-        if module_id in _registry[slot]:
-            raise ValueError(f"duplicate {_PIPELINE} module {slot}:{module_id}")
-        _registry[slot][module_id] = cls()
-        return cls
-    return decorate
-
-
 def _import_module_files():
     # Imported on first use so that implementations may import application
     # stages without an import cycle; static imports keep them visible to the
@@ -62,31 +42,16 @@ def _import_module_files():
     from . import direct_overlay, extraction_overlay, extraction_source, none, unreal_iostore  # noqa: F401
 
 
-def _ensure_loaded():
-    global _loaded
-    if _loaded:
-        return
-    with _lock:
-        if not _loaded:
-            _import_module_files()
-            _loaded = True
-
-
-def registered_modules():
-    """Return ``{slot: frozenset(module ids)}`` of the implemented modules."""
-    _ensure_loaded()
-    return {slot: frozenset(modules) for slot, modules in _registry.items()}
+_implementations = Registry(_PIPELINE, _import_module_files)
+_registry = _implementations.entries
+register = _implementations.register
+registered_modules = _implementations.registered_modules
+module = _implementations.module
 
 
 def resolve(game, slot):
     """Return the module the game's profile selects for a package-mod slot."""
-    _ensure_loaded()
-    module_id = pipeline_module(game, _PIPELINE, slot)
-    try:
-        return _registry[slot][module_id]
-    except KeyError:
-        raise LookupError(
-            f"{_PIPELINE} module {slot}:{module_id} is not implemented") from None
+    return module(slot, pipeline_module(game, _PIPELINE, slot))
 
 
 __all__ = ["UnsupportedPackageMod", "register", "registered_modules", "resolve"]

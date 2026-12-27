@@ -22,12 +22,14 @@ Shared rules: [game-extract.md](game-extract.md). ZZMI mod palette proof is in
   bundle offset, ordinal) so prop material/texture pointers resolve; a CAB in
   several bundles is read from each copy and must agree. The scan covers every block
   (any invalid row fails the build) but `zzz_index.limit` keeps only what extraction
-  reads: `Avatar_…` family Avatars, meshes a family name hint discovers, the
+  reads: `Avatar_â€¦` family Avatars, meshes a family name hint discovers, the
   families' `<family>_Ani_` clips, renderers whose Avatar pointer (case-insensitive
   CAB + PathID) names a kept Avatar, and every AnimatorController. The file table
   stays complete; kept rows keep every copy, so ambiguity is unchanged.
 
 ## Avatar and mesh proof
+
+### Mesh and palette evidence
 
 - Only shape-plausible character families need Avatar reads; shapeless families
   cannot block another verified model, but a shape-compatible unreadable candidate
@@ -55,6 +57,9 @@ Shared rules: [game-extract.md](game-extract.md). ZZMI mod palette proof is in
   identical worlds for every bone. Versions of one Avatar object (same CAB/PathID)
   in different blocks: the most recently written block wins; unreadable or tied
   times stay ambiguous.
+
+### Legacy names, fingerprints and decoding
+
 - Legacy and short Unity mesh names are discovery hints only; include legacy meshes
   named for child prop/variant families when scoring a body Avatar. Equivalent
   copies in one family are chosen deterministically by hierarchy/world/palette proof
@@ -87,15 +92,20 @@ Shared rules: [game-extract.md](game-extract.md). ZZMI mod palette proof is in
 
 ## Controllers and sequences
 
+### Controller index
+
 - AnimatorControllers are indexed (`zzz-4`) and read with the Genshin controller
   graph; sequences follow the controller rules in
   [game-extract-gimi.md](game-extract-gimi.md) with `FrameCount` windows (60 Hz
   frames since step start). Sequences come only from the family's controllers
-  (`<family>…_Controller…`, compared without the family's internal underscores and
+  (`<family>â€¦_Controllerâ€¦`, compared without the family's internal underscores and
   ending on a token boundary); names only pick candidates. Copies of one object are
   one controller; different objects sharing a name are skipped. Leaves bind by
   pointer to converted clips sharing one clip key; sequence names carry the
   controller suffix.
+
+### Skin layers
+
 - Skin layers: a controller's Base Layer (motion set 0) plays body clips, often a
   parent outfit family's, and one full-weight synced override layer on the base
   state machine (motion set above 0, with a skeleton mask) plays the outfit's own
@@ -111,6 +121,9 @@ Shared rules: [game-extract.md](game-extract.md). ZZMI mod palette proof is in
   mesh is skinned to (a companion's own bones; its controller's states cannot be
   paired with body clips) is skipped and reported, and an earlier extraction's clip
   of that source is dropped from the preserved library.
+
+### Sibling outfits, copies and root motion
+
 - Sibling outfits: one Avatar can draw several outfits (renderers named for another
   character, skinned to their own skeleton) whose clips key only that skeleton. A
   family clip gains a sibling's clip (`zzz_siblings`, metadata `companions`) only when
@@ -130,6 +143,8 @@ Shared rules: [game-extract.md](game-extract.md). ZZMI mod palette proof is in
 
 ## Props
 
+### Models and name matching
+
 - A prop is a skinned native model mesh of the verified family that no captured
   component came from, whose inverse binds prove placement against the verified
   Avatar, and whose positive weight lies only on bones no captured palette uses.
@@ -144,6 +159,9 @@ Shared rules: [game-extract.md](game-extract.md). ZZMI mod palette proof is in
   the best match stays (exact name over a legacy `..._Model_<name>` copy; ties all
   stay) and competitors matching none of their renderers best are skipped. A
   candidate no verified-Avatar renderer routes to is skipped without names.
+
+### Material textures
+
 - Textures come from materials of renderers proven to draw the prop (complete
   ordered bone paths plus an Animator Avatar among verified copies). A slot takes a
   role (diffuse, light_map, material_map) only when its top mip is byte-identical
@@ -161,6 +179,9 @@ Shared rules: [game-extract.md](game-extract.md). ZZMI mod palette proof is in
   uniquely most recently written block. Distinct texture reads stay bounded (192 per
   extraction), enough for a character of many parts.
   Untextured props report `texture_error`.
+
+### Visibility and prefab context
+
 - Visibility windows (clips have no visibility curves): manifest `visible` maps clip
   id to ordered disjoint `[start, end]` seconds (at most 64 per clip). A frame shows
   the prop only when the clip moves the prop's own bones (skin bones and ancestors

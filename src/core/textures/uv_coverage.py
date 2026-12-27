@@ -30,6 +30,17 @@ class UVCoverage:
     triangle_count: int
     degenerate_triangle_count: int
 
+    def offsets(self):
+        if not self.bounds:
+            return
+        left, top, right, bottom = self.bounds
+        for y in range(top, bottom + 1):
+            stop = y * self.grid_width + right + 1
+            offset = self.mask.find(1, y * self.grid_width + left, stop)
+            while offset >= 0:
+                yield offset
+                offset = self.mask.find(1, offset + 1, stop)
+
 
 def _indices(values):
     if isinstance(values, (bytes, bytearray, memoryview)):
@@ -314,6 +325,7 @@ def rasterize_uv_coverage(
     mask = bytearray(grid_width * grid_height)
     triangle_count = len(indices) // 3
     degenerate = 0
+    spans = {}
     for offset in range(0, len(indices), 3):
         points = []
         for index in indices[offset:offset + 3]:
@@ -321,6 +333,14 @@ def rasterize_uv_coverage(
             v = _clamp_uv(texcoords[index][1])
             points.append((u * texture_width / unit_width,
                            v * texture_height / unit_height))
+        # Include both grid neighbours touched by conservative edge rasterization.
+        left = max(0, math.floor(min(x for x, _ in points)) - 1)
+        right = min(grid_width, math.ceil(max(x for x, _ in points)) + 1)
+        top = max(0, math.floor(min(y for _, y in points)) - 1)
+        bottom = min(grid_height, math.ceil(max(y for _, y in points)) + 1)
+        for y in range(top, bottom):
+            lo, hi = spans.get(y, (grid_width, 0))
+            spans[y] = min(left, lo), max(right, hi)
         area = ((points[1][0] - points[0][0])
                 * (points[2][1] - points[0][1])
                 - (points[1][1] - points[0][1])
@@ -331,17 +351,20 @@ def rasterize_uv_coverage(
         else:
             _rasterize_triangle(mask, grid_width, grid_height, points)
 
-    count = sum(mask)
+    count = 0
+    left, top, right, bottom = grid_width, grid_height, 0, 0
+    for y, (lo, hi) in spans.items():
+        base = y * grid_width
+        first = mask.find(1, base + lo, base + hi)
+        if first < 0:
+            continue
+        last = mask.rfind(1, first, base + hi)
+        count += mask.count(1, first, last + 1)
+        left, right = min(left, first - base), max(right, last - base)
+        top, bottom = min(top, y), max(bottom, y)
     if not count:
-        raise UVCoverageError(
-            "no_uv_coverage", "The mesh has no UV coverage.")
-    used = [index for index, value in enumerate(mask) if value]
-    bounds = (
-        min(index % grid_width for index in used),
-        min(index // grid_width for index in used),
-        max(index % grid_width for index in used),
-        max(index // grid_width for index in used),
-    )
+        raise UVCoverageError("no_uv_coverage", "The mesh has no UV coverage.")
+    bounds = left, top, right, bottom
     return UVCoverage(
         grid_width, grid_height, mask, count, bounds,
         triangle_count, degenerate)

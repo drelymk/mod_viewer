@@ -2,6 +2,12 @@
   "schema": 1,
   "id": "rabbitfx",
   "label": "RabbitFX",
+  "vocabulary": {
+    "skeleton_pixel_helpers": [
+      "commandlist\\rabbitfx\\run",
+      "commandlist\\rabbitfx\\settextures"
+    ]
+  },
   "order": 10,
   "notes": "RabbitFX texture binding API; a RabbitFX resource line alone never identifies a game.",
   "texture_namespace": {

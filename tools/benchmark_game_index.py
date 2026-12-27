@@ -89,7 +89,7 @@ class Metrics:
 
         # Only intercept index JSON. Native protocol requests may contain secrets.
         codec = SimpleNamespace(**(vars(json) | {"dumps": dumps}))
-        for module in (gi_index, zzz_index, game_index, archive_index):
+        for module in (unity_index, game_index, archive_index):
             stack.enter_context(patch.object(module, "json", codec))
         for module in (gi_index, zzz_index):
             self.instrument(stack, module, "scan_batches", "block_scan")

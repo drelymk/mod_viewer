@@ -343,8 +343,14 @@ export function removeMeshPanelMeshes(targetMeshes, assetFillOnly = false) {
   clearSelection();
   const removed = [];
   for (const group of groups) {
-    const members = target ? group.itemObjs.filter((mesh) => target.has(mesh)) : [...group.itemObjs];
-    members.forEach((mesh) => {
+    let next = 0;
+    for (let i = 0; i < group.itemObjs.length; i++) {
+      const mesh = group.itemObjs[i];
+      if (target && !target.has(mesh)) {
+        group.itemObjs[next] = mesh;
+        group.itemCbs[next++] = group.itemCbs[i];
+        continue;
+      }
       const rowWraps = new Set();
       const sourceWrap = meshRowWrap(mesh);
       if (sourceWrap) rowWraps.add(sourceWrap);
@@ -354,12 +360,8 @@ export function removeMeshPanelMeshes(targetMeshes, assetFillOnly = false) {
       });
       rowWraps.forEach((rowWrap) => rowWrap.remove());
       removed.push(mesh);
-      const index = group.itemObjs.indexOf(mesh);
-      if (index >= 0) {
-        group.itemObjs.splice(index, 1);
-        group.itemCbs.splice(index, 1);
-      }
-    });
+    }
+    group.itemObjs.length = group.itemCbs.length = next;
     if (!group.itemObjs.length) {
       unregisterTextureRunGroup(group.itemObjs);
       group.header?.remove();
@@ -368,7 +370,9 @@ export function removeMeshPanelMeshes(targetMeshes, assetFillOnly = false) {
       recomputeTextureRuns(group.itemObjs);
     }
   }
-  groupsUI.splice(0, groupsUI.length, ...groupsUI.filter((group) => group.itemObjs.length));
+  let next = 0;
+  for (const group of groupsUI) if (group.itemObjs.length) groupsUI[next++] = group;
+  groupsUI.length = next;
   for (const source of new Set(groups.map((group) => group.sourceContainer).filter(Boolean))) {
     if (!source.children.length) {
       source.previousElementSibling?.remove();

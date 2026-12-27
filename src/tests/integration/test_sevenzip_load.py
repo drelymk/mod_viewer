@@ -1,33 +1,12 @@
 """7-Zip-backed model loading through the ordinary mod pipeline."""
 
-import os
-
 import pytest
 
 from app.mods import loader
 from core import mod_source
-from core.sevenzip import SevenZipEntry, SevenZipError
+from core.sevenzip import SevenZipError
 from tests.support.model_data import basic_model_ini, triangle_geometry
-
-
-class FakeSevenZipClient:
-    def __init__(self, members):
-        self.members = members
-        self.calls = []
-
-    def list_members(self, _archive_path):
-        self.calls.append("list")
-        return [SevenZipEntry(name, len(data))
-                for name, data in self.members.items()]
-
-    def extract_all(self, _archive_path, output_dir):
-        self.calls.append("extract")
-        for name, data in self.members.items():
-            target = os.path.join(
-                output_dir, *name.replace("\\", "/").split("/"))
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            with open(target, "wb") as stream:
-                stream.write(data)
+from tests.support.sevenzip import FakeSevenZipClient
 
 
 @pytest.mark.parametrize("extension,kind", [(".7z", "7z"), (".rar", "rar")])

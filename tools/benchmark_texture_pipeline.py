@@ -101,7 +101,17 @@ _SUMMARY_COUNTER_FIELDS = (
 )
 
 
+@contextlib.contextmanager
 def _install_load_instrumentation(timings, counters):
+    patches = []
+    try:
+        _install_probes(timings, counters, patches)
+        yield
+    finally:
+        _restore_patches(patches)
+
+
+def _install_probes(timings, counters, patches):
     """Install opt-in probes around the existing load pipeline.
 
     The worker is isolated for each benchmark row, so these probes can wrap
@@ -117,8 +127,6 @@ def _install_load_instrumentation(timings, counters):
     from core.geometry import buffers as geometry_buffers
     from core.geometry import mesh_builder
     from core.geometry import packing as geometry_packing
-
-    patches = []
 
     def timing(module, name, label):
         original = getattr(module, name)
@@ -138,8 +146,25 @@ def _install_load_instrumentation(timings, counters):
     timing(edit_session, "load_documents", "session_load")
     timing(metadata, "load", "metadata_load")
     timing(mod_loader, "analyze_mod_inis", "analyze_mod_inis")
-    timing(mod_loader, "enrich_mod_analysis", "asset_enrichment")
-    timing(mod_loader, "build_mesh_result", "build_mesh_result")
+    stages = mod_loader.load_modules
+    resolve = stages.resolve
+    instrumented = set()
+
+    def measured_resolve(game, slot):
+        stage = resolve(game, slot)
+        if (
+            slot in ("mesh_build", "asset_enrichment")
+            and (type(stage), slot) not in instrumented
+        ):
+            if slot == "mesh_build":
+                timing(type(stage), "build", "build_mesh_result")
+            else:
+                timing(type(stage), "enrich", "asset_enrichment")
+            instrumented.add((type(stage), slot))
+        return stage
+
+    stages.resolve = measured_resolve
+    patches.append((stages, "resolve", resolve))
     timing(metadata, "hydrate_textures", "metadata_hydrate_textures")
     timing(server, "publish_payload_geometry", "geometry_publication")
     timing(geometry_packing, "_prepare_draw_vertices", "prepare_draw_vertices")
@@ -199,8 +224,6 @@ def _install_load_instrumentation(timings, counters):
 
     mesh_builder.pack_draw_geometry = measured_pack
     patches.append((mesh_builder, "pack_draw_geometry", original_pack))
-
-    return patches
 
 
 def _restore_patches(patches):
@@ -792,20 +815,18 @@ def _run_once(mod_path, browser_channel):
     sampler.start()
     api = ModViewerAPI()
     api._access.remember_mod_picker_selection(mod_path)
-    patches = _install_load_instrumentation(timings, counters)
-
     try:
-        base_url = server.start()
-        browser, payload = _run_browser(
-            base_url,
-            api,
-            mod_path,
-            sampler,
-            browser_channel,
-        )
+        with _install_load_instrumentation(timings, counters):
+            base_url = server.start()
+            browser, payload = _run_browser(
+                base_url,
+                api,
+                mod_path,
+                sampler,
+                browser_channel,
+            )
     finally:
         sampler.stop()
-        _restore_patches(patches)
 
     if not isinstance(payload, dict) or payload.get("error"):
         raise RuntimeError(f"Mod load failed: {payload}")

@@ -1,4 +1,4 @@
-import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
+import { Matrix4, Quaternion, Vector3 } from 'three';
 
 const EPSILON = 1e-8;
 const CANONICAL_AXES = Object.freeze([new Vector3(1, 0, 0), new Vector3(0, 0, 1), new Vector3(0, 1, 0)]);
@@ -364,30 +364,4 @@ export function rebuildModelRestFrames(rig, forest) {
     if (frame) joint.restFrame = frame.toArray();
     if (direction) joint.restDirection = direction.toArray();
   });
-}
-
-function quaternionFrom(value) {
-  if (value?.isQuaternion) return value.clone().normalize();
-  const values =
-    Array.isArray(value) || ArrayBuffer.isView(value)
-      ? [...value].slice(0, 4).map(Number)
-      : [value?.x, value?.y, value?.z, value?.w].map(Number);
-  return values.length === 4 && values.every(Number.isFinite)
-    ? new Quaternion(...values).normalize()
-    : new Quaternion();
-}
-
-export function poseToRestFrameDelta(localPose, restFrame) {
-  const rest = quaternionFrom(restFrame);
-  return rest.clone().invert().multiply(quaternionFrom(localPose)).multiply(rest).normalize();
-}
-
-export function restFrameDeltaToPose(frameDelta, restFrame) {
-  const rest = quaternionFrom(restFrame);
-  return rest.clone().multiply(quaternionFrom(frameDelta)).multiply(rest.invert()).normalize();
-}
-
-export function eulerFromRestFrameDelta(localPose, restFrame, order = 'XYZ') {
-  const delta = poseToRestFrameDelta(localPose, restFrame);
-  return new Euler().setFromQuaternion(delta, order);
 }

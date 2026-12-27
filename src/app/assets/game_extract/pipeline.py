@@ -11,7 +11,6 @@ from typing import Callable, Optional
 
 from app.assets.animation_conversion import (ReferencePoseMismatch, convert_clip, convert_partial_clip, inverse_order, merge_reference_layer,
                                              partial_skeleton, reference_layer_timing, reference_pose_bones)
-from core.games.registry import extraction_profile
 from app.assets import animation_keys, opacity as opacity_sidecar
 from app.assets.animations import read_clip
 from app.assets.rig import local_transform_matrix, validate_rig
@@ -19,7 +18,7 @@ from . import component_textures, facial_layers, montage_sequences, shared_layer
 from .unreal_materials import MaterialExport
 from .materials import MaterialReader, blend_mode, mesh_sections, section_material
 from .native import capture, float_noise_bound, make_rig, match_components, read_mesh, read_limited
-from .runtime import EXTRACTION, ExtractionCancelled, check_cancelled, list_packages, package_root
+from .runtime import ExtractionCancelled, check_cancelled, list_packages
 from .morphs import export_morphs, sample_curves
 
 
@@ -553,14 +552,18 @@ def is_base_clip(item):
 
 
 def clip_id(name, package, used):
+    result = _available_id(name, package, {key.casefold() for key in used})
+    used.add(result)
+    return result
+
+
+def _available_id(name, package, occupied):
     stem = re.sub(r"[^A-Za-z0-9_-]", "_", name)[:48].strip("_") or "clip"
     result = stem
-    occupied = {key.casefold() for key in used}
     if result.casefold() in occupied:
         result = stem + "_" + hashlib.sha256(package.encode()).hexdigest()[:12]
     if result.casefold() in occupied:
         raise ValueError("Game clip identities are ambiguous.")
-    used.add(result)
     return result
 
 
@@ -606,28 +609,84 @@ def preserve_library(asset, output, rig, previous=None, *, validated_morphs=None
     return result
 
 
-def reusable_clip_key(entries, existing, package, name, hashes):
-    preferred = clip_id(name, package, set())
-    references = {}
-    for key, entry in entries.items():
-        for file in (entry["file"], existing[key]["data_file"]):
-            references.setdefault(file.replace("\\", "/").casefold(), []).append(key)
-    for key, metadata in existing.items():
-        owned = metadata.get("source") == package
-        legacy_match = (key == preferred and not metadata.get("source")
-                        and entries[key]["name"] == name and metadata["sha256"] in hashes)
-        if not owned and not legacy_match:
-            continue
-        if (entries[key]["file"] == key + ".json" and metadata["data_file"] == key + ".bin"
-                and references.get((key + ".json").casefold()) == [key]
-                and references.get((key + ".bin").casefold()) == [key]):
-            return key
-    return None
+def check_library(library):
+    if sum(file.stat().st_size for file in library.rglob("*") if file.is_file()) > MAX_LIBRARY_BYTES:
+        raise ValueError("The extracted animation library exceeds its size limit.")
 
 
-ROLE_ROOT = package_root(EXTRACTION, "role_root")
-CHARACTER_ROOT = package_root(EXTRACTION, "character_root")
-BODY_FOLDERS = extraction_profile(EXTRACTION).asset.extraction_paths["body_folders"]
+class ClipWriter:
+    """Job-local ownership and byte accounting for the verified staging directory."""
+
+    def __init__(self, library, entries, existing):
+        self.library, self.entries, self.existing = library, entries, existing
+        self.owners = collections.defaultdict(set)
+        self.sources = collections.defaultdict(dict)
+        self.used = set()
+        self.sizes = {file.relative_to(library).as_posix().casefold(): file.stat().st_size
+                      for file in library.rglob("*") if file.is_file()}
+        self.total = sum(self.sizes.values())
+        for key in entries:
+            self._index(key)
+
+    def _files(self, key):
+        return [name.replace("\\", "/").casefold() for name in
+                (self.entries[key]["file"], self.existing[key]["data_file"])]
+
+    def _source(self, key):
+        source = self.existing.get(key, {}).get("source")
+        return source if isinstance(source, str) else None
+
+    def _index(self, key):
+        self.used.add(key.casefold())
+        if source := self._source(key):
+            self.sources[source][key] = None
+        for file in self._files(key):
+            self.owners[file].add(key)
+
+    def discard(self, source):
+        for key in self.sources.pop(source, {}):
+            names = (self.entries[key]["file"], self.existing[key]["data_file"])
+            for file, name in zip(self._files(key), names):
+                self.owners[file].discard(key)
+                if not self.owners[file]:
+                    (self.library / name).unlink(missing_ok=True)
+                    self.total -= self.sizes.pop(file, 0)
+            del self.entries[key], self.existing[key]
+            self.used.discard(key.casefold())
+
+    def key(self, source, name, hashes, *, retry=False):
+        preferred = clip_id(name, source, set())
+        legacy = self.existing.get(preferred)
+        candidates = list(self.sources.get(source, ()))
+        if legacy and not legacy.get("source") and self.entries[preferred]["name"] == name and legacy["sha256"] in hashes:
+            candidates.append(preferred)
+        for key in candidates:
+            if (self.entries[key]["file"] == key + ".json" and self.existing[key]["data_file"] == key + ".bin"
+                    and all(self.owners[file] == {key} for file in self._files(key))):
+                return key
+        for _ in range(2 if retry else 1):
+            key = _available_id(name, source, self.used)
+            self.used.add(key.casefold())
+            if not any(key.casefold() + suffix in self.sizes for suffix in (".json", ".bin")):
+                return key
+        raise ValueError("Extracted clips conflict with preserved user files.")
+
+    def write(self, key, name, duration, binary, metadata, rig, validated_morphs):
+        entry = dict(id=key, name=name[:128], file=key + ".json", duration=duration)
+        (self.library / metadata["data_file"]).write_bytes(binary)
+        write_document(self.library / entry["file"], metadata, 1024 * 1024)
+        for name in (entry["file"], metadata["data_file"], metadata.get("morphs", {}).get("file")):
+            if name:
+                size = (self.library / name).stat().st_size
+                self.total += size - self.sizes.get(name.casefold(), 0)
+                self.sizes[name.casefold()] = size
+        if self.total > MAX_LIBRARY_BYTES or (len(self.entries) >= 1024 and key not in self.entries):
+            raise ValueError("The extracted animation library exceeds its size limit.")
+        read_clip(str(self.library), entry, rig, validated_morphs=validated_morphs)
+        if previous := self._source(key):
+            self.sources[previous].pop(key, None)
+        self.entries[key], self.existing[key] = entry, metadata
+        self._index(key)
 
 
 @dataclass(frozen=True)
@@ -639,7 +698,9 @@ class Layout:
     # Skeleton package -> animation folder; None means the character folder.
     animation_root: Optional[Callable[[str], str]]
     shared_layers: bool
-    structural_fallback: bool
+    structural_fallback: Optional[Callable] = None
+    common_prefix: Optional[Callable] = None
+    local_layer: Optional[Callable] = None
     # Reads the bones a game's outfit physics simulates: (client, skeleton, rig, cancel) -> found | None.
     physics_bones: Optional[Callable] = None
     # Reads the game's props from build's keyword arguments (see build): returns (props, skipped_props).
@@ -680,41 +741,6 @@ def section_shapes(file):
     if not isinstance(lods, list) or not lods or not isinstance(lods[0].get("Sections"), list):
         return None
     return {(section.get("NumVertices"), section.get("NumTriangles", 0) * 3) for section in lods[0]["Sections"]}
-
-
-def structural_candidates(client, captured, cancel, index=None):
-    """Find the meshes whose section vertex/index counts cover the most captured components.
-
-    An Asset may also hold prop geometry that lives in another mesh, so full coverage is not required.
-    """
-    stride = [part["resources"]["fmt"].stride for part in captured]
-    if not all(stride):
-        return []
-    wanted = {(len(part["resources"]["vb"]) // size, part["index_count"]) for part, size in zip(captured, stride)}
-    if index is not None:
-        scores = {package: len(wanted & index.shapes(package)) for package in index.search("", ROLE_ROOT)}
-        scores = {package: score for package, score in scores.items() if score}
-        best = max(scores.values(), default=0)
-        return [package for package, score in scores.items() if score == best]
-    packages = []
-    for body in BODY_FOLDERS:
-        check_cancelled(cancel)
-        packages += client.search("", "SkeletalMesh", ROLE_ROOT + "/" + body)
-    packages = list(dict.fromkeys(packages))
-    directory = client.work / "mesh-shapes"
-    files = client.batch("json", packages, directory)
-    scores = {}
-    for package in packages:
-        check_cancelled(cancel)
-        file = exported_file(files.get(package), directory, ".json")
-        try:
-            shapes = section_shapes(file) if file else None
-        except (ValueError, TypeError, AttributeError):
-            shapes = None
-        if shapes and wanted & shapes:
-            scores[package] = len(wanted & shapes)
-    best = max(scores.values(), default=0)
-    return [package for package, score in scores.items() if score == best]
 
 
 def verify_candidates(client, captured, candidates, cancel):
@@ -1027,25 +1053,427 @@ def _reuse_original(root, asset, output, rig, previous, validated_morphs, skelet
     library = output / "Animation"
     library.mkdir()
     entries = preserve_library(asset, library, rig, previous, validated_morphs=validated_morphs)
-    for key, entry in list(entries.items()):
-        # Clips converted from the game for this skin are replaced by the original's; user clips stay.
-        metadata = document(library / entry["file"])
-        if metadata.get("source"):
-            del entries[key]
-            (library / entry["file"]).unlink()
-            (library / metadata["data_file"]).unlink(missing_ok=True)
+    # Keep binaries shared with user clips when replacing the skin's game clips.
+    existing = {key: document(library / entry["file"]) for key, entry in entries.items()}
+    writer = ClipWriter(library, entries, existing)
+    for source in list(writer.sources):
+        writer.discard(source)
     targets = export_targets(library)
     manifest = dict(
         format="mod-viewer-animations", version=1, skeleton_id=rig["id"], clips=list(entries.values()), sequences=[],
         runtime_bones=[], shared_layers=[], shared_layer_masks=[], layer_bones=[], original=link, **_physics_fields(physics),
         **({"morph_targets": targets} if targets else {}))
     write_document(library / "manifest.json", manifest, 1024 * 1024)
+    check_library(library)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
     report = dict(head, reused_from=link["asset"], bones=len(rig["bones"]), clips=len(offered["clips"]), imported=0,
                   secondary=0, skipped=0, rest_adjusted_bones=len(offered["moved"]),
                   morph_components=len(targets["components"]) if targets else 0)
     (output / "RigExtraction.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report
+
+
+@dataclass(frozen=True)
+class _MotionCatalog:
+    anim_root: str
+    discover: Callable
+    sequences: dict
+    skipped_items: dict
+    source_bones: list | None
+    virtual: int
+    order: list | None
+    inverse: list | None
+    reference_failure: str | None
+    reject: Callable
+    bases: dict
+    common: str | None
+    original: tuple | None
+    pairs: dict
+
+
+@dataclass(frozen=True)
+class _ConvertedClips:
+    library: Path
+    entries: dict
+    existing: dict
+    morph_targets: dict | None
+    provenance: list
+    imported: int
+    secondary: int
+    convert: Callable
+
+
+@dataclass(frozen=True)
+class _Composition:
+    sequences: list
+    name_sequences: int
+    skipped_sequences: list
+    sequence_error: str | None
+    props: list
+    skipped_props: list
+    prop_error: str | None
+
+
+def _discover_motion(
+        client, layout, root, character_root, skin_root, skeleton, mesh, facial_names, rig, originals,
+        cancel):
+    anim_root = character_root if layout.animation_root is None else layout.animation_root(skeleton)
+
+    def discover(kind):
+        if layout.animation_packages is not None:
+            return layout.animation_packages[kind]
+        return list_packages(client, kind, anim_root, cancel)
+
+    packages = discover("AnimSequence")
+    if not packages:
+        raise ValueError("No character animation sequences were found.")
+    metadata_dir = client.work / "animation-metadata"
+    metadata_files = client.batch("json", packages, metadata_dir)
+    sequences, skipped_items = {}, {}
+    other_skeletons = {}
+
+    # The declared Skeleton is read once: its order decides how authored track maps are read, and
+    # an unusable one is reported only when a clip needs it.
+    order = source_bones = reference_failure = None
+    virtual = 0
+    try:
+        source_bones, virtual = skeleton_and_virtual_bones(client, skeleton)
+        order = skeleton_order(source_bones, rig["bones"], allow_extra_chains=layout.allow_extra_chains)
+    except ExtractionCancelled:
+        raise
+    except (ValueError, KeyError, TypeError) as error:
+        reference_failure = str(error) if isinstance(error, ValueError) else "Animation source skeleton metadata is incomplete."
+    inverse = None if order is None else inverse_order(order, len(rig["bones"]), len(source_bones))
+
+    def reject(kind, source, reason, base=None):
+        item = dict(kind=kind, source=source, reason=reason)
+        if base is not None:
+            item["base"] = base
+        skipped_items[source] = item
+
+    for package in packages:
+        check_cancelled(cancel)
+        file = exported_file(metadata_files.get(package), metadata_dir, ".json")
+        if file is None:
+            reject("metadata", package, "The native tool could not export sequence metadata.")
+            continue
+        facial = any(package.startswith(f"{anim_root}/{folder}/") for folder in layout.facial_folders)
+        item = sequence(file, facial_names if facial else mesh.get("morphs", {}), skeleton=skeleton, additive=facial)
+        if not item:
+            reject("metadata", package, "The exported package does not contain one animation sequence.")
+            continue
+        properties = item.get("Properties", {})
+        owner = package_name(properties.get("Skeleton", {}).get("ObjectPath"))
+        if owner != skeleton:
+            other_skeletons[package] = owner
+            continue
+        if facial and properties.get("AdditiveAnimType") not in (None, "AAT_None"):
+            item["facial_tracks"] = properties.get("TrackToSkeletonMapTable")
+        if source_bones and virtual and isinstance(properties.get("TrackToSkeletonMapTable"), list):
+            # Tracks on the Skeleton's virtual bones are not rig bones; any other index stays and is validated later.
+            real = len(source_bones)
+            properties["TrackToSkeletonMapTable"] = [
+                row for row in properties["TrackToSkeletonMapTable"]
+                if not (type(row["BoneTreeIndex"]) is int and real <= row["BoneTreeIndex"] < real + virtual)]
+        if inverse is not None and isinstance(properties.get("TrackToSkeletonMapTable"), list):
+            # Authored track maps index the Skeleton; every later stage works in rig order.
+            rig_tracks = []
+            for row in properties["TrackToSkeletonMapTable"]:
+                bone = row["BoneTreeIndex"]
+                if type(bone) is int and 0 <= bone < len(inverse):
+                    if inverse[bone] is None:
+                        continue  # an omitted Skeleton branch moves nothing in this rig
+                    bone = inverse[bone]
+                rig_tracks.append(dict(BoneTreeIndex=bone))
+            properties["TrackToSkeletonMapTable"] = rig_tracks
+        sequences[package] = item
+    bases = {path: item for path, item in sequences.items() if is_base_clip(item)}
+    # An outfit with a Skeleton of its own plays the character-level clips (shared by every outfit) that sit on
+    # another outfit's Skeleton: none of them is on this one, and they all sit on a single other Skeleton. Those
+    # clips stay with the extracted original, whose rig must map onto this one; only the outfit's own clips and
+    # its own ribbon layers (baked against the original's clips below) are extracted here.
+    common = layout.common_prefix(character_root) if layout.common_prefix else None
+    original = None
+    if originals is not None and layout.shared_layers and common:
+        owners = {other for package, other in other_skeletons.items() if package.startswith(common)}
+        if len(owners) == 1 and not any(package.startswith(common) for package in sequences):
+            original = skin_reuse.find_original(root, originals(), owners.pop(), rig, character_root.rsplit("/", 1)[-1])
+    if not bases and original is None:
+        raise ValueError("No compatible skeletal animation clips were found for the verified rig.")
+    pairs = {}
+    named_packages = folded_paths(packages)
+    for package, item in bases.items():
+        if not common or not layout.local_layer or not package.startswith(common):
+            continue
+        layer_path = layout.local_layer(skin_root, item)
+        named = named_packages.get(layer_path.casefold(), [])
+        if len(named) > 1:
+            reject("layer", named[0], "Several secondary clips differ only in letter case.", package)
+            continue
+        layer_path = named[0] if named else layer_path
+        layer = sequences.get(layer_path)
+        if layer is None:
+            if layer_path in packages:
+                reason = ("Secondary clip skeleton differs from the verified body skeleton." if layer_path in other_skeletons
+                          else skipped_items.get(layer_path, {}).get("reason", "Secondary clip metadata is unavailable."))
+                reject("layer", layer_path, reason, package)
+            continue
+        base, extra = item["Properties"], layer["Properties"]
+        try:
+            if extra.get("AdditiveAnimType") != "AAT_LocalSpaceBase" or extra.get("RefPoseType") != "ABPT_RefPose":
+                raise ValueError("Secondary clip is not a reference-pose local additive layer.")
+            timing = reference_layer_timing(base["NumFrames"], base["SequenceLength"],
+                                            extra.get("NumFrames"), extra.get("SequenceLength"))
+            for table in (base["TrackToSkeletonMapTable"], extra["TrackToSkeletonMapTable"]):
+                ids = [row["BoneTreeIndex"] for row in table]
+                if not ids or any(type(i) is not int or not 0 <= i < len(rig["bones"]) for i in ids) or len(set(ids)) != len(ids):
+                    raise ValueError("Secondary clip authored bone mask is invalid.")
+            body_ids = {row["BoneTreeIndex"] for row in base["TrackToSkeletonMapTable"]}
+            layer_ids = {row["BoneTreeIndex"] for row in extra["TrackToSkeletonMapTable"]}
+            # Layer tracks the body also lists are only candidates: they join the mask later,
+            # when the converted body proves them unmoved at the reference pose.
+            mask, shared = sorted(layer_ids - body_ids), sorted(layer_ids & body_ids)
+            if not layer_ids:
+                raise ValueError("Secondary clip has no body-omitted authored tracks.")
+            pairs[package] = layer_path, mask, shared, timing
+        except (ValueError, KeyError, TypeError) as error:
+            reject("layer", layer_path, str(error) if isinstance(error, ValueError) else "Secondary clip metadata is incomplete.", package)
+    return _MotionCatalog(
+        anim_root, discover, sequences, skipped_items, source_bones, virtual, order, inverse,
+        reference_failure, reject, bases, common, original, pairs)
+
+
+def _convert_motion(client, layout, output, asset, previous, rig, validated_morphs, export_targets, progress, cancel, motion):
+    reference_failure = motion.reference_failure
+    reasons = collections.Counter()
+    animation_dir = client.work / "animations"
+    tracks = client.batch("anim", sorted(set(motion.bases) | {row[0] for row in motion.pairs.values()}), animation_dir, "psa")
+    output.mkdir(parents=True, exist_ok=True)
+    library = output / "Animation"
+    library.mkdir()
+    entries = preserve_library(asset, library, rig, previous, validated_morphs=validated_morphs)
+    morph_targets = export_targets(library)
+    existing = {key: document(library / entry["file"]) for key, entry in entries.items()}
+    writer = ClipWriter(library, entries, existing)
+    imported, secondary = 0, 0
+    reference = None
+
+    def convert_partial(data, item, duration):
+        """``(frames, binary, keyed)`` for a clip stored on the first bones of the declared Skeleton, else None.
+
+        The game tool may write an older revision of that Skeleton that lacks bones appended since; its rows
+        map by name. Track maps were put in rig order above: turn them back into the Skeleton's indices."""
+        tracks = item["Properties"].get("TrackToSkeletonMapTable")
+        if not (motion.source_bones and reference_failure is None and isinstance(tracks, list) and partial_skeleton(data, rig)):
+            return None
+        indices = [motion.order[row["BoneTreeIndex"]] if motion.order is not None and type(row["BoneTreeIndex"]) is int
+                   and 0 <= row["BoneTreeIndex"] < len(motion.order) else row["BoneTreeIndex"] for row in tracks]
+        return convert_partial_clip(data, rig, duration, indices, [bone["name"] for bone in motion.source_bones])
+
+    def convert(data, item, duration):
+        nonlocal reference, reference_failure
+        if reference is None:
+            if motion.order is None:
+                try:
+                    return convert_clip(data, rig, duration)
+                except ReferencePoseMismatch:
+                    pass
+            if reference_failure is not None:
+                raise ValueError(reference_failure)
+            try:
+                reference = animation_reference(motion.source_bones, rig, allow_extra_chains=layout.allow_extra_chains)
+            except (ValueError, KeyError, TypeError) as error:
+                reference_failure = str(error) if isinstance(error, ValueError) else "Animation source skeleton metadata is incomplete."
+                raise ValueError(reference_failure) from error
+        tracks = item["Properties"]["TrackToSkeletonMapTable"]
+        return convert_clip(data, rig, duration, reference=reference, authored_bones=[row["BoneTreeIndex"] for row in tracks], order=motion.order,
+                            file_bones=len(motion.source_bones))
+
+    provenance = []
+    ordered = sorted(motion.bases, key=lambda package: (not (motion.common and package.startswith(motion.common)), package))
+    for number, package in enumerate(ordered):
+        check_cancelled(cancel)
+        progress("convert", number, len(ordered))
+        item = motion.bases[package]
+        file = exported_file(tracks.get(package), animation_dir, ".psa")
+        if file is None:
+            reason = "The native tool could not export the animation tracks."
+            motion.reject("clip", package, reason)
+            reasons[reason] += 1
+            continue
+        duration = item["Properties"]["SequenceLength"]
+        try:
+            data = read_limited(file, MAX_ANIMATION_BYTES, "Native animation")
+            frames, binary, partial_keyed = convert_partial(data, item, duration) or (*convert(data, item, duration), None)
+            if frames != item["Properties"]["NumFrames"]:
+                raise ValueError("Animation frame count differs from its sequence metadata.")
+        except (ValueError, KeyError) as error:
+            reason = str(error) if isinstance(error, ValueError) else "Animation data is missing a required chunk."
+            motion.reject("clip", package, reason)
+            reasons[reason] += 1
+            continue
+        base_hash = hashlib.sha256(binary).hexdigest()
+        # Bones the authored body track table keys; unknown tables record no evidence.
+        table = item["Properties"].get("TrackToSkeletonMapTable")
+        keyed = partial_keyed
+        if keyed is None and isinstance(table, list) and all(isinstance(row, dict) for row in table):
+            ids = [row.get("BoneTreeIndex") for row in table]
+            if all(type(i) is int and 0 <= i < len(rig["bones"]) for i in ids):
+                keyed = set(ids)
+        layer_info = None
+        if package in motion.pairs:
+            layer_path, mask, shared, timing = motion.pairs[package]
+            layer_file = exported_file(tracks.get(layer_path), animation_dir, ".psa")
+            try:
+                if layer_file is None:
+                    raise ValueError("Secondary clip is unavailable.")
+                mask = sorted({*mask, *reference_pose_bones(binary, rig, shared)})
+                if not mask:
+                    raise ValueError("Secondary clip has no body-omitted authored tracks.")
+                layer_duration = timing["layer_duration"]
+                layer_data = read_limited(layer_file, MAX_ANIMATION_BYTES, "Native animation")
+                layer_frames, layer_binary = convert(layer_data, motion.sequences[layer_path], layer_duration)
+                if layer_frames != timing["layer_frames"]:
+                    raise ValueError("Secondary clip frame count differs from its sequence metadata.")
+                binary = merge_reference_layer(binary, layer_binary, rig, mask, duration=duration, layer_duration=layer_duration)
+                layer_info = dict(source=layer_path, sha256=hashlib.sha256(layer_data).hexdigest(), bone_ids=mask, timing=timing)
+                if keyed is not None:
+                    keyed.update(mask)
+                secondary += 1
+            except (ValueError, KeyError) as error:
+                motion.reject("layer", layer_path, str(error) if isinstance(error, ValueError) else "Secondary clip data is incomplete.", package)
+        binary_hash = hashlib.sha256(binary).hexdigest()
+        key = writer.key(package, item["Name"], {base_hash, binary_hash}, retry=True)
+        metadata = dict(format="mod-viewer-animation", version=1, coordinate_space="asset", layout="frame-major-tq-f32le",
+                        skeleton_id=rig["id"], frame_count=frames, bone_count=len(rig["bones"]), duration=duration,
+                        data_file=key + ".bin", sha256=binary_hash, source=package)
+        if morph_targets and item.get("MorphWeights"):
+            morph_weights = item["MorphWeights"]
+            binary += morph_weights["data"]
+            metadata["sha256"] = hashlib.sha256(binary).hexdigest()
+            metadata["morphs"] = {**morph_targets, "names": morph_weights["names"]}
+        if layer_info:
+            metadata["reference_layer"] = layer_info
+        if keyed is not None:
+            metadata["keyed_bones"] = sorted(keyed)
+        label = item["Name"]
+        if key != clip_id(item["Name"], package, set()):
+            label += " (" + package.removeprefix(motion.anim_root + "/").rsplit("/", 1)[0] + ")"
+        writer.write(key, label, duration, binary, metadata, rig, validated_morphs)
+        provenance.append(dict(id=key, source=package, secondary=layer_info))
+        imported += 1
+    if (not imported and motion.original is None) or len(entries) > 1024:
+        detail = f" Most common skip reason ({reasons.most_common(1)[0][1]} of {len(ordered)} clips): {reasons.most_common(1)[0][0]}" if reasons else ""
+        raise ValueError("No usable animation library could be produced within the viewer limits." + detail)
+    return _ConvertedClips(
+        library, entries, existing, morph_targets, provenance, imported, secondary, convert)
+
+
+def _compose_motion(client, layout, root, record, captured, proven, palette_by_component, companions,
+                    mesh_package, mesh_document, skeleton, rig, clips, motion, cancel):
+    converted = {item["source"]: (item["id"], clips.entries[item["id"]]["duration"]) for item in clips.provenance}
+    # Each clip's own effect notify windows, for props the game spawns while they run.
+    clip_effects = {item["id"]: (clips.entries[item["id"]]["duration"], motion.bases[item["source"]].get("Effects") or [])
+                    for item in clips.provenance}
+    # The blueprint components each clip's own notifies show.
+    clip_shown = {item["id"]: frozenset(motion.bases[item["source"]].get("Shown") or []) for item in clips.provenance}
+    # And the windows in which they are attached to a socket and shown.
+    clip_placed = {item["id"]: motion.bases[item["source"]].get("Placed") or [] for item in clips.provenance}
+    sequences, skipped_sequences, sequence_error = [], [], None
+    # Component show windows of the montages that play one clip as it is, per clip id.
+    montage_lists = collections.defaultdict(list)
+    # Spawn notifies of the montages that play one clip as it is, per clip id.
+    montage_spawn_lists = collections.defaultdict(list)
+    # Weapon notifies of those montages, and the montages with some that map to no single clip.
+    montage_weapon_lists, unmapped_weapon = collections.defaultdict(list), []
+    try:
+        montages = sorted(motion.discover("AnimMontage"))[:montage_sequences.MAX_MONTAGES]
+        montage_dir = client.work / "montage-metadata"
+        files = client.batch("json", montages, montage_dir) if montages else {}
+        loaded = []
+        for package in montages:
+            check_cancelled(cancel)
+            file = exported_file(files.get(package), montage_dir, ".json")
+            exports = document(file, 4 * 1024 * 1024) if file else None
+            found = [item for item in exports if isinstance(item, dict) and item.get("Type") == "AnimMontage"] if isinstance(exports, list) else []
+            properties = found[0].get("Properties") if len(found) == 1 else None
+            if not isinstance(properties, dict) or package_name((properties.get("Skeleton") or {}).get("ObjectPath")) != skeleton:
+                skipped_sequences.append(dict(source=package, reason="The montage metadata is unavailable or uses another skeleton."))
+                continue
+            loaded.append((package, properties))
+            mapped = montage_windows(found[0], exports, converted)
+            if mapped and mapped[1]:
+                montage_lists[mapped[0]].append(mapped[1])
+            if layout.spawn_props:
+                for notifies, lists in ((spawn_notifies, montage_spawn_lists), (weapon_notifies, montage_weapon_lists)):
+                    mapped = montage_notifies(found[0], exports, converted, notifies)
+                    if mapped:
+                        lists[mapped[0]].extend(dict(fact, source=package) for fact in mapped[1])
+                    elif mapped is None and notifies is weapon_notifies and weapon_notifies(found[0], exports):
+                        unmapped_weapon.append((package, montage_clips(found[0], converted)))
+        sequences, rejected = montage_sequences.sequences(loaded, converted, motion.anim_root)
+        skipped_sequences += rejected
+    except ExtractionCancelled:
+        raise
+    except (ValueError, KeyError, TypeError) as error:
+        # Sequences are optional: discovery failures never block the clips.
+        sequences, sequence_error = [], str(error) if isinstance(error, ValueError) else "Montage metadata is incomplete."
+    # Start/Loop/End clip sets chained by gameplay code get labeled name-ordered previews
+    # after the authored montage timelines, within the same sequence bounds.
+    named = montage_sequences.name_sequences(converted, {item["id"] for item in sequences})
+    total, name_sequences = sum(len(item["steps"]) for item in sequences), 0
+    for item in named:
+        if len(sequences) == montage_sequences.MAX_SEQUENCES or total + len(item["steps"]) > montage_sequences.MAX_SEQUENCE_TOTAL_STEPS:
+            break
+        sequences.append(item)
+        total += len(item["steps"])
+        name_sequences += 1
+    # When each clip shows each blueprint component: its own notifies plus its montages'.
+    clip_windows = {}
+    for item in clips.provenance:
+        merged = merge_windows(motion.bases[item["source"]].get("Windows") or [], montage_lists.get(item["id"], []),
+                               clips.entries[item["id"]]["duration"])
+        if merged:
+            clip_windows[item["id"]] = merged
+    # Props the capture never drew, shown only while the clips that attach and time them play.
+    props, skipped_props, prop_error = [], [], None
+    # The Asset's own clips by source name (a skin folder may convert a name again), for
+    # props whose animations pair with them.
+    own_clips = collections.defaultdict(list)
+    for item in clips.provenance:
+        own_clips[item["source"].rsplit("/", 1)[-1]].append(
+            (item["id"], clips.existing[item["id"]]["frame_count"], clips.entries[item["id"]]["duration"]))
+    clip_spawns, clip_weapon = {}, {}
+    if layout.spawn_props:
+        # The clips' own spawn notifies plus those of the single-clip montages that play them.
+        clip_spawns = {item["id"]: (clips.entries[item["id"]]["duration"],
+                                    [dict(spawn, source=item["source"]) for spawn in motion.bases[item["source"]].get("Spawns") or []]
+                                    + montage_spawn_lists.get(item["id"], []))
+                       for item in clips.provenance}
+        # The equipped weapon: each clip's weapon notifies (their own plus their montages'); a clip without
+        # any cannot show it.
+        for item in clips.provenance:
+            facts = ([dict(fact, source=item["source"]) for fact in motion.bases[item["source"]].get("Weapon") or []]
+                     + montage_weapon_lists.get(item["id"], []))
+            if facts:
+                clip_weapon[item["id"]] = (clips.entries[item["id"]]["duration"], facts)
+    if layout.extract_props:
+        try:
+            # palettes: components the capture proved that have no companion mesh. clip_spawns and
+            # weapon stay empty unless the layout spawns props.
+            props, skipped_props = layout.extract_props(
+                client=client, root=Path(root), record=record, captured=captured,
+                palettes={index: palette_by_component[index] for index in proven if index not in companions},
+                mesh_package=mesh_package, mesh_document=mesh_document, rig=rig, skeleton=skeleton,
+                own_clips=own_clips, clip_effects=clip_effects, library=clips.library, cancel=cancel,
+                shown=clip_shown, placed=clip_placed, windows=clip_windows,
+                clip_spawns=clip_spawns, weapon=(clip_weapon, unmapped_weapon))
+        except ExtractionCancelled:
+            raise
+        except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
+            prop_error = str(error) if isinstance(error, ValueError) else "The props could not be extracted."
+    return _Composition(
+        sequences, name_sequences, skipped_sequences, sequence_error, props, skipped_props, prop_error)
 
 
 def build(client, root, record, output, query, progress, cancel, index=None, *, layout, originals=None,
@@ -1076,7 +1504,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     if not matches:
         candidates = []
         if layout.structural_fallback:
-            candidates = [row for row in structural_candidates(client, captured, cancel, index)
+            candidates = [row for row in layout.structural_fallback(client, captured, cancel, index)
                           if row not in named]
             if len(candidates) > 32:
                 candidates = []
@@ -1165,408 +1593,59 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
         # Named for the character whose Skeleton it is: the Skeleton's own folder may be a generic "Model".
         return _reuse_original(originals_root or root, asset, output, rig, previous, validated_morphs, skeleton, originals, head, physics,
                                export_targets, layout.character_root(skeleton).rsplit("/", 1)[-1], by_name=always_reuse), fingerprints
-    anim_root = character_root if layout.animation_root is None else layout.animation_root(skeleton)
 
-    def discover(kind):
-        if layout.animation_packages is not None:
-            return layout.animation_packages[kind]
-        return list_packages(client, kind, anim_root, cancel)
-
-    packages = discover("AnimSequence")
-    if not packages:
-        raise ValueError("No character animation sequences were found.")
-    metadata_dir = client.work / "animation-metadata"
-    metadata_files = client.batch("json", packages, metadata_dir)
-    sequences, skipped_items, reasons = {}, {}, collections.Counter()
-    other_skeletons = {}
-
-    # The declared Skeleton is read once: its order decides how authored track maps are read, and
-    # an unusable one is reported only when a clip needs it.
-    order = source_bones = reference_failure = None
-    virtual = 0
-    try:
-        source_bones, virtual = skeleton_and_virtual_bones(client, skeleton)
-        order = skeleton_order(source_bones, rig["bones"], allow_extra_chains=layout.allow_extra_chains)
-    except ExtractionCancelled:
-        raise
-    except (ValueError, KeyError, TypeError) as error:
-        reference_failure = str(error) if isinstance(error, ValueError) else "Animation source skeleton metadata is incomplete."
-    inverse = None if order is None else inverse_order(order, len(rig["bones"]), len(source_bones))
-
-    def reject(kind, source, reason, base=None):
-        item = dict(kind=kind, source=source, reason=reason)
-        if base is not None:
-            item["base"] = base
-        skipped_items[source] = item
-
-    for package in packages:
-        check_cancelled(cancel)
-        file = exported_file(metadata_files.get(package), metadata_dir, ".json")
-        if file is None:
-            reject("metadata", package, "The native tool could not export sequence metadata.")
-            continue
-        facial = any(package.startswith(f"{anim_root}/{folder}/") for folder in layout.facial_folders)
-        item = sequence(file, facial_names if facial else mesh.get("morphs", {}), skeleton=skeleton, additive=facial)
-        if not item:
-            reject("metadata", package, "The exported package does not contain one animation sequence.")
-            continue
-        properties = item.get("Properties", {})
-        owner = package_name(properties.get("Skeleton", {}).get("ObjectPath"))
-        if owner != skeleton:
-            other_skeletons[package] = owner
-            continue
-        if facial and properties.get("AdditiveAnimType") not in (None, "AAT_None"):
-            item["facial_tracks"] = properties.get("TrackToSkeletonMapTable")
-        if source_bones and virtual and isinstance(properties.get("TrackToSkeletonMapTable"), list):
-            # Tracks on the Skeleton's virtual bones are not rig bones; any other index stays and is validated later.
-            real = len(source_bones)
-            properties["TrackToSkeletonMapTable"] = [
-                row for row in properties["TrackToSkeletonMapTable"]
-                if not (type(row["BoneTreeIndex"]) is int and real <= row["BoneTreeIndex"] < real + virtual)]
-        if inverse is not None and isinstance(properties.get("TrackToSkeletonMapTable"), list):
-            # Authored track maps index the Skeleton; every later stage works in rig order.
-            rig_tracks = []
-            for row in properties["TrackToSkeletonMapTable"]:
-                bone = row["BoneTreeIndex"]
-                if type(bone) is int and 0 <= bone < len(inverse):
-                    if inverse[bone] is None:
-                        continue  # an omitted Skeleton branch moves nothing in this rig
-                    bone = inverse[bone]
-                rig_tracks.append(dict(BoneTreeIndex=bone))
-            properties["TrackToSkeletonMapTable"] = rig_tracks
-        sequences[package] = item
-    bases = {path: item for path, item in sequences.items() if is_base_clip(item)}
-    # An outfit with a Skeleton of its own plays the character-level clips (shared by every outfit) that sit on
-    # another outfit's Skeleton: none of them is on this one, and they all sit on a single other Skeleton. Those
-    # clips stay with the extracted original, whose rig must map onto this one; only the outfit's own clips and
-    # its own ribbon layers (baked against the original's clips below) are extracted here.
-    common = character_root + "/CommonAnim/"
-    original = None
-    if originals is not None and layout.shared_layers:
-        owners = {other for package, other in other_skeletons.items() if package.startswith(common)}
-        if len(owners) == 1 and not any(package.startswith(common) for package in sequences):
-            original = skin_reuse.find_original(root, originals(), owners.pop(), rig, character_root.rsplit("/", 1)[-1])
-    if not bases and original is None:
-        raise ValueError("No compatible skeletal animation clips were found for the verified rig.")
-    pairs = {}
-    named_packages = folded_paths(packages)
-    for package, item in bases.items():
-        # Supported game layout: exact companion under this skin's RibbonAnim, matched
-        # case-insensitively like Unreal package names (Rib_X_loop pairs with X_Loop).
-        # Skeleton, sample spacing, additive metadata and omitted base tracks also
-        # have to agree; a similar filename alone never authorizes a layer.
-        if not package.startswith(common):
-            continue
-        layer_path = skin_root + "/RibbonAnim/Rib_" + item["Name"]
-        named = named_packages.get(layer_path.casefold(), [])
-        if len(named) > 1:
-            reject("layer", named[0], "Several secondary clips differ only in letter case.", package)
-            continue
-        layer_path = named[0] if named else layer_path
-        layer = sequences.get(layer_path)
-        if layer is None:
-            if layer_path in packages:
-                reason = ("Secondary clip skeleton differs from the verified body skeleton." if layer_path in other_skeletons
-                          else skipped_items.get(layer_path, {}).get("reason", "Secondary clip metadata is unavailable."))
-                reject("layer", layer_path, reason, package)
-            continue
-        base, extra = item["Properties"], layer["Properties"]
-        try:
-            if extra.get("AdditiveAnimType") != "AAT_LocalSpaceBase" or extra.get("RefPoseType") != "ABPT_RefPose":
-                raise ValueError("Secondary clip is not a reference-pose local additive layer.")
-            timing = reference_layer_timing(base["NumFrames"], base["SequenceLength"],
-                                            extra.get("NumFrames"), extra.get("SequenceLength"))
-            for table in (base["TrackToSkeletonMapTable"], extra["TrackToSkeletonMapTable"]):
-                ids = [row["BoneTreeIndex"] for row in table]
-                if not ids or any(type(i) is not int or not 0 <= i < len(rig["bones"]) for i in ids) or len(set(ids)) != len(ids):
-                    raise ValueError("Secondary clip authored bone mask is invalid.")
-            body_ids = {row["BoneTreeIndex"] for row in base["TrackToSkeletonMapTable"]}
-            layer_ids = {row["BoneTreeIndex"] for row in extra["TrackToSkeletonMapTable"]}
-            # Layer tracks the body also lists are only candidates: they join the mask later,
-            # when the converted body proves them unmoved at the reference pose.
-            mask, shared = sorted(layer_ids - body_ids), sorted(layer_ids & body_ids)
-            if not layer_ids:
-                raise ValueError("Secondary clip has no body-omitted authored tracks.")
-            pairs[package] = layer_path, mask, shared, timing
-        except (ValueError, KeyError, TypeError) as error:
-            reject("layer", layer_path, str(error) if isinstance(error, ValueError) else "Secondary clip metadata is incomplete.", package)
-    animation_dir = client.work / "animations"
-    tracks = client.batch("anim", sorted(set(bases) | {row[0] for row in pairs.values()}), animation_dir, "psa")
-    output.mkdir(parents=True, exist_ok=True)
-    library = output / "Animation"
-    library.mkdir()
-    entries = preserve_library(asset, library, rig, previous, validated_morphs=validated_morphs)
-    morph_targets = export_targets(library)
-    existing = {key: document(library / entry["file"]) for key, entry in entries.items()}
-    used, imported, secondary = set(entries), 0, 0
-    reference = None
-
-    def convert_partial(data, item, duration):
-        """``(frames, binary, keyed)`` for a clip stored on the first bones of the declared Skeleton, else None.
-
-        The game tool may write an older revision of that Skeleton that lacks bones appended since; its rows
-        map by name. Track maps were put in rig order above: turn them back into the Skeleton's indices."""
-        tracks = item["Properties"].get("TrackToSkeletonMapTable")
-        if not (source_bones and reference_failure is None and isinstance(tracks, list) and partial_skeleton(data, rig)):
-            return None
-        indices = [order[row["BoneTreeIndex"]] if order is not None and type(row["BoneTreeIndex"]) is int
-                   and 0 <= row["BoneTreeIndex"] < len(order) else row["BoneTreeIndex"] for row in tracks]
-        return convert_partial_clip(data, rig, duration, indices, [bone["name"] for bone in source_bones])
-
-    def convert(data, item, duration):
-        nonlocal reference, reference_failure
-        if reference is None:
-            if order is None:
-                try:
-                    return convert_clip(data, rig, duration)
-                except ReferencePoseMismatch:
-                    pass
-            if reference_failure is not None:
-                raise ValueError(reference_failure)
-            try:
-                reference = animation_reference(source_bones, rig, allow_extra_chains=layout.allow_extra_chains)
-            except (ValueError, KeyError, TypeError) as error:
-                reference_failure = str(error) if isinstance(error, ValueError) else "Animation source skeleton metadata is incomplete."
-                raise ValueError(reference_failure) from error
-        tracks = item["Properties"]["TrackToSkeletonMapTable"]
-        return convert_clip(data, rig, duration, reference=reference, authored_bones=[row["BoneTreeIndex"] for row in tracks], order=order,
-                            file_bones=len(source_bones))
-
-    provenance = []
-    ordered = sorted(bases, key=lambda package: (not package.startswith(common), package))
-    for number, package in enumerate(ordered):
-        check_cancelled(cancel)
-        progress("convert", number, len(ordered))
-        item = bases[package]
-        file = exported_file(tracks.get(package), animation_dir, ".psa")
-        if file is None:
-            reason = "The native tool could not export the animation tracks."
-            reject("clip", package, reason)
-            reasons[reason] += 1
-            continue
-        duration = item["Properties"]["SequenceLength"]
-        try:
-            data = read_limited(file, MAX_ANIMATION_BYTES, "Native animation")
-            frames, binary, partial_keyed = convert_partial(data, item, duration) or (*convert(data, item, duration), None)
-            if frames != item["Properties"]["NumFrames"]:
-                raise ValueError("Animation frame count differs from its sequence metadata.")
-        except (ValueError, KeyError) as error:
-            reason = str(error) if isinstance(error, ValueError) else "Animation data is missing a required chunk."
-            reject("clip", package, reason)
-            reasons[reason] += 1
-            continue
-        base_hash = hashlib.sha256(binary).hexdigest()
-        # Bones the authored body track table keys; unknown tables record no evidence.
-        table = item["Properties"].get("TrackToSkeletonMapTable")
-        keyed = partial_keyed
-        if keyed is None and isinstance(table, list) and all(isinstance(row, dict) for row in table):
-            ids = [row.get("BoneTreeIndex") for row in table]
-            if all(type(i) is int and 0 <= i < len(rig["bones"]) for i in ids):
-                keyed = set(ids)
-        layer_info = None
-        if package in pairs:
-            layer_path, mask, shared, timing = pairs[package]
-            layer_file = exported_file(tracks.get(layer_path), animation_dir, ".psa")
-            try:
-                if layer_file is None:
-                    raise ValueError("Secondary clip is unavailable.")
-                mask = sorted({*mask, *reference_pose_bones(binary, rig, shared)})
-                if not mask:
-                    raise ValueError("Secondary clip has no body-omitted authored tracks.")
-                layer_duration = timing["layer_duration"]
-                layer_data = read_limited(layer_file, MAX_ANIMATION_BYTES, "Native animation")
-                layer_frames, layer_binary = convert(layer_data, sequences[layer_path], layer_duration)
-                if layer_frames != timing["layer_frames"]:
-                    raise ValueError("Secondary clip frame count differs from its sequence metadata.")
-                binary = merge_reference_layer(binary, layer_binary, rig, mask, duration=duration, layer_duration=layer_duration)
-                layer_info = dict(source=layer_path, sha256=hashlib.sha256(layer_data).hexdigest(), bone_ids=mask, timing=timing)
-                if keyed is not None:
-                    keyed.update(mask)
-                secondary += 1
-            except (ValueError, KeyError) as error:
-                reject("layer", layer_path, str(error) if isinstance(error, ValueError) else "Secondary clip data is incomplete.", package)
-        binary_hash = hashlib.sha256(binary).hexdigest()
-        key = reusable_clip_key(entries, existing, package, item["Name"], {base_hash, binary_hash})
-        if key is None:
-            key = clip_id(item["Name"], package, used)
-            if (library / (key + ".json")).exists() or (library / (key + ".bin")).exists():
-                key = clip_id(item["Name"], package, used)
-            if (library / (key + ".json")).exists() or (library / (key + ".bin")).exists():
-                raise ValueError("Extracted clip filenames conflict with preserved user resources.")
-        metadata = dict(format="mod-viewer-animation", version=1, coordinate_space="asset", layout="frame-major-tq-f32le",
-                        skeleton_id=rig["id"], frame_count=frames, bone_count=len(rig["bones"]), duration=duration,
-                        data_file=key + ".bin", sha256=binary_hash, source=package)
-        if morph_targets and item.get("MorphWeights"):
-            morph_weights = item["MorphWeights"]
-            binary += morph_weights["data"]
-            metadata["sha256"] = hashlib.sha256(binary).hexdigest()
-            metadata["morphs"] = {**morph_targets, "names": morph_weights["names"]}
-        if layer_info:
-            metadata["reference_layer"] = layer_info
-        if keyed is not None:
-            metadata["keyed_bones"] = sorted(keyed)
-        (library / (key + ".bin")).write_bytes(binary)
-        write_document(library / (key + ".json"), metadata, 1024 * 1024)
-        label = item["Name"]
-        if key != clip_id(item["Name"], package, set()):
-            label += " (" + package.removeprefix(anim_root + "/").rsplit("/", 1)[0] + ")"
-        entry = dict(id=key, name=label[:128], file=key + ".json", duration=duration)
-        entries[key] = entry
-        existing[key] = metadata
-        provenance.append(dict(id=key, source=package, secondary=layer_info))
-        imported += 1
-    if (not imported and original is None) or len(entries) > 1024:
-        detail = f" Most common skip reason ({reasons.most_common(1)[0][1]} of {len(ordered)} clips): {reasons.most_common(1)[0][0]}" if reasons else ""
-        raise ValueError("No usable animation library could be produced within the viewer limits." + detail)
-    for entry in entries.values():
-        read_clip(str(library), entry, rig, validated_morphs=validated_morphs)
+    motion = _discover_motion(client, layout, root, character_root, skin_root, skeleton, mesh, facial_names,
+                              rig, originals, cancel)
+    clips = _convert_motion(client, layout, output, asset, previous, rig, validated_morphs,
+                            export_targets, progress, cancel, motion)
     facial_entries = []
-    facial_inverse = inverse
-    if layout.facial_folders and source_bones and inverse is None and len(source_bones) == len(rig["bones"]):
+    facial_inverse = motion.inverse
+    if layout.facial_folders and motion.source_bones and motion.inverse is None and len(motion.source_bones) == len(rig["bones"]):
         if all(a["name"].casefold() == b["name"].casefold() and a["parent"] == b["parent"]
-               for a, b in zip(source_bones, rig["bones"])):
-            facial_inverse = list(range(len(source_bones)))
+               for a, b in zip(motion.source_bones, rig["bones"])):
+            facial_inverse = list(range(len(motion.source_bones)))
     if layout.facial_folders and facial_inverse is not None:
         targets = export_morphs(None, [{**captured[i], "first_index": palette_by_component[i]["native_first_index"],
                                        "morph_mesh": source} for i, source in facial_meshes.items()],
-                                library, normals=layout.morph_normals)
-        facial_entries = facial_layers.extract(client, sequences, anim_root, rig, facial_inverse, virtual, targets, library,
-                                              cancel, reject)
+                                clips.library, normals=layout.morph_normals)
+        facial_entries = facial_layers.extract(client, motion.sequences, motion.anim_root, rig, facial_inverse, motion.virtual, targets, clips.library,
+                                              cancel, motion.reject)
     # The character's own ribbon layers for the shared body-type clips it can play.
     layers, layer_masks, shared_layer_bones = ([], [], set()) if not layout.shared_layers else shared_layers.extract(
-        client, Path(root), rig, sequences, skin_root, convert, library, reject, cancel,
-        original=original[1] if original else None)
+        client, Path(root), rig, motion.sequences, skin_root, clips.convert, clips.library, motion.reject, cancel,
+        original=motion.original[1] if motion.original else None)
     layer_bones = set(shared_layer_bones)
-    for item in provenance:
+    for item in clips.provenance:
         if item["secondary"]:
             layer_bones.update(item["secondary"]["bone_ids"])
-    if sum(file.stat().st_size for file in library.rglob("*") if file.is_file()) > MAX_LIBRARY_BYTES:
-        raise ValueError("The extracted animation library exceeds its size limit.")
-    converted = {item["source"]: (item["id"], entries[item["id"]]["duration"]) for item in provenance}
-    # Each clip's own effect notify windows, for props the game spawns while they run.
-    clip_effects = {item["id"]: (entries[item["id"]]["duration"], bases[item["source"]].get("Effects") or [])
-                    for item in provenance}
-    # The blueprint components each clip's own notifies show.
-    clip_shown = {item["id"]: frozenset(bases[item["source"]].get("Shown") or []) for item in provenance}
-    # And the windows in which they are attached to a socket and shown.
-    clip_placed = {item["id"]: bases[item["source"]].get("Placed") or [] for item in provenance}
-    sequences, skipped_sequences, sequence_error = [], [], None
-    # Component show windows of the montages that play one clip as it is, per clip id.
-    montage_lists = collections.defaultdict(list)
-    # Spawn notifies of the montages that play one clip as it is, per clip id.
-    montage_spawn_lists = collections.defaultdict(list)
-    # Weapon notifies of those montages, and the montages with some that map to no single clip.
-    montage_weapon_lists, unmapped_weapon = collections.defaultdict(list), []
-    try:
-        montages = sorted(discover("AnimMontage"))[:montage_sequences.MAX_MONTAGES]
-        montage_dir = client.work / "montage-metadata"
-        files = client.batch("json", montages, montage_dir) if montages else {}
-        loaded = []
-        for package in montages:
-            check_cancelled(cancel)
-            file = exported_file(files.get(package), montage_dir, ".json")
-            exports = document(file, 4 * 1024 * 1024) if file else None
-            found = [item for item in exports if isinstance(item, dict) and item.get("Type") == "AnimMontage"] if isinstance(exports, list) else []
-            properties = found[0].get("Properties") if len(found) == 1 else None
-            if not isinstance(properties, dict) or package_name((properties.get("Skeleton") or {}).get("ObjectPath")) != skeleton:
-                skipped_sequences.append(dict(source=package, reason="The montage metadata is unavailable or uses another skeleton."))
-                continue
-            loaded.append((package, properties))
-            mapped = montage_windows(found[0], exports, converted)
-            if mapped and mapped[1]:
-                montage_lists[mapped[0]].append(mapped[1])
-            if layout.spawn_props:
-                for notifies, lists in ((spawn_notifies, montage_spawn_lists), (weapon_notifies, montage_weapon_lists)):
-                    mapped = montage_notifies(found[0], exports, converted, notifies)
-                    if mapped:
-                        lists[mapped[0]].extend(dict(fact, source=package) for fact in mapped[1])
-                    elif mapped is None and notifies is weapon_notifies and weapon_notifies(found[0], exports):
-                        unmapped_weapon.append((package, montage_clips(found[0], converted)))
-        sequences, rejected = montage_sequences.sequences(loaded, converted, anim_root)
-        skipped_sequences += rejected
-    except ExtractionCancelled:
-        raise
-    except (ValueError, KeyError, TypeError) as error:
-        # Sequences are optional: discovery failures never block the clips.
-        sequences, sequence_error = [], str(error) if isinstance(error, ValueError) else "Montage metadata is incomplete."
-    # Start/Loop/End clip sets chained by gameplay code get labeled name-ordered previews
-    # after the authored montage timelines, within the same sequence bounds.
-    named = montage_sequences.name_sequences(converted, {item["id"] for item in sequences})
-    total, name_sequences = sum(len(item["steps"]) for item in sequences), 0
-    for item in named:
-        if len(sequences) == montage_sequences.MAX_SEQUENCES or total + len(item["steps"]) > montage_sequences.MAX_SEQUENCE_TOTAL_STEPS:
-            break
-        sequences.append(item)
-        total += len(item["steps"])
-        name_sequences += 1
-    # When each clip shows each blueprint component: its own notifies plus its montages'.
-    clip_windows = {}
-    for item in provenance:
-        merged = merge_windows(bases[item["source"]].get("Windows") or [], montage_lists.get(item["id"], []),
-                               entries[item["id"]]["duration"])
-        if merged:
-            clip_windows[item["id"]] = merged
-    # Props the capture never drew, shown only while the clips that attach and time them play.
-    props, skipped_props, prop_error = [], [], None
-    # The Asset's own clips by source name (a skin folder may convert a name again), for
-    # props whose animations pair with them.
-    own_clips = collections.defaultdict(list)
-    for item in provenance:
-        own_clips[item["source"].rsplit("/", 1)[-1]].append(
-            (item["id"], existing[item["id"]]["frame_count"], entries[item["id"]]["duration"]))
-    clip_spawns, clip_weapon = {}, {}
-    if layout.spawn_props:
-        # The clips' own spawn notifies plus those of the single-clip montages that play them.
-        clip_spawns = {item["id"]: (entries[item["id"]]["duration"],
-                                    [dict(spawn, source=item["source"]) for spawn in bases[item["source"]].get("Spawns") or []]
-                                    + montage_spawn_lists.get(item["id"], []))
-                       for item in provenance}
-        # The equipped weapon: each clip's weapon notifies (their own plus their montages'); a clip without
-        # any cannot show it.
-        for item in provenance:
-            facts = ([dict(fact, source=item["source"]) for fact in bases[item["source"]].get("Weapon") or []]
-                     + montage_weapon_lists.get(item["id"], []))
-            if facts:
-                clip_weapon[item["id"]] = (entries[item["id"]]["duration"], facts)
-    if layout.extract_props:
-        try:
-            # palettes: components the capture proved that have no companion mesh. clip_spawns and
-            # weapon stay empty unless the layout spawns props.
-            props, skipped_props = layout.extract_props(
-                client=client, root=Path(root), record=record, captured=captured,
-                palettes={index: palette_by_component[index] for index in proven if index not in companions},
-                mesh_package=mesh_package, mesh_document=mesh_document, rig=rig, skeleton=skeleton,
-                own_clips=own_clips, clip_effects=clip_effects, library=library, cancel=cancel,
-                shown=clip_shown, placed=clip_placed, windows=clip_windows,
-                clip_spawns=clip_spawns, weapon=(clip_weapon, unmapped_weapon))
-        except ExtractionCancelled:
-            raise
-        except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
-            prop_error = str(error) if isinstance(error, ValueError) else "The props could not be extracted."
-    manifest = dict(format="mod-viewer-animations", version=1, skeleton_id=rig["id"], clips=list(entries.values()), sequences=sequences,
-                    runtime_bones=animation_keys.runtime_bones(rig, existing.values()),
+    check_library(clips.library)
+    composition = _compose_motion(client, layout, root, record, captured, proven, palette_by_component, companions,
+                                  mesh_package, mesh_document, skeleton, rig, clips, motion, cancel)
+    manifest = dict(format="mod-viewer-animations", version=1, skeleton_id=rig["id"], clips=list(clips.entries.values()), sequences=composition.sequences,
+                    runtime_bones=animation_keys.runtime_bones(rig, clips.existing.values()),
                     shared_layers=layers, shared_layer_masks=layer_masks, layer_bones=sorted(layer_bones))
     if facial_entries:
         manifest["facial_layers"] = facial_entries
         head["facial_layers"] = len(facial_entries)
-    if props:
-        manifest["props"] = manifest_props(props)
-    if original:
-        manifest["original"] = original[0]
+    if composition.props:
+        manifest["props"] = manifest_props(composition.props)
+    if motion.original:
+        manifest["original"] = motion.original[0]
         # Face morph targets come from this skin's own mesh, as for a skin on the original's Skeleton.
-        if morph_targets:
-            manifest["morph_targets"] = morph_targets
+        if clips.morph_targets:
+            manifest["morph_targets"] = clips.morph_targets
     manifest.update(_physics_fields(physics))
-    write_document(library / "manifest.json", manifest, 1024 * 1024)
+    write_document(clips.library / "manifest.json", manifest, 1024 * 1024)
+    check_library(clips.library)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
-    report = dict(head, animations=provenance,
-                  bones=len(rig["bones"]), clips=len(entries), imported=imported, secondary=secondary,
-                  skipped=len(skipped_items), skipped_layers=sum(item["kind"] == "layer" for item in skipped_items.values()),
-                  skipped_details=list(skipped_items.values()),
-                  sequences=len(sequences), name_sequences=name_sequences, skipped_sequences=len(skipped_sequences),
-                  skipped_sequence_details=skipped_sequences, sequence_error=sequence_error,
+    report = dict(head, animations=clips.provenance,
+                  bones=len(rig["bones"]), clips=len(clips.entries), imported=clips.imported, secondary=clips.secondary,
+                  skipped=len(motion.skipped_items), skipped_layers=sum(item["kind"] == "layer" for item in motion.skipped_items.values()),
+                  skipped_details=list(motion.skipped_items.values()),
+                  sequences=len(composition.sequences), name_sequences=composition.name_sequences, skipped_sequences=len(composition.skipped_sequences),
+                  skipped_sequence_details=composition.skipped_sequences, sequence_error=composition.sequence_error,
                   shared_layers=len(layers),
-                  **({"shared_from": original[0]["asset"], "shared_clips": len(original[1]["clips"])} if original else {}),
-                  props=report_props(props), skipped_props=skipped_props, **({"prop_error": prop_error} if prop_error else {}))
+                  **({"shared_from": motion.original[0]["asset"], "shared_clips": len(motion.original[1]["clips"])} if motion.original else {}),
+                  props=report_props(composition.props), skipped_props=composition.skipped_props, **({"prop_error": composition.prop_error} if composition.prop_error else {}))
     (output / "RigExtraction.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report, fingerprints

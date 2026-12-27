@@ -158,12 +158,12 @@ def _runs(rows):
             bindings[key] = value
 
 
-def concat_palettes(sections, resources, resolve_vertex_info, read_shader):
+def concat_palettes(sections, resources, resolve_vertex_info, read_shader, *, normalized=None):
     """Return ``root section -> ConcatPaletteProof`` for draws that run a proven merged skin.
 
     ``read_shader(value)`` returns the text of an INI shader reference or None.
     """
-    commands = _commands(sections)
+    commands = (normalized() if normalized else _commands(sections))
     if not commands:
         return {}
     shaders = {}

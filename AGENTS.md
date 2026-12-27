@@ -1,79 +1,83 @@
 # AGENTS.md
 
-The durable project invariants live in `context.md` (an index) and the area files under `context/`. Before substantial implementation or review work, read the index and every area file the change touches; do not read area files unrelated to the change. Treat those invariants as authoritative unless the change intentionally updates them, and record new invariants in the matching area file within its size budget.
+## Project context
 
-Run deterministic formatting, lint, and other mechanical checks locally before committing, and keep them enforced in CI. Code review should focus on consequential regressions and repository-specific behavior.
+Before substantial implementation or review, read `context.md` and the relevant
+sections of each affected area under `context/`. These invariants are authoritative.
+Record new or intentionally changed invariants in the matching area within its
+size budget.
 
-## Implementation workflow
+## Working tree
 
-- Before every commit, run `python tools/quality_audit.py` with the repository's
-  development dependencies installed. All checks must pass locally on the final
-  contents being committed. Fix findings or missing audit tools before committing;
-  do not skip or weaken checks. Re-run the audit after any further change.
-- When the user provides an implementation plan, follow that plan as the
-  authoritative scope and acceptance criteria; re-read it before implementing
-  and do not silently replace it with a different approach.
-- After implementation, perform at least two explicit verification passes
-  against the user-provided plan. In each pass, compare the result with every
-  plan item, run the relevant focused checks, and fix any remaining issue
-  before starting the next pass. Do not report the work complete until both
-  passes are clean; if a blocker remains, report it instead of claiming
-  completion.
+- Check Git status before editing. Preserve unrelated work. Never discard
+  existing changes without authorization.
+- Use targeted reads and searches, batch independent operations when practical,
+  and limit output. Use repository-relative or absolute paths. Review diff
+  statistics before scoped diffs.
 
-## Tool use and context cost
+## Implementation
 
-Every tool call re-reads the whole conversation, so keep the number of calls low and the output of each call small.
+Verify changes against the request and relevant invariants with focused checks.
+If the user supplies a plan, reread it before implementing and treat it as the
+scope and acceptance criteria. Do not silently substitute another approach.
 
-- Read files with `Read` and a narrow `offset`/`limit` range; search with `Grep` (use `head_limit`) rather than `grep`, `sed` or `cat` through the shell.
-- Batch independent tool calls in one message, and read several ranges of one file in one call where possible.
-- Scope `git diff` to paths, and run `git diff --stat` first. Do not `cat` a whole large file when a range is enough.
-- Keep shell output small: use `tail`, `--tb=short` or `-q` for test runs, and `head` for long listings.
-- Use absolute or repository-relative paths in shell commands. Do not prefix every command with `cd`, and do not re-set scratch variables each call, because the shell working directory resets between calls.
-- From `context/`, read only the sections the change needs, not the whole area file.
-- Send broad multi-file searches to the Explore agent so that raw search results stay out of the main context.
+For a supplied plan, complete two explicit passes covering every item:
 
-## Test environment
+1. Verify acceptance criteria with focused checks. Fix failures before proceeding.
+2. Independently review the final diff for regressions, edge cases and violations
+   of project invariants. Run relevant regression checks and repeat checks
+   affected by fixes.
 
-- Run the repository test suite with `.venv-test\Scripts\python.exe -m pytest -q`. This project venv includes `mcp.server.fastmcp`; the system Python may not.
-- Do not run the full repository test suite unless the user explicitly asks for it. Until then, run only focused tests relevant to the requested change.
-- Do not enable browser UI or WebGPU/rendering tests in the GitHub Actions workflow: they run too long and are prone to failures in that environment. Keep those tests available for explicit local runs or a dedicated compatible environment; GitHub CI should run the unit, core, app and integration tests only.
+Report unresolved blockers instead of claiming completion.
 
-## Test design
+## Testing
 
-- Prefer one scenario test for consecutive states of the same user or system
-  lifecycle, and parametrized tables for pure input/output matrices. Do not add
-  separate micro-tests that merely repeat setup or intermediate assertions
-  already covered by that lifecycle; keep distinct security, atomicity, race,
-  public-contract, corpus, and rendering regressions independently testable.
+- Run `.venv-test\Scripts\python.exe -m pytest -q <paths-or-node-ids>` locally.
+  Run the full suite only on explicit request.
+- Keep GitHub CI test coverage to unit, core, app and integration tests. Reserve
+  browser UI and WebGPU/rendering tests for explicit local or dedicated runs.
+- Use one scenario for consecutive lifecycle states and parametrization for
+  input/output matrices. Avoid redundant setup and assertions. Keep distinct
+  security, atomicity, race, public-contract, corpus and rendering regressions
+  independently testable.
+- Use neutral generated fixtures, temporary directories and generic skip messages.
+  Avoid real mod, creator, resource, character or corpus identifiers unless the
+  exact production identifier is the contract under test. Keep personal and
+  machine-specific details out of comments, docstrings and tests. Use generic
+  absolute paths or loopback literals only to exercise security or transport contracts.
 
-## Pull requests
+## Quality checks
 
-- Never commit or push directly to `main`. Create or switch to a feature
-  branch before committing; if work starts on `main`, branch from its current
-  tip without rewriting existing commits, then push the feature branch and
-  use a pull request targeting `main`.
-- Push the feature branch first, then check for an existing open PR targeting `main` before creating another one. If `gh` is unavailable, use the existing Git credential helper with GitHub's REST API through an approved elevated command; keep credentials in memory and never print them.
-- PR titles and descriptions must contain only information that is available from the repository or CI. Do not include machine-specific paths, local-only test results, private environment details, or claims that reviewers cannot reproduce from the branch or CI.
+Before every commit, install any missing development dependencies and run
+`python tools/quality_audit.py`. All checks must pass locally on the final contents.
+Rerun after any change. Keep mechanical checks enforced in CI. Never skip or
+weaken checks. The audit includes unrelated working-tree files. Report failures
+from unrelated changes as blockers and leave that work intact.
 
-## Portable comments and tests
+## Git and pull requests
 
-- Committed synthetic test fixtures must use neutral generated identities and
-  data. Do not copy real mod, character, resource, creator, user, machine, path,
-  or corpus-specific identifiers unless an exact production identifier is
-  itself the contract being tested.
-- Code comments, docstrings, and test cases must not contain developer- or machine-specific information: real user/repository paths, usernames, hostnames, virtual-environment or tool-install locations, environment dumps, or local-only run results.
-- Use temporary directories, repository-relative fixtures, stable synthetic names, and generic skip messages instead. Absolute paths, loopback addresses, and other local-looking literals are allowed only when the test directly exercises that security or transport contract, and they must be generic fixtures rather than actual environment values.
+- Never commit or push directly to `main`. Use a feature branch. When starting
+  on `main`, branch from its current tip without rewriting history.
+- Stage only intended changes and review the staged diff before committing.
+  Commit, push and open PRs only as authorized by the task.
+- For a PR, push the feature branch first and check for an existing open PR
+  targeting `main` before creating one against `main`. If `gh` is unavailable,
+  use the Git credential helper and GitHub REST API via an approved elevated
+  command. Keep credentials in memory and never print them.
+- Limit PR titles and descriptions to facts reproducible from the branch or CI.
+  Omit private environment details and local-only results.
 
-## Code Review Rules
+## Review checklist
 
-### Preserve lossless, staged INI editing
+Focus on consequential regressions. Apply the detailed rules in `context/`:
 
-- Flag changes that write through the lossy read parser, bypass the shared edit session, reread disk over active staged state, write before Export, or make multi-document edits non-atomic. Safe path: keep `ini_parser` read-only, keep `IniDocument`/`edit_session` authoritative, use begin/commit/rollback for edits, and let Export write dirty documents once while failed documents remain pending.
-
-### Preserve trust boundaries and hot-path performance
-
-- Flag changes that let browser-invented filesystem paths reach loaders, metadata, or export; move the privileged UI away from localhost or introduce runtime third-party scripts; duplicate resource-path sandbox rules; base64-round-trip geometry on the normal load path; eagerly render model textures during backend loading; or raise production texture-render concurrency above 2 without controlled benchmark evidence. Safe path: use native-picker-authorized roots, the existing localhost/blob transport, shared `core.resource_paths.safe_resource_path` rules, the server's separate static-root join, and lazy role-aware texture loading.
-
-### Preserve execution-order and identity semantics
-
-- Flag changes that identify resources by basename instead of mod-relative path, collapse role-specific texture identity, share resource discovery across sibling INIs, treat a toggle as one variable instead of its `[Key...]` section and full variable tuple, or lose per-draw source/execution-order semantics. Safe path: keep parsing/resource state per INI, path-relative identities, `role::mod-relative-path` texture keys, ordered texture assignments, complete-tuple toggle cycling, and all merged draw sources.
+- **Editing** (`editing.md`): Preserve lossless, atomic staging across INIs.
+  Check reloads against staged state, Export-only writes and retry of failed documents.
+- **Trust** (`trust-and-state.md`): Check native root authorization, shared resource
+  checks, separate static serving and a localhost UI without third-party runtime scripts.
+- **Performance** (`geometry-textures.md`): Keep normal geometry on the binary blob path
+  and texture rendering lazy and role-aware. Require controlled benchmarks before
+  raising production texture-render concurrency above two.
+- **Identity and order** (`parsing.md`, `geometry-textures.md`): Verify per-INI
+  discovery, mod-relative paths, role-specific textures, full section-and-tuple
+  toggles, ordered assignments and every merged draw source in execution order.

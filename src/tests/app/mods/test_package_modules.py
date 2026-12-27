@@ -85,3 +85,36 @@ def test_iostore_index_rejects_conflicts_and_unusable_folders(tmp_path):
     assert not module.detect(DirectoryModSource(str(encrypted)), _spec())
     with pytest.raises(ValueError, match="No readable"):
         module.index(DirectoryModSource(str(encrypted)), _spec())
+
+
+def test_detection_shares_container_facts_only_within_one_request(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app.bridge.package_mod_preview import PackageModPreview
+    from app.mods.package_modules import unreal_iostore as io
+    from app.mods.package_modules.models import validate_containers
+    from app.mods.package_modules import standalone
+    from unittest.mock import Mock
+
+    preview = PackageModPreview(SimpleNamespace(mod_folder=lambda path: path), None)
+    walk, read = Mock(wraps=io.find_containers), Mock(wraps=io.read_toc)
+    monkeypatch.setattr(io, "find_containers", walk)
+    monkeypatch.setattr(io, "read_toc", read)
+    assert preview.detect(str(tmp_path)) is None
+    assert (walk.call_count, read.call_count) == (1, 0)
+    write_container(tmp_path, "sample", ["Example/Content/Part.uasset"])
+    source, profile = preview.detect(str(tmp_path))
+    assert profile is None
+    plan = standalone.plan_for(source)
+    assert (walk.call_count, read.call_count) == (2, 1)
+    write_container(tmp_path, "another", FILES)
+    source, profile = preview.detect(str(tmp_path))
+    result = io.IoStorePackageIndex().index(source, profile.asset.package_mods)
+    assert (walk.call_count, read.call_count) == (3, 3)
+    validate_containers(result.containers)
+    plan.package_set.containers[0].toc.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="changed"):
+        validate_containers(result.containers)
+    with pytest.raises(ValueError, match="changed"):
+        io.IoStorePackageIndex().index(source, profile.asset.package_mods)
+    with pytest.raises(ValueError, match="changed"):
+        standalone.plan_for(source)

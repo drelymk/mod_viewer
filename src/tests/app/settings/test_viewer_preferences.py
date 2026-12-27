@@ -149,3 +149,19 @@ def test_malformed_preference_config_remains_untouched(tmp_path, original):
     with pytest.raises(ValueError):
         viewer_preferences.save_preferences({"grid": False}, filename)
     assert filename.read_text(encoding="utf-8") == original
+
+
+def test_lighting_controls_match_preference_limits():
+    from pathlib import Path
+    import re
+
+    source = Path(__file__).resolve().parents[3] / "web/js/mesh/character-lighting.js"
+    controls = source.read_text(encoding="utf-8").split("export const lightingControls = {")[1].split("};")[0]
+    limits = {key: int(high) for key, high in re.findall(r"(\w+):\s*\{[^}]*max:\s*(\d+)", controls)}
+    assert limits == viewer_preferences.LIGHTING_LIMITS
+    for key, high in limits.items():
+        for value in (0, high):
+            assert viewer_preferences._validated_preferences({key: value}) == {key: value}
+        for value in (-1, high + 1, 0.5, True):
+            with pytest.raises(ValueError):
+                viewer_preferences._validated_preferences({key: value})

@@ -1,5 +1,7 @@
 # Profile-driven Unreal archive extraction
 
+## Profile and helper protocol
+
 - A profile's `asset.unreal_archive` block is the whole game definition: `unreal_archive.Adapter(extraction)` serves
   it, and `backends.backend_for` returns one for every such profile. Every game-specific value (engine version,
   archive folders, content root, character roots and mesh folder, excluded and rig mesh patterns, animation root,
@@ -11,6 +13,9 @@
   `content_root` to the virtual `Client/Content/` that every package path, root and template uses. The key never
   appears on the command line. Prefer an engine value that matches the archives' actual cipher: a game-named
   CUE4Parse profile can apply a custom decryption that does not match a given release.
+
+## Install folder and mappings
+
 - Install folder: the picked folder or exactly one child holding archives in the first `archive_folders` entry;
   two candidates are refused, never guessed. Archives in every listed folder must resolve inside the installation
   directory. Recursive discovery rejects linked subdirectories. Entries in
@@ -19,11 +24,14 @@
 - Mappings: optional per profile. The bridge requires one only when the profile's `folder_fields` lists
   `mappings` and `optional_fields` does not; an optional file is passed only once saved. Versioned
   (unversioned-property-free) game packages need none, but a mod package cooked unversioned does.
+
+## Character discovery
+
 - Characters: folder names under `character_roots` whose `character_meshes` folder (direct children only) holds
   skeletal meshes not matching `exclude_meshes`. A name holding meshes under two roots is ambiguous and left out.
   The Asset build reads materials' `base_color_parameter` (and optional `opacity_scalar`) texture/scalar, and
   declares only the UV channels a mesh carries (the matcher compares declared channels). Shared Unreal
-  extraction records each component’s `unreal.material` and `unreal.textures` parameter map in Metadata.json
+  extraction records each componentâ€™s `unreal.material` and `unreal.textures` parameter map in Metadata.json
   even if the corresponding DDS could not be exported. Use canonical Client/Content/ package paths.
   For archive Diffuse extraction retain the material's Texture2D name and zero-based package export index
   through selection, caching and DDS grouping. A package alone must resolve to exactly one texture.
@@ -34,6 +42,9 @@
   from a unique compatible sRGB export. A translucent section without base color may bake a static UV
   gradient from a complete mapped texture, colors and opacity set, or use a unique sRGB effect texture
   with varying alpha when `effect_alpha` is enabled. Never choose by texture order or character identity.
+
+## Material maps
+
 - Only the profile's `normal_parameter` may bind a primary tangent map. Require a unique matching
   Texture2D with `TC_Normalmap` compression and a linear BC5 top mip. Share identical exports
   across sections and keep the original bytes in a NormalMap extra row. Missing evidence leaves
@@ -45,6 +56,9 @@
   scalars cannot prove defaults. New exports mark `coverage_resolved` to preserve that decision.
 - Bind `surface_map` only for verified parent packages, scalar defaults and linear export
   formats. Preserve distinct MaterialMap and EmissionMap roles for a shared export.
+
+## Registration and selective mounts
+
 - Registration and Settings share a persistent character catalog per extraction adapter and canonical install.
   Its fingerprint includes the index version (`runtime.INDEX_VERSION`, not the helper `VERSION`) and profile,
   every archive's relative path, size and mtime, and the selected key and mappings inputs. The
@@ -59,6 +73,9 @@
   traced archives and profile base folders. Verify the staged digest before installation. Missing paths or
   mismatches fail without a full retry. Bump `archive_index.SELECTIVE_FORMAT` for staged byte or dependency
   changes. The helper accepts only paths in the authorized archive inventory and profile roots.
+
+## Rig and animation
+
 - Rig: the one character mesh matching `rig_mesh` is the sole rig candidate (a face or accessory mesh can match more captured
   parts and would otherwise win with a smaller skeleton); zero or several are an error. Clips come from
   `animation_root`; props, spawn props, physics layers, shared layers and structural fallback are off.
@@ -73,6 +90,9 @@
   imports during tracing because export types alone miss external Skeleton containers. Merge the combined
   rig subset and package digest atomically into the unchanged character plan. Verify sorted package identities
   by type on the selective rig mount before conversion. Without an Asset plan, use the full rig session.
+
+## Companions and container access
+
 - Companions (`pipeline.Layout.companions`, `companion_rest`): leftover components are proven against the other
   eligible meshes from the same filtered character list. With `companion_rest: skinned` a companion's rest pose must equal the rig's only on
   the bones it skins (hair and hats can differ on an unskinned dynamic chain); `all` keeps WuWa's full comparison.

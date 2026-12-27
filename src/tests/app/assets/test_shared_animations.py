@@ -83,6 +83,12 @@ def test_shared_library_maps_only_proven_joints_and_lists_after_asset_clips(tmp_
     assert sessions.load(catalog["animation_session"], "idle01")["status"] == "ok"
     clip_id = catalog["animations"][1]["id"]
     assert clip_id == shared_animations.catalog_id("Body01-Set01-0123456789", "Walk01")
+    limit = 2 * len(TARGET) * 28
+    with monkeypatch.context() as limits:
+        limits.setattr("app.assets.animations._MAX_BYTES", limit - 28)
+        limits.setattr(shared_animations, "retarget", lambda *_: pytest.fail("oversized retarget"))
+        assert "too large" in sessions.load(catalog["animation_session"], clip_id)["error"]
+    monkeypatch.setattr("app.assets.animations._MAX_BYTES", limit)
     result = sessions.load(catalog["animation_session"], clip_id)
     assert result["status"] == "ok"
     clip = result["clip"]

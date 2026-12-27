@@ -5,6 +5,8 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
 
 ## Index and previews
 
+### Registration and resolution
+
 - Older archive Assets can repair diffuse cutoffs in memory only through the profile's
   complete native parameter signature, a matching material digest and a unique object/range
   binding. Never override `coverage_resolved` exports, soft masks or translucent layers.
@@ -20,6 +22,9 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
   Asset the mod's range-proven parts name within its INI scope when exactly one is
   proven, otherwise the first match in registry/index order. The index stores no
   component fingerprint, so equivalent copies need no collapsing.
+
+### Preview geometry and recovery
+
 - Direct Assets never synthesize INIs/mods or write `.mod_viewer.json`. Previews
   group meshes by exact hash.json/Metadata.json source. Source-header Remove stages
   the whole owning folder (and descendant sections of legacy root manifests) until

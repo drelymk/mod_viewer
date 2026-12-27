@@ -120,6 +120,7 @@ def set_enabled(folder_path, enabled):
 
 @config.transaction()
 def rebuild(folder_path, *, allow_empty=False):
+    previous = False
     try:
         entries = asset_folders.load_registry()
         entry = next(
@@ -127,11 +128,10 @@ def rebuild(folder_path, *, allow_empty=False):
         if entry is None:
             raise asset_folders.AssetFolderError(
                 "That Asset Folder is not registered.")
-        previous = asset_index.snapshot_index(entry["type"], folder_path)
+        previous = asset_index.readable_index(entry["type"], folder_path)
         index = asset_index.build_index(entry["type"], folder_path,
                                         allow_empty=allow_empty, allow_empty_root=True)
         asset_index.save_index(index)
     except (asset_folders.AssetFolderError, asset_index.AssetIndexError) as error:
-        raise _error(error, index_preserved=(
-            previous is not None if "previous" in locals() else False)) from error
+        raise _error(error, index_preserved=previous) from error
     return entries

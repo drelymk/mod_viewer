@@ -1,5 +1,7 @@
 # Trust boundaries and shared state
 
+## Bridge, localhost and updates
+
 - Keep core analysis GUI-free. The bridge authorizes native-picker paths and
   canonical descendants of registered Mod Folder roots before loading, metadata
   writes or export; browser-invented paths are never authorization. Promoted
@@ -21,6 +23,9 @@
   release pages and skips only the release it offered. A skipped version is
   stored as top-level `skippedUpdateVersion` via the config transaction; only a
   newer release prompts again.
+
+## Load order and diagnostics
+
 - One canonical analysis per INI feeds controls, draws, shapes and resources.
   Never share discovery state across sibling INIs or repeat semantic stages on
   the normal load path.
@@ -29,7 +34,11 @@
   returns one ordinary editable payload. If Asset materials change baked frame
   families, discard the provisional ranges before rebuilding; keep earlier blob data.
 - Diagnostics are lazy, read-only, detached reports cached by edit-session
-  revision; commits invalidate them and their failures never fail a mod load.
+  identity, revision and metadata epoch. Drop late results even after same-path reopen.
+  Diagnostics discovery must never replace another mod's staged session.
+
+## Config and viewer preferences
+
 - App config is versioned and atomically replaced. Every mutation, including
   Asset registry/index commit and rollback, holds the shared Python config
   transaction from first read to replacement: bridge calls run on separate
@@ -47,11 +56,15 @@
   mutex exists and exits after the ack, else opens a normal window. The host
   authorizes via `remember_mod_launch_selection`, replaces the unconsumed
   startup request or pushes `mod-viewer-launch-request` into `switchMod`.
+
+## Mod Folders and archives
+
 - Mod Folder browsing lists immediate children deterministically and skips
   symlink escapes. Navigation never loads/validates mods, discovers INIs or shows
   root Edit/Delete on ordinary children.
 - Read-only package mods come from authorized directories or private staging of authorized archives. The helper receives Python-validated absolute container paths, the build lives in an app-owned cache and the original's Asset Folder is chosen from the registry, never by the browser. Nothing is written to the mod, game or Asset folders.
 - ZIP, 7z and RAR mods are virtual, read-only `ModSource`s: normalize member
   paths, reject traversal and case-ambiguous members, keep resource lookup inside
-  the archive. Preview and diagnostics may read them; Export, metadata mutation,
+  the archive. 7z/RAR readers retain a private extraction for lazy size-checked reads.
+  Preview and diagnostics may read them; Export, metadata mutation,
   mesh editing and texture saving stay unavailable.

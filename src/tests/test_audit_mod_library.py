@@ -178,6 +178,16 @@ def test_resume_signatures_follow_external_assets_indexes_and_browser_ui(tmp_pat
         current = signatures()
         assert all(new != old for new, old in zip(current, previous)), path.name
         previous = current
+    for directory in ('profiles', 'format_profiles'):
+        profile = root / 'src/core/games' / directory / 'sample.json'
+        profile.parent.mkdir(parents=True, exist_ok=True)
+        renamed = profile.with_name('renamed.json')
+        for change in (lambda: profile.write_bytes(b'{}'), lambda: profile.write_bytes(b'[]'),
+                       lambda: profile.rename(renamed), renamed.unlink):
+            change()
+            current = signatures()
+            assert all(new != old for new, old in zip(current, previous))
+            previous = current
     added = asset / 'extra.dds'
     added.write_bytes(b'added')
     assert signatures() != previous
@@ -261,3 +271,57 @@ def test_triage_preserves_uncertainty_and_separates_expected_empty_draws(status,
              else 'No mesh geometry found across 1 ini file(s).')
     result = {'status': status, 'error': error}
     assert classify(result, raw_draws, omissions, empty=expected == 'empty_ini') == expected
+
+
+def test_live_load_probes_restore_on_success_and_partial_install(tmp_path, monkeypatch):
+    from collections import defaultdict
+    from app.mods import loader
+    from app.assets import folders
+    from app.bridge import mod_preview
+    from app.runtime import server
+    from tools import benchmark_texture_pipeline as benchmark
+
+    monkeypatch.setattr(folders, "load_registry", lambda: [])
+    monkeypatch.setattr(server.paths, "has_vendored_three", lambda: False)
+    from dataclasses import replace
+
+    default = loader.load_modules.resolve
+    events = []
+
+    class Builder:
+        def build(self, parsed, context, **kwargs):
+            events.append(("build", parsed.game.game))
+            return default(None, "mesh_build").build(parsed, context, **kwargs)
+
+        def semantics(self, parsed, context):
+            events.append(("semantics", parsed.game.game))
+            return default(None, "mesh_build").semantics(parsed, context)
+
+    class Enrichment:
+        def enrich(self, parsed, context):
+            result = default(None, "asset_enrichment").enrich(parsed, context)
+            parsed.game = replace(parsed.game, game="sample")
+            return result
+
+    stages = {"mesh_build": Builder(), "asset_enrichment": Enrichment()}
+
+    def resolve(game, slot):
+        if slot == "mesh_build" and getattr(game, "game", None) == "sample":
+            pytest.fail("mesh module was reselected after enrichment")
+        return stages[slot] if slot in stages else default(game, slot)
+
+    monkeypatch.setattr(loader.load_modules, "resolve", resolve)
+    original = mod_preview.ModPreview.authoritative_context
+    times = defaultdict(list)
+    counters = defaultdict(int)
+    with benchmark._install_load_instrumentation(times, counters):
+        assert audit.backend_audit({"path": str(make_mod(tmp_path / "mod"))})["status"] == "loaded"
+    assert len(times["build_mesh_result"]) == 2 and len(times["asset_enrichment"]) == 1
+    assert events[-2:] == [("build", "sample"), ("semantics", "sample")]
+    assert counters["packed_draw_count"] == 1
+    assert loader.load_modules.resolve is resolve
+    monkeypatch.delattr(server, "publish_payload_geometry")
+    with pytest.raises(AttributeError), benchmark._install_load_instrumentation(times, counters):
+        pytest.fail("installation should fail")
+    assert loader.load_modules.resolve is resolve
+    assert mod_preview.ModPreview.authoritative_context is original

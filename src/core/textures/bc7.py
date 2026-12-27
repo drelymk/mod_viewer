@@ -184,49 +184,6 @@ def mode6_decode_block(block):
         for index in indices)
 
 
-def _mode6_channel_error(base0, base1, p0, p1, targets, indices):
-    endpoint0 = (base0 << 1) | p0
-    endpoint1 = (base1 << 1) | p1
-    return sum(
-        (((endpoint0 * (64 - WEIGHTS_4[index])
-           + endpoint1 * WEIGHTS_4[index] + 32) >> 6) - target) ** 2
-        for target, index in zip(targets, indices))
-
-
-def _fit_mode6_channel(targets, indices, p0, p1):
-    """Fit two 7-bit mode-6 endpoint fields while retaining their P-bits."""
-    if not targets:
-        return 0, 0
-    fractions = tuple(WEIGHTS_4[index] / 64.0 for index in indices)
-    bb = sum(fraction ** 2 for fraction in fractions)
-
-    def quantize(value, pbit):
-        return max(0, min(127, int(round((value - pbit) / 2.0))))
-
-    best = None
-    for base0 in range(128):
-        endpoint0 = (base0 << 1) | p0
-        if bb:
-            endpoint1 = sum(
-                fraction * (target - endpoint0 * (1.0 - fraction))
-                for fraction, target in zip(fractions, targets)) / bb
-        else:
-            endpoint1 = sum(targets) / len(targets)
-        center1 = quantize(endpoint1, p1)
-        candidates1 = {
-            max(0, min(127, center1 + delta))
-            for delta in range(-4, 5)
-        }
-        candidates1.update((0, 127, quantize(min(targets), p1),
-                            quantize(max(targets), p1)))
-        for base1 in candidates1:
-            key = (_mode6_channel_error(
-                base0, base1, p0, p1, targets, indices), base0, base1)
-            if best is None or key < best[0]:
-                best = (key, (base0, base1))
-    return best[1]
-
-
 def recolor_mode6(block, target_pixels, valid_width, valid_height):
     """Change only mode-6 RGB endpoints and preserve alpha-bearing bits."""
     pbits, _endpoints, indices = mode6_parameters(block)
@@ -330,55 +287,6 @@ def separate_decode_block(block):
                 internal[rotation - 1], internal[3])
         pixels.append(tuple(internal))
     return tuple(pixels)
-
-
-def _separate_channel_error(
-        raw0, raw1, endpoint_precision, targets, indices, index_precision):
-    endpoint0 = _unquantize(raw0, endpoint_precision)
-    endpoint1 = _unquantize(raw1, endpoint_precision)
-    weights = WEIGHTS_3 if index_precision == 3 else WEIGHTS_2
-    return sum(
-        (((endpoint0 * (64 - weights[index])
-           + endpoint1 * weights[index] + 32) >> 6) - target) ** 2
-        for target, index in zip(targets, indices))
-
-
-def _fit_separate_channel(
-        targets, indices, endpoint_precision, index_precision):
-    if not targets:
-        return 0, 0
-    weights = WEIGHTS_3 if index_precision == 3 else WEIGHTS_2
-    fractions = tuple(weights[index] / 64.0 for index in indices)
-    bb = sum(fraction ** 2 for fraction in fractions)
-    max_value = (1 << endpoint_precision) - 1
-
-    def quantize(value):
-        return max(0, min(max_value, int(round(
-            value * max_value / 255.0))))
-
-    best = None
-    for raw0 in range(max_value + 1):
-        endpoint0 = _unquantize(raw0, endpoint_precision)
-        if bb:
-            endpoint1 = sum(
-                fraction * (target - endpoint0 * (1.0 - fraction))
-                for fraction, target in zip(fractions, targets)) / bb
-        else:
-            endpoint1 = sum(targets) / len(targets)
-        center1 = quantize(endpoint1)
-        candidates1 = {
-            max(0, min(max_value, center1 + delta))
-            for delta in range(-4, 5)
-        }
-        candidates1.update((0, max_value, quantize(min(targets)),
-                            quantize(max(targets))))
-        for raw1 in candidates1:
-            key = (_separate_channel_error(
-                raw0, raw1, endpoint_precision, targets, indices,
-                index_precision), raw0, raw1)
-            if best is None or key < best[0]:
-                best = (key, (raw0, raw1))
-    return best[1]
 
 
 def recolor_separate(block, target_pixels, valid_width, valid_height):
@@ -489,32 +397,6 @@ def mode7_decode_block(block):
              + endpoint1[channel] * weight + 32) >> 6
             for channel in range(4)))
     return tuple(pixels)
-
-
-def _mode7_channel_error(raw0, raw1, p0, p1, targets, indices):
-    endpoint0 = _unquantize((raw0 << 1) | p0, 6)
-    endpoint1 = _unquantize((raw1 << 1) | p1, 6)
-    return sum(
-        (((endpoint0 * (64 - WEIGHTS_2[index])
-           + endpoint1 * WEIGHTS_2[index] + 32) >> 6) - target) ** 2
-        for target, index in zip(targets, indices))
-
-
-def _fit_mode7_channel(targets, indices, p0, p1):
-    """Find the best legal endpoint pair for one mode-7 channel.
-
-    Mode 7 has only 32 possible values for each five-bit endpoint field.
-    Exhaustive search keeps the effective six-bit quantization scale exact and
-    makes the result deterministic for the fixed index stream.
-    """
-    if not targets:
-        return 0, 0
-    best = min(
-        (_mode7_channel_error(raw0, raw1, p0, p1, targets, indices),
-         raw0, raw1)
-        for raw0 in range(32)
-        for raw1 in range(32))
-    return best[1], best[2]
 
 
 def recolor_mode7(block, target_pixels, valid_width, valid_height):
@@ -838,32 +720,6 @@ def _recolor_color_mode(block, target_pixels, valid_width, valid_height):
                             spec.endpoint_bits, raw1)
     candidate = bits.to_bytes(16, "little")
     return candidate, _color_mode_decode_block(candidate)
-
-
-def _fit_mode6_channel_fast(targets, indices, p0, p1, original_raw=(0, 0)):
-    return _fit_fixed_index_endpoints(
-        targets, indices, WEIGHTS_4,
-        _EndpointCodec(127, lambda raw, pbit: (raw << 1) | pbit),
-        original_raw=original_raw, pbit0=p0, pbit1=p1)
-
-
-def _fit_mode7_channel_fast(targets, indices, p0, p1, original_raw=(0, 0)):
-    return _fit_fixed_index_endpoints(
-        targets, indices, WEIGHTS_2,
-        _EndpointCodec(31, lambda raw, pbit: _unquantize(
-            (raw << 1) | pbit, 6)),
-        original_raw=original_raw, pbit0=p0, pbit1=p1)
-
-
-def _fit_separate_channel_fast(targets, indices, endpoint_precision,
-                               index_precision, original_raw=(0, 0)):
-    return _fit_fixed_index_endpoints(
-        targets, indices,
-        WEIGHTS_3 if index_precision == 3 else WEIGHTS_2,
-        _EndpointCodec(
-            (1 << endpoint_precision) - 1,
-            lambda raw, _pbit: _unquantize(raw, endpoint_precision)),
-        original_raw=original_raw)
 
 
 def decode_block(block):

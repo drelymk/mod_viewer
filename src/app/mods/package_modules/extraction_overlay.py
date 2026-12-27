@@ -120,6 +120,8 @@ class ExtractionOverlayBuild:
         try:
             work = stage / "work"
             work.mkdir()
+            from .models import validate_containers
+            validate_containers(plan.package_set.containers)
             client = view.open_client(source, containers, work, cancel)
             try:
                 warnings, original_root = view.build(

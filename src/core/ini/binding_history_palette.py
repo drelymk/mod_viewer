@@ -8,26 +8,47 @@ import re
 
 from ..games.formats import texture_check_sections, texture_helper_sections
 from ..geometry.skinning import normalize_skinning_source_file
-from .skeleton_programs import _PIXEL_HELPERS, _commands
+from .skeleton_programs import _commands
 
 
 def texture_helpers():
     """Stock helpers that only bind textures; they never touch vertex buffers."""
     return frozenset({
-        *texture_check_sections(), *texture_helper_sections(), *_PIXEL_HELPERS})
+        *texture_check_sections(), *texture_helper_sections()})
 
 
 _SHADER_BINDING = re.compile(r"(?:vs(?:-(?:cb|t)\d+)?|cs-cb\d+) = ")
 
 
-def _candidate_sections(section_info):
+def candidate_sections(section_info, slot):
     for name, info in section_info.items():
         if not name.casefold().startswith("textureoverride") or info["draws"] or info["drawindexed_auto"]:
             continue
         match = info.get("geometry_match_at_end")
         history = info.get("vertex_binding_history", ())
-        if match and match.hash and any(item["slot"] == 2 for item in history):
+        if match and match.hash and any(item["slot"] == slot for item in history):
             yield name.casefold(), match.hash, history
+
+
+def blend_checker(commands, resources, slot):
+    written, referenced = set(), set()
+    for rows in commands.values():
+        for _, text in rows:
+            left, sep, right = text.partition("=")
+            if sep:
+                written.add(left.strip())
+                if left.strip() != f"vb{slot}":
+                    referenced.update(right.split())
+
+    def eligible(blend):
+        key = blend.casefold()
+        resource = resources.get_ci(blend)
+        types = [text for _, text in commands.get(key, ()) if text.startswith("type = ")]
+        if types not in ([], ["type = buffer"]) or key in written or key in referenced:
+            return None, resource
+        return normalize_skinning_source_file(resource.get("filename")), resource
+
+    return eligible
 
 
 def safe_call_sections(commands, helpers):
@@ -60,7 +81,7 @@ def safe_call_sections(commands, helpers):
     return {name for name in commands if safe_calls(name)}
 
 
-def binding_history_palette_sources(sections, resources, section_info, resolve_vertex_info):
+def binding_history_palette_sources(sections, resources, section_info, resolve_vertex_info, *, normalized=None):
     """Retain native input hashes for file-backed, unaliased vb2 streams.
 
     Returns ``(blend_hashes, position_blends)``: native hashes per Blend file
@@ -68,22 +89,12 @@ def binding_history_palette_sources(sections, resources, section_info, resolve_v
     Blend pass, so only that override's call closure must not rebind vertex or
     shader state; the overrides drawing the skinned stream run after it.
     """
-    candidates = list(_candidate_sections(section_info))
-    commands = _commands(sections) if candidates else {}
+    candidates = list(candidate_sections(section_info, 2))
+    commands = (normalized() if normalized else _commands(sections)) if candidates else {}
     if not commands:
         return {}, {}
 
-    # Any assignment to, or non-vb2 use of, a Blend resource can write through
-    # the immutable file binding.
-    written, referenced = set(), set()
-    for rows in commands.values():
-        for _, text in rows:
-            left, sep, right = text.partition("=")
-            if sep:
-                written.add(left.strip())
-                if left.strip() != "vb2":
-                    referenced.update(right.split())
-
+    eligible = blend_checker(commands, resources, 2)
     safe_sections = safe_call_sections(commands, texture_helpers())
     hashes, position_blends = {}, {}
     for name, native_hash, history in candidates:
@@ -94,13 +105,8 @@ def binding_history_palette_sources(sections, resources, section_info, resolve_v
         if None in blends:
             continue
         for blend in blends:
-            resource = resources.get_ci(blend)
-            blend_file = normalize_skinning_source_file(resource.get("filename"))
-            types = [text for _, text in commands.get(blend.casefold(), ()) if text.startswith("type = ")]
-            key = blend.casefold()
-            # Any Blend layout the stream's shader reads (32-byte float/u32, 8/16-byte
-            # packed or 4-byte rigid) indexes the same native palette.
-            if not blend_file or types not in ([], ["type = buffer"]) or key in written or key in referenced:
+            blend_file, resource = eligible(blend)
+            if not blend_file:
                 continue
             hashes.setdefault(blend_file, set()).add(native_hash)
             if resource.get("stride") != 32:

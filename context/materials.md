@@ -1,5 +1,7 @@
 # Material interpretation and rendering
 
+## Renderer and character lighting
+
 - Use vendored Three.js WebGPURenderer/TSL Node Materials; verify the initialized
   backend and never silently fall back to WebGL2. Game, runtime, texture API and
   material kind are distinct. Resolve per-mesh profiles from structural evidence
@@ -21,6 +23,9 @@
   before texture-based contact shading. Wrap direct diffuse and soften cast shadows on characters only.
   Keep floor projection independent and compress direct highlights after authored
   gates and sheen. Directional shadow filtering stays deterministic at close zoom.
+
+## Geometry and shader graphs
+
 - Initialize the oriented geometry normal before branching on a normal map (shared
   expressions in an inactive branch can leave the fallback at zero). Cache lit
   output before rim/debug paths reuse RGB and alpha so lighting constants are
@@ -35,6 +40,9 @@
   Every per-mesh write first calls `claimMeshMaterial`, which moves the mesh to the group of
   its inputs (or a copy); a hidden sharer never writes. Release through
   `releaseMeshMaterial`; groups outlive their users until the model is cleared.
+
+## Profile channels
+
 - Lighting and decoder IDs in profile rules are structural (`packed_body_specular`,
   `five_region_scalar`). A game selects a model by ID, never by name.
 - Genshin LightMap: R response, G strand visibility, B highlight width for verified
@@ -44,6 +52,9 @@
   Zero-filled RG falls back to geometry normals; B/A stay diagnostic or
   profile-specific. RabbitFX exposes LightMap G for inspection.
   Normalmap B/A response needs reliable exact body-profile evidence.
+
+## Transparency
+
 - Every see-through part goes through one model, `mesh/blend-state.js` (state, from the entry keys that
   `core/geometry/blend.py` publishes) and `mesh/blend-layers.js` (passes); never add a fifth path. The state is
   on the mesh (`userData.blend`), so profile swaps keep it. Four sources feed one alpha per pixel
@@ -70,6 +81,9 @@
   so only the nearest blended surface stays whatever the triangle order (else overlapping flaps show a mosaic).
   Children follow the mesh's geometry and current material live; `syncBlendLayers` re-points the depth pass
   after a material swap. Blended parts get no global inverted-hull outline because their own surface cannot hide the hull's back faces, which paint them black.
+
+## Diagnostics and shader cost
+
 - Gate diagnostic modes by material capability; unsupported modes keep normal
   rendering. Diagnostic-only channels never trigger startup requests.
 - Costly shader terms (background clouds, floor, night sky, mirrored sky) run in a TSL `If` only where
@@ -92,7 +106,7 @@
   mod blend. Missing textures and UVs stay solid.
 - A proven primary GIMI normal map uses its bounded `_BumpScale` on both axes while retaining the
   Y sign. Include strength in material sharing and reset it on a binding change.
-- WuWa fixed curves use a single sRGB row from the selected uniform band of a 512×25 BGRA ramp.
+- WuWa fixed curves use a single sRGB row from the selected uniform band of a 512Ã—25 BGRA ramp.
   Require the explicit curve switch, normalized index and strength, and skip masked routes. Tint
   only the key diffuse at half-Lambert facing in full texture mode. Preserve indirect and specular.
 

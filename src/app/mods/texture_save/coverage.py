@@ -252,9 +252,7 @@ def prepare_texture_save(context, active_mesh_keys,
             raise TextureSaveError(
                 "texture_validation_failed",
                 "Target pixel coverage does not match the source texture size.")
-        for index, selected in enumerate(mask):
-            if not selected:
-                continue
+        for index in pixel_coverage.offsets():
             previous = mip0_claims[index]
             if previous and previous != intent_class:
                 raise texture_save_conflict(

@@ -1,5 +1,7 @@
 # Texture color preview and Save to Texture
 
+## Preview parity
+
 - Color adjustments are per-mesh diffuse previews stored by metadata identity in
   `.mod_viewer.json` (unrelated data preserved, neutral entries omitted); disabled
   for Asset/no-diffuse meshes. Reset Color clears only the preview.
@@ -8,6 +10,9 @@
   contrast and RGB channels in editor-sRGB, alpha preserved. Convert only at
   shader boundaries (picker hex is already sRGB). Update stable material nodes
   without recreating textures.
+
+## Save authorization and coverage
+
 - Save to Texture has its own confirmation and immediately writes one mod-owned
   BC7 UNORM/sRGB DDS, independent of INI Export. Include hidden changed meshes
   sharing it, flush preview metadata first, renew review when targets change and
@@ -17,6 +22,9 @@
   browser paths/UVs are never authority. Reject Asset/stale/non-BC7 sources,
   unknown coverage, conflicting overlaps, and any DDS also used in an auxiliary
   role, inactive variants included.
+
+## BC7 commit and cleanup
+
 - Recolor only covered BC7 blocks, preserving layout, headers, alpha and other
   blocks. One intent pads across valid pixels of a partial block; multiple intents
   keep per-pixel targets; weighted intent propagates through mips; keep the source

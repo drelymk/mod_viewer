@@ -169,3 +169,23 @@ def test_profile_simulation_wires_pulse_to_draw_on_load_and_reload(tmp_path):
     assert toggle["vars"] == [{"var": "Part", "values": ["0", "1"], "default": "0"}]
     refreshed = loader.load_control_state(loader._resolve_context(str(tmp_path)))
     assert refreshed["controls"]["toggles"]["KeyPart"] == toggle
+
+
+def test_registry_initializes_once_and_rejects_duplicate_or_unknown_modules():
+    from concurrent.futures import ThreadPoolExecutor
+    from app.mods._registry import Registry
+
+    calls = []
+
+    def load():
+        calls.append(1)
+        registry.register("mesh_build", "buffer_draws")(object)
+
+    registry = Registry("load_mod", load)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        loaded = list(pool.map(lambda _: registry.module("mesh_build", "buffer_draws"), range(32)))
+    assert calls == [1] and all(item is loaded[0] for item in loaded)
+    with pytest.raises(ValueError, match="duplicate"):
+        registry.register("mesh_build", "buffer_draws")(object)
+    with pytest.raises(ValueError, match="unknown"):
+        registry.register("mesh_build", "missing")

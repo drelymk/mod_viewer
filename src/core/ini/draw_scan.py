@@ -527,6 +527,33 @@ def _animation_binding_snapshots(authored, history, vertex_histories, candidates
     return result
 
 
+def _slot_snapshot(info, structural_slot_roles, scope_legacy_resource_roles, resource_texture_hashes, trace):
+    result = []
+    for slot, history in sorted(info["_slot_texture_history"].items()):
+        for assignment in history:
+            resource = assignment["resource"]
+            structural_role = structural_slot_roles.get(slot)
+            legacy_role = scope_legacy_resource_roles.get(str(resource or "").casefold())
+            role_hint = structural_role or legacy_role
+            result.append(SlotTextureBinding(
+                slot=slot, resource=resource,
+                texture_hashes=resource_texture_hashes.get(
+                    str(resource or "").casefold(), ()),
+                role_hint=role_hint,
+                role_hint_source=(
+                    "mod_slot_mapping" if structural_role
+                    else "legacy_slot_mapping" if legacy_role else None),
+                conditions=_freeze_dnf(assignment["conditions"]),
+                replay=trace.snapshot(assignment["offset"]) if trace else (),
+            ))
+    for assignment in info["_filter_texture_history"]:
+        result.append(SlotTextureBinding(
+            slot=-1, resource=assignment["resource"],
+            conditions=_freeze_dnf(assignment["conditions"]),
+            filter=assignment["filter"],
+            filter_match=assignment["selector"]))
+    return result
+
 def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                              animation_vars=None, qualified_vars=None, *,
                              resources=None, condition_aliases=None,
@@ -563,7 +590,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
         texture_override_index = texture_override_index.with_resource_files(
             resources)
     resource_texture_hashes = texture_override_index.hashes_by_resource
-    structural_slot_roles = _collect_structural_slot_role_hints(sections)
+    structural_slot_roles = _collect_structural_slot_role_hints(commands, parsed=True)
     seq_counter = [0]
     condition_cache = {}
 
@@ -631,31 +658,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
         )
 
     def slot_snapshot(info):
-        result = []
-        for slot, history in sorted(info["_slot_texture_history"].items()):
-            for assignment in history:
-                resource = assignment["resource"]
-                structural_role = structural_slot_roles.get(slot)
-                legacy_role = scope_legacy_resource_roles.get(str(resource or "").casefold())
-                role_hint = structural_role or legacy_role
-                result.append(SlotTextureBinding(
-                    slot=slot, resource=resource,
-                    texture_hashes=resource_texture_hashes.get(
-                        str(resource or "").casefold(), ()),
-                    role_hint=role_hint,
-                    role_hint_source=(
-                        "mod_slot_mapping" if structural_role
-                        else "legacy_slot_mapping" if legacy_role else None),
-                    conditions=_freeze_dnf(assignment["conditions"]),
-                    replay=trace.snapshot(assignment["offset"]) if trace else (),
-                ))
-        for assignment in info["_filter_texture_history"]:
-            result.append(SlotTextureBinding(
-                slot=-1, resource=assignment["resource"],
-                conditions=_freeze_dnf(assignment["conditions"]),
-                filter=assignment["filter"],
-                filter_match=assignment["selector"]))
-        return result
+        return _slot_snapshot(info, structural_slot_roles, scope_legacy_resource_roles, resource_texture_hashes, trace)
 
     def record_texture_assignment(info, role, res, cond_stack, *, source):
         combined = stack_condition(cond_stack)

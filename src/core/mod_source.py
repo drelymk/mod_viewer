@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import ntpath
 import os
 import posixpath
+import stat
 import tempfile
 import threading
 import zipfile
@@ -554,7 +555,7 @@ class ZipModSource(_VirtualArchiveModSource):
 
 
 class SevenZipModSource(_VirtualArchiveModSource):
-    """Memory-backed source initialized by one 7-Zip archive extraction."""
+    """Private disk snapshot initialized by one 7-Zip archive extraction."""
 
     def __init__(self, source_path, *, client=None):
         path = _as_path(source_path)
@@ -583,10 +584,21 @@ class SevenZipModSource(_VirtualArchiveModSource):
         ]
         super().__init__(absolute, members, kind=kind,
                          member_count=len(entries))
-        self._data = self._load_all_members()
+        # Lazy texture readers retain this source and therefore its private snapshot.
+        self._snapshot = tempfile.TemporaryDirectory(prefix="mod_viewer_archive_")
+        try:
+            self._extract_snapshot()
+        except BaseException:
+            self.close()
+            raise
 
-    @staticmethod
-    def _extracted_member_path(output_dir, raw_name):
+    def close(self):
+        with self._read_lock:
+            self._snapshot.cleanup()
+
+    def _extracted_member_path(self, entry):
+        output_dir = self._snapshot.name
+        raw_name = entry.raw_name
         relative = _VirtualArchiveModSource._normalize_member_name(raw_name)
         if not relative:
             raise ModSourceError(
@@ -603,12 +615,21 @@ class SevenZipModSource(_VirtualArchiveModSource):
         if not inside:
             raise ModSourceError(
                 f"Archive member {raw_name!r} escapes the extraction root.")
-        if os.path.islink(candidate):
-            raise ModSourceError(
-                f"Archive member {raw_name!r} is a symbolic link.")
+        current = output_dir
+        for part in relative.split("/"):
+            current = os.path.join(current, part)
+            if os.path.islink(current) or getattr(os.path, "isjunction", lambda _: False)(current):
+                raise ModSourceError(f"Archive member {raw_name!r} is a symbolic link.")
+        info = os.stat(candidate)
+        if not stat.S_ISREG(info.st_mode):
+            raise ModSourceError(f"Archive member {raw_name!r} is not a regular file.")
+        if info.st_nlink != 1:
+            raise ModSourceError(f"Archive member {raw_name!r} has multiple hard links.")
+        if info.st_size != self._member_size(entry):
+            raise ModSourceError(f"{self.kind} member {raw_name!r} has an invalid size.")
         return candidate
 
-    def _load_all_members(self):
+    def _extract_snapshot(self):
         total_size = 0
         for entry in self._members.values():
             if entry.encrypted:
@@ -620,65 +641,35 @@ class SevenZipModSource(_VirtualArchiveModSource):
                 f"Total {self.kind} archive member data exceeds the 2 GiB "
                 "safety limit.")
 
-        data = {}
         try:
-            with tempfile.TemporaryDirectory(
-                    prefix="mod_viewer_archive_") as output_dir:
-                try:
-                    self._client.extract_all(self.source_path, output_dir)
-                except SevenZipError as error:
-                    detail = str(error)
-                    if detail == (
-                            "Password-protected archives are not supported."):
-                        raise ModSourceError(detail) from error
-                    raise ModSourceError(
-                        f"Could not read {self.kind} mod source: {detail}") \
-                        from error
-
-                for entry in self._members.values():
-                    member_path = self._extracted_member_path(
-                        output_dir, entry.raw_name)
-                    expected_size = self._member_size(entry)
-                    if not os.path.isfile(member_path):
-                        raise ModSourceError(
-                            f"{self._archive_label} member {entry.raw_name!r} "
-                            "was not extracted as a regular file.")
-                    try:
-                        actual_size = os.path.getsize(member_path)
-                    except OSError as error:
-                        raise ModSourceError(
-                            f"Could not inspect {self.kind} member "
-                            f"{entry.raw_name!r}: {error}") from error
-                    if actual_size != expected_size:
-                        raise ModSourceError(
-                            f"{self.kind} member {entry.raw_name!r} has an "
-                            "invalid size after extraction.")
-                    try:
-                        with open(member_path, "rb") as stream:
-                            member_data = stream.read(expected_size)
-                    except OSError as error:
-                        raise ModSourceError(
-                            f"Could not read {self.kind} member "
-                            f"{entry.raw_name!r}: {error}") from error
-                    if (len(member_data) != expected_size
-                            or os.path.getsize(member_path) != expected_size):
-                        raise ModSourceError(
-                            f"{self.kind} member {entry.raw_name!r} has an "
-                            "invalid size after extraction.")
-                    data[entry.raw_name.casefold()] = member_data
-        except ModSourceError:
-            raise
+            self._client.extract_all(self.source_path, self._snapshot.name)
+            for entry in self._members.values():
+                self._extracted_member_path(entry)
+        except SevenZipError as error:
+            if str(error) == "Password-protected archives are not supported.":
+                raise ModSourceError(str(error)) from error
+            raise ModSourceError(f"Could not read {self.kind} mod source: {error}") from error
         except OSError as error:
             raise ModSourceError(
                 f"Could not prepare {self.kind} mod source: {error}") \
                 from error
-        return data
 
     def _read_member(self, entry):
-        return self._data[entry.raw_name.casefold()]
+        return self._read_prefix_member(entry, self._member_size(entry))
 
     def _read_prefix_member(self, entry, length):
-        return self._data[entry.raw_name.casefold()][:length]
+        expected = self._member_size(entry)
+        size = min(length, expected)
+        try:
+            path = self._extracted_member_path(entry)
+            with open(path, "rb") as stream:
+                if os.fstat(stream.fileno()).st_size == expected:
+                    data = stream.read(size)
+                    if len(data) == size and os.fstat(stream.fileno()).st_size == expected:
+                        return data
+            raise ModSourceError(f"{self.kind} member {entry.raw_name!r} has an invalid size.")
+        except OSError as error:
+            raise ModSourceError(f"Could not read {self.kind} member {entry.raw_name!r}: {error}") from error
 
 
 def mod_source_for_path(path):

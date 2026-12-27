@@ -4,9 +4,57 @@ from core.games.registry import extraction_profile
 from . import pipeline, runtime
 
 
+ROLE_ROOT = runtime.package_root(runtime.EXTRACTION, "role_root")
+CHARACTER_ROOT = runtime.package_root(runtime.EXTRACTION, "character_root")
+BODY_FOLDERS = extraction_profile(runtime.EXTRACTION).asset.extraction_paths["body_folders"]
+
+
+def _common(root):
+    return root + "/CommonAnim/"
+
+
+def _companion(skin, item):
+    return skin + "/RibbonAnim/Rib_" + item["Name"]
+
+
+def structural_candidates(client, captured, cancel, index=None):
+    """Find the meshes whose section vertex/index counts cover the most captured components.
+
+    An Asset may also hold prop geometry that lives in another mesh, so full coverage is not required.
+    """
+    stride = [part["resources"]["fmt"].stride for part in captured]
+    if not all(stride):
+        return []
+    wanted = {(len(part["resources"]["vb"]) // size, part["index_count"]) for part, size in zip(captured, stride)}
+    if index is not None:
+        scores = {package: len(wanted & index.shapes(package)) for package in index.search("", ROLE_ROOT)}
+        scores = {package: score for package, score in scores.items() if score}
+        best = max(scores.values(), default=0)
+        return [package for package, score in scores.items() if score == best]
+    packages = []
+    for body in BODY_FOLDERS:
+        runtime.check_cancelled(cancel)
+        packages += client.search("", "SkeletalMesh", ROLE_ROOT + "/" + body)
+    packages = list(dict.fromkeys(packages))
+    directory = client.work / "mesh-shapes"
+    files = client.batch("json", packages, directory)
+    scores = {}
+    for package in packages:
+        runtime.check_cancelled(cancel)
+        file = pipeline.exported_file(files.get(package), directory, ".json")
+        try:
+            shapes = pipeline.section_shapes(file) if file else None
+        except (ValueError, TypeError, AttributeError):
+            shapes = None
+        if shapes and wanted & shapes:
+            scores[package] = len(wanted & shapes)
+    best = max(scores.values(), default=0)
+    return [package for package, score in scores.items() if score == best]
+
+
 def _character_root(mesh_package):
     parts = mesh_package.split("/")
-    role = parts.index(pipeline.ROLE_ROOT.rsplit("/", 1)[-1])
+    role = parts.index(ROLE_ROOT.rsplit("/", 1)[-1])
     return "/".join(parts[:role + 3])
 
 
@@ -53,8 +101,9 @@ def _ramp(facts, read):
 
 _NAMES = extraction_profile(runtime.EXTRACTION).asset.extraction_materials
 _RAMP = {key: value for key, value in _NAMES.items() if key.startswith("ramp_")}
-LAYOUT = pipeline.Layout(game=runtime.EXTRACTION, search_root=pipeline.ROLE_ROOT, character_root=_character_root,
-                         animation_root=None, extract_props=_extract_props, shared_layers=True, structural_fallback=True,
+LAYOUT = pipeline.Layout(game=runtime.EXTRACTION, search_root=ROLE_ROOT, character_root=_character_root,
+                         animation_root=None, extract_props=_extract_props, shared_layers=True, structural_fallback=structural_candidates,
+                         common_prefix=_common, local_layer=_companion,
                          companions=lambda client, root: client.search(root.rsplit("/", 1)[-1], "SkeletalMesh",
-                                                                      pipeline.CHARACTER_ROOT),
+                                                                      CHARACTER_ROOT),
                          ramp=_ramp, **{key: value for key, value in _NAMES.items() if key not in _RAMP})

@@ -183,10 +183,18 @@ def _read_clip(directory, entry, rig, *, validated_morphs=None, full_validation=
         rest = np.frombuffer(data, "<f4", count=bones * width).reshape(bones, width)
         rows = np.frombuffer(data, "<f4", count=frames * len(keyed) * width,
                              offset=bones * width * 4).reshape(frames, len(keyed), width)
-        full = np.empty((frames, bones, width), "<f4")
-        full[:] = rest
-        full[:, keyed] = rows
-        data = full.tobytes() + data[stored_size:]
+        # Release every writable view before publishing the immutable buffer.
+        from io import BytesIO
+        with BytesIO() as expanded:
+            expanded.seek(bone_size + tail - 1)
+            expanded.write(b"\0")
+            with expanded.getbuffer() as buffer:
+                full = np.frombuffer(buffer, "<f4", count=bone_size // 4).reshape(frames, bones, width)
+                full[:] = rest
+                full[:, keyed] = rows
+                del full
+                buffer[bone_size:] = memoryview(data)[stored_size:]
+            data = expanded.getvalue()
     return raw, data, morph_data
 
 
@@ -254,6 +262,11 @@ def _read_shared_clip(library, entry, rig, animation_dir=None):
         raise ValueError("Shared animations carry only skeletal tracks.")
     morphs = raw.pop("morphs", None)
     names = morph_names(morphs) if own is not None else []
+    if raw["frame_count"] * (len(rig["bones"]) * 28 + len(names) * 4) > _MAX_BYTES:
+        raise ValueError("Animation data is too large.")
+    layer = entry.get("layer")
+    if layer is not None and raw["frame_count"] * len(layer["bone_ids"]) * 28 > _MAX_BYTES:
+        raise ValueError("Animation data is too large.")
     morph_data, tail = None, b""
     if names:
         raw["morphs"] = {**own, "names": names}
@@ -280,7 +293,6 @@ def _read_shared_clip(library, entry, rig, animation_dir=None):
     unkeyed = sorted(set(library.get("moved", ())) - keyed)
     if unkeyed:
         frames[:, unkeyed] = [[*rig["bones"][bone]["translation"], *rig["bones"][bone]["rotation"]] for bone in unkeyed]
-    layer = entry.get("layer")
     if layer is not None:
         if layer["frame_count"] != raw["frame_count"] or not animation_dir:
             raise ValueError("The ribbon layer does not match its shared animation.")

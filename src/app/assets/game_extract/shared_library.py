@@ -18,7 +18,7 @@ import uuid
 from app.assets import shared_animations
 from app.assets.animation_conversion import convert_clip
 from app.assets.animations import read_clip
-from . import pipeline, runtime
+from . import pipeline, wuwa_layout, runtime
 from .native import read_limited
 from .runtime import check_cancelled, list_packages
 
@@ -32,9 +32,9 @@ MAX_LIBRARY_BYTES = 2 * 1024 ** 3
 
 
 def _sets(client, cancel):
-    for body in client.folders(pipeline.ROLE_ROOT):
+    for body in client.folders(wuwa_layout.ROLE_ROOT):
         check_cancelled(cancel)
-        for name in client.folders(pipeline.ROLE_ROOT + "/" + body):
+        for name in client.folders(wuwa_layout.ROLE_ROOT + "/" + body):
             if SET_FOLDER.fullmatch(name):
                 yield body, name
 
@@ -62,7 +62,7 @@ def _metadata(client, packages, cancel):
 
 
 def _owner(skeleton, body):
-    prefix = pipeline.ROLE_ROOT + "/" + body + "/"
+    prefix = wuwa_layout.ROLE_ROOT + "/" + body + "/"
     return skeleton[len(prefix):].split("/", 1)[0] if skeleton.startswith(prefix) else skeleton.rsplit("/", 1)[-1]
 
 
@@ -199,7 +199,7 @@ def build(client, roots, progress, cancel):
     progress("shared", 0, 0)
     plans = []
     for body, name in _sets(client, cancel):
-        folder = pipeline.ROLE_ROOT + "/" + body + "/" + name
+        folder = wuwa_layout.ROLE_ROOT + "/" + body + "/" + name
         packages = sorted(dict.fromkeys(list_packages(client, "AnimSequence", folder, cancel)))
         if not packages:
             continue

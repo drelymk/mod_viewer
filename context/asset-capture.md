@@ -6,6 +6,8 @@ rules they must follow.
 
 ## Transaction and output layout
 
+### Publication and provenance
+
 - Extract only native-picker-authorized dumps into registered Asset Folders. No
   game-marker/type gate; unfamiliar layouts fail explicitly. Stage compact output,
   swap whole directories and rebuild the index under the config transaction;
@@ -23,6 +25,9 @@ rules they must follow.
   temp-staged protected Asset never passes owner-only ACLs to its sidecars; an Asset
   folder this account may not reset (owned by another account) is skipped, while a
   sidecar that cannot be reset still rolls the install back.
+
+### Component folder planning
+
 - Viewer exports carry the `mod-viewer` marker, which never identifies a game.
   ZZMI/GIMI keep `hash.json`; WWMI uses native `Metadata.json`, `TextureUsage.json`
   and `Component N.fmt/.vb/.ib`.

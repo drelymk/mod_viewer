@@ -161,3 +161,67 @@ def scan_batches(client, files, progress, cancel, consume):
     finally:
         for helper in helpers:
             helper.close()
+
+
+class IndexStore:
+    """Cache only fully validated counts. Extraction always decodes a fresh file."""
+
+    def __init__(self, format_id, validate, unpack):
+        self.format_id, self.validate, self.unpack = format_id, validate, unpack
+        self.cached = None
+
+    def read(self, file, fingerprint, limit, *, count_only=False):
+        try:
+            info = file.stat()
+            if info.st_size > limit:
+                return "stale", None, 0
+            current = fingerprint()
+            key = (file, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, current)
+            cached = self.cached
+            if count_only and cached and cached[0] == key:
+                return "ready", None, cached[1]
+            with file.open("rb") as stream:
+                if not os.path.samestat(info, os.fstat(stream.fileno())):
+                    return "stale", None, 0
+                data = stream.read(info.st_size + 1)
+            if len(data) != info.st_size:
+                return "stale", None, 0
+            value = json.loads(data)
+            if (not isinstance(value, dict) or value.get("format") != self.format_id
+                    or value.get("fingerprint") != current or not self.validate(value.get("rows"))):
+                return "stale", None, 0
+            rows = IndexRows(self.unpack(value), unpack_files(value.get("files")))
+            count = sum(row["type"] == "Mesh" for row in rows)
+            self.cached = key, count
+            return "ready", rows, count
+        except FileNotFoundError:
+            return "missing", None, 0
+        except (OSError, ValueError, TypeError):
+            return "stale", None, 0
+
+    def remove(self, file):
+        self.cached = None
+        try:
+            file.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def save(self, file, current, index, limit, label, **fields):
+        from app.settings import config
+
+        payload = json.dumps(dict(format=self.format_id, fingerprint=current, files=pack_files(index.files),
+                                  **fields), separators=(",", ":")).encode()
+        if len(payload) > limit:
+            raise ValueError(f"The {label} index exceeds its size limit.")
+        file.parent.mkdir(parents=True, exist_ok=True)
+        config.write_bytes_atomic(str(file), payload)
+        self.cached = None
+        return index, sum(row["type"] == "Mesh" for row in index)
+
+
+def ensure(read, build, client, folder, progress, cancel, rebuild):
+    if not rebuild:
+        state, rows, _count = read(folder)
+        if state == "ready":
+            return rows
+    return build(client, folder, progress, cancel)[0]

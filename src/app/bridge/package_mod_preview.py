@@ -15,6 +15,7 @@ from app.bridge.direct_preview import DirectPreview
 from app.mods import package_modules
 from app.mods.package_modules import standalone
 from app.mods.package_modules.models import DirectView
+from app.mods.package_modules.unreal_iostore import DiscoverySnapshot
 from app.mods.package_view_cache import CACHE
 from core.games.registry import package_mod_profiles
 from core.mod_source import ModSourceError, mod_source_for_path
@@ -84,6 +85,7 @@ class PackageModPreview:
                 return None
         elif not os.path.isdir(folder):
             return None
+        source.package_snapshot = DiscoverySnapshot(source)
         accepting = [profile for profile in package_mod_profiles()
                      if package_modules.resolve(profile.id, "package_index").detect(
                          source, profile.asset.package_mods)]
@@ -116,10 +118,12 @@ class PackageModPreview:
         try:
             if profile is None:
                 plan = replace(standalone.plan_for(source), staging=source)
+                del source.package_snapshot
                 built = standalone.Preview(source).build(plan, character, cancel)
             else:
                 spec = profile.asset.package_mods
                 index = package_modules.resolve(profile.id, "package_index").index(source, spec)
+                del source.package_snapshot
                 plan = package_modules.resolve(profile.id, "asset_link").link(index, profile.id)
                 if not plan.characters:
                     raise ValueError(f"These containers replace no {profile.label} character packages.")

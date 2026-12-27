@@ -63,19 +63,18 @@ def classify_surface_overlaps(outlines, colors, surface_signatures):
             break
 
 
-def morph_trace(position, producer, writers, inv):
+def morph_trace(position, writers, histories, inv):
     latest, chain = trace(position, writers)
     if not latest or not latest.kind.startswith("Dispatch"):
         return {"copy_chain": [x.id for x in chain]}
     # Walk only writes on this specific resource version back to the initial copy.
     identity = latest.outputs[0].address or latest.outputs[0].hash
     dispatches = []
-    for seq in range(latest.sequence, -1, -1):
-        call = writers.get(("sequence", seq))
-        if not call:
-            continue
-        if not any((r.address or r.hash) == identity for r in call.outputs):
-            continue
+    from bisect import bisect_right
+    history = histories[identity]
+    stop = bisect_right(history, latest.sequence, key=lambda draw: draw.sequence)
+    for index in range(stop - 1, -1, -1):
+        call = history[index]
         if call.kind == "CopyResource":
             break
         if not call.kind.startswith("Dispatch"):
@@ -102,6 +101,7 @@ def analyze(dump, context=None, *, capture_family=None):
     inv = Inventory(dump, ctx, capture_family)
     calls = parse_log(inv, ctx)
     writers = {}
+    histories = defaultdict(list)
     grouped = {}
     unsupported = defaultdict(list)
     for draw in calls:
@@ -109,7 +109,8 @@ def analyze(dump, context=None, *, capture_family=None):
         if not draw.kind.startswith("DrawIndexed"):
             for output in draw.outputs:
                 writers[output.key] = draw
-            writers[("sequence", draw.sequence)] = draw
+            for identity in {output.address or output.hash for output in draw.outputs}:
+                histories[identity].append(draw)
             continue
         ib, vbs = draw.bindings["ib"], draw.bindings["vb"]
         if not ib or 0 not in vbs:
@@ -215,7 +216,7 @@ def analyze(dump, context=None, *, capture_family=None):
                 if direct:
                     component.provenance["geometry_kind"] = "attribute_skinning" if attribute_skinning else "direct"
                 else:
-                    component.morph = morph_trace(pvb[0], producer, writers, inv)
+                    component.morph = morph_trace(pvb[0], writers, histories, inv)
                 grouped[source_key] = (component, {})
             component, parts = grouped[source_key]
             base = int(draw.args.get("BaseVertexLocation", 0))

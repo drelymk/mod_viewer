@@ -76,13 +76,13 @@ def test_layouts_derive_character_and_animation_folders():
     assert wuwa_layout.LAYOUT.character_root(wuwa_mesh) == "Client/Content/Aki/Character/Role/FemaleM/Model"
     assert wuwa_layout.LAYOUT.animation_root is None
     assert (wuwa_layout.LAYOUT.extract_props is not None, wuwa_layout.LAYOUT.shared_layers,
-            wuwa_layout.LAYOUT.structural_fallback) == (True, True, True)
+            callable(wuwa_layout.LAYOUT.structural_fallback)) == (True, True, True)
     assert nte_layout.LAYOUT.game == "nte"
     assert nte_layout.LAYOUT.search_root == "Client/Content/Characters/Player"
     assert nte_layout.LAYOUT.character_root(nte_mesh) == "Client/Content/Characters/Player/synthetic_char"
     assert nte_layout.LAYOUT.animation_root(SKELETON) == "Client/Content/Synthetic/animation"
     assert (nte_layout.LAYOUT.extract_props is not None, nte_layout.LAYOUT.shared_layers,
-            nte_layout.LAYOUT.structural_fallback) == (True, False, False)
+            bool(nte_layout.LAYOUT.structural_fallback)) == (True, False, False)
 
 
 def test_rig_build_searches_only_the_recorded_character_folder(monkeypatch, tmp_path):

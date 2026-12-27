@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 from core.geometry.build_cache import MeshGeometryCache
 from core.geometry.buffers import BufferStore
-from core.ini.health import analyze_mod
+from core.ini.health import analyze_mod, failed_diagnostics
 from core.materials.profiles import material_profile_for
 from core.mod_discovery import discover_ini_paths
 from core.mod_source import (
@@ -112,17 +112,7 @@ def _failure_health(context, draw_diagnostics=None):
             draw_diagnostics=draw_diagnostics)
     except Exception:
         traceback.print_exc()
-        return {
-            "summary": {"errors": 0, "warnings": 1, "issues": 1,
-                        "unused_files": 0, "unused_resources": 0},
-            "files": {"unreferenced": 0, "inactive_only": 0,
-                      "viewer_only": 0, "referenced": 0},
-            "issues": [{
-                "code": "health_check_failed", "severity": "warning",
-                "category": "ini",
-                "message": "The INI diagnostics could not be completed.",
-            }],
-        }
+        return failed_diagnostics()
 
 
 def _structured_payload(meshes=None, textures=None, toggles=None, menu=None,

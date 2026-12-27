@@ -558,6 +558,20 @@ def _draw_analysis_issues(draw_diagnostics, mod_dir, source=None):
     return issues
 
 
+def failed_diagnostics():
+    return {
+        "summary": {"errors": 0, "warnings": 1, "issues": 1,
+                    "unused_files": 0, "unused_resources": 0},
+        "files": {"unreferenced": 0, "inactive_only": 0,
+                  "viewer_only": 0, "referenced": 0},
+        "issues": [{
+            "code": "health_check_failed", "severity": "warning",
+            "category": "ini",
+            "message": "The INI diagnostics could not be completed.",
+        }],
+    }
+
+
 def analyze_mod(mod_dir, ini_paths=None, overrides=None, documents=None,
                 source=None, draw_diagnostics=None):
     """Return a JSON-ready health report for active INIs in ``mod_dir``.

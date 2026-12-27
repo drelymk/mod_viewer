@@ -296,6 +296,12 @@ def test_resolve_groups_scopes_narrowing_to_shared_ini_provenance(
         {"draws": [DrawCall(
             sources=[{"ini_path": "ini-b.ini"}],
             geometry_match=GeometryMatch("aabbccdd", 100, 12))]},
+        {"draws": [DrawCall(
+            sources=[{"ini_path": "INI-B.ini"}, {"ini_path": "ini-a.ini"}],
+            geometry_match=GeometryMatch("aabbccdd", 100, 12))]},
+        {"draws": [DrawCall(geometry_match=GeometryMatch("bbbbcccc", 50, 8)),
+                   DrawCall(geometry_match=GeometryMatch("aabbccdd", 100, 12))]},
+        {"draws": [DrawCall(geometry_match=GeometryMatch("aabbccdd", 100, 12))]},
     ], "zzz", entries)
 
     assert bindings[0][0].asset == "AssetA"
@@ -303,6 +309,9 @@ def test_resolve_groups_scopes_narrowing_to_shared_ini_provenance(
     assert bindings[2][0].asset == "AssetB"
     assert bindings[3][0].status == "exact"
     assert bindings[3][0].asset == "AssetB"
+    assert bindings[4][0].asset == "AssetA"
+    assert bindings[5][1].asset == "AssetB"
+    assert bindings[6][0].asset == "AssetA"
 
 
 def test_resolve_groups_binds_a_section_without_first_index_to_the_assets_the_mod_proves(

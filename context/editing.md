@@ -44,6 +44,8 @@
 
 ## Toggles, menus and Record
 
+### Scope and identity
+
 - Namespaced globals are cross-INI and read-only; Toggle CRUD targets only plain
   variables declared in that INI. Existing unwired utility keys stay hidden; newly
   added unwired keys show only while session-pending and block Export.
@@ -55,6 +57,9 @@
   never one variable; duplicate tuples resolve to their last cycle position.
   `[KeyModViewerPresent]` is one aligned mod-wide cycle with atomic fan-out;
   incomplete/misaligned state stays visible but unapplied.
+
+### Toggle and menu deletion
+
 - Deleting a toggle removes its local variables throughout that INI (declarations,
   resets, assignments in other keys, PRESENT captures). Other keys keep their
   remaining tuples; remove keys left with only binding metadata. Open affected
@@ -67,6 +72,9 @@
 - Deletion removes headers it empties (including no-op calls to helpers it
   empties) but keeps pre-existing empty placeholders, comments, surviving line
   endings and at least one blank line between sections.
+
+### Record
+
 - Record regenerates only provably safe single-variable if/elif chains; refuse
   ambiguous or partially observed cases, reparse the result and roll back on
   failed verification. Toggle controls use assignable `.onclick` so Record can

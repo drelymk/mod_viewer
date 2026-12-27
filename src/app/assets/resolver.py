@@ -284,15 +284,7 @@ def _group_resolution_scope(group, group_index):
             ini_path = source.get("ini_path")
             if isinstance(ini_path, str) and ini_path:
                 ini_paths.add(ini_path.casefold())
-    if ini_paths:
-        return "ini", frozenset(ini_paths)
-    return "group", group_index
-
-
-def _scopes_overlap(left, right):
-    if left[0] != "ini" or right[0] != "ini":
-        return left == right
-    return bool(left[1] & right[1])
+    return ini_paths or {group_index}
 
 
 def _resolution_indexes(groups, game, asset_entries, availability=None):
@@ -354,16 +346,26 @@ def resolve_groups(groups, game, asset_entries, *, availability=None):
         [_bind_first(found, match, asset_type)
          for match, found in zip(group_matches, group_found)]
         for group_matches, group_found in zip(geometry_matches, found_by_group)]
-    scopes = [
-        _group_resolution_scope(group, group_index)
-        for group_index, group in enumerate(groups)]
-    proven_by_group = [
+    proofs = [
         {key for key in map(_proven_asset, group_found) if key is not None}
         for group_found in found_by_group]
+    if not any(proofs):
+        return resolved
+    scopes = [_group_resolution_scope(group, i) for i, group in enumerate(groups)]
+    buckets = {}
+    for scope, keys in zip(scopes, proofs):
+        for source in scope:
+            bucket = buckets.setdefault(source, set())
+            for key in keys:
+                if len(bucket) >= 2:
+                    break
+                bucket.add(key)
     for group_index, group_found in enumerate(found_by_group):
-        proven = set().union(*(
-            evidence for evidence_index, evidence in enumerate(proven_by_group)
-            if _scopes_overlap(scopes[group_index], scopes[evidence_index])))
+        proven = set()
+        for source in scopes[group_index]:
+            proven.update(buckets[source])
+            if len(proven) >= 2:
+                break
         if len(proven) != 1:
             continue
         preferred = next(iter(proven))

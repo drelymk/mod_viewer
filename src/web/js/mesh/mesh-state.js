@@ -10,7 +10,7 @@ import {
 } from '../scene/scene.js';
 import { dnfSatisfied, getControlValue } from '../editing/control-state.js';
 import { disposeSharedMaterials, releaseMeshMaterial } from './material-sharing.js';
-import { refreshMeshTexture, setMeshTextureState, updateGeometryNormals } from './mesh-factory.js';
+import { detachTextureUser, refreshMeshTexture, setMeshTextureState, updateGeometryNormals } from './mesh-factory.js';
 import { replaceMeshMaterial, updateMeshMaterialMetadata } from './mesh-material-state.js';
 import {
   clearTextureRunGroups,
@@ -190,6 +190,18 @@ export function invalidateControlDependencies(mesh) {
   controlDependencies.delete(mesh);
 }
 
+function disposeMesh(mesh) {
+  detachTextureUser(mesh);
+  clearLooseParts(mesh);
+  disposeSkinningExperiment(mesh);
+  detachOutline(mesh);
+  detachBlendLayers(mesh);
+  scene.remove(mesh);
+  mesh.geometry?.dispose?.();
+  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  materials.forEach((material) => releaseMeshMaterial(mesh, material));
+}
+
 export function resetMeshes({ preserveModelOrientation = false } = {}) {
   isolation = null;
   rigAnimationMeshes = null;
@@ -197,16 +209,7 @@ export function resetMeshes({ preserveModelOrientation = false } = {}) {
   // Release source-level physics participants before their member geometry is
   // disposed. This keeps teardown callbacks on live meshes.
   destroyModelPhysicsSession();
-  activeMeshes.forEach((mesh) => {
-    clearLooseParts(mesh);
-    disposeSkinningExperiment(mesh);
-    detachOutline(mesh);
-    detachBlendLayers(mesh);
-    scene.remove(mesh);
-    mesh.geometry.dispose();
-    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    materials.forEach((material) => releaseMeshMaterial(mesh, material));
-  });
+  activeMeshes.forEach(disposeMesh);
   disposeSharedMaterials();
   activeMeshes.length = 0;
   clearTextureRunGroups();
@@ -242,26 +245,24 @@ export function addMesh(mesh, conditions, sources, textureVariants, materialVari
 }
 
 export function removeMesh(mesh) {
-  if (!mesh) return false;
-  const index = activeMeshes.indexOf(mesh);
-  if (index < 0) return false;
+  return !!mesh && removeMeshes([mesh]).length > 0;
+}
+
+export function removeMeshes(meshes) {
+  const targets = new Set(meshes);
+  const removed = activeMeshes.filter((mesh) => targets.has(mesh));
+  if (!removed.length) return removed;
   clearMeshIsolation();
-  clearLooseParts(mesh);
-  disposeSkinningExperiment(mesh);
-  detachOutline(mesh);
-  detachBlendLayers(mesh);
-  scene.remove(mesh);
-  mesh.geometry?.dispose?.();
-  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-  materials.forEach((material) => releaseMeshMaterial(mesh, material));
-  activeMeshes.splice(index, 1);
-  forgetSceneModelMeshes([mesh]);
-  return true;
+  removed.forEach(disposeMesh);
+  let next = 0;
+  for (const mesh of activeMeshes) if (!targets.has(mesh)) activeMeshes[next++] = mesh;
+  activeMeshes.length = next;
+  forgetSceneModelMeshes(removed);
+  return removed;
 }
 
 export function removeAssetFillMeshes() {
-  const removed = activeMeshes.filter((mesh) => mesh.userData.assetFill === true).slice();
-  removed.forEach(removeMesh);
+  const removed = removeMeshes(activeMeshes.filter((mesh) => mesh.userData.assetFill === true));
   if (removed.length) requestRender();
   return removed.length;
 }

@@ -745,14 +745,14 @@ def test_diagnostics_cache_tracks_authoritative_revision():
             edit_session.load_documents(root, [path])
             revision = edit_session.current_revision(root)
             report = {"summary": {"issues": 0}, "issues": []}
-            edit_session.cache_diagnostics(root, report)
+            edit_session.cache_diagnostics(root, report, edit_session.diagnostics_snapshot(root)[0])
             cached = edit_session.cached_diagnostics(root)
             assert (cached == report and cached is not report), ("diagnostics are cached as a detached report")
 
             edit_session.update_text(root, "mod.ini", "[Constants]\n$active = 1\n")
             assert (edit_session.current_revision(root) > revision
                   and edit_session.cached_diagnostics(root) is None), ("a staged document edit invalidates the diagnostics cache")
-            edit_session.cache_diagnostics(root, report)
+            edit_session.cache_diagnostics(root, report, edit_session.diagnostics_snapshot(root)[0])
             edit_session.invalidate_diagnostics(root)
             assert (edit_session.cached_diagnostics(root) is None), ("viewer metadata changes can invalidate diagnostics independently")
         finally:

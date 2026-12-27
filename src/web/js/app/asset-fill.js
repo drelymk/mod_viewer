@@ -5,7 +5,7 @@ import { adoptModelMeshes, fitTo, invalidateCharacterShadowVisibility, prepareTo
 import { requestRender } from '../scene/render-scheduler.js';
 import { addTexture, hasTexture, removeTextures } from '../mesh/mesh-factory.js';
 import { buildPayloadMeshes } from '../mesh/mesh-model-builder.js';
-import { activeMeshes, removeMesh } from '../mesh/visibility.js';
+import { activeMeshes, removeMeshes } from '../mesh/visibility.js';
 import { appendMeshPanel, removeAssetFillMeshPanel } from '../panels/mesh-panel.js';
 import { alertDialog } from '../ui/dialogs.js';
 import { setGeometryBlob } from '../textures/decode.js';
@@ -108,8 +108,7 @@ function rollbackAssetFillFrontend(addedMeshes, textureKeys) {
   heldFill = null;
   const targetMeshes = [...new Set(addedMeshes || [])];
   const removedFromPanel = removeAssetFillMeshPanel(targetMeshes);
-  const remaining = targetMeshes.filter((mesh) => activeMeshes.includes(mesh));
-  remaining.forEach(removeMesh);
+  const remaining = removeMeshes(targetMeshes);
   const removed = [...new Set([...removedFromPanel, ...remaining])];
   if (removed.length) requestRender();
 
@@ -298,7 +297,7 @@ export async function removeMissingAssetParts() {
     if (result?.stale) return false;
     const fillMeshes = activeMeshes.filter((mesh) => mesh.userData.assetFill === true).slice();
     removeAssetFillMeshPanel(fillMeshes);
-    fillMeshes.forEach(removeMesh);
+    removeMeshes(fillMeshes);
     removeTextures(state.assetFill.textureKeys);
     state.assetFill.textureKeys = new Set();
     state.assetFill.loaded = false;

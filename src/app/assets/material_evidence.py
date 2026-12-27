@@ -9,6 +9,8 @@ import os
 import re
 import struct
 
+from core.games.registry import asset_capability
+
 from . import opacity, paths
 from .textures import asset_texture_key
 from .game_extract import gi_runtime, unity_dds
@@ -373,12 +375,16 @@ def _face_candidates(built, binding):
             and key == asset_texture_key(binding.root, path)}
 
 
+def enabled(asset_type):
+    return asset_capability(asset_type, "native_material_evidence")
+
+
 def replacements(built, context, texture_source=None):
     """Only a fully bound original draw with a compatible replacement inherits evidence."""
     resolver = Resolver()
     proofs = {}
     for label, binding in (getattr(built, "material_bindings", None) or {}).items():
-        if (getattr(binding, "asset_type", None) != "GIMI" or
+        if (not enabled(getattr(binding, "asset_type", None)) or
                 (binding.status, binding.component_status, binding.range_status) != ("exact",) * 3):
             continue
         entry = built.meshes[label]

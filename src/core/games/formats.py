@@ -35,6 +35,7 @@ _TOP_LEVEL_KEYS = frozenset({
 })
 _SKINNING_KEYS = frozenset({"unformatted_blend", "notes"})
 _VOCABULARY_KEYS = frozenset({
+    "skeleton_pixel_helpers", "skin_pass_helpers",
     "texture_check_sections", "texture_helper_sections", "bone_offset_variable",
     "shapekey_id_variable", "shapekey_value_variable", "notes",
 })
@@ -68,6 +69,8 @@ class FormatProfile:
     bone_offset_variable: str | None
     shapekey_id_variable: str | None
     shapekey_value_variable: str | None
+    skeleton_pixel_helpers: frozenset = frozenset()
+    skin_pass_helpers: frozenset = frozenset()
     handlers: frozenset = frozenset()
     # Blend stride -> skinning encoding for a Blend buffer without a format.
     unformatted_blend: MappingProxyType = MappingProxyType({})
@@ -196,10 +199,10 @@ def _parse_texture_checks(value, source):
     return MappingProxyType(checks)
 
 
-def _parse_helpers(value, source):
+def _parse_helpers(value, source, field="texture_helper_sections"):
     if not isinstance(value, list) or not all(
             isinstance(name, str) and name and name == name.lower() for name in value):
-        _fail(source, "vocabulary.texture_helper_sections",
+        _fail(source, f"vocabulary.{field}",
               "must be a list of lowercase section names")
     return frozenset(value)
 
@@ -309,6 +312,8 @@ def parse_format(data, source="<format>", expected_id=None):
         texture_api_evidence=texture_api_evidence,
         texture_check_sections=_parse_texture_checks(
             vocabulary.get("texture_check_sections", {}), source),
+        skeleton_pixel_helpers=_parse_helpers(vocabulary.get("skeleton_pixel_helpers", []), source, "skeleton_pixel_helpers"),
+        skin_pass_helpers=_parse_helpers(vocabulary.get("skin_pass_helpers", []), source, "skin_pass_helpers"),
         texture_helper_sections=_parse_helpers(
             vocabulary.get("texture_helper_sections", []), source),
         bone_offset_variable=_parse_variable(vocabulary, "bone_offset_variable", source),
@@ -486,10 +491,20 @@ def texture_check_sections():
     return _memo("texture_check_sections", build)
 
 
+def skeleton_pixel_helpers():
+    return _memo("skeleton_pixel_helpers", lambda: frozenset().union(
+        *(fmt.skeleton_pixel_helpers for fmt in format_profiles())))
+
+
+def skin_pass_helpers():
+    return _memo("skin_pass_helpers", lambda: frozenset().union(
+        *(fmt.skin_pass_helpers for fmt in format_profiles())))
+
+
 def texture_helper_sections():
     """Return the section names that only bind textures."""
     return _memo("texture_helper_sections", lambda: frozenset().union(
-        *(fmt.texture_helper_sections for fmt in format_profiles())))
+        skeleton_pixel_helpers(), *(fmt.texture_helper_sections for fmt in format_profiles())))
 
 
 def bone_offset_variables():

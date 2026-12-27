@@ -10,7 +10,9 @@ import re
 
 from ..geometry.skinning import normalize_skinning_source_file
 from .skeleton_programs import _commands
-from .binding_history_palette import safe_call_sections, texture_helpers
+from ..games.formats import skin_pass_helpers
+from .binding_history_palette import blend_checker, candidate_sections, safe_call_sections, texture_helpers
+
 
 class _Helpers(frozenset):
     """Stock pixel helpers, including every entry point of the stock TexFx library.
@@ -27,21 +29,12 @@ class _Helpers(frozenset):
 # and GIMI texture binding only touch pixel-shader state.
 def _helpers():
     """Build GIMI's helper set at call time so format vocabulary overrides apply."""
-    return _Helpers({*texture_helpers(), r"commandlist\global\orfix\orfix",
-                     r"commandlist\global\orfix\nnfix", r"commandlist\gimi\settextures"})
+    return _Helpers(texture_helpers() | skin_pass_helpers())
+
+
 # Multi-variant mods take the vertex count from a variable; the pass is the same.
 _SKIN_DRAW = re.compile(r"draw = (?:\d+|\$[\w\\.]+) ?, ?0$")
 _BLEND_SLOT = 1
-
-
-def _candidate_sections(section_info):
-    for name, info in section_info.items():
-        if not name.casefold().startswith("textureoverride") or info["draws"] or info["drawindexed_auto"]:
-            continue
-        match = info.get("geometry_match_at_end")
-        history = info.get("vertex_binding_history", ())
-        if match and match.hash and any(item["slot"] == _BLEND_SLOT for item in history):
-            yield name.casefold(), match.hash, history
 
 
 def _closure_texts(commands, name):
@@ -60,27 +53,18 @@ def _closure_texts(commands, name):
     return texts
 
 
-def skin_pass_palette_sources(sections, resources, section_info):
+def skin_pass_palette_sources(sections, resources, section_info, *, normalized=None):
     """Retain native input hashes for file-backed, unremapped skinning-pass vb1 streams.
 
     Returns ``(blend_hashes, safe_sections)``: native hashes per Blend file and
     the lowercase sections whose call closure cannot rebind vertex state.
     """
-    candidates = list(_candidate_sections(section_info))
-    commands = _commands(sections) if candidates else {}
+    candidates = list(candidate_sections(section_info, _BLEND_SLOT))
+    commands = (normalized() if normalized else _commands(sections)) if candidates else {}
     if not commands:
         return {}, set()
     safe_sections = safe_call_sections(commands, _helpers())
-    # Any assignment to, or non-vb1 use of, a Blend resource can write through
-    # the immutable file binding.
-    written, referenced = set(), set()
-    for rows in commands.values():
-        for _, text in rows:
-            left, sep, right = text.partition("=")
-            if sep:
-                written.add(left.strip())
-                if left.strip() != f"vb{_BLEND_SLOT}":
-                    referenced.update(right.split())
+    eligible = blend_checker(commands, resources, _BLEND_SLOT)
     hashes = {}
     for name, native_hash, history in candidates:
         if name not in safe_sections:
@@ -93,12 +77,8 @@ def skin_pass_palette_sources(sections, resources, section_info):
         if None in blends:
             continue
         for blend in blends:
-            resource = resources.get_ci(blend)
-            blend_file = normalize_skinning_source_file(resource.get("filename"))
-            types = [text for _, text in commands.get(blend.casefold(), ()) if text.startswith("type = ")]
-            key = blend.casefold()
-            if (not blend_file or resource.get("stride") != 32 or types not in ([], ["type = buffer"])
-                    or key in written or key in referenced):
+            blend_file, resource = eligible(blend)
+            if not blend_file or resource.get("stride") != 32:
                 continue
             hashes.setdefault(blend_file, set()).add(native_hash)
     return {file: tuple(sorted(values)) for file, values in hashes.items()}, safe_sections
