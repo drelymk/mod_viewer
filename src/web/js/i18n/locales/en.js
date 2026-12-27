@@ -1,8 +1,4 @@
 export default {
-  'render.shadowBrightness': 'Shadow brightness',
-  'render.shadowSoftness': 'Shadow softness',
-  'render.lightCoverage': 'Light coverage',
-  'render.rimStrength': 'Rim strength',
   'settings.autoLoad': 'Auto load',
   'settings.autoLoadDescription':
     'After a model finishes loading, expand and load these Weight/Rig sections automatically. Animation also plays the default clip.',
@@ -275,6 +271,10 @@ export default {
   'render.highlightCompression': 'Highlight compression',
   'render.studioShading': 'Studio shading',
   'render.selfShadow': 'Self-shadow strength',
+  'render.shadowBrightness': 'Shadow brightness',
+  'render.shadowSoftness': 'Shadow softness',
+  'render.lightCoverage': 'Light coverage',
+  'render.rimStrength': 'Rim strength',
   'render.emissionBloom': 'Emission bloom: {state}',
   'render.bloomUnavailable': 'Emission bloom unavailable: no GlowMap detected',
   'render.glossy': 'Glossy materials: {level}%',

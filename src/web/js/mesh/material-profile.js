@@ -617,11 +617,9 @@ function faceIrradiance(state, lightData, factor) {
   // both mirrors, including at the vertical pole where azimuth is undefined.
   const field = binding.textureNode.r.add(binding.textureNode.a).mul(0.5);
   const angle = TSL.atan(abs(light.x).max(0.0001), light.z).div(Math.PI);
-  const threshold = smoothstep(0.23, 0.77, angle).sub(coverageOffset());
-  const width = lighting.shadowSoftness.mul(0.1).max(0.001);
-  const shadow = smoothstep(threshold.sub(width), threshold.add(width), field.mul(0.8).add(0.1));
-  const frontWidth = lighting.shadowSoftness.mul(0.3).max(0.001);
-  const front = smoothstep(frontWidth.negate(), frontWidth, light.z.add(coverageOffset()));
+  const threshold = smoothstep(0.23, 0.77, angle);
+  const shadow = lightBand(field.mul(0.8).add(0.1), threshold, float(0.1));
+  const front = lightBand(light.z, float(0), float(0.3));
   const band = mix(front, shadow, smoothstep(0.05, 0.6, abs(light.x)));
   // Shape the key alone. Ambient light, environment color and accents
   // stay in the same lighting space as the adjacent skin.
@@ -694,18 +692,22 @@ function coverageOffset() {
   return lighting.lightCoverage.sub(1).mul(0.25);
 }
 
+function lightBand(value, threshold, halfWidth) {
+  const width = halfWidth.mul(lighting.shadowSoftness).max(0.001);
+  return smoothstep(threshold.sub(width), threshold.add(width), value.add(coverageOffset()));
+}
+
 function shadowStrength() {
   return lighting.selfShadow.mul(float(2).sub(lighting.shadowBrightness)).clamp(0, 1);
 }
 
 function wrappedDiffuse(direction) {
   const wrap = lighting.diffuseWrap;
-  const facing = normalView.dot(direction).add(wrap).div(wrap.add(1)).clamp(0, 1);
-  const shifted = facing.add(coverageOffset()).clamp(0, 1);
-  const width = lighting.shadowSoftness.mul(0.3).max(0.001);
+  // Shift before clamping so extra coverage does not lift the entire unlit side.
+  const facing = normalView.dot(direction).add(wrap).div(wrap.add(1));
   const response = mix(
-    shifted,
-    smoothstep(float(0.48).sub(width), float(0.48).add(width), shifted),
+    facing.add(coverageOffset()).clamp(0, 1),
+    lightBand(facing, float(0.48), float(0.3)),
     lighting.studioShading,
   );
   return mix(diffuseShade(0.08, vec3(0.06, 0.08, 0.13)), vec3(1), response);
@@ -720,10 +722,9 @@ function characterLight({ lightNode, lightColor }) {
 function hairDiffuse(state, direction, wrapped) {
   const { bindings, packed, profile } = state;
   const mask = bindings.light_map.enabledNode.select(packed.visibility, float(0.5));
-  const boundary = normalView.dot(direction).mul(0.5).add(0.5).add(mask.sub(0.5).mul(0.5)).add(coverageOffset());
-  const width = fwidth(boundary).mul(packed.hair).clamp(0.065, 0.2).mul(lighting.shadowSoftness).max(0.001);
-  const threshold = float(profile.hair_shadow_threshold);
-  const band = smoothstep(threshold.sub(width), threshold.add(width), boundary);
+  const boundary = normalView.dot(direction).mul(0.5).add(0.5).add(mask.sub(0.5).mul(0.5));
+  const width = fwidth(boundary).mul(packed.hair).clamp(0.065, 0.2);
+  const band = lightBand(boundary, float(profile.hair_shadow_threshold), width);
   const shade = diffuseShade(0.204, vec3(0.17, 0.204, 0.29));
   return mix(wrapped, mix(shade, vec3(1.42), band), packed.hair.mul(0.272));
 }

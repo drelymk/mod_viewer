@@ -1,8 +1,4 @@
 export default {
-  'render.shadowBrightness': '影の明るさ',
-  'render.shadowSoftness': '影の柔らかさ',
-  'render.lightCoverage': '光の範囲',
-  'render.rimStrength': 'リムライトの強さ',
   'settings.autoLoad': '自動読み込み',
   'settings.autoLoadDescription':
     'モデルの読み込みが完了すると、ウェイト/リグタブのこれらのセクションを自動的に展開して読み込みます。アニメーションは既定のクリップも再生します。',
@@ -287,6 +283,10 @@ export default {
   'render.highlightCompression': 'ハイライトの圧縮',
   'render.studioShading': 'スタジオシェーディング',
   'render.selfShadow': 'セルフシャドウの強さ',
+  'render.shadowBrightness': '影の明るさ',
+  'render.shadowSoftness': '影の柔らかさ',
+  'render.lightCoverage': '光の範囲',
+  'render.rimStrength': 'リムライトの強さ',
   'render.emissionBloom': '発光ブルーム：{state}',
   'render.bloomUnavailable': '発光ブルームを利用できません：GlowMapがありません',
   'render.glossy': '光沢マテリアル：{level}%',

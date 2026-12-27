@@ -1,8 +1,4 @@
 export default {
-  'render.shadowBrightness': 'Brillo de sombras',
-  'render.shadowSoftness': 'Suavidad de sombras',
-  'render.lightCoverage': 'Cobertura de luz',
-  'render.rimStrength': 'Intensidad de luz de contorno',
   'settings.autoLoad': 'Carga automática',
   'settings.autoLoadDescription':
     'Cuando termina de cargarse un modelo, expande y carga automáticamente estas secciones de Peso/Rig. Animación también reproduce el clip predeterminado.',
@@ -290,6 +286,10 @@ export default {
   'render.highlightCompression': 'Compresión de brillos',
   'render.studioShading': 'Sombreado de estudio',
   'render.selfShadow': 'Sombras propias',
+  'render.shadowBrightness': 'Brillo de sombras',
+  'render.shadowSoftness': 'Suavidad de sombras',
+  'render.lightCoverage': 'Cobertura de luz',
+  'render.rimStrength': 'Intensidad de luz de contorno',
   'render.emissionBloom': 'Bloom de emisión: {state}',
   'render.bloomUnavailable': 'Bloom de emisión no disponible: no se detectó GlowMap',
   'render.glossy': 'Materiales brillantes: {level}%',

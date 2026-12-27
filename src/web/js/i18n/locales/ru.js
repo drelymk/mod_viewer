@@ -1,8 +1,4 @@
 export default {
-  'render.shadowBrightness': 'Яркость теней',
-  'render.shadowSoftness': 'Мягкость теней',
-  'render.lightCoverage': 'Область освещения',
-  'render.rimStrength': 'Сила контрового света',
   'settings.autoLoad': 'Автозагрузка',
   'settings.autoLoadDescription':
     'После загрузки модели автоматически разворачивать и загружать эти разделы вкладки «Вес/Риг». Анимация также воспроизводит клип по умолчанию.',
@@ -288,6 +284,10 @@ export default {
   'render.highlightCompression': 'Сжатие бликов',
   'render.studioShading': 'Студийное затенение',
   'render.selfShadow': 'Сила собственных теней',
+  'render.shadowBrightness': 'Яркость теней',
+  'render.shadowSoftness': 'Мягкость теней',
+  'render.lightCoverage': 'Область освещения',
+  'render.rimStrength': 'Сила контрового света',
   'render.emissionBloom': 'Свечение эмиссии: {state}',
   'render.bloomUnavailable': 'Свечение эмиссии недоступно: GlowMap не найден',
   'render.glossy': 'Глянцевые материалы: {level}%',
