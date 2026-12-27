@@ -1,4 +1,8 @@
 export default {
+  'render.shadowBrightness': '그림자 밝기',
+  'render.shadowSoftness': '그림자 부드러움',
+  'render.lightCoverage': '빛의 범위',
+  'render.rimStrength': '림 조명 강도',
   'settings.autoLoad': '자동 로드',
   'settings.autoLoadDescription':
     '모델 로드가 끝나면 웨이트/리그 탭의 이 섹션들을 자동으로 펼쳐 로드합니다. 애니메이션은 기본 클립도 재생합니다.',

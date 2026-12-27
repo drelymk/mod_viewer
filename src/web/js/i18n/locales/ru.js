@@ -1,4 +1,8 @@
 export default {
+  'render.shadowBrightness': 'Яркость теней',
+  'render.shadowSoftness': 'Мягкость теней',
+  'render.lightCoverage': 'Область освещения',
+  'render.rimStrength': 'Сила контрового света',
   'settings.autoLoad': 'Автозагрузка',
   'settings.autoLoadDescription':
     'После загрузки модели автоматически разворачивать и загружать эти разделы вкладки «Вес/Риг». Анимация также воспроизводит клип по умолчанию.',

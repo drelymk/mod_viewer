@@ -1,4 +1,8 @@
 export default {
+  'render.shadowBrightness': '阴影亮度',
+  'render.shadowSoftness': '阴影柔和度',
+  'render.lightCoverage': '光照范围',
+  'render.rimStrength': '边缘光强度',
   'settings.autoLoad': '自动加载',
   'settings.autoLoadDescription': '模型加载完成后，自动展开并加载权重/骨架标签页中的这些部分。动画还会播放默认剪辑。',
   'settings.autoLoadWeight': '权重',

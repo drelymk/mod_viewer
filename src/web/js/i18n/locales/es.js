@@ -1,4 +1,8 @@
 export default {
+  'render.shadowBrightness': 'Brillo de sombras',
+  'render.shadowSoftness': 'Suavidad de sombras',
+  'render.lightCoverage': 'Cobertura de luz',
+  'render.rimStrength': 'Intensidad de luz de contorno',
   'settings.autoLoad': 'Carga automática',
   'settings.autoLoadDescription':
     'Cuando termina de cargarse un modelo, expande y carga automáticamente estas secciones de Peso/Rig. Animación también reproduce el clip predeterminado.',

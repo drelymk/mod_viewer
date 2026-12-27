@@ -1,4 +1,8 @@
 export default {
+  'render.shadowBrightness': 'Shadow brightness',
+  'render.shadowSoftness': 'Shadow softness',
+  'render.lightCoverage': 'Light coverage',
+  'render.rimStrength': 'Rim strength',
   'settings.autoLoad': 'Auto load',
   'settings.autoLoadDescription':
     'After a model finishes loading, expand and load these Weight/Rig sections automatically. Animation also plays the default clip.',

@@ -7,6 +7,10 @@
   component names or filenames never activate specialized semantics.
 - Character lighting is viewer-wide. Share uniforms across current and future
   materials. Keep defaults and slider limits in `mesh/character-lighting.js`.
+  Shadow brightness scales diffuse shadow tones and reduces cast shadow strength as
+  it rises. Softness widens transitions, light coverage shifts the lit boundary,
+  and rim strength scales the environment rim.
+  Their neutral values preserve the existing material response.
   Warmth affects diffuse lighting only. Zero Studio shading restores the original
   lighting. Studio shading varies roughness by reliable or overridden kind (part of
   sharing), existing metalness and Glossy. Reuse the key shadow for indirect

@@ -1,4 +1,8 @@
 export default {
+  'render.shadowBrightness': '影の明るさ',
+  'render.shadowSoftness': '影の柔らかさ',
+  'render.lightCoverage': '光の範囲',
+  'render.rimStrength': 'リムライトの強さ',
   'settings.autoLoad': '自動読み込み',
   'settings.autoLoadDescription':
     'モデルの読み込みが完了すると、ウェイト/リグタブのこれらのセクションを自動的に展開して読み込みます。アニメーションは既定のクリップも再生します。',
