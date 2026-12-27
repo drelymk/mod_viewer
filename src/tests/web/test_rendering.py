@@ -893,6 +893,13 @@ def test_character_fill_tracks_camera_and_tints_shaded_normals(module_page):
         key.position.set(1,0,0); scene.add(key);
         setCharacterLighting('diffuseWrap',0);
         const grazing = await sample(0);
+        setCharacterLighting('lightCoverage',200);
+        const extended = await sample(0);
+        key.position.set(0,1,0);
+        const back = await sample(0);
+        setCharacterLighting('lightCoverage',100);
+        const backDefault = await sample(0);
+        key.position.set(1,0,0);
         setCharacterLighting('diffuseWrap',100);
         const wrapped = await sample(0);
         scene.remove(key);
@@ -905,7 +912,7 @@ def test_character_fill_tracks_camera_and_tints_shaded_normals(module_page):
           const original = await sample(Math.PI);
           setCharacterLighting('studioShading',100);
           const full = await sample(Math.PI);
-          return {shade,fill,warm,before,after,fixed,rolled,neutral,dim,restored,grazing,wrapped,studio,original,full};
+          return {shade,fill,warm,before,after,fixed,rolled,neutral,dim,restored,grazing,extended,back,backDefault,wrapped,studio,original,full};
         } finally {
           M.disposeGameMaterial(color); color.dispose();
         }
@@ -925,6 +932,8 @@ def test_character_fill_tracks_camera_and_tints_shaded_normals(module_page):
     assert samples['fixed'] == samples['rolled']
     assert max(samples['neutral']) - min(samples['neutral']) <= 1
     assert min(samples['neutral']) > max(samples['dim']) + 50
+    assert samples['extended'][0] > samples['grazing'][0]
+    assert samples['back'] == samples['backDefault']
     assert samples['wrapped'][0] > samples['grazing'][0] + 20
     original, studio, full = samples['original'], samples['studio'], samples['full']
     assert original[0] + 8 < studio[0] < full[0] < 255, samples

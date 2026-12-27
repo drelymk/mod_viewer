@@ -10,6 +10,10 @@ export const lightingControls = {
   highlightCompression: { initial: 100, max: 200 },
   studioShading: { initial: 65, max: 100 },
   selfShadow: { initial: 62, max: 100 },
+  shadowBrightness: { initial: 100, max: 200 },
+  shadowSoftness: { initial: 100, max: 200 },
+  lightCoverage: { initial: 100, max: 200 },
+  rimStrength: { initial: 100, max: 200 },
 };
 
 export const lighting = Object.fromEntries(

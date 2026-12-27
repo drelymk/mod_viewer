@@ -20,6 +20,7 @@ CHOICES = {
 LIGHTING_LIMITS = {
     "ambientFill": 200, "cameraFill": 200, "warmth": 100, "shadowTint": 200,
     "diffuseWrap": 100, "highlightCompression": 200, "studioShading": 100, "selfShadow": 100,
+    "shadowBrightness": 200, "shadowSoftness": 200, "lightCoverage": 200, "rimStrength": 200,
 }
 RANGES = {**{key: (0, limit) for key, limit in LIGHTING_LIMITS.items()},
           "keyLightIntensity": (0, 1.5),

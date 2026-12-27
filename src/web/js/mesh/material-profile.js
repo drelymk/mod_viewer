@@ -593,6 +593,7 @@ function applyViewerRim(state, result) {
     .pow(state.rimPowerNode)
     .mul(state.rimStrengthNode)
     .mul(viewerRimScaleNode)
+    .mul(lighting.rimStrength)
     .mul(state.rimEnabledNode)
     .mul(mix(float(RIM_FLOOR), float(1), lit))
     .mul(mix(float(RIM_UNDER), float(1), upward))
@@ -617,14 +618,15 @@ function faceIrradiance(state, lightData, factor) {
   const field = binding.textureNode.r.add(binding.textureNode.a).mul(0.5);
   const angle = TSL.atan(abs(light.x).max(0.0001), light.z).div(Math.PI);
   const threshold = smoothstep(0.23, 0.77, angle);
-  const shadow = smoothstep(threshold.sub(0.1), threshold.add(0.1), field.mul(0.8).add(0.1));
-  const band = mix(smoothstep(-0.3, 0.3, light.z), shadow, smoothstep(0.05, 0.6, abs(light.x)));
+  const shadow = lightBand(field.mul(0.8).add(0.1), threshold, float(0.1));
+  const front = lightBand(light.z, float(0), float(0.3));
+  const band = mix(front, shadow, smoothstep(0.05, 0.6, abs(light.x)));
   // Shape the key alone. Ambient light, environment color and accents
   // stay in the same lighting space as the adjacent skin.
   const key = lightNode.baseColorNode
-    ? mix(lightNode.baseColorNode, lightColor, lighting.selfShadow.mul(0.35 / 0.62))
+    ? mix(lightNode.baseColorNode, lightColor, shadowStrength().mul(0.35 / 0.62))
     : lightColor;
-  const authored = key.mul(mix(tintedShade(0.25, vec3(0.28, 0.23, 0.25)), vec3(1.0), band));
+  const authored = key.mul(mix(diffuseShade(0.25, vec3(0.28, 0.23, 0.25)), vec3(1.0), band));
   const active = binding.enabledNode.and(state.bindings.diffuse.enabledNode);
   const ordinary = characterLight(lightData).mul(factor);
   return active.select(mix(ordinary, authored, 0.84), ordinary);
@@ -682,17 +684,38 @@ function tintedShade(neutral, tint) {
   return mix(vec3(neutral), tint, lighting.shadowTint);
 }
 
+function diffuseShade(neutral, tint) {
+  return tintedShade(neutral, tint).mul(lighting.shadowBrightness);
+}
+
+function coverageOffset() {
+  return lighting.lightCoverage.sub(1).mul(0.25);
+}
+
+function lightBand(value, threshold, halfWidth) {
+  const width = halfWidth.mul(lighting.shadowSoftness).max(0.001);
+  return smoothstep(threshold.sub(width), threshold.add(width), value.add(coverageOffset()));
+}
+
+function shadowStrength() {
+  return lighting.selfShadow.mul(float(2).sub(lighting.shadowBrightness)).clamp(0, 1);
+}
+
 function wrappedDiffuse(direction) {
   const wrap = lighting.diffuseWrap;
-  const facing = normalView.dot(direction).add(wrap).div(wrap.add(1)).clamp(0, 1);
-  // Broaden the key-lit band while keeping a soft transition into shadow.
-  const response = mix(facing, smoothstep(0.18, 0.78, facing), lighting.studioShading);
-  return mix(tintedShade(0.08, vec3(0.06, 0.08, 0.13)), vec3(1), response);
+  // Shift before clamping so extra coverage does not lift the entire unlit side.
+  const facing = normalView.dot(direction).add(wrap).div(wrap.add(1));
+  const response = mix(
+    facing.add(coverageOffset()).clamp(0, 1),
+    lightBand(facing, float(0.48), float(0.3)),
+    lighting.studioShading,
+  );
+  return mix(diffuseShade(0.08, vec3(0.06, 0.08, 0.13)), vec3(1), response);
 }
 
 function characterLight({ lightNode, lightColor }) {
   // Leave the floor's shadow map and specular visibility alone.
-  return lightNode.baseColorNode ? mix(lightNode.baseColorNode, lightColor, lighting.selfShadow) : lightColor;
+  return lightNode.baseColorNode ? mix(lightNode.baseColorNode, lightColor, shadowStrength()) : lightColor;
 }
 
 // Verified hair retains the painted strand band even in ordinary lighting.
@@ -701,9 +724,8 @@ function hairDiffuse(state, direction, wrapped) {
   const mask = bindings.light_map.enabledNode.select(packed.visibility, float(0.5));
   const boundary = normalView.dot(direction).mul(0.5).add(0.5).add(mask.sub(0.5).mul(0.5));
   const width = fwidth(boundary).mul(packed.hair).clamp(0.065, 0.2);
-  const threshold = float(profile.hair_shadow_threshold);
-  const band = smoothstep(threshold.sub(width), threshold.add(width), boundary);
-  const shade = tintedShade(0.204, vec3(0.17, 0.204, 0.29));
+  const band = lightBand(boundary, float(profile.hair_shadow_threshold), width);
+  const shade = diffuseShade(0.204, vec3(0.17, 0.204, 0.29));
   return mix(wrapped, mix(shade, vec3(1.42), band), packed.hair.mul(0.272));
 }
 
@@ -752,7 +774,7 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
     // Reuse the key's filtered shadow at overlaps. Reduce the softbox and
     // ambient together, fading the effect out with the key or self-shadows.
     if (key) {
-      const contact = key.blocked.mul(lighting.selfShadow).mul(lighting.studioShading).mul(0.12);
+      const contact = key.blocked.mul(shadowStrength()).mul(lighting.studioShading).mul(0.12);
       irradiance.mulAssign(contact.oneMinus());
     }
     super.indirect(builder);
