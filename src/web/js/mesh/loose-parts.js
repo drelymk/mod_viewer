@@ -1,3 +1,4 @@
+import { detachTextureUser } from './mesh-factory.js';
 // Transient viewer-side loose-part geometry for one semantic source mesh.
 
 import * as THREE from 'three/webgpu';
@@ -409,6 +410,7 @@ function disposeLoosePart(source, part) {
   selectionCleanup?.(part);
   detachOutline(part);
   source.remove(part);
+  detachTextureUser(part);
   part.geometry?.dispose?.();
 }
 

@@ -3,34 +3,6 @@
 
 import { t } from '../i18n/index.js';
 
-const TEXTURE_ROLES = Object.freeze([
-  ['diffuse', 'asset.texture.diffuse'],
-  ['normal_map', 'asset.texture.normal'],
-  ['normal_data', 'asset.texture.normalData'],
-  ['light_map', 'asset.texture.lightMap'],
-  ['material_map', 'asset.texture.materialMap'],
-]);
-
-const PROVENANCE_LABELS = Object.freeze({
-  mod_semantic: 'asset.provenance.mod',
-  mod_slot_semantic: 'asset.provenance.modSlot',
-  mod_slot_legacy: 'asset.provenance.legacySlot',
-  mod_texture_hash: 'asset.provenance.modHash',
-  asset_original_fallback: 'asset.provenance.fallback',
-  unresolved: 'asset.provenance.unresolved',
-});
-const TEXTURE_ROLE_SOURCE_LABELS = Object.freeze({
-  mod_slot_mapping: 'asset.source.modSlot',
-  legacy_slot_mapping: 'asset.source.legacySlot',
-  dds_analysis: 'asset.source.dds',
-});
-const TEXTURE_ROLE_LABELS = Object.freeze({
-  diffuse: 'asset.texture.diffuse',
-  normal_map: 'asset.texture.normal',
-  light_map: 'asset.texture.lightMap',
-  material_map: 'asset.texture.materialMap',
-});
-
 const MATCH_LABELS = Object.freeze({
   unavailable: 'asset.status.unavailable',
   ambiguous: 'asset.status.ambiguous',
@@ -106,23 +78,6 @@ export function bindingMatchKind(binding) {
   return 'partial';
 }
 
-export function componentMatchLabel(binding) {
-  const normalized = normalizedBinding(binding);
-  if (!normalized) return label(MATCH_LABELS.unavailable);
-  if (normalized.componentStatus === 'exact') return label(MATCH_LABELS.exact);
-  if (normalized.componentStatus === 'ambiguous') return label(MATCH_LABELS.ambiguous);
-  if (normalized.componentStatus === 'not_found') return label(MATCH_LABELS.not_found);
-  return label(MATCH_LABELS.unknown);
-}
-
-export function rangeMatchLabel(binding) {
-  const normalized = normalizedBinding(binding);
-  if (!normalized) return label(MATCH_LABELS.unavailable);
-  if (normalized.rangeStatus === 'exact') return label(MATCH_LABELS.exact);
-  if (normalized.rangeStatus === 'ambiguous') return label(MATCH_LABELS.ambiguous);
-  return label(MATCH_LABELS.unknown);
-}
-
 export function assetDetailLabel(binding) {
   const normalized = normalizedBinding(binding);
   if (!normalized || !normalized.asset) return '';
@@ -130,14 +85,6 @@ export function assetDetailLabel(binding) {
   const component = displayComponent ? ` · ${displayComponent}` : '';
   const object = normalized.classification ? ` ${normalized.classification}` : '';
   return `${normalized.asset}${component}${object}`;
-}
-
-export function assetSecondaryLabel(binding) {
-  const detail = assetDetailLabel(binding);
-  if (!detail) return '';
-  return label('asset.label', {
-    value: detail,
-  });
 }
 
 function identityOf(binding) {
@@ -191,37 +138,6 @@ export function summarizeAssetBindings(entries = [], resolution = null) {
     indexUnavailable,
     ...counts,
   };
-}
-
-export function textureProvenance(value) {
-  const raw = value?.texture_resolution || value || {};
-  return Object.fromEntries(
-    TEXTURE_ROLES.map(([role]) => [role, label(PROVENANCE_LABELS[raw[role]] || PROVENANCE_LABELS.unresolved)]),
-  );
-}
-
-export function textureRoleLabels() {
-  return TEXTURE_ROLES.map(([role, key]) => [role, label(key)]);
-}
-
-export function textureRoleLabel(role) {
-  return label(TEXTURE_ROLE_LABELS[role] || MATCH_LABELS.unknown);
-}
-
-export function textureRoleSourceLabel(source) {
-  return label(TEXTURE_ROLE_SOURCE_LABELS[source] || PROVENANCE_LABELS[source] || MATCH_LABELS.unknown);
-}
-
-export function provenanceLabel(value) {
-  return label(PROVENANCE_LABELS[value] || PROVENANCE_LABELS.unresolved);
-}
-
-export function assetResolutionLabel(summary) {
-  if (!summary || summary.index_status === 'not_configured') return '';
-  if (summary.index_status === 'unavailable') return label('asset.indexUnavailable');
-  const total = Number(summary.total_draws) || 0;
-  const exact = Number(summary.exact_draws) || 0;
-  return label('asset.drawsExact', { exact, total });
 }
 
 export function assetSummaryLabel(summary) {

@@ -1,5 +1,7 @@
 # Parsing, execution order and identity
 
+## Variables, provenance and guards
+
 - `canonical_var_names()` governs case-insensitive spelling in toggles, defaults,
   menu state and DNF; partial normalization can make gates fail open.
 - Preserve `SrcLine` provenance through `line_source()` and every merged draw's
@@ -16,6 +18,9 @@
   combination of them reaches execute nothing, guards narrow values inside their
   branch, and branches join. Each root starts unknown; unscanned or recursive calls
   forget values, callee locals never leak, and viewer controls stay symbolic.
+
+## Draw discovery and resource copies
+
 - Draw discovery selects generic `pre`/`post` phases before handling bindings or
   draws. Plain CommandList calls follow the caller's phase; explicit phase calls
   and CustomShader calls run both phases. Keep authored draw/call ordinals.
@@ -31,6 +36,9 @@
   With the `compute_copy_skin` handler, a draw rendering such a `Y` without its own
   Blend is skinned by the dispatch's one file-backed 32-byte `cs-t2` Blend; several
   distinct Blends writing `Y` prove nothing.
+
+## Shape keys and compute writes
+
 - At the external WWMIv1 ShapeKeyApplier dispatch, the bound cs-t6 supplies
   rest positions for the referenced cs-u6 output. The shader unbinds cs-u6.
   Follow subsequent copies in execution order, require one proven base and
@@ -44,6 +52,9 @@
   stages are also exact reference kernels with sole writers and a static component table,
   and each hash's Blend pass (`DRAW_TYPE == 1`) alone writes the import input and table
   index; otherwise the draw keeps its geometry without a merged palette.
+
+## Index buffer resolution
+
 - A draw section that no name, hash or global pairing resolves takes a stream set only
   from data (`core.ini.stream_sets`): non-drawing overrides' file-backed Position and
   Texcoord (`vb1`; a non-Blend `vb2` only without one) grouped by exact vertex count,
@@ -60,6 +71,9 @@
   `filter_index = M` with one hash; `FIRST_INDEX`/`INDEX_COUNT ==` guards give its
   range. This refines only the per-draw identity; the section's own hash keeps
   feeding stream, palette and merged-layout proofs. Ambiguity keeps the section hash.
+
+## External runs and root scope
+
 - An external `run` (defined in no parsed INI) draws only through `core.ini.helper_draws`:
   exactly three explicitly qualified `$\ns\name` variables of one namespace, written in
   authored order since the previous such call and each holding one known whole value,
@@ -108,6 +122,8 @@
 
 ## Simulated toggle discovery
 
+### Helpers and inherited bindings
+
 - Slot and mouse helpers use the key simulator's preview globals and inferred
   variant guards. When static action resolution fails, simulate the isolated
   click with the shared bounded loop detector. Require self-contained reads
@@ -118,6 +134,8 @@
   simulated cycle variables. When IB stems differ, corroborate the override
   family with both selected Position and Texcoord resources. Direct writes
   (including null) win. Reuse discovery outcomes within one INI.
+
+### XXMI simulation
 
 - `toggle_discovery: xxmi_simulation` (`core.ini.simulation`) presses each key in
   a simulated XXMI frame: firing draws (pre, post), `[Present]` pre, the key, then
@@ -141,6 +159,9 @@
   stray `endif`, undeclared reads fail to parse, `sscanf` values, last list entry
   repeats). Draw variables are conditions enclosing a draw/geometry/texture
   command in firing draws.
+
+### Cycle proof and performance
+
 - A toggle is a proven loop of at least two draw-variable tuples; single-preset
   keys only set fixed values and are dropped; anything undecided (UNKNOWN draw
   value, hold/toggle type, budget, other INI's state) keeps the static entry; a
@@ -155,6 +176,8 @@
 
 ## Texture bindings and slots
 
+### Hash probes and draw bindings
+
 - Unique hash-only variable probes run synchronously at pre checks against the
   current binding. Defer pruning branches on probe outputs until slot replay.
   Ambiguous hashes never select a probe.
@@ -168,6 +191,9 @@
   INIs keep compatibility; unused helpers never create a checking scope. An unknown
   native slot may match Asset hashes; an explicitly assigned resource without a
   verified hash cannot activate unrelated replacements.
+
+### Named slots and snapshots
+
 - A named slot `ps-t[FilterName]` binds by a declared `[Filter...]` section, not a slot
   number. Only a declared section whose name ends in a role marker (`Diffuse`,
   `NormalMap`, `LightMap`, `MaterialMap`) assigns that role, at legacy-slot
@@ -179,6 +205,9 @@
 - XXMI `run = SnapshotInitialTextures`/`RestoreInitialTextures` are built-ins that
   only save/restore `ps-t` bindings: pixel-only for skeleton/palette proofs, and
   they never forget tracked variables. Other unknown calls keep their old meaning.
+
+### Effect slots and ordered writes
+
 - `ps-t69` is the documented effects-mask slot of an external post-pass library (`core.ini.effects_mask`).
   A file-backed bind there becomes the draw's `opacity_map` only when an unparsed `CommandList`/`CustomShader`
   call ran after the latest write to the slot on every path to the draw: from its own or an enclosing

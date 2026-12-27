@@ -8,7 +8,7 @@ from app.assets import animation_keys
 from app.assets.animations import compact_clip, read_clip
 from core.games.registry import extraction_profile
 from . import animator_sequences, unity_animation, unity_index, zzz_index, zzz_layers, unity_morphs, unity_props, zzz_opacity, zzz_runtime, zzz_siblings
-from .pipeline import MAX_LIBRARY_BYTES, manifest_props, report_props, clip_id, document, preserve_library, reusable_clip_key, write_document
+from .pipeline import ClipWriter, check_library, manifest_props, report_props, document, preserve_library,  write_document
 from .runtime import ExtractionCancelled, check_cancelled, clear_samples
 from .unity_native import capture
 from .unity_rig import adopt_rig, family, mesh_name_hint, verify_candidates
@@ -127,15 +127,6 @@ def _sequences(controllers, pair_states):
     return result
 
 
-def _discard_clip(library, entries, existing, source):
-    """Remove a clip an earlier extraction wrote (owned by ``source``) that this one now rejects."""
-    for key in [key for key, metadata in existing.items() if metadata.get("source") == source]:
-        entry, metadata = entries.pop(key), existing.pop(key)
-        for name in (entry["file"], metadata["data_file"]):
-            if not any(name in (other["file"], existing[other_key]["data_file"]) for other_key, other in entries.items()):
-                (library / name).unlink(missing_ok=True)
-
-
 def _convert_job(client, job, rig, avatar, morphs, companions=(), skinned=frozenset()):
     """Convert one body clip row with its skin-layer clip row and sibling outfit clips.
 
@@ -231,12 +222,13 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     validated_morphs = set()
     entries = preserve_library(asset, library, rig, previous, validated_morphs=validated_morphs)
     existing = {key: document(library / entry["file"]) for key, entry in entries.items()}
+    writer = ClipWriter(library, entries, existing)
     facial = unity_morphs.prepare(chosen, captured, index)
     # An install keeps outdated block copies of a clip beside the patched one the game plays.
     outdated = zzz_index.outdated_copies(getattr(client, "root", None), [row for row in index if row["type"] == "AnimationClip"])
     rows = [row for row in index if row["type"] != "AnimationClip" or unity_index.identity(row) not in outdated]
     for source in sorted(outdated):
-        _discard_clip(library, entries, existing, source)
+        writer.discard(source)
     clips = [row for row in rows if row["type"] == "AnimationClip" and row["name"].startswith(chosen["family"] + "_Ani_")]
     if not clips or len(clips) > 4096:
         raise ValueError(f"No bounded character animation set was found for the verified {zzz_runtime.label()} Avatar.")
@@ -282,18 +274,14 @@ def build(client, root, record, output, query, progress, cancel, index=None):
             continue
         if skinned.isdisjoint(keyed):
             skipped.append(dict(source=source, name=name, reason="The clip moves no bone the model's meshes use."))
-            _discard_clip(library, entries, existing, source)
+            writer.discard(source)
             continue
         digest = hashlib.sha256(binary).hexdigest()
         duplicate = name, digest
         if duplicate in seen:
             value = seen[duplicate]
         else:
-            key = reusable_clip_key(entries, existing, source, name, {digest})
-            if key is None:
-                key = clip_id(name, source, set(entries))
-                if (library / (key + ".json")).exists() or (library / (key + ".bin")).exists():
-                    raise ValueError("Extracted clips conflict with preserved user files.")
+            key = writer.key(source, name, {digest})
             # Bones no track writes hold their rest row; store them once instead of in every frame.
             compact = compact_clip(binary, frames, len(rig["bones"]), keyed)
             if compact is not None:
@@ -314,17 +302,11 @@ def build(client, root, record, output, query, progress, cancel, index=None):
                 metadata["blend_shape_clamp"] = morph["clamp"]
             if root_motion:
                 metadata["root_motion"] = root_motion
-            (library / (key + ".bin")).write_bytes(binary)
-            write_document(library / (key + ".json"), metadata, 1024 * 1024)
-            entry = dict(id=key, name=name[:128], file=key + ".json", duration=duration)
-            read_clip(str(library), entry, rig, validated_morphs=validated_morphs)
-            entries[key], existing[key] = entry, metadata
+            writer.write(key, name, duration, binary, metadata, rig, validated_morphs)
             value = seen[duplicate] = (key, duration)
             provenance.append(dict(id=key, source=source, omitted_non_transform_channels=unsupported,
                                    facial_glb=metadata.get("morphs", {}).get("file")))
             imported += 1
-            if len(entries) > 1024 or sum(file.stat().st_size for file in library.rglob("*") if file.is_file()) > MAX_LIBRARY_BYTES:
-                raise ValueError("The extracted animation library exceeds its size limit.")
         for row in (job["body"], skin):
             if row is None:
                 continue
@@ -356,6 +338,7 @@ def build(client, root, record, output, query, progress, cancel, index=None):
     if props:
         manifest["props"] = manifest_props(props)
     write_document(library / "manifest.json", manifest, 1024 * 1024)
+    check_library(library)
     write_document(output / "Rig.json", {key: value for key, value in rig.items() if key != "id"}, 2 * 1024 * 1024)
     report = dict(format="mod-viewer-rig-extraction", version=1, game=zzz_runtime.EXTRACTION, skeleton_id=rig["id"], skeleton=chosen["source"],
                   meshes=chosen["meshes"], proven_components=len(chosen["matched"]), unmatched_components=len(captured) - len(chosen["matched"]),

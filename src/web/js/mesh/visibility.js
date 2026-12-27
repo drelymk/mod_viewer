@@ -24,6 +24,7 @@ export {
   variablesFromConditions,
   removeAssetFillMeshes,
   removeMesh,
+  removeMeshes,
   setManualTexOverride,
   updateMeshSemantics,
 } from './mesh-state.js';

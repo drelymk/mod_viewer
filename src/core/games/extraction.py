@@ -29,6 +29,12 @@ _SCHEMAS = {
         ("opacity_scalar", "diffuse_parameter", "normal_parameter")),
 }
 ASSET_EXTRACTION_BACKENDS = frozenset(_SCHEMAS)
+_UNITY_BLOCKS = {
+    "gi": ("GenshinImpact_Data/StreamingAssets/AssetBundles/blocks", "GenshinImpact_Data/Persistent/AssetBundles/blocks"),
+    "zzz": ("ZenlessZoneZero_Data/StreamingAssets/Blocks", "ZenlessZoneZero_Data/Persistent/Blocks"),
+}
+
+
 _PATH_LISTS = {"block_dirs", "paks_candidates", "content_candidates", "archive_dirs", "player_roots", "body_folders"}
 
 
@@ -60,6 +66,8 @@ def parse_extraction_paths(asset, source):
             _fail(source, field, "duplicate path")
         if key == "block_dirs" and len(entries) != 2:
             _fail(source, field, "expected base and persistent block directories")
+        if key == "block_dirs" and tuple(entries) != _UNITY_BLOCKS[backend]:
+            _fail(source, field, "must match the native block mounts")
         # The native provider receives the content directory and opens these exact children.
         if key == "archive_dirs" and entries != ["Paks", "PatchPaks"]:
             _fail(source, field, "must match the native base and patch mounts")

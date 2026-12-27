@@ -2,6 +2,41 @@ using AnimeStudio;
 
 namespace ModViewer.ZzzExtract;
 
+// One lookup per bundle callback. The manager clears and reuses its file list.
+// Negative indices explicitly mark duplicate CAB names and PathIDs.
+internal sealed class BundleLookup
+{
+    private readonly Dictionary<string, int> cabs = new(StringComparer.Ordinal);
+    private readonly Dictionary<SerializedFile, int> ordinals = new();
+    private readonly Dictionary<SerializedFile, Dictionary<long, int>> objects = new();
+    private readonly IReadOnlyList<SerializedFile> files;
+
+    internal BundleLookup(IReadOnlyList<SerializedFile> files)
+    {
+        this.files = files;
+        for (int i = 0; i < files.Count; i++)
+        {
+            ordinals.TryAdd(files[i], i);
+            if (!cabs.TryAdd(files[i].fileName, i)) cabs[files[i].fileName] = -1;
+        }
+    }
+
+    internal int Ordinal(SerializedFile file) => ordinals[file];
+    internal SerializedFile? File(string cab) => cabs.TryGetValue(cab, out var i) && i >= 0 ? files[i] : null;
+
+    internal ObjectInfo? Find(SerializedFile file, long pathId)
+    {
+        if (!objects.TryGetValue(file, out var ids))
+        {
+            objects[file] = ids = new();
+            int index = 0;
+            foreach (var obj in file.m_Objects)
+                if (!ids.TryAdd(obj.m_PathID, index++)) ids[obj.m_PathID] = -1;
+        }
+        return ids.TryGetValue(pathId, out var i) && i >= 0 ? file.m_Objects[i] : null;
+    }
+}
+
 // Texture slots of uncaptured props (weapons). Pointers resolve only inside the loaded
 // bundle; external ones stay descriptors for the metadata index to locate.
 internal static class PropMaterials
@@ -12,30 +47,29 @@ internal static class PropMaterials
         return pointer.m_FileID == 0 ? owner.fileName : owner.m_Externals[pointer.m_FileID - 1].fileName;
     }
 
-    private static object Reference<T>(SerializedFile owner, PPtr<T> pointer, IReadOnlyList<SerializedFile> files)
+    private static object Reference<T>(SerializedFile owner, PPtr<T> pointer, BundleLookup lookup)
         where T : AnimeStudio.Object
     {
         string cab = Cab(owner, pointer);
-        var matches = files.Select((file, ordinal) => (file, ordinal)).Where(item => item.file.fileName == cab).ToArray();
-        if (matches.Length == 1)
-            return new { cab, path_id = pointer.m_PathID, file_ordinal = matches[0].ordinal, offset = matches[0].file.offset };
+        if (lookup.File(cab) is { } file)
+            return new { cab, path_id = pointer.m_PathID, file_ordinal = lookup.Ordinal(file), offset = file.offset };
         return new { cab, path_id = pointer.m_PathID };
     }
 
-    internal static object Renderer(Renderer renderer, IReadOnlyList<SerializedFile> files, Game game)
+    internal static object Renderer(Renderer renderer, BundleLookup lookup, Game game)
     {
         if (renderer.m_Materials.Count > 64) throw new InvalidDataException();
-        var visible = Visible(renderer, game, files, out var animator);
+        var visible = Visible(renderer, game, lookup, out var animator);
         return new
         {
             materials = renderer.m_Materials.Select(pointer =>
             {
-                var reference = Reference(renderer.assetsFile, pointer, files);
-                var file = files.Where(item => item.fileName == Cab(renderer.assetsFile, pointer)).ToArray();
-                if (pointer.m_PathID == 0 || file.Length != 1) return (object)new { pointer = reference };
-                var objects = file[0].m_Objects.Where(o => o.m_PathID == pointer.m_PathID).ToArray();
-                if (objects.Length != 1 || (ClassIDType)objects[0].classID != ClassIDType.Material) throw new InvalidDataException();
-                return Describe(new Material(new ObjectReader(file[0].reader, file[0], objects[0], game)), files, reference);
+                var reference = Reference(renderer.assetsFile, pointer, lookup);
+                var file = lookup.File(Cab(renderer.assetsFile, pointer));
+                if (pointer.m_PathID == 0 || file is null) return (object)new { pointer = reference };
+                var obj = lookup.Find(file, pointer.m_PathID);
+                if (obj is null || (ClassIDType)obj.classID != ClassIDType.Material) throw new InvalidDataException();
+                return Describe(new Material(new ObjectReader(file.reader, file, obj, game)), lookup, reference);
             }).ToArray(),
             visible,
             // The Animator the prefab's renderer belongs to: its GameObject name and controller.
@@ -46,16 +80,16 @@ internal static class PropMaterials
     // Whether the prefab draws the renderer by default: it is enabled and its GameObject and
     // every ancestor up to and including the Animator's are active. Null when the renderer or
     // a GameObject's serialized layout does not prove those flags (each must be consumed exactly).
-    private static bool? Visible(Renderer renderer, Game game, IReadOnlyList<SerializedFile> files, out object? animator)
+    private static bool? Visible(Renderer renderer, Game game, BundleLookup lookup, out object? animator)
     {
         animator = null;
         if (renderer.m_Enabled is not bool enabled) return null;
         var file = renderer.assetsFile;
         T? Read<T>(long pathId, ClassIDType kind, Func<ObjectReader, T> create) where T : class
         {
-            var objects = file.m_Objects.Where(o => o.m_PathID == pathId).ToArray();
-            if (pathId == 0 || objects.Length != 1 || (ClassIDType)objects[0].classID != kind) return null;
-            return create(new ObjectReader(file.reader, file, objects[0], game));
+            var obj = lookup.Find(file, pathId);
+            if (pathId == 0 || obj is null || (ClassIDType)obj.classID != kind) return null;
+            return create(new ObjectReader(file.reader, file, obj, game));
         }
         if (renderer.m_GameObject.m_FileID != 0) return null;
         long node = renderer.m_GameObject.m_PathID;
@@ -78,7 +112,7 @@ internal static class PropMaterials
             if (gameObject is null || flag is not bool nodeActive) return null;
             active &= nodeActive;
             var components = gameObject.m_Components.Where(p => p.m_FileID == 0)
-                .Select(p => file.m_Objects.FirstOrDefault(o => o.m_PathID == p.m_PathID)).ToArray();
+                .Select(p => lookup.Find(file, p.m_PathID)).ToArray();
             if (components.Length != gameObject.m_Components.Count || components.Any(o => o is null)) return null;
             // A legacy Animation component roots a prefab like an Animator does.
             var animators = components.Where(o => (ClassIDType)o!.classID is ClassIDType.Animator or ClassIDType.Animation).ToArray();
@@ -92,7 +126,7 @@ internal static class PropMaterials
                     {
                         var component = Read(animators[0]!.m_PathID, ClassIDType.Animator, reader => new Animator(reader));
                         if (component is not null)
-                            animator = new { name = gameObject.m_Name, controller = Reference(file, component.m_Controller, files) };
+                            animator = new { name = gameObject.m_Name, controller = Reference(file, component.m_Controller, lookup) };
                     }
                     catch (Exception error) when (error is InvalidDataException or IOException or ArgumentException
                         or IndexOutOfRangeException or EndOfStreamException)
@@ -139,7 +173,7 @@ internal static class PropMaterials
         }
     }
 
-    internal static object Describe(Material material, IReadOnlyList<SerializedFile> files, object? pointer = null)
+    internal static object Describe(Material material, BundleLookup lookup, object? pointer = null)
     {
         var textures = material.m_SavedProperties.m_TexEnvs;
         if (textures.Count > 256) throw new InvalidDataException();
@@ -155,7 +189,7 @@ internal static class PropMaterials
             textures = textures.Where(entry => entry.Value.m_Texture.m_PathID != 0).Select(entry => new
             {
                 name = entry.Key,
-                texture = Reference(material.assetsFile, entry.Value.m_Texture, files)
+                texture = Reference(material.assetsFile, entry.Value.m_Texture, lookup)
             })
         };
     }

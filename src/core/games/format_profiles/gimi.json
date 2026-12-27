@@ -2,6 +2,13 @@
   "schema": 1,
   "id": "gimi",
   "label": "GIMI",
+  "vocabulary": {
+    "skin_pass_helpers": [
+      "commandlist\\global\\orfix\\orfix",
+      "commandlist\\global\\orfix\\nnfix",
+      "commandlist\\gimi\\settextures"
+    ]
+  },
   "order": 20,
   "handlers": [
     "stock_skin_pass_palette",

@@ -1,6 +1,6 @@
 # Weight, palettes and rigs
 
-Authored weights, skeleton/palette proof, the model rig, posing and Physics.
+See [Model rig](model-rig.md) for posing and Physics.
 Clip playback is in [animation-playback.md](animation-playback.md).
 
 ## Weight data
@@ -36,6 +36,8 @@ Clip playback is in [animation-playback.md](animation-playback.md).
 
 ## Authored skeletons (`Rig.json`)
 
+### Asset binding
+
 - Exact registered WWMI/ZZMI Asset/range bindings may supply a root `Rig.json`
   (`mod-viewer-rig` v1/v2, Asset coordinates), read only on Weight/Rig access from
   retained manifests through Asset containment. Validate ordered parents, finite
@@ -58,6 +60,9 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   safety stop it: no exact binding to an enabled Asset, an invalid or missing
   `Rig.json`, no palette for the bound component, a v1 rig for ZZMI/GIMI, and
   attachment weights (strict: separate geometry).
+
+### Palette identity and missing joints
+
 - Palette identity includes `metadata_file`: captures of one index buffer in separate
   `hash.json` files stay distinct; a binding picks by its own file.
 - A ZZMI/GIMI section without `match_first_index` matches every draw of its hash, so it
@@ -73,6 +78,9 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   `game_unmapped_bone_ids`. Mod meshes give them an unproven joint
   (`game_fallback_bone_ids`): nearest within two hops when aligned with the rig, else
   the heaviest mapped one. Asset captures keep them at rest.
+
+### Shared weights and humanoid mappings
+
 - Meshes sharing a weight source may carry different sparse subsets of its bone
   map: merge them for source-Rig admission, keep each mesh's exact palette for
   playback, require every mapped ID to name a valid joint, reject conflicting
@@ -91,6 +99,8 @@ Clip playback is in [animation-playback.md](animation-playback.md).
 
 ## Mod palette proofs
 
+### WWMI native and external calls
+
 - WWMI native per-component palette: a same-INI `match_first_index` override in an
   INI that never runs a skeleton/Blend remapper or assigns `vs`, `vs-cb3/4`, Blend
   layout or palette variables outside custom shader sections, with an unaltered
@@ -102,6 +112,9 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   and IniParams, bind pixel/output-merger state (geometry stages only in custom
   shaders), draw and, if namespaced, write its own resources; never compute, UAVs,
   VB/IB or qualified writes. The skeleton contract itself stays same-INI.
+
+### WWMI merged adapter
+
 - WWMI stock merged adapter: frame-state and merge-status programs verify merger
   inputs/outputs, publishing, native CB/Blend bindings, direct or verified-helper
   draw ownership and every component's merge offset/count (skipped ones included).
@@ -117,6 +130,9 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   from legacy offset-decoded sources. Translate saved legacy Weight IDs once, only
   for exact loaded verified sources, without writing metadata on load; presets keep
   unambiguous legacy aliases.
+
+### Remap tables and exporter variants
+
 - Stock remap adapters use full R16 VertexVG IDs with unchanged weights, verifying
   forward/reverse maps on positive influences; 512 default or explicit 512/1024
   maps, 4/8 influences, R16/R32 tables. Blend and VertexVG hold equal vertex counts;
@@ -136,6 +152,9 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   preview coverage when active meshes lack manifest entries.
   Reject ambiguous bindings, other vb4, vs-cb3/4 or protected resource writers,
   and extra merger/binder calls.
+
+### ZZMI merged and v2 palettes
+
 - ZZMI merged palette: a root override's closure runs one skin list whose exact
   reference kernel reads a file-backed 32-byte Blend and 40-byte position stream
   against one merge list's output and binds the result as `vb0`. The merge kernel
@@ -156,6 +175,9 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   never gate it (ZZZ and GIMI). Menu shaders and position-only shape compute do not
   change palette identity. Absent hash-Asset ordinals resolve only through a unique
   geometry-hash/range match.
+
+### GIMI and indexed Assets
+
 - GIMI mods prove a palette through a stock skinning pass: a safe
   `TextureOverride` closure binding a file-backed unaliased stride-32 Blend at vb1
   with `handling = skip` and `draw = <count>, 0`; only stock texture/ORFix/NNFix
@@ -165,61 +187,3 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   load weights lazily through containment and validate palettes against Rig.json
   reference hashes. Asset Weight/Rig posing is temporary; never persist selection
   or presets to an Asset.
-
-## Model rig, posing and Physics
-
-- Model Rig assembly is a viewer-owned graph over source rigs. Keep
-  `SourceBoneRef {sourceKey,boneId}` and `${sourceKey}#bone=${boneId}`. Equal
-  numeric IDs group directly only when every source declares validated model-wide
-  IDs in one domain (R16 Blend, active VertexVG remap or one verified shared WWMI
-  layout); different layouts never share numeric identity, and R16 IDs never get
-  offsets added again. Otherwise joints and hierarchy stay source-local, each
-  source binding independently to the same humanoid controls.
-- Each source joint picks its nearest eligible control before local inheritance;
-  partial sources never fill unrelated controls to reserve anchors. Explicit
-  mappings claim their exact joint (the control stays eligible elsewhere in that
-  source). Never infer bone equivalence or cross-source
-  attachments from vertex proximity; missing references never prove equivalence.
-  Build deterministic spanning forests and never rewrite authored indices/weights.
-- `ModelJoint` signatures sort canonical source-bone keys; deterministic `joint_id`s
-  bind Main Rig mappings. Assemble lazily, in memory only (no model-rig cache);
-  builder provenance versions saved mappings. Keep one source-to-joint Map plus
-  diagnostic counts, no per-mesh correspondence. Collection and assembly share one
-  cancellation checkpoint; only the public build boundary turns stale work into
-  `null`. Root editing keeps synchronous orientation.
-- Rig presets: `rig.version = 1` in `.mod_viewer.json` with stable IDs, bounded
-  names, explicit root signatures and normalized non-identity local quaternions.
-  Keep unrelated metadata and IDs on rename; resolve by exact signature and skip
-  malformed/ambiguous entries without failing load. Never auto-apply; applying is
-  one restore/cache/deformation/bounds/notification transaction.
-- `ModelSkinningRig.poseRotationByJointId` is authoritative; source pose maps are
-  aliases. Compose manual transforms with source-scoped Physics offsets in one
-  authored-baseline pass for positions and normals. Never skin deformed geometry,
-  renormalize weights, move unselected influence, add depth-derived mobility or let
-  Physics replace manual pose. Solver vectors stay in model space, conjugated only
-  by accumulated parent Physics delta. Nonempty Weight selection enables Physics,
-  empty disables it; state changes wake rather than restart. Reset Physics affects
-  only motion, Reset Pose/Joint only manual state; presets never store Physics.
-- `HumanoidControlRig` is the primary automatic skeleton: 16 controls from verified
-  Asset semantics, else fitted from immutable A-pose geometry/orientation,
-  independent of `ModelJoint` topology. Authored controls reserve exact joints
-  before inheritance; saved edits win. Edit Rig starts at rest; overrides and
-  presets stay separate. Binding uses ordered direct ownership, nearest normalized
-  anchors and boundary-aware inheritance with
-  `inverse(restDriverWorld) * restJointWorld`; convert posed targets to rest deltas
-  before source aliasing. IK depends on accepted controls, uses virtual two-bone
-  controls with immutable rest lengths and a transported rest bend pole (full
-  extension keeps the bend plane); authored limb drivers keep rest roll across
-  axis singularities; IK composes before manual pose/Physics. Metadata save/reset
-  refreshes mappings and pose without reconciliation. Drop joint IDs from older
-  builders but keep semantic positions; mappings with malformed IDs or
-  missing/unknown provenance stay unbound.
-- Rig snapshots expose only panel/overlay view models. Joint selection is
-  independent of pose, Weight selection, Physics and overlay; Reset Joint/Pose keeps
-  selection and presets. O(1) overlay objects; reuse the in-memory rig until
-  invalidated. Step each source rig at fixed 1/120 s with bounded catch-up; deform
-  visible selected-weight vertices and baseline normals, defer exact bounds until
-  settled, keep conservative culling and update character shadows every frame.
-- Shape changes rebaseline positions/normals and lazily rebuild affected rigs and
-  evidence; material, texture, visibility, pose and animation-frame changes never
-  redefine rigs. Release participants before disposing member geometry.

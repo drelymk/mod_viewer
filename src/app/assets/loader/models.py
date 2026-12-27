@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 import os
 
-from core.games.registry import game_for_asset_type
+from core.games.registry import asset_spec, game_for_asset_type
 from core.materials.profiles import material_profile_for
 from core.geometry.identity import (
     DrawOccurrence, MeshIdentity, make_geometry_match, normalize_identity_source,
@@ -112,14 +112,17 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
     root_id = os.path.normcase(os.path.abspath(root))
     identity_root = f"asset/{asset_root_id(root)}/{asset_type}"
     source = record.get("path", "") if isinstance(record, dict) else ""
-    # The Asset type id doubles as its texture API id (gimi, zzmi, wwmi).
-    profile = material_profile_for(game, asset_type.lower())
+    # Legacy previews without a declared API retain their persisted metadata.
+    spec = asset_spec(asset_type)
+    texture_api = spec.texture_api or spec.type.lower()
+    profile = material_profile_for(game, texture_api)
     profiles = {profile.id: profile.to_metadata()}
-    resolver = (resolver or material_evidence.Resolver()) if asset_type == "GIMI" else None
+    resolver = (resolver or material_evidence.Resolver()) if material_evidence.enabled(asset_type) else None
     meshes = {}
     textures = {}
     pools = {}
     pool_ids = {}
+    pool_keys = {}
     component_hashes = {}
     for part in parts:
         base = part.component_name or part.label
@@ -204,12 +207,8 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
             }.get(role)
             if field:
                 entry[field] = texture.key
-        pool = []
-        if part.texture_candidates:
-            pool = [candidate.as_candidate()
-                    for candidate in part.texture_candidates]
-        pool.extend(texture.as_candidate() for texture in part.textures.values()
-                    if texture.role == "diffuse")
+        pool = list(part.texture_candidates)
+        pool.extend(texture for texture in part.textures.values() if texture.role == "diffuse")
         if pool:
             component = entry["component"]
             pool_key = (None if asset_fill else part.metadata_path, component)
@@ -218,18 +217,19 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
                 pool_id = f"asset-pool-{len(pool_ids)}"
                 pool_ids[pool_key] = pool_id
                 pools[pool_id] = []
-            seen = {item.get("tex_key") for item in pools[pool_id]}
+                pool_keys[pool_id] = set()
+            seen = pool_keys[pool_id]
             for item in pool:
-                key = item.get("tex_key")
+                key = item.key
                 if key in seen:
                     continue
-                pools[pool_id].append(item)
+                pools[pool_id].append(item.as_candidate())
                 seen.add(key)
             entry["texture_pool_id"] = pool_id
         if resolver:
             resolver.asset(root, part, entry, geometry, textures, texture_source)
             if entry["material_kind_reliable"]:
-                selected = material_profile_for(game, asset_type.lower(), material_kind=entry["material_kind"])
+                selected = material_profile_for(game, texture_api, material_kind=entry["material_kind"])
                 profiles.setdefault(selected.id, selected.to_metadata())
                 entry["material_profile_id"] = selected.id
         meshes[mesh_key] = entry
@@ -237,7 +237,7 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
     asset_metadata = {
         "source_kind": "asset-fill" if asset_fill else "asset",
         "game": {"id": game, "runtime": "asset",
-                 "texture_api": asset_type.lower(),
+                 "texture_api": texture_api,
                  "confidence": "authoritative"},
         "asset": {"type": asset_type, "path": source,
                   "root": root_id, "warnings": list(warnings)},

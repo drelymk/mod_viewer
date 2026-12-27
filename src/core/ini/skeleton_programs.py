@@ -9,15 +9,14 @@ guessing.
 import re
 from typing import NamedTuple
 
+from ..games.formats import skeleton_pixel_helpers
 from .command_phases import parse_command_line
 from .sections import line_source
 
 
 _MERGER = r"customshader\wwmiv1\skeletonmerger"
-_PIXEL_HELPERS = {r"commandlist\rabbitfx\run", r"commandlist\rabbitfx\settextures"}
 # XXMI built-ins that only save/restore ps-t bindings around dhash Filter slots.
 TEXTURE_SNAPSHOT_BUILTINS = frozenset({"snapshotinitialtextures", "restoreinitialtextures"})
-_PIXEL_RUNS = {f"run = {name}" for name in (*_PIXEL_HELPERS, *TEXTURE_SNAPSHOT_BUILTINS)}
 _API = "$\\wwmiv1\\"
 _OFFSET = _API + "vg_offset"
 _COUNT = _API + "vg_count"
@@ -83,7 +82,7 @@ def _pixel_line(line):
     resource = r"(?:ref )?(?:resource[\w.\-\\]+|null)"
     return bool(_match(r"ps-t(?:\d+|\[[^\]\s]+\]) = " + resource, line)
                 or _match(r"resource\\rabbitfx\\(?:diffuse|lightmap|normalmap|materialmap|glowmap|fxmap|cutoutmap|specialmap) = " + resource, line)
-                or line in _PIXEL_RUNS)
+                or (line.startswith("run = ") and (line[6:] in TEXTURE_SNAPSHOT_BUILTINS or line[6:] in skeleton_pixel_helpers())))
 
 
 def _pixel_scratch_line(line, resources):
@@ -276,7 +275,7 @@ def pixel_draw_lists(sections, own_resources=True):
         if not key:
             return False
         if key == "run":
-            return (value in result or value in _PIXEL_HELPERS or value in _OUTPUT_BUILTINS
+            return (value in result or value in skeleton_pixel_helpers() or value in _OUTPUT_BUILTINS
                     or value in TEXTURE_SNAPSHOT_BUILTINS)
         if key.startswith(("$", "local ")):
             return bool(_match(r"(?:local )?\$(?:\\rabbitfx\\)?\w+", key))
@@ -301,7 +300,7 @@ def pixel_draw_lists(sections, own_resources=True):
     return frozenset(result)
 
 
-def native_component_palettes(sections, external_neutral=frozenset()):
+def native_component_palettes(sections, external_neutral=frozenset(), *, normalized=None):
     """Return ``(root section -> (hash, first, count), altered resources)``.
 
     WWMI keeps the game's per-component skeleton bound in ``vs-cb3``/``vs-cb4``
@@ -316,7 +315,7 @@ def native_component_palettes(sections, external_neutral=frozenset()):
     Resources assigned anywhere, or read other than as a ``vbN`` binding, are
     returned as altered and cannot back a native Blend.
     """
-    commands = _commands(sections)
+    commands = (normalized() if normalized else _commands(sections))
     if not commands:
         return {}, frozenset()
     altered, components = set(), {}
@@ -332,7 +331,7 @@ def native_component_palettes(sections, external_neutral=frozenset()):
             if key is None:
                 continue
             if key == "run" and (value in _SKELETON_SHADERS or not (
-                    value in commands or "\\wwmiv1\\" in value or value in _PIXEL_HELPERS
+                    value in commands or "\\wwmiv1\\" in value or value in skeleton_pixel_helpers()
                     or value in _OUTPUT_BUILTINS or value in external_neutral)):
                 return {}, frozenset()
             if not shader and (key in _SKELETON_KEYS or (key.startswith("vb") and "->" in key)):
@@ -350,14 +349,14 @@ def native_component_palettes(sections, external_neutral=frozenset()):
     return components, frozenset(altered)
 
 
-def merged_skeleton_layouts(sections, external_neutral=frozenset(), *, draw_bindings=False):
+def merged_skeleton_layouts(sections, external_neutral=frozenset(), *, draw_bindings=False, normalized=None):
     """Return root-section -> (Blend resource, full component layout) proofs.
 
     ``external_neutral`` names sibling-INI pixel/draw lists (see
     ``pixel_draw_lists``) that a proven draw scope may call.
     """
-    commands = _commands(sections)
-    if not commands or _MERGER in commands or any(name in commands for name in _PIXEL_HELPERS):
+    commands = (normalized() if normalized else _commands(sections))
+    if not commands or _MERGER in commands or any(name in commands for name in skeleton_pixel_helpers()):
         return {}
     if not any(line == f"run = {_MERGER}" for lines in commands.values() for _phase, line in lines):
         return {}

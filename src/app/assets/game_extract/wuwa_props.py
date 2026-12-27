@@ -32,7 +32,8 @@ from app.assets.loader.component_metadata import _metadata_paths
 from app.assets.texture_rows import canonical_rows, row_role
 from . import unity_dds
 from .native import read_limited, read_mesh
-from .pipeline import CHARACTER_ROOT as CHARACTER_FOLDER, document, package_name, rest_worlds
+from .wuwa_layout import CHARACTER_ROOT as CHARACTER_FOLDER
+from .pipeline import document, package_name, rest_worlds
 from .runtime import ExtractionCancelled, check_cancelled
 
 MODEL_CONFIG = "Client/Content/Aki/Data/Entity/CDT_ModelConfig"

@@ -152,12 +152,12 @@ def _words(declared, resource):
     return words if len(words) % 4 == 0 else None
 
 
-def pool_skin_outputs(sections, resources, read_shader):
+def pool_skin_outputs(sections, resources, read_shader, *, normalized=None):
     """Return ``folded pool name -> PoolSkinProof`` for pools written only by the proven kernel.
 
     ``read_shader(value)`` returns the text of an INI shader reference or None.
     """
-    commands = _commands(sections)
+    commands = (normalized() if normalized else _commands(sections))
     if not commands:
         return {}
     declared = {key.casefold(): lines for key, lines in sections.items()}

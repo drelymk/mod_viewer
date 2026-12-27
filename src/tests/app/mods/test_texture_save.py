@@ -72,7 +72,7 @@ def test_texture_coverage_uses_staged_buffer_overrides(tmp_path, monkeypatch):
         lambda _draw, _group, _mod_dir, buffers, _cache, _convention: (
             captured.setdefault("consumer", buffers), object())[1])
     monkeypatch.setattr(save_coverage, "rasterize_geometry",
-                        lambda *_args: SimpleNamespace(mask=(1,)))
+                        lambda *_args: SimpleNamespace(mask=(1,), offsets=lambda: iter((0,))))
 
     prepared = save_coverage.prepare_texture_save(
         context, ["Component01-1"], "diffuse::component01.dds", [{

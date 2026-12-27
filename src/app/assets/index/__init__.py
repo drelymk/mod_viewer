@@ -13,6 +13,7 @@ from .index import (
     lookup_geometry,
     normalize_geometry_hash,
     save_index,
+    readable_index,
     snapshot_index,
     restore_index,
 )
@@ -30,6 +31,7 @@ __all__ = [
     "lookup_geometry",
     "normalize_geometry_hash",
     "save_index",
+    "readable_index",
     "snapshot_index",
     "restore_index",
 ]

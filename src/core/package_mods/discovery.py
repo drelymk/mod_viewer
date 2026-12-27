@@ -1,5 +1,6 @@
 """Find the IoStore containers of a package mod folder."""
 
+from collections import deque
 import dataclasses
 import os
 from pathlib import Path
@@ -38,9 +39,9 @@ def _link(path):
 
 def _walk(root):
     """Yield ``(directory, file names)`` to ``MAX_DEPTH`` levels, sorted, never through links."""
-    pending = [(Path(root), 0)]
+    pending = deque([(Path(root), 0)])
     while pending:
-        directory, depth = pending.pop(0)
+        directory, depth = pending.popleft()
         try:
             names = sorted(os.listdir(directory))
         except OSError:

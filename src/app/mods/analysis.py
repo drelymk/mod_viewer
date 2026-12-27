@@ -390,16 +390,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
                                        overrides, source))
     folder_path, source = snapshot.mod_dir, snapshot.source
     resource_source = source or DirectoryModSource(folder_path or ".")
-    groups = []
-    toggle_keys, menu_slots, toggle_defaults, state_rules = {}, {}, {}, []
-    present_infos, present_sources = [], []
-    animations = []
-    animation_control_vars = set()
-    resource_files = []
-    texture_override_indexes = []
-    component_texture_bindings = []
-    draw_diagnostics = []
-    geometry_owners = {}
+    result = _ModAnalysis()
     ini_records = [{
         "ini_path": record.path, "sections": record.sections,
         "var_prefix": record.var_prefix, "source": record.source_name,
@@ -469,6 +460,28 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
         toggle_discovery_id)
 
     for record in ini_records:
+        result.add_record(record, folder_path, source, resource_source, handlers, unformatted_blend,
+                          external_neutral, qualified_vars, discovery, seen_labels)
+    return result.finish(ini_records, folder_path, detection)
+
+
+class _ModAnalysis:
+    """Mod-wide output accumulated while each INI keeps its own resources."""
+
+    def __init__(self):
+        self.groups = []
+        self.toggle_keys, self.menu_slots, self.toggle_defaults, self.state_rules = {}, {}, {}, []
+        self.present_infos, self.present_sources = [], []
+        self.animations = []
+        self.animation_control_vars = set()
+        self.resource_files = []
+        self.texture_override_indexes = []
+        self.component_texture_bindings = []
+        self.draw_diagnostics = []
+        self.geometry_owners = {}
+
+    def add_record(self, record, folder_path, source, resource_source, handlers, unformatted_blend,
+                   external_neutral, qualified_vars, discovery, seen_labels):
         ini_path = record["ini_path"]
         secs = record["sections"]
         var_prefix = record["var_prefix"]
@@ -495,7 +508,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
         compute = [item for item in compute
                    if not _is_plain_shape_slider_compute(
                        item, shape_sliders)]
-        animation_control_vars.update(
+        self.animation_control_vars.update(
             compute_animation_control_vars(compute, analysis.state_rules))
         if "sparse_present_animation" in handlers:
             sparse_compute = discover_sparse_present_animations(
@@ -504,18 +517,18 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
                 canonical_vars=record["canonical_vars"])
         else:
             sparse_compute = []
-        animation_control_vars.update(
+        self.animation_control_vars.update(
             compute_animation_control_vars(
                 sparse_compute, analysis.state_rules))
         record["analysis"] = analysis
         for geometry_hash in analysis.geometry_hashes:
-            geometry_owners.setdefault(geometry_hash, set()).add(ini_path)
-        resource_files.extend(
+            self.geometry_owners.setdefault(geometry_hash, set()).add(ini_path)
+        self.resource_files.extend(
             info["filename"] for info in analysis.resources.values()
             if info.get("filename"))
-        texture_override_indexes.append(analysis.texture_override_index)
-        component_texture_bindings.extend(analysis.component_texture_bindings)
-        draw_diagnostics.extend(analysis.draw_diagnostics)
+        self.texture_override_indexes.append(analysis.texture_override_index)
+        self.component_texture_bindings.extend(analysis.component_texture_bindings)
+        self.draw_diagnostics.extend(analysis.draw_diagnostics)
         ini_groups = analysis.draw_groups
         identity_source = _ini_rel(ini_path, folder_path, source=source)
         for group in ini_groups:
@@ -535,10 +548,10 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
                 # Mesh construction must not match resources across siblings.
                 group["_compute_animation"] = matches[0]
         _attach_sparse_animations(ini_groups, sparse_compute)
-        state_rules.extend(analysis.state_rules)
-        animations.extend(analysis.animations)
+        self.state_rules.extend(analysis.state_rules)
+        self.animations.extend(analysis.animations)
         _attach_shape_sliders(ini_groups, analysis.shapes)
-        groups.extend(ini_groups)
+        self.groups.extend(ini_groups)
         ini_toggles = analysis.toggles
         ini_menu = analysis.menu
         own_menu = dict(ini_menu)
@@ -547,10 +560,10 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
         for key, info in ini_toggles.items():
             if info.get("section", "").lower() == PRESENT_SECTION.lower():
                 ini_present = info
-                present_infos.append(info)
+                self.present_infos.append(info)
                 continue
-            toggle_keys[key] = info
-        menu_slots.update(ini_menu)
+            self.toggle_keys[key] = info
+        self.menu_slots.update(ini_menu)
         has_controls = (
             any(info.get("section", "").lower() != PRESENT_SECTION.lower()
                 for info in ini_toggles.values())
@@ -570,7 +583,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
             capture_vars.extend(info.get("var") for info in shape_sliders)
             capture_vars = list(dict.fromkeys(
                 var for var in capture_vars if var))
-            present_sources.append({
+            self.present_sources.append({
                 "value": rel, "label": rel, "vars": capture_vars,
                 "has_present": ini_present is not None,
             })
@@ -582,137 +595,138 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
                 continue
             seen_slider_vars.add(slider["var"].lower())
             key = f"{var_prefix or ''}{slider['section']}#shape{index}"
-            menu_slots[key] = slider
+            self.menu_slots[key] = slider
             own_menu[key] = slider
         for var, val in analysis.defaults.items():
-            toggle_defaults.setdefault(var, val)
+            self.toggle_defaults.setdefault(var, val)
 
-    # Namespace controllers are discovered independently from the existing
-    # clickable-slot parser. Only a resolved destination that the shared draw
-    # analysis actually retained as a visibility/texture gate becomes a
-    # viewer menu entry.
-    model_gating_vars = _gating_vars_from_groups(groups)
-    model_gating_keys = {value.casefold() for value in model_gating_vars}
-    existing_slots = [
-        int(info["slot"])
-        for info in menu_slots.values()
-        if str(info.get("slot", "")).lstrip("-").isdigit()
-    ]
-    next_controller_slot = max(existing_slots, default=0) + 1
-    for record in ini_records:
-        by_source = {}
-        for forwarding in record["forwardings"]:
-            by_source.setdefault(
-                forwarding["source_local"].casefold(), []).append(forwarding)
-        for local, info in record["controllers"].items():
-            forwardings = by_source.get(local.casefold(), [])
-            destinations = {
-                item["destination"].casefold(): item
-                for item in forwardings
-            }
-            if len(destinations) != 1:
-                continue
-            forwarding = next(iter(destinations.values()))
-            destination = forwarding["destination"]
-            if destination.casefold() not in model_gating_keys:
-                continue
+    def finish(self, ini_records, folder_path, detection):
+        # Namespace controllers are discovered independently from the existing
+        # clickable-slot parser. Only a resolved destination that the shared draw
+        # analysis actually retained as a visibility/texture gate becomes a
+        # viewer menu entry.
+        model_gating_vars = _gating_vars_from_groups(self.groups)
+        model_gating_keys = {value.casefold() for value in model_gating_vars}
+        existing_slots = [
+            int(info["slot"])
+            for info in self.menu_slots.values()
+            if str(info.get("slot", "")).lstrip("-").isdigit()
+        ]
+        next_controller_slot = max(existing_slots, default=0) + 1
+        for record in ini_records:
+            by_source = {}
+            for forwarding in record["forwardings"]:
+                by_source.setdefault(
+                    forwarding["source_local"].casefold(), []).append(forwarding)
+            for local, info in record["controllers"].items():
+                forwardings = by_source.get(local.casefold(), [])
+                destinations = {
+                    item["destination"].casefold(): item
+                    for item in forwardings
+                }
+                if len(destinations) != 1:
+                    continue
+                forwarding = next(iter(destinations.values()))
+                destination = forwarding["destination"]
+                if destination.casefold() not in model_gating_keys:
+                    continue
 
-            controller = dict(info)
-            controller.update({
-                "name": forwarding["destination_local"],
-                "var": destination,
-                "edit_source_var": local,
-                "edit_target_ini": forwarding["target_ini"],
-                "edit_target_var": forwarding["destination_local"],
-                "slot": next_controller_slot,
-                "source": record["source"],
-                "ini_path": record["ini_path"],
+                controller = dict(info)
+                controller.update({
+                    "name": forwarding["destination_local"],
+                    "var": destination,
+                    "edit_source_var": local,
+                    "edit_target_ini": forwarding["target_ini"],
+                    "edit_target_var": forwarding["destination_local"],
+                    "slot": next_controller_slot,
+                    "source": record["source"],
+                    "ini_path": record["ini_path"],
+                })
+                next_controller_slot += 1
+                base_key = (
+                    f"{record['var_prefix'] or ''}{info['section']}"
+                    f"#forwarded#{local}")
+                key = base_key
+                suffix = 2
+                while key in self.menu_slots:
+                    key = f"{base_key}_{suffix}"
+                    suffix += 1
+                self.menu_slots[key] = controller
+                record["own_menu"][key] = controller
+
+                source_default = record["analysis"].defaults.get(info["var"])
+                if source_default is not None:
+                    self.toggle_defaults[destination] = source_default
+
+        present_items = []
+        for present_info in self.present_infos:
+            variables = [{
+                "var": var,
+                "values": values,
+                "default": self.toggle_defaults.get(var, values[0]),
+            } for var, values in present_info["vars"].items()]
+            lengths = {len(var["values"]) for var in variables}
+            present_items.append({
+                "ini": _ini_rel(present_info["ini_path"], folder_path),
+                "source": present_info.get("source"),
+                "section": present_info["section"],
+                "key": present_info["key_display"] or present_info["key"],
+                "key_raw": present_info["key"],
+                "back": present_info.get("back", ""),
+                "vars": variables,
+                "capture_vars": present_info.get("capture_vars", []),
+                "count": max((len(var["values"]) for var in variables), default=0),
+                "aligned": len(lengths) == 1,
             })
-            next_controller_slot += 1
-            base_key = (
-                f"{record['var_prefix'] or ''}{info['section']}"
-                f"#forwarded#{local}")
-            key = base_key
-            suffix = 2
-            while key in menu_slots:
-                key = f"{base_key}_{suffix}"
-                suffix += 1
-            menu_slots[key] = controller
-            record["own_menu"][key] = controller
-
-            source_default = record["analysis"].defaults.get(info["var"])
-            if source_default is not None:
-                toggle_defaults[destination] = source_default
-
-    present_items = []
-    for present_info in present_infos:
-        variables = [{
-            "var": var,
-            "values": values,
-            "default": toggle_defaults.get(var, values[0]),
-        } for var, values in present_info["vars"].items()]
-        lengths = {len(var["values"]) for var in variables}
-        present_items.append({
-            "ini": _ini_rel(present_info["ini_path"], folder_path),
-            "source": present_info.get("source"),
-            "section": present_info["section"],
-            "key": present_info["key_display"] or present_info["key"],
-            "key_raw": present_info["key"],
-            "back": present_info.get("back", ""),
-            "vars": variables,
-            "capture_vars": present_info.get("capture_vars", []),
-            "count": max((len(var["values"]) for var in variables), default=0),
-            "aligned": len(lengths) == 1,
-        })
-    present_item = None
-    if present_items:
-        first = present_items[0]
-        counts = {item["count"] for item in present_items}
-        missing_inis = [source["value"] for source in present_sources
-                        if not source["has_present"]]
-        aligned = all(item["aligned"] for item in present_items)
-        sync_error = None
-        if not aligned:
-            sync_error = (
-                "A PRESENT key has variable lists with different position "
-                "counts. Edit the INI so its cycle lists align.")
-        elif len(counts) != 1:
-            sync_error = (
-                "PRESENT keys have different position counts. Edit the INIs "
-                "so their cycle lists align.")
-        present_item = {
-            "inis": [item["ini"] for item in present_items],
-            "target_inis": present_sources,
-            "key": first["key"], "key_raw": first["key_raw"],
-            "back": first["back"],
-            "vars": [var for item in present_items for var in item["vars"]],
-            "capture_vars": [var for source in present_sources
-                             for var in source["vars"]],
-            "count": first["count"] if sync_error is None else 0,
-            "missing_inis": missing_inis,
-            "sync_error": sync_error,
-        }
-    present = {"target_inis": present_sources, "item": present_item}
-    for group in groups:
-        for draw in group["draws"]:
-            if (draw.auto_draw and draw.auto_draw["family"] and
-                    len(geometry_owners[draw.geometry_match.hash]) > 1):
-                draw.auto_draw = None
-    return ParsedModAnalysis(
-        groups=groups,
-        toggles=toggle_keys,
-        menu=menu_slots,
-        defaults=toggle_defaults,
-        state_rules=state_rules,
-        present=present,
-        game=detection,
-        animations=animations,
-        animation_control_vars=animation_control_vars,
-        resource_files=list(dict.fromkeys(resource_files)),
-        texture_override_indexes=texture_override_indexes,
-        component_texture_bindings=component_texture_bindings,
-        draw_diagnostics=draw_diagnostics,
-    )
+        present_item = None
+        if present_items:
+            first = present_items[0]
+            counts = {item["count"] for item in present_items}
+            missing_inis = [source["value"] for source in self.present_sources
+                            if not source["has_present"]]
+            aligned = all(item["aligned"] for item in present_items)
+            sync_error = None
+            if not aligned:
+                sync_error = (
+                    "A PRESENT key has variable lists with different position "
+                    "counts. Edit the INI so its cycle lists align.")
+            elif len(counts) != 1:
+                sync_error = (
+                    "PRESENT keys have different position counts. Edit the INIs "
+                    "so their cycle lists align.")
+            present_item = {
+                "inis": [item["ini"] for item in present_items],
+                "target_inis": self.present_sources,
+                "key": first["key"], "key_raw": first["key_raw"],
+                "back": first["back"],
+                "vars": [var for item in present_items for var in item["vars"]],
+                "capture_vars": [var for source in self.present_sources
+                                 for var in source["vars"]],
+                "count": first["count"] if sync_error is None else 0,
+                "missing_inis": missing_inis,
+                "sync_error": sync_error,
+            }
+        present = {"target_inis": self.present_sources, "item": present_item}
+        for group in self.groups:
+            for draw in group["draws"]:
+                if (draw.auto_draw and draw.auto_draw["family"] and
+                        len(self.geometry_owners[draw.geometry_match.hash]) > 1):
+                    draw.auto_draw = None
+        return ParsedModAnalysis(
+            groups=self.groups,
+            toggles=self.toggle_keys,
+            menu=self.menu_slots,
+            defaults=self.toggle_defaults,
+            state_rules=self.state_rules,
+            present=present,
+            game=detection,
+            animations=self.animations,
+            animation_control_vars=self.animation_control_vars,
+            resource_files=list(dict.fromkeys(self.resource_files)),
+            texture_override_indexes=self.texture_override_indexes,
+            component_texture_bindings=self.component_texture_bindings,
+            draw_diagnostics=self.draw_diagnostics,
+        )
 
 
 def resolved_draws(context):

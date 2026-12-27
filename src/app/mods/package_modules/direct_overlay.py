@@ -140,6 +140,8 @@ class DirectJob:
     def run(self, key, view, source, containers, plan, character):
         try:
             with tempfile.TemporaryDirectory(prefix="package-preview-") as directory:
+                from .models import validate_containers
+                validate_containers(plan.package_set.containers)
                 client = view.open_client(source, containers, Path(directory), self.cancel)
                 try:
                     view.direct(client, plan, character, self)

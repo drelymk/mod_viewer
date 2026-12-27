@@ -26,6 +26,7 @@
       "unsupported_data": "YuanShen_Data"
     },
     "capture": "gimi",
+    "native_material_evidence": true,
     "face_alignment": true,
     "weightless_attachment": true
   },

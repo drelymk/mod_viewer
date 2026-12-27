@@ -25,5 +25,5 @@ PLAYER_ROOTS = tuple(runtime.VIRTUAL_PREFIX + path for path in nte_runtime.PATHS
 LAYOUT = pipeline.Layout(game=nte_runtime.EXTRACTION, search_root=PLAYER_ROOTS[0],
                          extra_search_roots=PLAYER_ROOTS[1:],
                          character_root=_character_root, animation_root=_animation_root,
-                         shared_layers=False, structural_fallback=False, physics_bones=_physics_bones,
+                         shared_layers=False, structural_fallback=None, physics_bones=_physics_bones,
                          extract_props=_extract_props, spawn_props=True, morph_normals=False)

@@ -1,5 +1,6 @@
 // Component texture propagation, lazy loading and viewer-only persistence.
 
+import { poolLookup } from './mesh-texture-runs.js';
 import { activeMeshes } from './mesh-state.js';
 import { viewerState } from '../app/state.js';
 import { usesPackedNormal } from './material-profile.js';
@@ -18,6 +19,7 @@ export function saveTextureState(modPath) {
   if (viewerState.currentSource?.kind === 'asset' || viewerState.currentSource?.readOnly === true) return;
   if (!modPath) return;
   const state = {};
+  const lookup = poolLookup();
   for (const mesh of activeMeshes) {
     let texKey;
     let manual = false;
@@ -28,7 +30,7 @@ export function saveTextureState(modPath) {
       texKey = mesh.userData.resolvedTexKey;
     }
     if (!texKey) continue;
-    const option = (mesh.userData.texturePool || []).find((candidate) => candidate.tex_key === texKey);
+    const option = lookup(mesh.userData.texturePool, texKey)[0];
     // Removing an option also removes its persisted highlight.
     if (!option) continue;
     const savedState = {

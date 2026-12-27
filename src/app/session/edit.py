@@ -5,6 +5,9 @@ New-toggle tracking keeps unwired additions visible and blocks Export until
 they are wired or removed.
 """
 
+from contextlib import contextmanager
+from functools import wraps
+from threading import RLock
 import hashlib
 import os
 import tempfile
@@ -19,7 +22,7 @@ from core.mod_source import mod_source_for_path
 class _Session:
     __slots__ = ("mod_dir", "source", "docs", "baselines", "dirty", "new_sections",
                  "present_names_baseline", "present_names", "revision",
-                 "diagnostics_cache", "texture_rules_cache", "ib_edits",
+                 "diagnostics_epoch", "diagnostics_cache", "texture_rules_cache", "ib_edits",
                  "import_buffers", "import_summary")
 
     def __init__(self, mod_dir, source=None):
@@ -33,6 +36,7 @@ class _Session:
         self.present_names_baseline = _NO_METADATA_BASELINE
         self.present_names = _NO_METADATA_BASELINE
         self.revision = 0
+        self.diagnostics_epoch = 0
         self.diagnostics_cache = None
         self.texture_rules_cache = None
         self.ib_edits = {}
@@ -212,10 +216,22 @@ class _EditTransaction:
                         pass
 
 
+_lock = RLock()
+
+
+def _locked(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        with _lock:
+            return function(*args, **kwargs)
+    return wrapped
+
+
+@contextmanager
 def transaction(mod_dir, paths, *, present_metadata=False):
-    """Return an atomic staged-edit context for one or more active INIs."""
-    return _EditTransaction(mod_dir, paths,
-                            present_metadata=present_metadata)
+    """Serialize staged mutations with diagnostics snapshots."""
+    with _lock, _EditTransaction(mod_dir, paths, present_metadata=present_metadata) as edit:
+        yield edit
 
 
 def _same_mod(mod_dir):
@@ -268,6 +284,7 @@ def _clone_ib_edits(records):
     }
 
 
+@_locked
 def load_documents(mod_dir, ini_paths, *, source=None, documents=None):
     """Load active INIs into the session, preserving staged docs on same-mod reloads."""
     sess = _get_or_create(mod_dir, source=source)
@@ -337,6 +354,7 @@ def current_revision(mod_dir):
     return _session.revision if _same_mod(mod_dir) else None
 
 
+@_locked
 def cached_diagnostics(mod_dir):
     """Return a detached diagnostics report for the current revision, if any."""
     if not _same_mod(mod_dir) or _session.diagnostics_cache is None:
@@ -347,12 +365,28 @@ def cached_diagnostics(mod_dir):
     return deepcopy(report)
 
 
-def cache_diagnostics(mod_dir, report):
-    """Cache and return a detached diagnostics report for this revision."""
+@_locked
+def diagnostics_snapshot(mod_dir, *, discovered=None):
+    # A late scan cannot switch mods or add stale INIs to a newly opened session.
+    if discovered is not None and (_session is None or (_same_mod(mod_dir) and not _session.docs)):
+        paths, source, documents = discovered
+        load_documents(mod_dir, paths, source=source, documents=documents)
     if not _same_mod(mod_dir):
-        return deepcopy(report)
+        return None
+    token = (_session, _session.revision, _session.diagnostics_epoch)
+    documents = {doc.path: deepcopy(doc, {id(doc.path): doc.path})
+                 for doc in _session.docs.values()}
+    return token, document_paths(mod_dir), _session.source, documents
+
+
+@_locked
+def cache_diagnostics(mod_dir, report, token):
+    """Accept only a report for the same session, revision and metadata."""
+    if not _same_mod(mod_dir) or token != (
+            _session, _session.revision, _session.diagnostics_epoch):
+        return None
     _session.diagnostics_cache = (_session.revision, deepcopy(report))
-    return deepcopy(report)
+    return report
 
 
 def cached_texture_rules(mod_dir, ini_paths):
@@ -377,9 +411,11 @@ def cache_texture_rules(mod_dir, revision, ini_paths, rules):
             revision, tuple(ini_paths), deepcopy(rules))
 
 
+@_locked
 def invalidate_diagnostics(mod_dir):
     """Invalidate diagnostics derived from viewer metadata without editing INIs."""
     if _same_mod(mod_dir):
+        _session.diagnostics_epoch += 1
         _session.diagnostics_cache = None
 
 
@@ -423,6 +459,7 @@ def update_text(mod_dir, ini_name, text):
     return True
 
 
+@_locked
 def mark_added(mod_dir, ini_path, section_name):
     """Track a newly added toggle until it is wired, renamed, removed, or exported."""
     sess = _get_or_create(mod_dir)
@@ -484,6 +521,7 @@ def ib_edits_for(mod_dir):
     return _clone_ib_edits(_session.ib_edits)
 
 
+@_locked
 def stage_present_metadata(mod_dir):
     """Remember PRESENT names before their first staged authoring change."""
     from app.mods import metadata
@@ -496,6 +534,7 @@ def stage_present_metadata(mod_dir):
             if isinstance(sess.present_names_baseline, dict) else {}
 
 
+@_locked
 def update_present_names(mod_dir, mutate):
     """Apply a PRESENT metadata mutation without writing a read-only source."""
     sess = _get_or_create(mod_dir)
@@ -525,6 +564,7 @@ def _restore_present_metadata(sess):
     metadata.restore_present_names(sess.mod_dir, sess.present_names_baseline)
 
 
+@_locked
 def discard(mod_dir):
     """Drop every pending edit for mod_dir without writing anything."""
     global _session
@@ -533,6 +573,7 @@ def discard(mod_dir):
         _session = None
 
 
+@_locked
 def export(mod_dir):
     """Save pending docs with one timestamped backup per INI.
 

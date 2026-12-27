@@ -71,7 +71,7 @@ def test_ini_removal_lifecycle_preserves_siblings_staged_edits_and_source_files(
     staged_text = original + "\n; pending edit\n"
     edit_session.update_text(api_root, "two/Part.ini", staged_text)
     staged_doc = edit_session.document(api_root, "two/Part.ini")[1]
-    edit_session.cache_diagnostics(api_root, {"fixture": True})
+    edit_session.cache_diagnostics(api_root, {"fixture": True}, edit_session.diagnostics_snapshot(api_root)[0])
 
     assert preview.remove_ini(api_root, "one/Part.ini")["saved"]
     assert edit_session.cached_diagnostics(api_root) is None
@@ -300,19 +300,15 @@ def test_diagnostics_reads_staged_documents_without_serializing(monkeypatch):
         "app.bridge.mod_preview.edit_session.cached_diagnostics",
         lambda _folder: None)
     monkeypatch.setattr(
-        "app.bridge.mod_preview.edit_session.document_paths",
-        lambda _folder: ["mod.ini"])
-    monkeypatch.setattr(
-        "app.bridge.mod_preview.edit_session.source_for",
-        lambda _folder: source)
-    monkeypatch.setattr(
-        "app.bridge.mod_preview.edit_session.documents_for",
-        lambda _folder: {"mod.ini": document})
+        "app.bridge.mod_preview.edit_session.diagnostics_snapshot",
+        lambda _folder: (None, ["mod.ini"], source, {"mod.ini": document}))
     monkeypatch.setattr(
         "app.bridge.mod_preview.edit_session.overrides_for",
         lambda _folder: (_ for _ in ()).throw(
             AssertionError("diagnostics must not serialize staged documents")),
     )
+
+    monkeypatch.setattr(edit_session, "cache_diagnostics", lambda folder, report, token: report)
 
     def analyze(_folder, **kwargs):
         captured.update(kwargs)
@@ -720,3 +716,76 @@ def test_verified_shared_selection_migration_is_scoped_and_idempotent():
     both = ModPreview._migrate_merged_weight_selection(saved, manifest)
     assert saved[0] in both
     assert ModPreview._migrate_merged_weight_selection(both, manifest) == both
+
+
+def test_diagnostics_discovery_cannot_replace_another_mods_staged_edits(tmp_path, monkeypatch):
+    from app.bridge import mod_preview
+
+    first = tmp_path / "first"
+    first.mkdir()
+    (first / "model.ini").write_text("; first")
+    other = tmp_path / "other"
+    other.mkdir()
+    path = other / "model.ini"
+    path.write_text("; other")
+    discover = mod_preview.discover_ini_paths
+
+    def switch_during_discovery(*args, **kwargs):
+        paths = discover(*args, **kwargs)
+        edit_session.load_documents(str(other), [str(path)])
+        edit_session.update_text(str(other), path.name, "; staged")
+        return paths
+
+    monkeypatch.setattr(mod_preview, "discover_ini_paths", switch_during_discovery)
+    try:
+        report = ModPreview(_Access()).get_diagnostics(str(first))
+        assert report["issues"][0]["code"] == "health_check_failed"
+        assert edit_session.has_pending(str(other))
+        assert edit_session.documents_for(str(other))[str(path)].to_string() == "; staged"
+    finally:
+        edit_session.discard(str(other))
+        edit_session.discard(str(first))
+
+
+@pytest.mark.parametrize("reopen", [False, True])
+def test_late_diagnostics_retry_after_session_change(tmp_path, monkeypatch, reopen):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    path = tmp_path / "model.ini"
+    path.write_text("; first")
+    folder = str(tmp_path)
+    preview = ModPreview(_Access())
+    barrier = Barrier(2, timeout=10)
+    seen = []
+
+    def analyze(_folder, **kwargs):
+        doc = kwargs["documents"][str(path)]
+        if not seen:
+            barrier.wait()
+            barrier.wait()
+        seen.append(doc.to_string())
+        if reopen and len(seen) == 1:
+            raise ValueError("stale failure")
+        return {"text": seen[-1]}
+
+    monkeypatch.setattr("app.bridge.mod_preview.analyze_mod", analyze)
+    edit_session.load_documents(folder, [str(path)])
+    try:
+        with ThreadPoolExecutor() as workers:
+            pending = workers.submit(preview.get_diagnostics, folder)
+            barrier.wait()
+            if reopen:
+                edit_session.discard(folder)
+                path.write_text("; second")
+                edit_session.load_documents(folder, [str(path)])
+            else:
+                edit_session.update_text(folder, path.name, "; second")
+            barrier.wait()
+            report = pending.result()
+        assert seen == ["; first", "; second"]
+        assert report == {"text": "; second"}
+        report.clear()
+        assert preview.get_diagnostics(folder) == {"text": "; second"}
+    finally:
+        edit_session.discard(folder)

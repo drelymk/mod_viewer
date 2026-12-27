@@ -520,42 +520,35 @@ function selectedClock(state) {
   return null;
 }
 
-function playbackMeshes(state) {
-  return [...state.meshes].filter((mesh) => {
-    if (mesh.visible === false || mesh.userData?.animationSuspended === true) return false;
-    const decoded = state.meshesByMesh.get(mesh);
-    if (state.kind !== 'gimi_compute') return decoded.frameCount > 1;
-    const output = state.outputs.get(decoded.trackId);
-    return gimiMeshActive(decoded) && (Number.isFinite(output?.poseTime) || output?.shapePhases.some(Number.isFinite));
-  });
-}
-
-function playbackAvailable(state) {
-  if (!playbackMeshes(state).length) return false;
-  if (state.kind === 'gimi_compute') return true;
-  const clock = selectedClock(state)?.clock;
-  return clockFps(clock) > 0 && Number(clock.frame_end) > Number(clock.frame_start);
-}
-
-function sharedBakedClock() {
+function playbackSummary() {
   let shared = null;
+  let available = false;
+  let compatible = true;
   for (const state of tracks.values()) {
-    const meshes = playbackMeshes(state);
-    if (!meshes.length) continue;
-    if (state.kind === 'gimi_compute') return null;
-    const selected = selectedClock(state);
-    if (!selected || !clockFps(selected.clock)) continue;
+    const compute = state.kind === 'gimi_compute';
+    const selected = compute ? null : selectedClock(state);
+    let visible = false;
+    let first = -Infinity;
+    let last = Infinity;
+    for (const mesh of state.meshes) {
+      if (mesh.visible === false || mesh.userData?.animationSuspended === true) continue;
+      const decoded = state.meshesByMesh.get(mesh);
+      if (compute) {
+        const output = state.outputs.get(decoded.trackId);
+        if (gimiMeshActive(decoded) && (Number.isFinite(output?.poseTime) || output?.shapePhases.some(Number.isFinite)))
+          return { available: true, shared: null };
+      } else if (decoded.frameCount > 1) {
+        visible = true;
+        first = Math.max(first, decoded.frameStart);
+        last = Math.min(last, decoded.frameStart + decoded.frameCount - 1);
+      }
+    }
+    if (!visible || !selected || !clockFps(selected.clock)) continue;
     const start = Number(selected.clock.frame_start);
     const end = Number(selected.clock.frame_end);
+    available ||= end > start;
     if (!Number.isInteger(start) || !Number.isInteger(end) || end <= start) continue;
-    if (!state.active || state.activeClockId !== selected.id) return null;
-    if (
-      meshes.some((mesh) => {
-        const decoded = state.meshesByMesh.get(mesh);
-        return decoded.frameStart > start || decoded.frameStart + decoded.frameCount - 1 < end;
-      })
-    )
-      return null;
+    if (!state.active || state.activeClockId !== selected.id || first > start || last < end) compatible = false;
     if (
       shared &&
       (shared.id !== selected.id ||
@@ -565,17 +558,17 @@ function sharedBakedClock() {
         shared.state.frameOffset !== state.frameOffset ||
         clockFps(shared.clock) !== clockFps(selected.clock))
     )
-      return null;
+      compatible = false;
     shared ||= { ...selected, start, end, state };
   }
-  return shared;
+  return { available, shared: compatible ? shared : null };
 }
 
 export function getAnimationPlaybackState() {
-  const shared = sharedBakedClock();
+  const { shared, available } = playbackSummary();
   return {
     hasModAnimation,
-    available: [...tracks.values()].some(playbackAvailable),
+    available,
     canSeek: shared !== null,
     paused,
     frameStart: shared?.start ?? null,
@@ -619,7 +612,7 @@ export function setAnimationPaused(value) {
 
 /** Preview decoded baked frames without changing the mod's control variables. */
 export function setAnimationFrame(value) {
-  const shared = sharedBakedClock();
+  const { shared } = playbackSummary();
   const number = Number(value);
   if (!shared || !Number.isFinite(number)) return false;
   const frame = Math.min(shared.end, Math.max(shared.start, Math.round(number)));
@@ -651,6 +644,7 @@ function tick(timestamp) {
   lastTickNow = timestamp;
   const now = playbackNow;
   let playing = false;
+  let peers;
   let changed = false;
   for (const state of tracks.values()) {
     if (state.kind === 'gimi_compute') {
@@ -707,19 +701,26 @@ function tick(timestamp) {
     }
     const fps = clockFps(selected.clock);
     if (!fps) continue;
-    const visibleMeshes = [...state.meshes].filter(
-      (mesh) => mesh.visible !== false && mesh.userData?.animationSuspended !== true,
-    );
-    if (!visibleMeshes.length) continue;
-    playing = playing || playbackAvailable(state);
+    let visible = false;
+    for (const mesh of state.meshes) {
+      if (mesh.visible === false || mesh.userData?.animationSuspended === true) continue;
+      visible = true;
+      if (state.meshesByMesh.get(mesh).frameCount > 1) {
+        playing ||= Number(selected.clock.frame_end) > Number(selected.clock.frame_start);
+        break;
+      }
+    }
+    if (!visible) continue;
     if (!state.active || state.activeClockId !== selected.id) {
-      const shared = [...tracks.values()].find(
-        (other) =>
-          other !== state &&
-          other.active &&
-          other.activeClockId === selected.id &&
-          selectedClock(other)?.id === selected.id,
-      );
+      if (!peers) {
+        peers = new Map();
+        for (const other of tracks.values()) {
+          if (!other.active || other.kind === 'gimi_compute' || peers.has(other.activeClockId)) continue;
+          if (selectedClock(other)?.id === other.activeClockId) peers.set(other.activeClockId, other);
+        }
+      }
+      const shared = peers.get(selected.id);
+      if (!shared) peers.set(selected.id, state);
       state.startedAt = shared?.startedAt ?? now;
       state.frameOffset = shared?.frameOffset ?? 0;
       state.lastFrame = null;

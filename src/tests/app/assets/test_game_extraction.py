@@ -215,9 +215,9 @@ def test_mesh_name_is_tried_first_then_captured_geometry(tmp_path):
     client.search = lambda query, kind, under: queries.append((query, under)) or ([] if query else original(query, kind, under))
     result, _ = pipeline.build(client, str(root), record, tmp_path / "output", "Unrelated Name", lambda *_: None, threading.Event(), layout=wuwa_layout.LAYOUT)
     assert result["bones"] == 2 and result["unmatched_components"] == 0
-    assert queries[0] == ("Unrelated Name", pipeline.ROLE_ROOT)
+    assert queries[0] == ("Unrelated Name", wuwa_layout.ROLE_ROOT)
     bodies = [under.rsplit("/", 1)[-1] for query, under in queries
-              if not query and under.rpartition("/")[0] == pipeline.ROLE_ROOT]
+              if not query and under.rpartition("/")[0] == wuwa_layout.ROLE_ROOT]
     assert bodies == ["FemaleM", "FemaleMS", "FemaleS", "FemaleXL", "MaleM", "MaleMS", "MaleS", "MaleXL"]
     queries.clear()
     client.search = lambda query, kind, under: (queries.append(query) if kind != "AnimMontage" else None) or original(query, kind, under)
@@ -3179,3 +3179,49 @@ def test_slot_and_hide_notifies_place_and_show_a_component_only_where_both_overl
     assert held == [{"Stand": dict(track, duration=0.5, start=0.0, end=0.5)}, {"Stand": dict(track, duration=1.0, start=1.0, end=2.0)}]
     still = np.frombuffer(written[0], "<f4").reshape(2, 3, 7)
     assert (still[..., :6] == 0).all() and (still[..., 6] == 1).all() and len(written) == 1
+
+
+def test_local_layer_pairing_requires_adapter_opt_in(tmp_path):
+    from dataclasses import replace
+
+    root, _, record, client, _ = fixture(tmp_path)
+    layout = replace(wuwa_layout.LAYOUT, shared_layers=False, common_prefix=None, local_layer=None)
+    report, _ = pipeline.build(client, str(root), record, tmp_path / "neutral", "Character01",
+                               lambda *_: None, threading.Event(), layout=layout)
+    assert report["secondary"] == 0
+    assert all(item["secondary"] is None for item in report["animations"])
+
+
+def test_clip_writer_tracks_owners_replacement_and_removal(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(pipeline, "read_clip", Mock())
+    (tmp_path / "extra.txt").write_bytes(b"retained")
+    (tmp_path / "occupied.JSON").write_bytes(b"custom")
+    entries = {"old": dict(name="old", file="old.json")}
+    existing = {"old": dict(data_file="old.bin", sha256="original")}
+    for suffix in ("json", "bin"):
+        (tmp_path / ("old." + suffix)).write_bytes(b"original")
+    entries["custom"] = dict(name="custom", file="custom.json")
+    existing["custom"] = dict(data_file="shared.bin", source={"author": "fixture"})
+    entries["game"] = dict(name="game", file="game.json")
+    existing["game"] = dict(data_file="shared.bin", source="game")
+    for file in ("custom.json", "game.json", "shared.bin"):
+        (tmp_path / file).write_bytes(b"data")
+    writer = pipeline.ClipWriter(tmp_path, entries, existing)
+    writer.discard("game")
+    assert (tmp_path / "shared.bin").read_bytes() == b"data"
+    assert not (tmp_path / "game.json").exists()
+    with pytest.raises(ValueError, match="preserved"):
+        writer.key("new", "occupied", set())
+    assert writer.key("source", "old", {"original"}) == "old"
+    writer.write("old", "old", 1, b"new", dict(source="source", data_file="old.bin"), {}, set())
+    assert writer.key("source", "other", set()) == "old"
+    assert writer.total == sum(file.stat().st_size for file in tmp_path.iterdir())
+    writer.discard("source")
+    assert entries.keys() == existing.keys() == {"custom"}
+    assert writer.total == sum(file.stat().st_size for file in tmp_path.iterdir())
+    assert writer.key("new", "old", set()) == "old"
+    monkeypatch.setattr(pipeline, "MAX_LIBRARY_BYTES", writer.total)
+    with pytest.raises(ValueError, match="size limit"):
+        writer.write("old", "old", 1, b"new", dict(source="new", data_file="old.bin"), {}, set())

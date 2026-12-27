@@ -29,6 +29,7 @@ const loaders = {};
 const readyTextures = new Set();
 const failedTextures = new Set();
 const textureUsers = new Map();
+let meshKeys = new WeakMap();
 const reloadTokens = new Map();
 const previewIdentities = new Map();
 const pendingTextureLoads = new Map();
@@ -64,6 +65,7 @@ export function setTextures(textures) {
   reloadTokens.clear();
   previewIdentities.clear();
   textureUsers.clear();
+  meshKeys = new WeakMap();
 }
 
 /** Merge one texture into the shared registry without touching the rest --
@@ -81,7 +83,7 @@ export function addTexture(key, uri) {
   readyTextures.delete(key);
   failedTextures.delete(key);
   reloadTokens.delete(key);
-  textureUsers.delete(key);
+  forgetTextureKey(key);
   return true;
 }
 
@@ -98,7 +100,7 @@ export function removeTextures(keys) {
     failedTextures.delete(key);
     reloadTokens.delete(key);
     previewIdentities.delete(key);
-    textureUsers.delete(key);
+    forgetTextureKey(key);
     removed += 1;
   }
   return removed;
@@ -303,7 +305,23 @@ export function getReadyTextureForPreview(key) {
   return readyTextures.has(key) ? loaders[key] : null;
 }
 
+function forgetTextureKey(key) {
+  for (const mesh of textureUsers.get(key) || []) meshKeys.get(mesh)?.delete(key);
+  textureUsers.delete(key);
+}
+
+export function detachTextureUser(mesh) {
+  for (const key of meshKeys.get(mesh) || []) {
+    const users = textureUsers.get(key);
+    users?.delete(mesh);
+    if (!users?.size) textureUsers.delete(key);
+  }
+  meshKeys.delete(mesh);
+}
+
 function trackTextureUser(mesh, key) {
+  if (!meshKeys.has(mesh)) meshKeys.set(mesh, new Set());
+  meshKeys.get(mesh).add(key);
   let users = textureUsers.get(key);
   if (!users) {
     users = new Set();
@@ -340,7 +358,7 @@ function handleTextureReady(key, texture, uri) {
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.needsUpdate = true;
-  for (const mesh of textureUsers.get(key) || []) refreshMeshTexture(mesh);
+  for (const mesh of [...(textureUsers.get(key) || [])]) refreshMeshTexture(mesh);
 }
 
 function handleTextureError(key, texture, uri) {
@@ -357,7 +375,7 @@ function handleTextureError(key, texture, uri) {
   failedTextures.add(key);
   if (loaders[key] === texture) delete loaders[key];
   disposeTexture(texture);
-  for (const mesh of textureUsers.get(key) || []) refreshMeshTexture(mesh);
+  for (const mesh of [...(textureUsers.get(key) || [])]) refreshMeshTexture(mesh);
   window.dispatchEvent(new CustomEvent('mod-viewer-texture-load-error', { detail: { key, oversized } }));
 }
 
@@ -423,7 +441,7 @@ function getTexture(mesh, key, { prime = true } = {}) {
     const uri = registry[key];
     queueMicrotask(() => {
       if (registry[key] === uri && loaders[key] === texture && !readyTextures.has(key) && !failedTextures.has(key)) {
-        primePendingTexture(mesh, parsed.role, texture);
+        if (meshKeys.get(mesh)?.has(key)) primePendingTexture(mesh, parsed.role, texture);
       }
     });
   }
@@ -446,6 +464,7 @@ export function syncMaterialFeatures(mesh) {
  * textures on/off switch. Falls back to the name-guessed flat colour, which is
  * also what an untextured mesh has always shown. */
 export function refreshMeshTexture(mesh, { render = true } = {}) {
+  detachTextureUser(mesh);
   syncMaterialFeatures(mesh);
   claimMeshMaterial(mesh);
   const requestTextures = mesh.visible !== false && mesh.userData.textureRequestsDeferred !== true;
@@ -702,6 +721,11 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   mesh.userData.sharesMaterial = true;
   mesh.castShadow = mesh.receiveShadow = true;
   attachBlendLayers(mesh);
-  refreshMeshTexture(mesh);
-  return mesh;
+  try {
+    refreshMeshTexture(mesh);
+    return mesh;
+  } catch (error) {
+    detachTextureUser(mesh);
+    throw error;
+  }
 }

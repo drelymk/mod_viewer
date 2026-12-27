@@ -10,15 +10,13 @@ still lists every serialized file holding a material or texture.
 """
 
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
 
-from app.settings import config, paths
+from app.settings import paths
 from . import unity_index, unity_rig, zzz_runtime
-from .unity_index import (IndexRows, MAX_FILES, block_time, file_table, identity, pack_files, scan_batches,
-                          unpack_files)
+from .unity_index import (IndexRows, MAX_FILES, block_time, file_table, identity, scan_batches)
 from .zzz_runtime import label
 
 MAX_BYTES = 256 * 1024 * 1024
@@ -186,34 +184,20 @@ def _unpack_rows(value):
     return rows
 
 
+_store = unity_index.IndexStore(FORMAT, valid_rows, _unpack_rows)
+
+
 def read(folder):
-    try:
-        file = index_path(folder)
-        if file.stat().st_size > MAX_BYTES:
-            return "stale", None, 0
-        value = json.loads(file.read_text(encoding="utf-8"))
-        if (not isinstance(value, dict) or value.get("format") != FORMAT or not valid_rows(value.get("rows"))
-                or value.get("fingerprint") != fingerprint(folder)):
-            return "stale", None, 0
-        rows = IndexRows(_unpack_rows(value), unpack_files(value.get("files")))
-        return "ready", rows, sum(row["type"] == "Mesh" for row in rows)
-    except FileNotFoundError:
-        return "missing", None, 0
-    except (OSError, ValueError, TypeError):
-        return "stale", None, 0
+    return _store.read(index_path(folder), lambda: fingerprint(folder), MAX_BYTES)
 
 
 def status(folder):
-    state, _index, count = read(folder)
+    state, _, count = _store.read(index_path(folder), lambda: fingerprint(folder), MAX_BYTES, count_only=True)
     return dict(state=state, meshes=count)
 
 
 def remove(folder):
-    try:
-        index_path(folder).unlink(missing_ok=True)
-    except OSError:
-        pass
-
+    _store.remove(index_path(folder))
 
 
 def scan(client, folder, progress, cancel):
@@ -254,19 +238,8 @@ def build(client, folder, progress, cancel):
     if fingerprint(folder) != current:
         raise ValueError(f"The {label()} installation changed during indexing. Retry after the game update finishes.")
     packed, strings = _pack_rows(rows)
-    payload = json.dumps(dict(format=FORMAT, fingerprint=current, rows=packed, bone_paths=strings,
-                              files=pack_files(rows.files)), separators=(",", ":")).encode()
-    if len(payload) > MAX_BYTES:
-        raise ValueError(f"The {label()} index exceeds its size limit.")
-    file = index_path(folder)
-    file.parent.mkdir(parents=True, exist_ok=True)
-    config.write_bytes_atomic(str(file), payload)
-    return rows, sum(row["type"] == "Mesh" for row in rows)
+    return _store.save(index_path(folder), current, rows, MAX_BYTES, label(), rows=packed, bone_paths=strings)
 
 
 def ensure(client, folder, progress, cancel, rebuild=False):
-    if not rebuild:
-        state, rows, _count = read(folder)
-        if state == "ready":
-            return rows
-    return build(client, folder, progress, cancel)[0]
+    return unity_index.ensure(read, build, client, folder, progress, cancel, rebuild)

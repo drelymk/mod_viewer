@@ -2,6 +2,8 @@
 
 ## Geometry
 
+### Decoding, cache and UVs
+
 - Decode conservatively by supported format; reject malformed, unknown or tiny
   buffers safely. New recognition must not erase previously supported geometry
   when it fails; unexplained geometry loss is a regression, so validate against
@@ -19,6 +21,9 @@
   For packed half2 channels, prefer credible TEXCOORD0 over wider auxiliary UVs.
   Preserve that preference through draw rebinds, animation frames, cached streams
   and texture-save coverage.
+
+### Normals and draw merging
+
 - Initialize OpenBLAS with one worker before lazy NumPy imports (decoders use no
   BLAS; idle worker stacks inflate memory commitment).
 - Keep authored normals; reconstruct only as fallback and never weld for
@@ -41,6 +46,9 @@
   `build_mesh_result` always owns a binary blob and transport uses offset/length
   references only. Direct `load_mod` publishes geometry; callers passing a blob
   own publication.
+
+### Mesh sources and shapes
+
 - Every generated mesh (direct Assets and Asset Fill included) carries a canonical
   `MeshIdentity` keeping root, type and part provenance. Legacy mesh keys are read
   only at the metadata compatibility boundary and only when ownership is
@@ -56,6 +64,9 @@
   and mixed guards are skipped) and never a menu, Present or animation control.
   Without `cs-t6` the sparse base is the INI's single file-backed `vb0`. Draws omit
   sparse targets that move none of their vertices.
+
+### Conditional buffers and bridge routes
+
 - Select conditional component buffers only when the draw guard proves the
   binding. Resolve supported IB branches at the authored draw, keeping an
   untouched fallback, direct/null bindings and baked animation. Runtime guards are
@@ -89,6 +100,8 @@
 
 ## Candidate pools
 
+### Inventory and hash evidence
+
 - One lightweight inventory of all DDS/PNG/JPG/JPEG images through `ModSource`
   (undeclared files, subfolders, compressed mods). Asset images come only from
   exact matched Asset directories, never the whole library.
@@ -105,6 +118,9 @@
   labelled diffuse hash may establish its component's slot for unambiguous
   bindings. Replay numeric writes before role promotion, preserving manual
   candidates even when no runtime branch is proven.
+
+### Map associations and filters
+
 - A texture-map (non-diffuse) hash that several of the mod's exact Asset components
   carry (native hashes can collapse across components) cannot attribute a hash
   replacement alone: it then applies only to the component its file name proves
@@ -123,6 +139,9 @@
   carrying that row's hash; no qualifying row leaves the binding unresolved.
   Captured Assets keep only mip 0, so hashes are close, not exact; never widen
   the runtime limit to accept a near miss.
+
+### Asset candidates and picker
+
 - For every Asset format, a primary-pass row (`TextureSlotNN`) carrying the
   Diffuse role proves the slot when the exact draw's metadata gives one unique
   diffuse slot. Variant and extra rows never prove a slot. TextureUsage mixes

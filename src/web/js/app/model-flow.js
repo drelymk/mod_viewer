@@ -27,7 +27,7 @@ import { requestRender } from '../scene/render-scheduler.js';
 import { setRightDockEnabled } from '../panels/right-dock.js';
 import { clearSelection, resetMeshEditState } from '../scene/selection.js';
 import { clearInspector } from '../panels/inspector-panel.js';
-import { activeMeshes, refreshAll, removeMesh, reset, setStateRules } from '../mesh/visibility.js';
+import { activeMeshes, refreshAll, removeMeshes, reset, setStateRules } from '../mesh/visibility.js';
 import { activateMeshTextures, setTextures, waitForModelTextures } from '../mesh/mesh-factory.js';
 import { buildPayloadMeshes } from '../mesh/mesh-model-builder.js';
 import { clearModelSkinningPrefetch, prefetchModelSkinning } from './model-skinning-prefetch.js';
@@ -349,7 +349,7 @@ export async function displayMeshPayload(
             if (!parts) return;
             const removed = activeMeshes.filter((mesh) => parts.has(mesh.userData.semanticKey));
             removeMeshPanelMeshes(removed);
-            removed.forEach(removeMesh);
+            removeMeshes(removed);
             requestRender();
           }
         : null,

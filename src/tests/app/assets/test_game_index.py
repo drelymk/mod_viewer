@@ -45,6 +45,9 @@ def test_unity_inventory_reuse_and_mid_scan_change(tmp_path, monkeypatch, index,
     inventories.clear()
     assert index.status(folder)["state"] == "ready"
     assert inventories == [[first]]
+    with monkeypatch.context() as cache:
+        cache.setattr(index._store, "unpack", lambda *_: pytest.fail("repeated decode"))
+        assert index.status(folder)["state"] == "ready"
     change = True
     with pytest.raises(ValueError, match="changed during indexing"):
         index.build(*args)
@@ -72,12 +75,12 @@ class IndexClient:
     def search(self, query, kind, under, *, recursive=True):
         assert kind == "SkeletalMesh"
         self.searches.append(under)
-        if under == pipeline.ROLE_ROOT and recursive:
+        if under == wuwa_layout.ROLE_ROOT and recursive:
             raise SearchTruncated("too broad")
-        return {pipeline.ROLE_ROOT + "/BodyType01": [MESH, MESH + "Other"]}.get(under, [])
+        return {wuwa_layout.ROLE_ROOT + "/BodyType01": [MESH, MESH + "Other"]}.get(under, [])
 
     def folders(self, folder):
-        return ["BodyType01"] if folder == pipeline.ROLE_ROOT else []
+        return ["BodyType01"] if folder == wuwa_layout.ROLE_ROOT else []
 
     def batch(self, kind, packages, destination, format=None):
         destination.mkdir(parents=True, exist_ok=True)
@@ -114,7 +117,7 @@ def test_index_lifecycle_storage_staleness_and_invalid_files(tmp_path, monkeypat
     file = game_index.index_path(game)
     assert file.parent == tmp_path / "asset-index" and file.name.startswith("game-wwmi-")
     assert game_index.status(game) == dict(state="ready", meshes=1)
-    assert game_index.ensure(None, game, lambda *_: None, threading.Event()).search("model", pipeline.ROLE_ROOT) == [MESH]
+    assert game_index.ensure(None, game, lambda *_: None, threading.Event()).search("model", wuwa_layout.ROLE_ROOT) == [MESH]
     (paks / "data.pak").write_bytes(b"updated fixture archive")
     assert game_index.status(game)["state"] == "stale"
     file.write_text("{not json")
@@ -147,15 +150,15 @@ def test_incomplete_index_never_becomes_ready_and_preserves_native_discovery(tmp
     indexed_search = index_client.search
 
     def direct_search(query, kind, under, *, recursive=True):
-        if under == pipeline.ROLE_ROOT and not recursive:
+        if under == wuwa_layout.ROLE_ROOT and not recursive:
             return [MESH + "Direct"]
         return indexed_search(query, kind, under, recursive=recursive)
 
     index_client.search = direct_search
-    assert MESH + "Direct" in runtime.list_packages(index_client, "SkeletalMesh", pipeline.ROLE_ROOT, threading.Event())
+    assert MESH + "Direct" in runtime.list_packages(index_client, "SkeletalMesh", wuwa_layout.ROLE_ROOT, threading.Event())
 
     def incomplete_search(query, kind, under, *, recursive=True):
-        if under == pipeline.ROLE_ROOT + "/BodyType01":
+        if under == wuwa_layout.ROLE_ROOT + "/BodyType01":
             raise SearchTruncated("Incomplete direct game search.")
         return direct_search(query, kind, under, recursive=recursive)
 
@@ -215,9 +218,9 @@ def test_runtime_folder_listing_rejects_path_like_names(tmp_path):
     raise AssertionError("path-like folder names must be rejected")
 
 
-SHARED_SET = pipeline.ROLE_ROOT + "/BodyType01/BaseAnim"
+SHARED_SET = wuwa_layout.ROLE_ROOT + "/BodyType01/BaseAnim"
 SHARED_CLIP = SHARED_SET + "/Walk01"
-SHARED_SKELETON = pipeline.ROLE_ROOT + "/BodyType01/Character02/Skin01/Model/Skeleton02"
+SHARED_SKELETON = wuwa_layout.ROLE_ROOT + "/BodyType01/Character02/Skin01/Model/Skeleton02"
 SHARED_BONES = [dict(name="Root", parent=-1, translation=[0, 0, 0], rotation=[0, 0, 0, 1]),
                 dict(name="Secondary01", parent=0, translation=[1, 2, 3], rotation=[0, 0, 0, 1])]
 
@@ -230,8 +233,8 @@ class SharedClient:
         self.exports = []
 
     def folders(self, folder):
-        return {pipeline.ROLE_ROOT: ["BodyType01"],
-                pipeline.ROLE_ROOT + "/BodyType01": ["BaseAnim", "Character02"]}.get(folder, [])
+        return {wuwa_layout.ROLE_ROOT: ["BodyType01"],
+                wuwa_layout.ROLE_ROOT + "/BodyType01": ["BaseAnim", "Character02"]}.get(folder, [])
 
     def search(self, query, kind, under, *, recursive=True):
         if kind == "SkeletalMesh":
@@ -298,3 +301,20 @@ def test_index_stage_extracts_shared_body_type_libraries_once_per_game_version(t
     game_index.build(client, game, lambda *_: None, threading.Event(), roots=[str(root)])
     assert "anim" in client.batches and [item.name for item in shared.iterdir()] == [directory.name]
     assert json.loads((directory / "manifest.json").read_text())["fingerprint"] != previous
+
+
+@pytest.mark.parametrize("backend,field", [("gi", "GiBlocks"), ("zzz", "ZzzBlocks")])
+def test_unity_block_directories_match_native_contract(backend, field):
+    import re
+    from core.games.extraction import _UNITY_BLOCKS, parse_extraction_paths
+    from core.games.registry import extraction_profile
+
+    native = Path(__file__).resolve().parents[4] / "native/zzz-extract/Program.cs"
+    paths = native.read_text(encoding="utf-8").split(f"string[] {field} =", 1)[1].split(";", 1)[0]
+    expected = tuple(re.findall(r'"([^"]+)/"', paths))
+    assert expected == _UNITY_BLOCKS[backend] == extraction_profile(backend).asset.extraction_paths["block_dirs"]
+    raw = dict(extraction=backend, extraction_paths=dict(block_dirs=["Sample/Base", "Sample/Update"]))
+    if backend == "gi":
+        raw["extraction_paths"]["unsupported_data"] = "Sample"
+    with pytest.raises(ValueError, match="native block"):
+        parse_extraction_paths(raw, "sample")

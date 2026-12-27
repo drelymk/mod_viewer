@@ -41,6 +41,7 @@ class MeshGeometryCache:
     sparse_shapes: dict = field(default_factory=dict)
     gimi_shared: dict = field(default_factory=dict)
     draws: dict = field(default_factory=dict)
+    rest_geometry: dict = field(default_factory=dict)
     publications: dict = field(default_factory=dict)
     geometry_plan: set = field(default_factory=set)
     geometry_start: int = 0

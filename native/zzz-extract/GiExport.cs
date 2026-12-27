@@ -187,38 +187,7 @@ internal static class GiExport
         var clip = animation.m_MuscleClip.m_Clip;
         if (clip.m_ACLClip is not GIACLClip acl) throw new InvalidDataException();
         var (values, times) = acl.IsSet ? NativeAclDb.Decode(acl) : (Array.Empty<float>(), Array.Empty<float>());
-        string file = $"samples-{id}.bin";
-        using (var writer = new BinaryWriter(File.Create(Path.Combine(work, file))))
-            foreach (float value in values) writer.Write(value);
-        return new
-        {
-            name = animation.m_Name,
-            start = animation.m_MuscleClip.m_StartTime,
-            stop = animation.m_MuscleClip.m_StopTime,
-            sample_rate = animation.m_SampleRate,
-            mirror = animation.m_MuscleClip.m_Mirror,
-            blend_shape_clamp = blendShapeClamp,
-            file,
-            times,
-            acl_count = acl.IsSet ? acl.CurveCount : 0,
-            bindings = animation.m_ClipBindingConstant.genericBindings.Select(b => new
-            { path = b.path, attribute = b.attribute, type = b.typeID.ToString(), custom = b.customType, pointer = b.isPPtrCurve }),
-            streamed_count = clip.m_StreamedClip.curveCount,
-            streamed = clip.m_StreamedClip.ReadData().Select(f => new
-            {
-                time = f.time,
-                keys = f.keyList.Select(k => new { index = k.index, value = k.value, incoming = k.inSlope, outgoing = k.outSlope })
-            }),
-            dense = new
-            {
-                count = clip.m_DenseClip.m_CurveCount,
-                frames = clip.m_DenseClip.m_FrameCount,
-                rate = clip.m_DenseClip.m_SampleRate,
-                start = clip.m_DenseClip.m_BeginTime,
-                values = clip.m_DenseClip.m_SampleArray
-            },
-            constant = clip.m_ConstantClip.data
-        };
+        return Program.ClipFields(animation, work, id, blendShapeClamp, values, times, acl.IsSet ? acl.CurveCount : 0, true);
     }
 
     internal static object ReadController(AnimatorController controller, SerializedFile file)

@@ -551,3 +551,34 @@ def test_api_edit_reindexes_same_root_without_changing_enabled_state(
 
     assert edited["folders"][0]["enabled"] is False
     assert edited["folders"][0]["index"]["status"] == "ready"
+
+
+@pytest.mark.parametrize("state", ["missing", "unreadable", "existing"])
+def test_rebuild_preservation_does_not_copy_old_index(tmp_path, monkeypatch, state):
+    from app.assets import catalog, index
+    from app.assets.index import index as storage
+
+    old = tmp_path / "index.json"
+    if state != "missing":
+        old.write_bytes(b"old")
+    monkeypatch.setattr(asset_folders, "load_registry", lambda: [{"type": "SAMPLE", "path": "root"}])
+    monkeypatch.setattr(storage, "index_path", lambda *_: old)
+    monkeypatch.setattr(index, "build_index", lambda *args, **kwargs: {})
+    monkeypatch.setattr(index, "snapshot_index", lambda *_: pytest.fail("unexpected snapshot"))
+
+    def fail(_index):
+        raise AssetIndexError("save failed")
+
+    def checked_open(*args):
+        if state == "unreadable":
+            raise OSError("unreadable")
+        stream = builtins.open(*args)
+        stream.read = lambda *_: pytest.fail("unexpected read")
+        return stream
+
+    monkeypatch.setattr(index, "save_index", fail)
+    monkeypatch.setattr(storage, "open", checked_open, raising=False)
+    with pytest.raises(catalog.AssetCatalogError) as caught:
+        catalog.rebuild("root")
+    assert caught.value.index_preserved == (state == "existing")
+    assert (old.read_bytes() if old.exists() else None) == (None if state == "missing" else b"old")

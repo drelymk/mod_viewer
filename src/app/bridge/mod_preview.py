@@ -18,7 +18,7 @@ from core.resource_paths import safe_resource_path
 from core.textures import encode_texture_file
 from core.mod_discovery import discover_ini_paths
 from core.mod_source import ModSourceError, mod_source_for_path
-from core.ini.health import analyze_mod
+from core.ini.health import analyze_mod, failed_diagnostics
 from app.mods.analysis import analyze_mod_inis, build_mod_ini_snapshot
 from app.assets.animations import AnimationSessions
 from app.mods.texture_save.service import save_texture_color
@@ -618,18 +618,16 @@ class ModPreview:
         cached = edit_session.cached_diagnostics(folder_path)
         if cached is not None:
             return cached
-        ini_paths = edit_session.document_paths(folder_path)
-        source = edit_session.source_for(folder_path)
-        if source is None:
-            source = mod_source_for_path(folder_path)
-        if not ini_paths:
+        snapshot = edit_session.diagnostics_snapshot(folder_path)
+        if snapshot is None or not snapshot[1]:
+            source = snapshot[2] if snapshot else mod_source_for_path(folder_path)
             discovered_docs = {}
             ini_paths = discover_ini_paths(
                 folder_path, source=source, documents=discovered_docs)
-            edit_session.load_documents(
-                folder_path, ini_paths, source=source, documents=discovered_docs)
-        try:
-            documents = edit_session.documents_for(folder_path)
+            snapshot = edit_session.diagnostics_snapshot(
+                folder_path, discovered=(ini_paths, source, discovered_docs))
+        while snapshot is not None:
+            token, ini_paths, source, documents = snapshot
             try:
                 draw_diagnostics = analyze_mod_inis(
                     ini_paths, folder_path, documents=documents,
@@ -638,24 +636,17 @@ class ModPreview:
                 # Geometry findings are optional; the text checks still run.
                 traceback.print_exc()
                 draw_diagnostics = None
-            report = analyze_mod(
-                folder_path, ini_paths=ini_paths,
-                overrides={},
-                documents=documents,
-                source=source, draw_diagnostics=draw_diagnostics)
-            return edit_session.cache_diagnostics(folder_path, report)
-        except Exception:
-            return edit_session.cache_diagnostics(folder_path, {
-                "summary": {"errors": 0, "warnings": 1, "issues": 1,
-                            "unused_files": 0, "unused_resources": 0},
-                "files": {"unreferenced": 0, "inactive_only": 0,
-                          "viewer_only": 0, "referenced": 0},
-                "issues": [{
-                    "code": "health_check_failed", "severity": "warning",
-                    "category": "ini",
-                    "message": "The INI diagnostics could not be completed.",
-                }],
-            })
+            try:
+                report = analyze_mod(
+                    folder_path, ini_paths=ini_paths, overrides={},
+                    documents=documents, source=source, draw_diagnostics=draw_diagnostics)
+            except Exception:
+                report = failed_diagnostics()
+            accepted = edit_session.cache_diagnostics(folder_path, report, token)
+            if accepted is not None:
+                return accepted
+            snapshot = edit_session.diagnostics_snapshot(folder_path)
+        return failed_diagnostics()
 
     def save_mesh_names(self, folder_path, names):
         return metadata.save_mesh_names(self._access.mod_folder(folder_path), names)

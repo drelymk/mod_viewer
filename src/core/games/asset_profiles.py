@@ -20,7 +20,7 @@ _ASSET_TYPE_RE = re.compile(r"[A-Z][A-Z0-9_]*")
 # Capabilities that only the hash-component family implements.
 _HASH_ONLY_CAPABILITIES = (
     "face_alignment", "weightless_attachment", "merged_skeleton_layout")
-ASSET_CAPABILITIES = _HASH_ONLY_CAPABILITIES + ("rig_rest_positions",)
+ASSET_CAPABILITIES = _HASH_ONLY_CAPABILITIES + ("rig_rest_positions", "native_material_evidence")
 # Dialog fields a profile opts into; the frontend shows only the fields a profile lists,
 # so a field added later never changes an existing profile.
 ASSET_ADD_FIELDS = frozenset({"dump_folder", "character"})
@@ -54,6 +54,7 @@ class AssetSpec:
     layout: str  # one of ASSET_LAYOUTS
     index_dialect: str | None  # "gimi" | "zzmi" for hash_components, else None
     texture_api: str | None
+    native_material_evidence: bool = False
     face_alignment: bool = False
     weightless_attachment: bool = False
     merged_skeleton_layout: bool = False

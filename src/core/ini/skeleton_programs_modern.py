@@ -7,7 +7,7 @@ from .skeleton_scopes import binding_scope, helper_draws, pose_pass, saved_slots
 
 from .skeleton_programs import (
     _API, _assignment, _control, _draw_body, _draw_lists, _local_flag, _match, _neutral_lists, _pixel_line,
-    _MERGER, _OFFSET, _COUNT, _PIXEL_HELPERS, WwmiSkeletonProof,
+    _MERGER, _OFFSET, _COUNT, skeleton_pixel_helpers, WwmiSkeletonProof,
 )
 
 
@@ -480,7 +480,7 @@ def _draw_bindings(body, binder, cleanup, proxy, plain):
 
 def modern_merged_layouts(commands, plain, external_neutral=frozenset(), *, draw_bindings=False):
     """Recognize complete current stock programs; leave custom programs unproven."""
-    if any(name in commands for name in (_MERGER, _BLEND_REMAP, _SKELETON_REMAP, *_PIXEL_HELPERS)):
+    if any(name in commands for name in (_MERGER, _BLEND_REMAP, _SKELETON_REMAP, *skeleton_pixel_helpers())):
         return {}
     mergers = [(name, value) for name, lines in plain.items()
                if name.startswith("commandlist") and (value := _merger_program(lines))]

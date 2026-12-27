@@ -33,30 +33,10 @@ it in a new file of this package, and import that file in
 ``_import_module_files``.
 """
 
-import threading
-
-from core.games import modules as game_modules
+from .._registry import Registry
 from core.games.registry import pipeline_module
 
 _PIPELINE = "load_mod"
-
-_registry = {slot: {} for slot in game_modules.LOAD_MOD_SLOTS}
-_loaded = False
-_lock = threading.Lock()
-
-
-def register(slot, module_id):
-    """Class decorator registering one instance as ``module_id`` for ``slot``."""
-    if module_id not in game_modules.PIPELINES[_PIPELINE].get(slot, ()):
-        raise ValueError(f"unknown {_PIPELINE} module {slot}:{module_id}")
-
-    def decorate(cls):
-        if module_id in _registry[slot]:
-            raise ValueError(f"duplicate {_PIPELINE} module {slot}:{module_id}")
-        _registry[slot][module_id] = cls()
-        return cls
-    return decorate
-
 
 def _import_module_files():
     # Imported on first use so that implementations may import the application
@@ -66,30 +46,11 @@ def _import_module_files():
     from . import simulated_toggles  # noqa: F401
 
 
-def _ensure_loaded():
-    global _loaded
-    if _loaded:
-        return
-    with _lock:
-        if not _loaded:
-            _import_module_files()
-            _loaded = True
-
-
-def registered_modules():
-    """Return ``{slot: frozenset(module ids)}`` of the implemented modules."""
-    _ensure_loaded()
-    return {slot: frozenset(modules) for slot, modules in _registry.items()}
-
-
-def module(slot, module_id):
-    """Return the implementation registered as ``module_id`` for ``slot``."""
-    _ensure_loaded()
-    try:
-        return _registry[slot][module_id]
-    except KeyError:
-        raise LookupError(
-            f"{_PIPELINE} module {slot}:{module_id} is not implemented") from None
+_implementations = Registry(_PIPELINE, _import_module_files)
+_registry = _implementations.entries
+register = _implementations.register
+registered_modules = _implementations.registered_modules
+module = _implementations.module
 
 
 def resolve(game, slot):

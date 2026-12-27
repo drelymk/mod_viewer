@@ -78,43 +78,6 @@ export function createRigRuntimeState() {
   };
 }
 
-export function aggregateModelBoneStats(nodeLists) {
-  const totals = new Map();
-  for (const nodes of nodeLists || []) {
-    for (const node of nodes || []) {
-      const boneId = Number(node?.boneId);
-      const affectedVertexCount = Number(node?.affectedVertexCount);
-      const totalWeight = Number(node?.totalWeight);
-      if (
-        !Number.isFinite(boneId) ||
-        !Number.isFinite(affectedVertexCount) ||
-        affectedVertexCount < 0 ||
-        !Number.isFinite(totalWeight)
-      ) {
-        continue;
-      }
-      const entry = totals.get(boneId) || {
-        affectedVertexCount: 0,
-        totalWeight: 0,
-      };
-      entry.affectedVertexCount += affectedVertexCount;
-      entry.totalWeight += totalWeight;
-      totals.set(boneId, entry);
-    }
-  }
-  return Object.fromEntries(
-    [...totals.entries()]
-      .sort(([left], [right]) => Number(left) - Number(right))
-      .map(([boneId, entry]) => [
-        boneId,
-        {
-          affectedVertexCount: entry.affectedVertexCount,
-          averageInfluence: entry.affectedVertexCount > 0 ? entry.totalWeight / entry.affectedVertexCount : 0,
-        },
-      ]),
-  );
-}
-
 export function aggregateModelWeightBoneStats(statMaps) {
   const totals = new Map();
   for (const stats of statMaps || []) {

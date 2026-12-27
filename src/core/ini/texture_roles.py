@@ -269,12 +269,12 @@ def _legacy_texture_role(resource, sections, section_lookup):
     return evidence[0] if evidence else None
 
 
-def _collect_structural_slot_role_hints(sections):
+def _collect_structural_slot_role_hints(sections, *, parsed=False):
     """Collect unambiguous ``ps-tN`` roles from semantic resource markers."""
     observations = {}
     for lines in sections.values():
         for raw in lines:
-            line = parse_command_line(raw).text
+            line = raw.text if parsed else parse_command_line(raw).text
             if not line:
                 continue
             slot = re.match(

@@ -24,7 +24,7 @@ internal static class MorphSources
         };
     }
 
-    internal static object? Renderer(SkinnedMeshRenderer renderer, IReadOnlyList<SerializedFile> files, Game game)
+    internal static object? Renderer(SkinnedMeshRenderer renderer, BundleLookup lookup, Game game)
     {
         var cache = new Dictionary<(SerializedFile, long), AnimeStudio.Object>();
         SerializedFile? File<T>(SerializedFile owner, PPtr<T> pointer) where T : AnimeStudio.Object
@@ -32,14 +32,13 @@ internal static class MorphSources
             if (pointer.m_FileID == 0) return owner;
             if (pointer.m_FileID < 1 || pointer.m_FileID > owner.m_Externals.Count) return null;
             string cab = owner.m_Externals[pointer.m_FileID - 1].fileName;
-            var matches = files.Where(f => f.fileName == cab).ToArray();
-            return matches.Length == 1 ? matches[0] : null;
+            return lookup.File(cab);
         }
         object Reference<T>(SerializedFile owner, PPtr<T> pointer) where T : AnimeStudio.Object
         {
             var file = File(owner, pointer);
             if (file is not null)
-                return new { cab = file.fileName, path_id = pointer.m_PathID, file_ordinal = files.ToList().IndexOf(file), offset = file.offset };
+                return new { cab = file.fileName, path_id = pointer.m_PathID, file_ordinal = lookup.Ordinal(file), offset = file.offset };
             if (pointer.m_FileID < 1 || pointer.m_FileID > owner.m_Externals.Count) throw new InvalidDataException();
             return new { cab = owner.m_Externals[pointer.m_FileID - 1].fileName, path_id = pointer.m_PathID };
         }
@@ -50,10 +49,9 @@ internal static class MorphSources
             var key = (file, pointer.m_PathID);
             if (cache.TryGetValue(key, out var cached)) return cached;
             if (cache.Count >= 4096) throw new InvalidDataException();
-            var objects = file.m_Objects.Where(o => o.m_PathID == pointer.m_PathID).ToArray();
-            if (objects.Length != 1) throw new InvalidDataException();
-            var reader = new ObjectReader(file.reader, file, objects[0], game);
-            AnimeStudio.Object? value = (ClassIDType)objects[0].classID switch
+            var obj = lookup.Find(file, pointer.m_PathID) ?? throw new InvalidDataException();
+            var reader = new ObjectReader(file.reader, file, obj, game);
+            AnimeStudio.Object? value = (ClassIDType)obj.classID switch
             {
                 ClassIDType.GameObject => new GameObject(reader),
                 ClassIDType.Transform => new Transform(reader),

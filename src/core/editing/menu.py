@@ -85,6 +85,18 @@ def _remove_shared_menu_images(doc, image_resources, reference, protected_vars):
         if expanded == reaches_images:
             break
         reaches_images = expanded
+    by_name, eligible = {}, {}
+    for section in doc.sections:
+        by_name.setdefault(section.name.lower(), []).append(section)
+
+    def removable(name):
+        if name not in eligible:
+            eligible[name] = name in by_name and name not in geometry_helpers and not any(
+                _variables(item.text) & protected_vars
+                or ((match := _VARIABLE_WRITE_RE.fullmatch(item.text)) and match[1].lower() in selectors)
+                for target in by_name.get(name, ()) for item in target.lines)
+        return eligible[name]
+
     orphan_candidates = set(image_resources)
     for sec in doc.sections:
         literal_slots = {}
@@ -100,12 +112,7 @@ def _remove_shared_menu_images(doc, image_resources, reference, protected_vars):
             if run and run[1].lower() in reaches_images and any(
                     value in selectors[name] for name, (value, _) in literal_slots.items()):
                 # Never remove a model draw helper based only on a slot number.
-                targets = [item for item in doc.sections if item.name.lower() == run[1].lower()]
-                target_lines = [item for target in targets for item in target.lines]
-                if (targets and run[1].lower() not in geometry_helpers
-                        and not any(_variables(item.text) & protected_vars for item in target_lines)
-                        and not any((write := _VARIABLE_WRITE_RE.fullmatch(item.text))
-                                    and write[1].lower() in selectors for item in target_lines)):
+                if removable(run[1].lower()):
                     removed.add(line.no)
                     removed.update(no for name, (value, no) in literal_slots.items() if value in selectors[name])
                     orphan_candidates.add(run[1].lower())
@@ -114,12 +121,15 @@ def _remove_shared_menu_images(doc, image_resources, reference, protected_vars):
     support = _remove_lines(doc, removed)
     removed_names = []
     while True:
+        owners = {}
+        for line in doc.lines:
+            for match in reference.finditer(line.text):
+                owners.setdefault(match[1].lower(), set()).add(id(line.section))
         orphaned = set()
         for sec in doc.sections:
             if sec.name.lower() not in orphan_candidates:
                 continue
-            if not any(match[1].lower() == sec.name.lower() for line in doc.lines
-                       if line.section is not sec for match in reference.finditer(line.text)):
+            if not owners.get(sec.name.lower(), set()) - {id(sec)}:
                 orphaned.add(sec.name.lower())
         if not orphaned:
             break

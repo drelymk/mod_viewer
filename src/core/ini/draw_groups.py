@@ -5,6 +5,7 @@ import hashlib
 import json
 from dataclasses import replace
 from functools import cache
+from types import MappingProxyType
 
 from ..games.handlers import HANDLER_IDS
 from ..geometry.buffers import DEFAULT_UV_OFFSET, POSITION_STRIDE, _res_get
@@ -27,7 +28,7 @@ from .draw_scan import (
 from .simulation.discovery import simulate_keys
 from .effects_mask import mask_bindings_at_draw
 from .sections import ResourceTable, first_source
-from .skeleton_programs import native_component_palettes, merged_skeleton_layouts
+from .skeleton_programs import _commands, native_component_palettes, merged_skeleton_layouts
 from .concat_palette import concat_palettes
 from .pool_skin import pool_skin_outputs
 from .stream_sets import stream_set_lookup
@@ -330,6 +331,14 @@ def _stream_variant_draws(draws, variants):
     return expanded
 
 
+def _effective_remap(shared, authored, direct, resources, dispatched):
+    # The compute dispatch writes its UAV, never a later file-backed vb4.
+    result = {**shared, **authored}
+    if 35 in result and dispatched and direct.get(4) and _res_get(resources, direct[4]).get("filename"):
+        del result[35]
+    return result
+
+
 def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=None,
                       gating_vars=None, animation_vars=None,
                       qualified_vars=None, *, section_info=None, resource_source=None,
@@ -344,10 +353,14 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
     """
     resources = ResourceTable.normalize(resources)
 
-    merged_layouts = (merged_skeleton_layouts(sections, external_neutral, draw_bindings=True)
+    @cache
+    def normalized():
+        return MappingProxyType(_commands(sections))
+
+    merged_layouts = (merged_skeleton_layouts(sections, external_neutral, draw_bindings=True, normalized=normalized)
                       if "merged_skeleton_program" in handlers else {})
     native_components, native_altered = (
-        native_component_palettes(sections, external_neutral)
+        native_component_palettes(sections, external_neutral, normalized=normalized)
         if "native_component_skeleton" in handlers else ({}, frozenset()))
     if seen is None:
         seen = {}
@@ -361,7 +374,7 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
         compute_skin_blends if "compute_copy_skin" in handlers else None)
     pool_vertices = (
         pool_skin_outputs(sections, resources, _shader_reader(
-            sections, resource_source or DirectoryModSource(".")))
+            sections, resource_source or DirectoryModSource(".")), normalized=normalized)
         if "compute_pool_skin" in handlers else {})
     pool_layouts = {normalize_skinning_source_file(proof.position_file): proof
                     for proof in pool_vertices.values() if proof.layout}
@@ -371,16 +384,16 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
     resource_source = resource_source or DirectoryModSource(".")
     resolve_vertex_info = resolved_buffers["resolve_vertex_info"]
     history_hashes, history_position_blends = (
-        binding_history_palette_sources(sections, resources, section_info, resolve_vertex_info)
+        binding_history_palette_sources(sections, resources, section_info, resolve_vertex_info, normalized=normalized)
         if "binding_history_palette" in handlers else ({}, {}))
     skin_pass_hashes, skin_pass_sections = (
-        skin_pass_palette_sources(sections, resources, section_info)
+        skin_pass_palette_sources(sections, resources, section_info, normalized=normalized)
         if "stock_skin_pass_palette" in handlers else ({}, set()))
     skin_pass_positions = (
         skin_pass_position_hashes(section_info, skin_pass_sections, resolved_buffers["resolve_vertex_info"])
         if "stock_skin_pass_palette" in handlers else {})
     concat_proofs = (
-        concat_palettes(sections, resources, resolve_vertex_info, _shader_reader(sections, resource_source))
+        concat_palettes(sections, resources, resolve_vertex_info, _shader_reader(sections, resource_source), normalized=normalized)
         if "compute_concat_palette" in handlers else {})
     component_buffers = resolved_buffers["component_buffers"]
     component_positions = resolved_buffers["component_positions"]
@@ -799,14 +812,9 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                 for slot, resource in vertex_resources.items()
                 if resource
             }
-            remap_resources = dict(global_compute_resources)
-            remap_resources.update(authored.skinning_remap_resources)
-            # The compute dispatch writes its UAV, never a later file-backed
-            # vb4. Only a proven skeleton binding can project that stream.
-            if (35 in remap_resources and getattr(section_info, "has_blend_dispatch", False)
-                    and direct_skinning_resources.get(4)
-                    and _res_get(resources, direct_skinning_resources[4]).get("filename")):
-                remap_resources.pop(35)
+            remap_resources = _effective_remap(
+                global_compute_resources, authored.skinning_remap_resources, direct_skinning_resources,
+                resources, getattr(section_info, "has_blend_dispatch", False))
             skinning_resolution = {
                 "direct_candidate_count": sum(
                     1 for resource in direct_skinning_resources.values()

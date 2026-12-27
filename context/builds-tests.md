@@ -1,5 +1,7 @@
 # Builds and test discipline
 
+## Portable builds and features
+
 - Portable builds store native helpers in one content-addressed compressed
   `assets/extractors.zip` (all runtime dependencies and licenses, no debug symbols,
   identical files stored once). Materialize only the requested helper into a
@@ -17,6 +19,9 @@
 - `features.ini` is build-time only: bake a temporary module and remove it after
   building. Source enables all features; frozen UI gates never replace backend
   authorization; missing/malformed values default to enabled.
+
+## Test suites and benchmarks
+
 - The default pytest suite is self-contained; real-mod corpus checks are opt-in via
   `MOD_VIEWER_TEST_CORPUS`. Test environment and test design rules are in AGENTS.md.
   Avoid tests that merely mirror constants; add regressions to the nearest existing

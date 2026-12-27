@@ -4,6 +4,8 @@ Covers INI-driven animation in mods: baked clocks, GIMI compute animation and
 WWMI sparse shape animation. Game-clip playback lives in
 [animation-playback.md](animation-playback.md).
 
+## Proof and scope
+
 - These are conservative reconstructions, not a general INI or shader
   interpreter. Emit typed, ordered programs only for verified condition syntax,
   shader adapters, resource layouts, strides and file sizes; reject unsupported
@@ -58,6 +60,9 @@ WWMI sparse shape animation. Game-clip playback lives in
   compute on shared GPU vertex buffers for shapes and dual-quaternion skinning; CPU
   tools evaluate the last applied pose lazily with no per-frame readback. Declare
   shared outputs as storage-capable attributes before any draw.
+
+### Playback controls
+
 - Visible active animation autoplays. Pause freezes runtime time without changing
   INI controls; control changes still evaluate with zero dt and paused playback
   schedules only explicit updates. Seeking reuses decoded baked frames only for one

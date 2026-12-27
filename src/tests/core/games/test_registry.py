@@ -730,3 +730,23 @@ def test_package_mod_pipeline_defaults_to_none_and_archive_games_declare_their_m
         elif profile.id != "nte":
             assert dict(profile.modules["load_package_mod"]) == dict(defaults)
             assert profile.asset is None or profile.asset.package_mods is None
+
+
+def test_format_pixel_permissions_stay_scoped(tmp_path):
+    import json
+    from core.games import formats
+    from core.ini import binding_history_palette, skin_pass_palette
+
+    shared, narrow = "commandlistsample", "commandlistlimited"
+    profile = json.loads((formats.FORMAT_DIRECTORY / "rabbitfx.json").read_text(encoding="utf-8"))
+    profile["id"] = "sample"
+    profile["vocabulary"] = dict(skeleton_pixel_helpers=[shared], skin_pass_helpers=[narrow])
+    (tmp_path / "sample.json").write_text(json.dumps(profile), encoding="utf-8")
+    with formats.use_format_directory(tmp_path):
+        assert formats.skeleton_pixel_helpers() == {shared}
+        assert shared in binding_history_palette.texture_helpers()
+        assert narrow not in binding_history_palette.texture_helpers()
+        helpers = skin_pass_palette._helpers()
+        assert narrow in helpers
+        commands = {"caller": [(None, "run = " + narrow)], narrow: [("post", "vb1 = resourceother")]}
+        assert "caller" not in binding_history_palette.safe_call_sections(commands, helpers)

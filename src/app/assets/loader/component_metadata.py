@@ -20,6 +20,7 @@ from app.assets.skinning import capture_skinning
 from ..package_format import FORMAT
 from ..metadata import authored_range, authored_role
 from ..texture_rows import canonical_rows, row_role
+from .triangles import compact
 from .models import (AssetAdapterResult, AssetLoadError, AssetMeshPart,
                      AssetTexture, make_texture, part_filter_matches)
 
@@ -207,29 +208,8 @@ def _decode_indices(data, index_format):
 
 
 def _remap(positions, normals, uvs, indices, vertex_count):
-    mapping = {}
-    unique = []
-    remapped = []
-    for start in range(0, len(indices) - 2, 3):
-        triangle = indices[start:start + 3]
-        if any(item < 0 or item >= vertex_count for item in triangle):
-            continue
-        for item in triangle:
-            if item not in mapping:
-                mapping[item] = len(unique)
-                unique.append(item)
-        remapped.extend(mapping[item] for item in triangle)
-    if not remapped:
-        raise AssetLoadError("Component-metadata Asset contains no complete valid triangles.")
-
-    def select(data, width):
-        if data is None:
-            return None
-        return b"".join(data[item * width:(item + 1) * width] for item in unique)
-
-    from core.geometry.migoto_dump import pack_indices
-    return select(positions, 12), select(normals, 12), select(uvs, 8), \
-        pack_indices(remapped), tuple(unique)
+    return compact(positions, normals, uvs, indices, vertex_count,
+                   "Component-metadata Asset contains no complete valid triangles.")
 
 
 def _component_texture_candidates(files, root, ordinal, texture_source):

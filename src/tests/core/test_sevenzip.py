@@ -288,8 +288,7 @@ def test_sevenzip_source_rejects_duplicate_or_ambiguous_members(
         SevenZipModSource(path, client=FakeClient(_entries(*entries), values))
 
 
-def test_sevenzip_source_reads_and_prefixes_from_memory_after_extraction(
-        tmp_path):
+def test_sevenzip_source_reads_and_prefixes_from_private_snapshot(tmp_path, monkeypatch):
     path = tmp_path / "sample.7z"
     path.write_bytes(b"placeholder")
     entries = _entries(("Wrapper/body.dds", 8, False, False))
@@ -297,27 +296,19 @@ def test_sevenzip_source_reads_and_prefixes_from_memory_after_extraction(
     source = SevenZipModSource(path, client=client)
     member = source.resolve_resource("body.dds")
 
+    monkeypatch.setattr(mod_source, "_MAX_ARCHIVE_READ_BYTES", 8)
     assert source.read_prefix(member, 3) == b"123"
-    assert [call[0] for call in client.calls] == ["list", "extract"]
     assert source.read_bytes(member) == b"12345678"
     assert source.read_bytes(member) == b"12345678"
     assert [call[0] for call in client.calls] == [
         "list", "extract"]
-
-
-def test_sevenzip_source_repeated_reads_do_not_call_backend(
-        tmp_path, monkeypatch):
-    path = tmp_path / "repeat.7z"
-    path.write_bytes(b"placeholder")
-    client = FakeClient(_entries(("body.buf", 5, False, False)),
-                        {"body.buf": b"12345"})
-    source = SevenZipModSource(path, client=client)
-    monkeypatch.setattr(mod_source, "_MAX_ARCHIVE_READ_BYTES", 5)
-
-    member = source.resolve_resource("body.buf")
-    assert source.read_bytes(member) == b"12345"
-    assert source.read_bytes(member) == b"12345"
-    assert [call[0] for call in client.calls] == ["list", "extract"]
+    snapshot = source._snapshot.name
+    with open(os.path.join(snapshot, "Wrapper", "body.dds"), "ab") as stream:
+        stream.write(b"changed")
+    with pytest.raises(ModSourceError, match="invalid size"):
+        source.read_prefix(member, 3)
+    source.close()
+    assert not os.path.exists(snapshot)
 
 
 def test_sevenzip_source_rejects_advertised_oversize_member(tmp_path, monkeypatch):

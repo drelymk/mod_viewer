@@ -3,28 +3,30 @@
 from pathlib import Path
 
 from app.assets.game_extract import archive_assets, archive_runtime, native, package_preview, runtime
-from core.package_mods import find_containers, read_toc
 from core.package_mods.discovery import MAX_CONTAINERS
 
 from .direct_overlay import DirectJob
+from .unreal_iostore import UnreadableToc, snapshot
 from .models import CharacterPlan, DirectView, LinkPlan, PackageContainer, PackageSet
 
 
 def detect(source):
-    found = find_containers(source)
+    request = snapshot(source)
+    found = request.found
     return bool(found.standalone or found.containers or found.warnings)
 
 
 def plan_for(source):
-    found = find_containers(source)
-    containers = [PackageContainer(path.name, path, None, path.suffix.lower() == ".pak", ())
+    request = snapshot(source)
+    found = request.found
+    containers = [PackageContainer(path.name, path, None, path.suffix.lower() == ".pak", (), snapshot=request.stamps[path])
                   for path in found.standalone]
     owners = set()
     failure = None
     for item in found.containers:
         try:
-            toc = read_toc(item.toc)
-        except ValueError as error:
+            toc = request.read(item)
+        except UnreadableToc as error:
             failure = failure or f"{item.name}: {error}"
             continue
         packages = {path.casefold() for path in toc.files if path.lower().endswith(".uasset")}
@@ -34,7 +36,8 @@ def plan_for(source):
         if owners.intersection(packages):
             raise ValueError("Several containers replace the same Unreal package.")
         owners.update(packages)
-        containers.append(PackageContainer(item.name, item.toc, item.cas, item.enabled, tuple(sorted(packages))))
+        containers.append(PackageContainer(item.name, item.toc, item.cas, item.enabled, tuple(sorted(packages)),
+                                           snapshot=request.stamps[item.toc]))
     if not containers:
         if failure:
             raise ValueError(failure)

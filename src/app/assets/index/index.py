@@ -554,6 +554,17 @@ def save_index(value):
     return filename
 
 
+def readable_index(asset_type, root):
+    filename = index_path(asset_type, root)
+    if not os.path.isfile(filename):
+        return False
+    try:
+        with open(filename, "rb"):
+            return True
+    except OSError as error:
+        raise AssetIndexError(f"Could not read Asset index: {error}") from error
+
+
 def snapshot_index(asset_type, root):
     filename = index_path(asset_type, root)
     if not os.path.isfile(filename):
