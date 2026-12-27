@@ -193,6 +193,63 @@ format = R16_UINT
             assert line.endswith(f"drawindexed = 3, {draw.start}, 0")
 
 
+def test_repeated_buffer_split_preserves_visibility_and_texture_order(monkeypatch):
+    from core.ini import draw_scan
+
+    sections = parse_sections("source.ini", text="""[TextureOverrideComponent01]
+ib = ResourceComponent01IB
+vb0 = ResourceComponent01Position
+vb1 = ResourceComponent01Texcoord
+if $Mode == 1
+vb0 = ResourceAlternate
+endif
+ps-t0 = ResourceFirst
+if $Show == 1
+drawindexed = 3, 0, 0
+endif
+ps-t0 = ResourceSecond
+if $Show == 2
+drawindexed = 3, 3, 0
+endif
+if $Mode == 1
+drawindexed = 3, 6, 0
+endif
+vb0 = null
+if $Show == 1
+drawindexed = 3, 9, 0
+endif
+vb0 = ResourceComponent01Position
+[ResourceAlternate]
+filename = alternate.buf
+stride = 12
+[ResourceFirst]
+filename = first.dds
+[ResourceSecond]
+filename = second.dds
+""" + standard_component_resources())
+    partitions = []
+    partition = draw_scan._partition_binding_guards
+
+    def record(draw, histories, visible_vars):
+        partitions.append(draw.start)
+        return partition(draw, histories, visible_vars)
+
+    monkeypatch.setattr(draw_scan, "_partition_binding_guards", record)
+    draws = build_draw_groups(sections, extract_resources(sections), gating_vars={"Mode", "Show"})[0]["draws"]
+    assert partitions == [0, 6, 9]
+    for mode in ("0", "1"):
+        for show in ("1", "2"):
+            active = [draw for draw in draws if visible(draw.conditions, {"Mode": mode, "Show": show})]
+            assert [draw.start for draw in active] == ([0] if show == "1" else [3]) + (
+                [6] if mode == "1" else []) + ([9] if show == "1" else [])
+            first = active[0]
+            assert first.position_file == ("alternate.buf" if mode == "1" else "component01-position.buf")
+            assert first.slot_textures[-1].file == ("first.dds" if show == "1" else "second.dds")
+            assert first.occurrence.ordinal == int(show) - 1
+            if show == "1":
+                assert active[-1].position_file is None
+
+
 @pytest.mark.parametrize("switch_index", [False, True])
 def test_branch_join_restores_matching_direct_vertex_slots(switch_index):
     alternate_ib = "ib = ResourceAlternateIB" if switch_index else ""

@@ -1,4 +1,4 @@
-"""Bridge transport that sends each texture-variant condition once.
+"""Bridge transport for repeated texture conditions and slot evidence.
 
 Many-draw mods repeat the same few condition DNFs across every mesh's texture
 variant history. Bridge mesh payloads carry them once in ``condition_table`` and
@@ -12,15 +12,16 @@ from app.mods.analysis import _VARIANT_FIELDS
 
 
 def intern_variant_conditions(payload):
-    """Return ``payload`` with variant conditions replaced by table indices.
+    """Return ``payload`` with variant conditions and slot evidence replaced by table indices.
 
     The input is never mutated: changed mesh entries and variant items are
-    shallow copies. Payloads without mesh variants are returned unchanged.
+    shallow copies. Payloads without either field are returned unchanged.
     """
     meshes = payload.get("meshes") if isinstance(payload, dict) else None
     if not isinstance(meshes, dict):
         return payload
     table, by_content, by_object = [], {}, {}
+    slots, by_evidence = [], {}
 
     def index_of(conditions):
         # Shared objects skip re-encoding; holding them pins their ids.
@@ -41,9 +42,24 @@ def intern_variant_conditions(payload):
                     for item in entry[field]]
             for field in _VARIANT_FIELDS
             if isinstance(entry.get(field), list) and entry[field]}
+        evidence = entry.get("asset_slot_evidence")
+        if isinstance(evidence, list) and evidence:
+            if slots and len(slots[-1]) == len(evidence) and all(a is b for a, b in zip(slots[-1], evidence)):
+                changed["asset_slot_evidence"] = len(slots) - 1
+            else:
+                key = json.dumps(evidence, separators=(",", ":"))
+                if key not in by_evidence:
+                    by_evidence[key] = len(slots)
+                    slots.append(evidence)
+                changed["asset_slot_evidence"] = by_evidence[key]
         return {**entry, **changed} if changed else entry
 
     interned_meshes = {name: interned(entry) for name, entry in meshes.items()}
-    if not table:
+    if not table and not slots:
         return payload
-    return {**payload, "meshes": interned_meshes, "condition_table": table}
+    result = {**payload, "meshes": interned_meshes}
+    if table:
+        result["condition_table"] = table
+    if slots:
+        result["slot_evidence_table"] = slots
+    return result

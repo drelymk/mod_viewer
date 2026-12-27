@@ -732,6 +732,7 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                 draw.position_stride, resolve_vertex_info)
             return draw, effective_position_resource, histories
 
+        last_slots = None
         for number, authored in enumerate(authored_draws, 1):
             # None with authored IB assignments is unresolved, not the group's
             # first replacement. Keep it in the scan without inventing geometry.
@@ -743,6 +744,11 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
             if authored.index_resource != ib_resource and unbacked_ib(authored.index_resource):
                 continue
             draw, effective_position_resource, histories = resolve_geometry(authored)
+            # Adjacent buffer variants share one authored texture snapshot.
+            # The bindings are frozen, but each draw owns its list.
+            if authored.slot_textures is not last_slots:
+                last_slots = authored.slot_textures
+                resolved_slots = _resolve_slot_texture_files(authored, resolve_texture_file)
             draw = replace(draw,
                 label=f"{label}-{number}", count=authored.count,
                 start=authored.start, base=authored.base,
@@ -753,8 +759,7 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                 geometry_match=authored.geometry_match,
                 skinning_bone_offset=authored.skinning_bone_offset,
                 texture_provenance=dict(authored.texture_provenance),
-                slot_textures=_resolve_slot_texture_files(
-                    authored, resolve_texture_file),
+                slot_textures=resolved_slots.copy(),
                 texture_checks=authored.texture_checks,
                 mod_opacity=authored.mod_opacity,
             )

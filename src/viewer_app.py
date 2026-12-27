@@ -1,7 +1,7 @@
 """
-3DMigoto Mod Viewer - Desktop App
+Mod Viewer - Desktop App
 ---------------------------------
-Native window app: pick any 3DMigoto mod folder and preview all meshes in 3D.
+Native window app: preview 3DMigoto and Unreal Engine mods in 3D.
 Mesh data is built in-memory (no OBJ/MTL/PNG files written to disk).
 
 Install:  pip install -r requirements.txt
@@ -29,7 +29,7 @@ __all__ = ["ModViewerAPI", "main", "parse_args"]
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description="3DMigoto Mod Viewer")
+    parser = argparse.ArgumentParser(description="Mod Viewer")
     parser.add_argument(
         "mod_folder",
         nargs="?",
@@ -68,7 +68,7 @@ def main(argv=None):
         if instance.forward(mod_folder, args.disabled_ini):
             return 0
     window = webview.create_window(
-        "3DMigoto Mod Viewer",
+        "Mod Viewer",
         url=server.start(),
         js_api=api,
         width=1400,

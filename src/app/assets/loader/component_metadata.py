@@ -59,7 +59,11 @@ def unreal_references(component):
     textures = raw.get("textures")
     if not valid_unreal_package(material) or not isinstance(textures, dict):
         return None
-    return {"material": material, "textures": {k: v for k, v in textures.items() if valid_unreal_package(v)}}
+    result = {"material": material, "textures": {k: v for k, v in textures.items() if valid_unreal_package(v)}}
+    selected = raw.get("diffuse_parameter")
+    if isinstance(selected, str) and selected in result["textures"]:
+        result["diffuse_parameter"] = selected
+    return result
 
 
 def _metadata_paths(record):

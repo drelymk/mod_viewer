@@ -49,6 +49,8 @@
       "inherit_material_parameters": true,
       "scalar_mask": {
         "parameter": "Opacity Masked Value",
+        "default": 1,
+        "solid_threshold": 0.99,
         "parents": ["Client/Content/MasterMaterial/Shaders/Materials/Character/Base/M_NewHair"],
         "legacy_textures": ["SpecularMask", "Lines_Map", "PromotionMask"],
         "legacy_scalars": ["BaseKajiya Roughness", "BaseKajiya_SpecularShift", "Kajiya1 Roughness", "Kajiya1_Inner Width"]

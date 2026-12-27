@@ -33,6 +33,18 @@ def _expand(payload):
     return expanded
 
 
+def test_slot_evidence_preserves_order_and_expands_independently_of_conditions():
+    rows = [{"slot": 3, "resource": name} for name in ("ResourceA", "ResourceB")]
+    payload = {"meshes": {name: {"asset_slot_evidence": evidence} for name, evidence in (
+        ("a", rows), ("b", copy.deepcopy(rows)), ("c", rows[::-1]))}}
+    original = copy.deepcopy(payload)
+    result = intern_variant_conditions(payload)
+    assert payload == original
+    assert "condition_table" not in result
+    assert result["slot_evidence_table"] == [rows, rows[::-1]]
+    assert [m["asset_slot_evidence"] for m in result["meshes"].values()] == [0, 0, 1]
+
+
 def test_variant_conditions_are_interned_once_and_expand_back_exactly():
     first = _toggle("toggle_a")
     second = _toggle("toggle_b")

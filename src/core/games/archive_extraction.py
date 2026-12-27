@@ -29,10 +29,21 @@ class TranslucentGradient:
     opacity_scale: str
 
 
+def unique_parameters(items):
+    """An ambiguous Unreal name shadows a default just like an explicit null."""
+    result = {}
+    for name, value in items:
+        key = name.casefold()
+        result[key] = value if key not in result else None
+    return result
+
+
 @dataclasses.dataclass(frozen=True)
 class ScalarMask:
     parameter: str
     parents: tuple[str, ...]
+    default: float
+    solid_threshold: float
     legacy_textures: tuple[str, ...]
     legacy_scalars: tuple[str, ...]
 
@@ -43,23 +54,15 @@ class ScalarMask:
         textures, floats = native.get("textures"), native.get("floats")
         if not isinstance(textures, dict) or not isinstance(floats, dict):
             return False
-        textures = self._unique_parameters(textures)
-        floats = self._unique_parameters(floats)
+        textures = unique_parameters(textures.items())
+        floats = unique_parameters(floats.items())
         return (all(isinstance(textures.get(k), dict) and isinstance(textures[k].get("package"), str)
                     and textures[k]["package"].startswith(VIRTUAL_CONTENT + "/") for k in self.legacy_textures)
                 and all(type(floats.get(k)) in (int, float) for k in self.legacy_scalars))
 
-    @staticmethod
-    def _unique_parameters(parameters):
-        result = {}
-        for name, value in parameters.items():
-            key = name.casefold()
-            result[key] = value if key not in result else None
-        return result
-
     def solid(self, values):
-        matches = [v for k, v in values.items() if k.casefold() == self.parameter.casefold()]
-        return not matches or (len(matches) == 1 and type(matches[0]) in (int, float) and matches[0] >= 0.99)
+        value = unique_parameters(values.items()).get(self.parameter.casefold(), self.default)
+        return type(value) in (int, float) and value >= self.solid_threshold
 
 
 @dataclasses.dataclass(frozen=True)
@@ -123,18 +126,22 @@ class SurfaceMap:
     defaults: tuple[tuple[str, float], ...]
 
 
+def _parent_packages(data, source, path):
+    parents = data.get("parents")
+    if not isinstance(parents, list) or not 1 <= len(parents) <= 16:
+        _fail(source, path, "expected a list of parent packages")
+    return tuple(_archive_folder(parent, source, path, virtual=True) for parent in parents)
+
+
 def parse_surface(asset, source):
     path = "asset.surface_map"
     if "surface_map" not in asset:
         return None
-    if "unreal_archive" not in asset and asset.get("extraction") != "nte":
-        _fail(source, path, "requires an Unreal character adapter")
+    parameters = asset.get("unreal_archive", asset.get("extraction_materials", {}))
+    if not parameters.get("normal_parameter"):
+        _fail(source, path, "requires a normal_parameter")
     data = _object(asset["surface_map"], source, path, {"parameter", "encoding", "parents", "emissive_parent", "defaults"})
-    parents = data.get("parents")
-    if not isinstance(parents, list) or not 1 <= len(parents) <= 16:
-        _fail(source, path, "expected a list of parent packages")
-    for parent in parents:
-        _archive_folder(parent, source, path, virtual=True)
+    parents = _parent_packages(data, source, path)
     emissive = data.get("emissive_parent")
     if data.get("encoding") not in ("masks", "bc7") or (emissive is not None and
                                                         (emissive not in parents or data["encoding"] != "masks")):
@@ -145,7 +152,7 @@ def parse_surface(asset, source):
     for name in [data.get("parameter"), *defaults]:
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_ ]{0,127}", name):
             _fail(source, path, "expected material parameter names")
-    return SurfaceMap(data["parameter"], data["encoding"], tuple(parents), emissive, tuple(defaults.items()))
+    return SurfaceMap(data["parameter"], data["encoding"], parents, emissive, tuple(defaults.items()))
 
 
 def _archive_pattern(value):
@@ -215,13 +222,16 @@ def parse_archive(value, source):
     lists["diffuse_aliases"] = tuple(aliases)
     if "scalar_mask" in archive:
         location = f"{path}.scalar_mask"
-        rule = _object(archive["scalar_mask"], source, location, {"parameter", "parents", "legacy_textures", "legacy_scalars"})
-        parameter, parents = rule.get("parameter"), rule.get("parents")
+        fields = {field.name for field in dataclasses.fields(ScalarMask)}
+        rule = _object(archive["scalar_mask"], source, location, fields)
+        parameter = rule.get("parameter")
         if not archive.get("inherit_material_parameters") or not isinstance(parameter, str) or not re.fullmatch(
                 r"[A-Za-z_][A-Za-z0-9_ ]{0,127}", parameter):
             _fail(source, location, "requires inherited material parameters and a scalar name")
-        if not isinstance(parents, list) or not 1 <= len(parents) <= 16:
-            _fail(source, location, "expected a list of parent packages")
+        parents = _parent_packages(rule, source, location)
+        for key in ("default", "solid_threshold"):
+            if type(rule.get(key)) not in (int, float) or not 0 <= rule[key] <= 1:
+                _fail(source, f"{location}.{key}", "expected a number between zero and one")
         signature = {}
         for key in ("legacy_textures", "legacy_scalars"):
             items = rule.get(key, [])
@@ -232,8 +242,7 @@ def parse_archive(value, source):
             signature[key] = tuple(map(str.casefold, items))
         if bool(signature["legacy_textures"]) != bool(signature["legacy_scalars"]):
             _fail(source, location, "legacy matching requires both texture and scalar parameters")
-        names["scalar_mask"] = ScalarMask(parameter, tuple(
-            _archive_folder(parent, source, location, virtual=True) for parent in parents), **signature)
+        names["scalar_mask"] = ScalarMask(parameter, parents, rule["default"], rule["solid_threshold"], **signature)
     if "translucent_gradient" in archive:
         location = f"{path}.translucent_gradient"
         fields = frozenset(field.name for field in dataclasses.fields(TranslucentGradient))

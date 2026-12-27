@@ -128,7 +128,7 @@ export default {
   'mesh.createToggle': '切り替えを作成',
   'toggle.noAutomaticKey': '自動で割り当てられるキーがありません。キーを入力して続行してください。',
   'app.title': 'Mod Viewer',
-  'app.windowTitle': '3DMigoto Mod Viewer',
+  'app.windowTitle': 'Mod Viewer',
   'common.ok': 'OK',
   'common.cancel': 'キャンセル',
   'common.yes': 'はい',

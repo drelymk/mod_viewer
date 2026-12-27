@@ -216,16 +216,15 @@ def publish(state, plan, chosen, choices, packages, job, *, standalone=False):
         job.warning("mesh_error", f"Could not read mesh {package}. The preview is incomplete.{hint}")
     for package in dict.fromkeys(warning["texture"] for warning in state.texture_warnings):
         job.warning("texture_error", f"Could not resolve the base color for {package}.")
-    for binding in sorted(textures, key=lambda item: _texture_key(item) not in state.textures):
+    for binding in sorted(textures, key=lambda item: (item.package, item.reference) not in state.textures):
         check_cancelled(job.cancel)
-        package, reference = _texture_key(binding)
+        package, reference, role = binding.package, binding.reference, binding.role
         logical = package
-        role = binding.role if isinstance(binding, PreviewTexture) else "diffuse"
         try:
-            if isinstance(binding, PreviewTexture):
+            if reference or binding.gradient_material or role != "diffuse":
                 # Distinct exports and material-specific bakes need distinct in-memory DDS URLs.
                 logical += "." + hashlib.sha256(repr(binding).encode()).hexdigest()
-            if isinstance(binding, PreviewTexture) and binding.gradient_material:
+            if binding.gradient_material:
                 facts = state.reader.facts(binding.gradient_material)
                 info = archive_assets._gradient_texture(state, facts, state.spec.translucent_gradient)
                 data = _dds(info, True)
@@ -251,7 +250,3 @@ def publish(state, plan, chosen, choices, packages, job, *, standalone=False):
     from . import package_rig
     job.rig(package_rig.build(state.client, meshes, plan.original_roots(chosen), job.cancel, on_manual=job.rig,
                               extraction=state.game, original=original, missing=missing))
-
-
-def _texture_key(binding):
-    return (binding.package, binding.reference) if isinstance(binding, PreviewTexture) else (binding, None)

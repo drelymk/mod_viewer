@@ -400,7 +400,7 @@ def test_list_characters_across_player_roots(tmp_path):
 @pytest.mark.parametrize("disabled", [False, True])
 def test_extracted_packages_drive_offline_replacements(tmp_path, monkeypatch, disabled):
     from app.assets.game_extract import package_preview
-    from app.assets.game_extract.package_original import Original
+    from app.assets.game_extract.package_original import Original, PreviewTexture
     from app.mods.package_modules import extraction_source
     from app.mods.package_modules.models import PackageContainer, PackageSet
 
@@ -440,24 +440,26 @@ def test_extracted_packages_drive_offline_replacements(tmp_path, monkeypatch, di
     _, textures, original = load((other, CHARACTER + "/Unrelated"))
     assert set(textures) == set(original.textures) and len(textures) == 1
     _, textures, _ = load((shared.upper(), other))
-    assert list(textures) == [shared.upper()] and len(textures[shared.upper()]) == 3
+    assert list(textures) == [PreviewTexture(shared.upper())] and len(textures[PreviewTexture(shared.upper())]) == 3
+    replacement = PreviewTexture(override)
+    diffuse = PreviewTexture(shared)
     entries, textures, _ = load((material_paths[0], override, shared))
-    assert len(textures[override]) == 1 and len(textures[shared]) == 2
-    assert entries[textures[override][0]]["opacity"] == 0.4
+    assert len(textures[replacement]) == 1 and len(textures[diffuse]) == 2
+    assert entries[textures[replacement][0]]["opacity"] == 0.4
     rows[material_paths[0]] = _material(MASKED, override)
     entries, textures, _ = load((material_paths[0], override, shared))
-    assert entries[textures[override][0]]["alpha_cutoff"] == materials.DEFAULT_CLIP
+    assert entries[textures[replacement][0]]["alpha_cutoff"] == materials.DEFAULT_CLIP
 
     # The mod changes slot order and omits the original materials. A missing import stays unbound.
     rows[MESH][0]["SkeletalMaterials"] = [{"Material": None}] * 3
     entries, textures, _ = load((MESH, shared))
-    assert len(entries) == 3 and len(textures[shared]) == 2
+    assert len(entries) == 3 and len(textures[diffuse]) == 2
 
     # An empty slot named after an original material takes that material (package paths ignore case).
     slots = rows[MESH][0]["SkeletalMaterials"]
     rows[MESH][0]["SkeletalMaterials"] = [*slots[:2], {"Material": None, "MaterialSlotName": "mat_c"}]
     entries, textures, original = load((MESH, shared))
-    assert len(textures[shared]) == 3
+    assert len(textures[diffuse]) == 3
     assert original.materials(MESH.upper()) == original.materials(MESH) != {}
     rows[MESH][0]["SkeletalMaterials"] = slots
     # A verified import of a fully clipped material must not become an opaque untextured layer.
@@ -469,7 +471,7 @@ def test_extracted_packages_drive_offline_replacements(tmp_path, monkeypatch, di
     report["skipped_sections"] = [skipped]
     report_file.write_text(json.dumps(report), encoding="utf-8")
     entries, textures, _ = load((MESH, shared))
-    assert len(entries) == 2 and set(entries) == set(textures[shared])
+    assert len(entries) == 2 and set(entries) == set(textures[diffuse])
     assert len(load((MESH, masked))[0]) == 3
     skipped["base_color"] = override
     report_file.write_text(json.dumps(report), encoding="utf-8")

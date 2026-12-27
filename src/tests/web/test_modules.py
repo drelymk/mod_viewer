@@ -773,6 +773,10 @@ def test_condition_table_expands_shared_variant_conditions_at_the_bridge_boundar
         },
       };
       const expanded = expandConditionTable(payload);
+      const slots = [[{slot: 2, resource: 'ResourceColor'}]];
+      const evidence = expandConditionTable({slot_evidence_table: slots, meshes: {
+        a: {asset_slot_evidence: 0}, b: {asset_slot_evidence: 0},
+      }});
       const first = expanded.meshes['mesh-01'].texture_variants[0].conditions;
       const second = expanded.meshes['mesh-02'].light_map_variants[0].conditions;
       const plain = {meshes: {}};
@@ -783,13 +787,14 @@ def test_condition_table_expands_shared_variant_conditions_at_the_bridge_boundar
       return {
         deepEqual: JSON.stringify(first) === JSON.stringify(table[0]),
         shared: first === second && first === table[0],
-        tableRemoved: !('condition_table' in expanded),
+        tableRemoved: !('condition_table' in expanded) && !('slot_evidence_table' in evidence),
+        evidenceShared: Object.values(evidence.meshes).every(m => m.asset_slot_evidence === slots[0]),
         plainUnchanged: expandConditionTable(plain) === plain,
         rejected,
       };
     }""")
     assert result == {
-        'deepEqual': True, 'shared': True, 'tableRemoved': True,
+        'deepEqual': True, 'shared': True, 'tableRemoved': True, 'evidenceShared': True,
         'plainUnchanged': True, 'rejected': True,
     }
 

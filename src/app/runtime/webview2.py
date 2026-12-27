@@ -43,7 +43,7 @@ def is_installed():
 
 def report_missing():
     """Tell the user what's missing, and offer to open the download page."""
-    title = "3DMigoto Mod Viewer - Missing component"
+    title = "Mod Viewer - Missing component"
     message = (
         "This app needs the Microsoft Edge WebView2 Runtime, which is not "
         "installed on this PC.\n\n"

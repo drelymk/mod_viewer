@@ -65,8 +65,9 @@
   binder's last-listed alternative.
 - Bridge mesh routes (`load_mod`, `import_mod`, `get_mesh_semantics`,
   `get_semantic_state`) send each texture-variant condition once in
-  `condition_table`; the UI expands it at the bridge boundary and treats the
-  shared conditions as read-only. Loader callers keep expanded payloads.
+  `condition_table` and each ordered Asset slot evidence list once in
+  `slot_evidence_table`. The UI expands both at the bridge boundary and treats
+  shared entries as read-only. Loader callers keep expanded payloads.
 
 ## Texture identity and roles
 

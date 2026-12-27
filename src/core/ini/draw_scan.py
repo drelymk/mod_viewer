@@ -17,7 +17,7 @@ from ..games.formats import (
 from ..geometry.draw_call import AuthoredDrawCall, SlotTextureBinding
 from ..geometry.identity import (DrawOccurrence, GeometryMatch,
                                   normalize_geometry_hash)
-from .dnf import (DNF_TRUE, build_bool_alias_map, dnf_and, next_branch, open_branch,
+from .dnf import (DNF_TRUE, _clause_key, build_bool_alias_map, dnf_and, next_branch, open_branch,
                   guard_fully_traceable, normalize_dnf, parse_branch_dnf)
 from .menu import extract_menu_var_names
 from .path_values import PathValues
@@ -394,6 +394,19 @@ def _partition_binding_guards(authored, histories, visibility_vars):
     return draws
 
 
+def _reuse_binding_split(authored, prefix, alternatives, visibility_vars, animation_vars):
+    """Reuse only the buffer decisions, preserving this draw's state and provenance."""
+    result = []
+    for suffixes, index, vertices in alternatives:
+        guards = [prefix + suffix for suffix in suffixes]
+        visible = normalize_dnf(guards, visibility_vars)
+        conditions, animated = _split_animation_conditions(visible, animation_vars)
+        result.append(replace(authored, binding_conditions=guards, conditions=conditions,
+                              animation_conditions=animated, index_resource=index,
+                              vertex_resources=vertices.copy()))
+    return result
+
+
 def _index_draws_at_join(authored, history, visibility_vars, vertex_history,
                          animation_vars=(), *, index_dominates=False, cache=None):
     """Resolve conditional IB and direct VB snapshots at the authored draw.
@@ -436,8 +449,23 @@ def _index_draws_at_join(authored, history, visibility_vars, vertex_history,
         slot: [split(item)[1] for item in vertex_histories.get(slot, ())]
         for slot in authored.vertex_resources}
     index_assignments = [] if index_dominates else [ordinary_history]
-    draws = _partition_binding_guards(
-        authored, [*index_assignments, *ordinary_vertices.values()], visibility_vars)
+    histories = [*index_assignments, *ordinary_vertices.values()]
+    # Draws between writes often differ only in visibility. A single consistent
+    # conjunction contributes a fixed prefix to each binding alternative. Only
+    # variables read by the assignments can change which resources win.
+    join_key = None
+    if not candidates and ordinary_vertices and len(authored.binding_conditions) == 1:
+        prefix = authored.binding_conditions[0]
+        names = {c["var"] for writes in histories for item in writes
+                 for group in item["conditions"] for c in group}
+        if len({c["var"] for c in prefix}) == len(prefix):
+            relevant = tuple(_clause_key(c) for c in prefix if c["var"] in names)
+            join_key = (len(history), len(vertex_history), index_dominates, authored.index_resource,
+                        tuple(ordinary_vertices), relevant)
+            previous = cache.get("last_split")
+            if previous and previous[0] == join_key:
+                return _reuse_binding_split(authored, prefix, previous[1], visibility_vars, animation_vars)
+    draws = _partition_binding_guards(authored, histories, visibility_vars)
     # Select every binding from the same guard. An absent slot stays untouched;
     # an explicit null remains an occupied slot.
     missing = object()
@@ -459,6 +487,15 @@ def _index_draws_at_join(authored, history, visibility_vars, vertex_history,
             first = draw.animation_bindings[0]
             draw.index_resource = first["index_resource"]
             draw.vertex_resources = first["vertex_resources"]
+    if join_key is not None and len(draws) > 1:
+        # Simplification or the DNF limit can remove the prefix. In that case
+        # keep the ordinary resolution path for subsequent draws.
+        size = len(prefix)
+        if all(draw.binding_conditions and all(group[:size] == prefix for group in draw.binding_conditions)
+               for draw in draws):
+            alternatives = [([group[size:] for group in draw.binding_conditions],
+                             draw.index_resource, draw.vertex_resources) for draw in draws]
+            cache["last_split"] = join_key, alternatives
     return draws
 
 

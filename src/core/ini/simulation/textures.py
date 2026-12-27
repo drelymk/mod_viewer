@@ -227,23 +227,41 @@ class _TextureValues(PathValues):
                 self.assign(arg)
 
 
-def replay_slots(bindings, shaders, textures, exists, mod_format):
+class _SlotReplay:
+    """One forward execution of the primary texture pass for an exact Asset match."""
+
+    def __init__(self, trace, writes, shaders, textures):
+        self.inputs = writes, shaders, textures
+        self.end = 0
+        self.stack = []
+        self.scopes = []
+        self.uncertain = set()
+        self.conditions = {}
+        self.state = _TextureValues(trace.inputs)
+        for stage, hashes in shaders.items():
+            self.state.bind("@" + stage, hashes, shader=True)
+        self.slots = {item.slot for item in writes.values()} | textures.keys()
+        for slot in self.slots:
+            hashes, fmt = textures.get(slot, ((), None))
+            self.state.texture(slot, hashes, fmt, -1)
+
+
+def replay_slots(bindings, shaders, textures, exists, mod_format, *, cursors=None):
     """Return possible final writes at this draw, preserving their toggle DNFs."""
     writes = {item.replay[1]: item for item in bindings if item.replay}
     if not writes:
         return bindings
     trace, _, end = next(iter(writes.values())).replay
-    state = _TextureValues(trace.inputs)
-    for stage, hashes in shaders.items():
-        state.bind("@" + stage, hashes, shader=True)
-    slots = {item.slot for item in writes.values()} | textures.keys()
-    for slot in slots:
-        hashes, fmt = textures.get(slot, ((), None))
-        state.texture(slot, hashes, fmt, -1)
-    stack = []
-    scopes = []
-    uncertain = set()
-    for index in range(end):
+    # Draw boundaries can fall inside branches. Resume the complete interpreter,
+    # never just the last visible slots. Compare writes by their event offsets.
+    cursor = cursors.get(id(trace)) if cursors is not None else None
+    if cursor is None or end < cursor.end or cursor.inputs != (writes, shaders, textures):
+        cursor = _SlotReplay(trace, writes, shaders, textures)
+        if cursors is not None:
+            cursors[id(trace)] = cursor
+    state, slots = cursor.state, cursor.slots
+    stack, scopes, uncertain = cursor.stack, cursor.scopes, cursor.uncertain
+    for index in range(cursor.end, end):
         kind, arg = trace.events[index]
         if kind == "open":
             branch, proven, unresolved = state.guard(arg, state.values)
@@ -285,7 +303,7 @@ def replay_slots(bindings, shaders, textures, exists, mod_format):
                 continue
             if any(frame["uncertain"] for frame in stack):
                 uncertain.add(index)
-            writes[index] = replace(item, conditions=state.conditions(stack))
+            cursor.conditions[index] = state.conditions(stack)
             state.texture(item.slot, item.texture_hashes,
                           mod_format(item.file) if trace.formats and item.file else None, index)
         elif kind in ("snapshotinitialtextures", "restoreinitialtextures"):
@@ -294,6 +312,7 @@ def replay_slots(bindings, shaders, textures, exists, mod_format):
                     state.copy_slot(f"saved{slot}", slot)
                 else:
                     state.copy_slot(slot, f"saved{slot}")
+    cursor.end = end
     result = [item for item in bindings if not item.replay]
     if not state.active(stack):
         return result
@@ -301,7 +320,7 @@ def replay_slots(bindings, shaders, textures, exists, mod_format):
         offsets = state.values.get(f"write{slot}", ())
         if uncertain.intersection(offsets):
             continue
-        possible = [replace(writes[i], slot=slot) if writes[i].slot != slot else writes[i]
+        possible = [replace(writes[i], slot=slot, conditions=cursor.conditions[i])
                     for i in sorted(offsets) if i in writes]
         # An unresolved runtime fork cannot promote a speculative write.
         defaults = {item.file for item in possible if not item.conditions}

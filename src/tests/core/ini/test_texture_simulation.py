@@ -62,6 +62,31 @@ def test_shader_and_texture_guards_replay_at_each_draw():
     assert not replay(draws[0], primary | {"fedcba9876543210"})
 
 
+def test_forward_replay_tracks_live_branches_restores_and_rewinds():
+    sections = {
+        "ShaderOverrideMain": ["hash = 0123456789abcdef", "filter_index = 7"],
+        "TextureOverrideMesh": [
+            "run = SnapshotInitialTextures", "ps-t2 = ResourceColor",
+            "if ps == 7", "drawindexed = 3,0,0",
+            "else", "drawindexed = 3,3,0", "endif",
+            "drawindexed = 3,6,0", "run = RestoreInitialTextures", "drawindexed = 3,9,0",
+        ],
+    }
+    draws = _scan_sections_for_draws(sections)["TextureOverrideMesh"]["draws"]
+    cursors = {}
+    for index, primary, visible in (
+        (0, True, True), (1, True, False), (2, True, True), (3, True, False),
+        (0, True, True), (0, False, False), (1, False, True),
+    ):
+        items = draws[index].slot_textures
+        shaders = {"ps": {"0123456789abcdef" if primary else "fedcba9876543210"}}
+        result = replay_slots(items, shaders, {}, bool, str, cursors=cursors)
+        assert result == replay_slots(items, shaders, {}, bool, str)
+        assert bool(result) == visible
+        if result:
+            assert result[0].replay == items[0].replay
+
+
 def test_checked_hash_runs_variable_commands_at_the_current_binding():
     sections = {
         "TextureOverrideProbe": [

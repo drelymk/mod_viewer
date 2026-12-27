@@ -90,8 +90,9 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
 - Publish the geometry blob once. The UI opts in to cumulative session/revision snapshots for
   lazy in-memory DDS bindings, skinning and then physics and clips. Synchronous clients wait
   for the same job. Reject stale updates even for a reload of the same folder and character.
-- Manual posing needs no original. Share a rig only across identical ordered reference skeletons
-  with the same declared Skeleton. Borrow clips through the validated original mapping above and
+- Manual posing needs no original. Share a rig only for the same declared Skeleton, ordered names
+  and parents, and matching rest transforms within export noise. Prefer the affine reference.
+  Borrow clips through the validated original mapping above and
   bind only the mod mesh's own morph targets. Keep poses when the catalog arrives.
 - Cache completed scenes separately in memory, bounded by entry count and bytes. A missing
   optional animation library still allows caching. Recheck missing libraries on each hit

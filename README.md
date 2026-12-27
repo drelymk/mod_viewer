@@ -1,19 +1,15 @@
-# 3DMigoto Mod Viewer
+# Mod Viewer
 
-A desktop app for inspecting 3DMigoto character mods in 3D without launching the
-game. Pick a mod folder and the viewer reads its INIs, buffers and textures,
-rebuilds the model in a WebGPU viewport, and lets you preview toggles and
-animations, inspect textures and weights, pose the model, and stage INI or mesh
-edits that are written only when you click `Export`.
+Preview 3DMigoto and Unreal Engine character mods in 3D without launching
+the game. Inspect meshes and textures in a WebGPU viewport, pose rigged models
+and play animations from compatible original Assets.
 
-Supports ZZMI, GIMI and WWMI mods, with conservative support for SRMI. NTE
-package mods open directly as read-only previews. Open a ZIP, 7z or RAR containing
-Unreal .pak files or matching .utoc and .ucas files without unpacking it first.
-Archives containing an INI use the regular mod loader. Textures and rig controls
-load in the background. Compatible extracted originals supply animation clips.
-You can also build NTE characters as Assets straight from the game files.
+| Mod type | What to open | What you can do |
+| --- | --- | --- |
+| 3DMigoto | A folder with INIs, buffers and textures | Preview toggles and animations, inspect weights and stage INI or mesh edits for `Export`. Supports ZZMI, GIMI and WWMI, with limited SRMI support. |
+| Unreal Engine | A folder with `.pak` files or matching `.utoc` and `.ucas` pairs | Preview compatible packages read-only. Neverness To Everness (NTE) and Silver Palace (SVP) can also use [original Assets](#9-work-with-original-assets) built from game files. |
 
-![3DMigoto Mod Viewer](https://github.com/drelymk/mod_viewer/blob/main/media/3DMigoto%20Mod%20Viewer.gif)
+![Mod Viewer](media/3DMigoto%20Mod%20Viewer.gif)
 
 ## Quick start
 
@@ -22,8 +18,9 @@ You can also build NTE characters as Assets straight from the game files.
   through Windows Update) and a WebGPU-capable GPU.
 - **From source:** see [Running from source](#running-from-source).
 
-Then click `Open Mod`, choose a mod folder, and drag in the viewport to look
-around. The UI is available in English, Simplified Chinese, Japanese, Korean,
+Click `Open Mod` to choose a folder. For a ZIP, 7z or RAR, use the arrow beside
+`Open Mod` and choose `Open Archive…`. Drag in the viewport to look around.
+The UI is available in English, Simplified Chinese, Japanese, Korean,
 Spanish and Russian (`Settings` > `Language`); the steps below use the English
 labels.
 
@@ -31,12 +28,18 @@ labels.
 
 ### 1. Load a mod
 
-- **Folder:** `Open Mod` and select the folder that holds the mod's INI, buffers
+- **3DMigoto folder:** `Open Mod` and select the folder that holds the mod's INI, buffers
   and textures. Builds that allow it show an `Open disabled mod` checkbox for
   `DISABLED`-prefixed INIs.
+- **Unreal Engine folder:** keep matching IoStore files together and select their folder
+  with `Open Mod`. For standalone packages, choose a mesh if prompted. Textures
+  and rig controls can appear after the geometry loads. A compatible rig lets
+  you pose the model without an original Asset. A matching Asset can supply
+  missing meshes, textures and animation clips.
 - **Archive:** the arrow beside `Open Mod` > `Open Archive…` previews a ZIP, 7z or
   RAR without extracting it (7z/RAR need 7-Zip installed). Archive previews are
-  read-only.
+  read-only. If an archive contains an INI, the 3DMigoto loader takes precedence
+  over Unreal Engine packages.
 - **Import (GIMI):** the same menu's `Import Mod…` consolidates static variant
   buffers into a shared, deduplicated layout for this session. The source files
   are not changed, and Export is unavailable for imported mods.
@@ -241,22 +244,25 @@ rigs and animations.
    right-click a source header in `Meshes` > `Remove` to drop that source group.
    `Export` (or `Save Asset Edits`) saves texture assignments to the Asset's
    metadata or disables the removed folder with a `DISABLED_` prefix.
-6. **Build Neverness To Everness Assets:** `Assets` > `+`, choose `NTE`, browse to
-   the game folder, enter its AES key and choose the game's `.usmap` mappings file,
-   then `Add`. NTE and SVP share one character list per game installation across
-   Asset Folders. Adding a folder builds the list if needed. Refresh it with
-   `Settings` > `Game directory` > `Index game files`. `Rebuild asset index` scans
-   only local Assets. SVP lists characters without extracting Assets. The first
-   Add or Update after indexing records the selected character's archives while
-   building the Asset. Later updates verify the output using that archive list.
-   SVP discovers animations for the selected character during
-   `Extract Rig/Animation`. Right-click an NTE Asset Folder > `Add asset`,
-   choose a character and `OK` to build it from the game files. The key stays in
-   local settings only. Right-click the built Asset > `Extract Rig/Animation` for
-   its rig, clips, props spawned by clip notifies and equipped weapon, and outfit
-   cloth. Outfit skins that borrow the original's Skeleton reuse its clips and
-   props. Only the BaseColor texture is bound, and translucent parts blend by
-   diffuse alpha times the game's opacity.
+
+#### Build original Assets for Unreal Engine mods
+
+In `Assets` > `+`, choose the game, select its installation folder and provide
+the files or key for that game.
+
+| Game | Required inputs beyond the game folder |
+| --- | --- |
+| Neverness To Everness (`NTE`) | AES key and a matching `.usmap` mappings file |
+| Silver Palace (`SVP`) | AES key file. A `.usmap` is optional for game files but needed for mods cooked with unversioned properties. |
+
+Click `Add` to index the characters. Right-click the Asset Folder, choose
+`Add asset`, select a character and click `OK`. Only the selected character is
+extracted. Right-click the resulting Asset and choose `Extract Rig/Animation`
+to add its rig and available clips.
+
+All Asset Folders for the same installation share the character list. After a
+game update, refresh it with `Settings` > `Game directory` > `Index game files`.
+`Rebuild asset index` only rescans local Assets.
 
 ### 10. Check, edit and export
 
@@ -291,8 +297,8 @@ In a narrow window, `View INI`, `Diagnostics` and `Export` move into the toolbar
 | `Save to Texture...` | Source DDS immediately, with a backup |
 | Language, environment, dock widths, panel opacity, tool and Settings options | App settings, automatically |
 
-Archives and imported mods cannot save edits or metadata. Filled missing parts,
-manual visibility, camera and live physics are session-only.
+Unreal Engine package previews, archives and imported mods cannot save edits or metadata.
+Filled missing parts, manual visibility, camera and live physics are session-only.
 
 ## Compatibility and limitations
 
@@ -302,7 +308,10 @@ manual visibility, camera and live physics are session-only.
   Diagnostics still works on them.
 - Animation, shapes, Rig tools and mesh editing depend on recognized layouts.
   Texture saving supports mod-owned BC7 DDS files only.
-- Asset folders and game extraction support ZZMI, GIMI, WWMI and NTE.
+- Standalone Unreal Engine previews require readable packages from a single project.
+  Missing dependencies can leave parts or textures absent. Game keys are used
+  for Asset extraction only. For NTE package previews, configure the game's
+  `.usmap` file first.
 - Password-protected archives are not supported.
 
 ## Running from source

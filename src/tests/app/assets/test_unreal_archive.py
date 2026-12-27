@@ -52,14 +52,25 @@ def test_translucent_gradient_uses_inherited_parameters_and_local_overrides(tmp_
     assert bake(state, facts, rule) is None
 
 
-def test_scalar_mask_precedes_diffuse_culling_and_preserves_native_evidence(tmp_path, monkeypatch):
+@pytest.mark.parametrize("field,value", [("default", False), ("solid_threshold", 1.1), ("default", None)])
+def test_scalar_mask_requires_unit_profile_values(field, value):
+    from core.games.archive_extraction import parse_archive
+
+    rule = dict(parameter="Coverage", default=0, solid_threshold=0.8, parents=["Client/Content/Family"])
+    rule[field] = value
+    with pytest.raises(ValueError, match=field):
+        parse_archive(dict(ARCHIVE, inherit_material_parameters=True, scalar_mask=rule), "sample")
+
+
+@pytest.mark.parametrize("default,expected", [(1, [0, 3]), (0, [3])])
+def test_scalar_mask_precedes_diffuse_culling_and_preserves_native_evidence(tmp_path, monkeypatch, default, expected):
     from core.games.archive_extraction import parse_archive
 
     parent = "Client/Content/Family"
-    rule = dict(parameter="Coverage", parents=[parent])
+    rule = dict(parameter="Coverage", default=default, solid_threshold=0.8, parents=[parent])
     spec = parse_archive(dict(ARCHIVE, inherit_material_parameters=True, scalar_mask=rule), "sample")
     state = archive_assets.AssetState(None, "Sample", threading.Event(), "sample", "BaseMap", None, tmp_path, spec=spec)
-    overrides = [[], [("coverage", 0.99)], [("Coverage", 0.7)], [("Coverage", 1), ("coverage", 0)], []]
+    overrides = [[], [("coverage", 0.8)], [("Coverage", 0.7)], [("Coverage", 1), ("coverage", 0)], []]
 
     def rows(package, folder):
         if package in (parent, "Client/Content/Other"):
@@ -80,15 +91,15 @@ def test_scalar_mask_precedes_diffuse_culling_and_preserves_native_evidence(tmp_
     metadata = [dict(Type="SkeletalMesh", LODModels=[dict(Sections=sections)], SkeletalMaterials=slots)]
     mesh = dict(sections=[(s["BaseIndex"], 3) for s in sections])
     kept = archive_assets._sections(state, "Mesh", mesh, metadata)
-    assert [(row[0], row[4]) for row in kept] == [(0, "opaque"), (3, "opaque")]
-    assert len(state.skipped) == 3
+    assert [(row[0], row[4]) for row in kept] == [(first, "opaque") for first in expected]
+    assert len(state.skipped) == len(overrides) - len(expected)
     assert state.reader.facts(kept[0][2])["native"]["blend"] == "BLEND_Masked"
 
 
 def test_existing_archive_mask_requires_unique_matching_instance_evidence(tmp_path):
     from app.assets import material_evidence, opacity
 
-    rule = dict(parameter="Coverage", parents=["Client/Content/Family"],
+    rule = dict(parameter="Coverage", default=1, solid_threshold=0.8, parents=["Client/Content/Family"],
                 legacy_textures=["Pattern", "Detail"], legacy_scalars=["Shift", "Width"])
     archive = dict(ARCHIVE, inherit_material_parameters=True, scalar_mask=rule)
     profile = dict(PROFILE, asset=dict(PROFILE["asset"], unreal_archive=archive))
@@ -131,7 +142,9 @@ def test_surface_binding_requires_verified_parent_remap_and_linear_format(tmp_pa
     if encoding == "masks":
         rule["emissive_parent"] = parent
     state = archive_assets.AssetState(None, "Sample", threading.Event(), "sample", "Base", None, tmp_path)
-    state.surface = parse_surface(dict(unreal_archive=ARCHIVE, surface_map=rule), "sample")
+    with pytest.raises(ValueError, match="normal_parameter"):
+        parse_surface(dict(unreal_archive=ARCHIVE, surface_map=rule), "sample")
+    state.surface = parse_surface(dict(unreal_archive=dict(ARCHIVE, normal_parameter="Normal"), surface_map=rule), "sample")
     state.normal_parameter = "Normal"
     native = dict(parent=parent, floats={})
     facts = dict(native=native, params=dict(Base="A", Normal="B", Surface="C"), references=dict(Surface=(2, "Map")))
@@ -140,6 +153,8 @@ def test_surface_binding_requires_verified_parent_remap_and_linear_format(tmp_pa
     bindings = state.surface_keys("Instance")
     assert bindings == (dict(material_map=source, emission_map=source) if encoding == "masks" else dict(material_map=source))
     native["floats"]["scale"] = 0.5
+    assert not state.surface_keys("Instance")
+    native["floats"]["Scale"] = 1
     assert not state.surface_keys("Instance")
     native.update(parent="Client/Content/Other", floats={})
     assert not state.surface_keys("Instance")
@@ -194,6 +209,26 @@ def test_inherited_effect_requires_unique_color_with_varying_alpha(tmp_path, mon
     assert state._alternative(dict(facts, blend="BLEND_Opaque")) is None
     assert state._alternative(dict(facts, params={"Albedo": "Client/Content/Maps"},
                                    references={"Albedo": (1, "T1")})) == "Albedo"
+
+
+def test_linked_texture_replacement_follows_selected_diffuse():
+    from types import SimpleNamespace
+
+    from app.assets.game_extract.package_original import Original, PreviewTexture
+    from app.assets.loader.component_metadata import unreal_references
+
+    alias = "Client/Content/Color"
+    raw = dict(material="Client/Content/Instance", diffuse_parameter="Albedo",
+               textures=dict(Albedo=alias, Detail="Client/Content/Detail"))
+    part = SimpleNamespace(unreal=unreal_references(dict(unreal=raw)), textures={}, blend_mode="opaque",
+                           opacity=1, alpha_cutoff=None)
+    original = Original(None, "sample", threading.Event())
+    state = SimpleNamespace(base_color="Base")
+    replacements = {path.casefold(): path for path in raw["textures"].values()}
+    assert original.appearance(part, state, replacements)[0] == PreviewTexture(alias)
+    del raw["diffuse_parameter"]
+    part.unreal = unreal_references(dict(unreal=raw))
+    assert original.appearance(part, state, replacements)[0] is None
 
 
 def test_material_inheritance_respects_nulls_cycles_and_opt_in(tmp_path):

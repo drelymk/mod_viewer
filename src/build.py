@@ -1,5 +1,5 @@
 """
-Build 3DMigoto Mod Viewer into a standalone portable app.
+Build Mod Viewer into a standalone portable app.
 ---------------------------------------------------------
 Produces a self-contained executable that needs no Python install and, because
 Three.js is vendored, no internet connection.
@@ -57,9 +57,9 @@ BAKED_FEATURES_MODULE = os.path.join(
     HERE, "app", "settings", "_baked_features.py")
 # Last packed native-helper archive, keyed by its inputs (see prepare_packaged_assets).
 PACKED_HELPERS_CACHE = os.path.join(HERE, "..", ".quality-reports", "packed-helpers")
-APP_NAME = "3DMigotoModViewer"
-APP_PUBLISHER = "3DMigoto Mod Viewer"
-APP_DESCRIPTION = "3DMigoto Mod Viewer - preview mod meshes in 3D"
+APP_NAME = "ModViewer"
+APP_PUBLISHER = "Mod Viewer"
+APP_DESCRIPTION = "Mod Viewer - preview mod meshes in 3D"
 ENTRY = "viewer_app.py"
 # Actual PyInstaller --name / dist/ output name -- version is baked into the
 # build folder and exe filename so more than one build can sit in dist/ at once.
@@ -663,7 +663,7 @@ def report(onedir):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Build the portable 3DMigoto Mod Viewer.")
+    ap = argparse.ArgumentParser(description="Build the portable Mod Viewer.")
     ap.add_argument("--onedir", action="store_true",
                     help="build a folder instead of one file (starts much faster)")
     ap.add_argument("--console", action="store_true",

@@ -20,12 +20,40 @@ _MAX_MORPH_BYTES = 128 * 1024 * 1024
 
 def _skeleton(package, skeleton, mesh):
     bones = normalize_skeleton(mesh["bones"], 2)
-    # Only a common Skeleton plus identical ordered reference transforms can share joint indices.
     # Keep the established mirror handling for uniform rigs. Affine rigs need the v2 frame rules.
     version = 2 if any(max(b["scale"]) != min(b["scale"]) for b in bones) else 1
     identity = dict(skeleton=skeleton, mesh=None if skeleton else package, bones=bones, version=version)
     return dict(id=skeleton_id(identity), bones=bones, version=version, skeleton=skeleton,
                 humanoid_controls=native.humanoid_controls(identity), components=[])
+
+
+def _same_joint(a, b):
+    # Unreal export round trips introduce sub-millimetre drift and may negate quaternions.
+    return (a["name"] == b["name"] and a["parent"] == b["parent"]
+            and all(abs(x - y) <= 1e-3 for x, y in zip(a["translation"], b["translation"]))
+            and all(abs(x - y) <= 2e-5 * min(abs(x), abs(y)) for x, y in zip(a["scale"], b["scale"]))
+            and min(sum((x - sign * y) ** 2 for x, y in zip(a["rotation"], b["rotation"]))
+                    for sign in (-1, 1)) <= 1e-8)
+
+
+def _share_reference(data):
+    rigs = data["rigs"]
+    if len(rigs) < 2:
+        return
+    # Keep the affine reference when only some meshes carry nonuniform scale.
+    target = max(rigs.values(), key=lambda rig: rig["version"])
+    if not target["skeleton"]:
+        return
+    for rig in rigs.values():
+        if rig is target:
+            continue
+        if (rig["skeleton"] != target["skeleton"] or len(rig["bones"]) != len(target["bones"])
+                or not all(_same_joint(a, b) for a, b in zip(rig["bones"], target["bones"]))):
+            return
+    target["components"] = [component for rig in rigs.values() for component in rig["components"]]
+    data["rigs"] = {target["id"]: target}
+    for part in data["parts"].values():
+        part["rig_id"] = target["id"]
 
 
 def _part(package, mesh, rig, vertices, first, cancel):
@@ -205,10 +233,11 @@ def build(client, meshes, roots, cancel, *, extraction, on_manual=None, physics=
             valid.append((key, vertices))
         if valid:
             data["rigs"][rig["id"]] = rig
-            sources.append((package, mesh, rig["id"], valid))
+            sources.append((package, mesh, valid))
     runtime.check_cancelled(cancel)
     if missing:
         original.skin(data, missing, cancel)
+    _share_reference(data)
     if on_manual and data["parts"]:
         on_manual(data)
         data = dict(data, parts=dict(data["parts"]), warnings=list(data["warnings"]),
@@ -216,7 +245,8 @@ def build(client, meshes, roots, cancel, *, extraction, on_manual=None, physics=
     if extraction:
         _enrich(client, data, roots, cancel, physics)
     budget = _MAX_MORPH_BYTES
-    for package, mesh, identifier, valid in sources:
+    for package, mesh, valid in sources:
+        identifier = data["parts"][valid[0][0]]["rig_id"]
         if identifier not in data["libraries"]:
             continue
         included = {vertex for _, vertices in valid for vertex in vertices}

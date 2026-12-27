@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import struct
 
+from core.games.archive_extraction import unique_parameters
 from core.games.registry import extraction_profile
 from app.assets import opacity as opacity_sidecar, paths
 from app.assets.loader.component_metadata import _metadata_paths
@@ -150,6 +151,11 @@ def _vertex_buffer(mesh, native, slots):
     return bytes(buffer)
 
 
+def _reference(facts, name):
+    reference = facts["references"].get(name)
+    return None if reference == (None, None) else reference
+
+
 class AssetState:
     """Caches and report collections for one Asset build."""
 
@@ -181,9 +187,7 @@ class AssetState:
         from .archive_runtime import Client, PackageClient
 
         if package and isinstance(self.client, (Client, PackageClient)):
-            reference = self.reader.facts(material)["references"].get(self.selected.get(material, self.base_color))
-            if reference and reference != (None, None):
-                return package, reference
+            return package, _reference(self.reader.facts(material), self.selected.get(material, self.base_color))
         return package, None
 
     def normal_key(self, material):
@@ -195,8 +199,7 @@ class AssetState:
         name = parameter_name(facts["params"], self.normal_parameter)
         if not name:
             return None
-        reference = facts["references"][name]
-        return facts["params"][name], None if reference == (None, None) else reference
+        return facts["params"][name], _reference(facts, name)
 
     def section_blend(self, facts):
         blend = facts["blend"]
@@ -206,7 +209,7 @@ class AssetState:
             family = any(parent in rule.parents for parent in facts["ancestors"])
             if not family and not facts["complete_chain"]:
                 family = rule.matches_instance(native)
-            if family and rule.parameter.casefold() not in facts["ambiguous_scalars"] and rule.solid(facts["effective"]["floats"]):
+            if family and rule.solid(facts["effective"]["floats"]):
                 return OPAQUE_BLEND
         return blend
 
@@ -223,12 +226,11 @@ class AssetState:
         if not name or not all(parameter_name(params, key) for key in (self.base_color, self.normal_parameter)):
             return {}
         # The packed channels are direct weights only with the compiled identity remaps.
-        values = facts.get("effective", native)["floats"]
+        values = unique_parameters(facts.get("effective", native)["floats"].items())
         for key, default in rule.defaults:
-            if key.casefold() in facts.get("ambiguous_scalars", ()) or values.get(parameter_name(values, key), default) != default:
+            if values.get(key.casefold(), default) != default:
                 return {}
-        reference = facts["references"][name]
-        source = params[name], None if reference == (None, None) else reference
+        source = params[name], _reference(facts, name)
         result = {"material_map": source}
         if native["parent"] == rule.emissive_parent:
             result["emission_map"] = source
@@ -293,10 +295,8 @@ class AssetState:
             raise ValueError("Too many alternative material textures to resolve safely.")
         candidates = {}
         for name in names:
-            package = params[name]
-            reference = facts["references"][name]
-            key = package, None if reference == (None, None) else reference
-            props = self.texture_properties(package, reference)
+            key = params[name], _reference(facts, name)
+            props = self.texture_properties(*key)
             if props.get("CompressionSettings", "TC_Default") not in ("TC_Default", "TC_BC7"):
                 continue
             group = str(props.get("LODGroup", ""))
@@ -408,8 +408,8 @@ def _gradient_texture(state, facts, rule):
     inputs = _gradient_inputs(facts, rule)
     if not inputs:
         return None
-    reference = facts["references"].get(parameter_name(facts["references"], rule.texture))
-    texture = state.texture(inputs[0], None if reference == (None, None) else reference)
+    reference = _reference(facts, parameter_name(facts["references"], rule.texture))
+    texture = state.texture(inputs[0], reference)
     return _bake_gradient(texture, *inputs[1:])
 
 
@@ -531,6 +531,9 @@ def _write_object(state, package, payload):
                          vertex_count=len(part["native"]), ib_hash=vb0, texture_hashes=[rows],
                          unreal={"material": part["material"],
                                  "textures": dict(sorted(facts["params"].items()))})
+        selected = state.selected.get(part["material"])
+        if selected and selected != state.base_color:
+            component["unreal"]["diffuse_parameter"] = selected
         state.opacity.setdefault(vb0, []).append(opacity_sidecar.entry(
             index_total, part["count"], part["mode"], part["opacity"], part["material"].rsplit("/", 1)[-1],
             alpha_cutoff=facts["clip"] if part["mode"] == "masked" else None))

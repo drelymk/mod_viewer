@@ -88,7 +88,7 @@ export default {
   'mesh.reason.leaveFaces': 'Leave at least one face unselected',
   'mesh.reason.selectParts': 'Select at least 2 parts from the same mesh',
   'app.title': 'Mod Viewer',
-  'app.windowTitle': '3DMigoto Mod Viewer',
+  'app.windowTitle': 'Mod Viewer',
   'common.ok': 'OK',
   'common.cancel': 'Cancel',
   'common.yes': 'Yes',

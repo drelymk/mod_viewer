@@ -29,7 +29,8 @@
   through selection, caching and DDS grouping. A package alone must resolve to exactly one texture.
   With `inherit_material_parameters`, Metadata.json uses effective bindings while Materials.json preserves
   instance-local evidence. Match inherited parameter names case-insensitively while retaining their original
-  spelling. Nulls and ambiguous case variants shadow ancestors. Prefer the configured base parameter. Resolve alternative diffuse aliases only
+  spelling. Record a non-primary diffuse choice in `unreal.diffuse_parameter` so texture-only overlays
+  replace the selected binding. Nulls and ambiguous case variants shadow ancestors. Prefer the configured base parameter. Resolve alternative diffuse aliases only
   from a unique compatible sRGB export. A translucent section without base color may bake a static UV
   gradient from a complete mapped texture, colors and opacity set, or use a unique sRGB effect texture
   with varying alpha when `effect_alpha` is enabled. Never choose by texture order or character identity.
@@ -38,7 +39,7 @@
   across sections and keep the original bytes in a NormalMap extra row. Missing evidence leaves
   geometry normals. Never substitute a detail, effect or second normal.
 - Resolve `scalar_mask` across the material ancestry before BC3 culling and preview cutoffs.
-  At a scalar of at least 0.99 (default 1) the shader's scalar mask is solid. Additional
+  Use the profile's `default` for missing values and `solid_threshold` for solid coverage. Additional
   vertex effects do not justify cutting by diffuse alpha. Preserve native masked evidence.
   Only incomplete chains may fall back to the full typed instance signature. Ambiguous
   scalars cannot prove defaults. New exports mark `coverage_resolved` to preserve that decision.

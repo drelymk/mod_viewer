@@ -53,6 +53,8 @@
   draw's IB even when guards on internal variables defeat DNF proof. A declared IB
   without a file (runtime-built or saved native `ib`) leaves its draw unresolved; the
   group's file never stands in.
+  Reuse buffer selections only within an unchanged section history and matching
+  binding guards. Keep each draw's visibility, source and texture replay boundary.
 - A draw whose path requires `ib == M` (top-level `&&` conjuncts only, tested before
   the path rebinds `ib`) is the component of the one TextureOverride declaring
   `filter_index = M` with one hash; `FIRST_INDEX`/`INDEX_COUNT ==` guards give its
@@ -192,6 +194,9 @@
   expressions and path-local branch joins. Resolve shader and texture filter
   indices per INI, fold GPU guards before deriving toggle DNFs, and preserve
   prior bindings for missing unless_null writes and snapshot restores.
+  Resume replay only within the same exact Asset, trace, captured inputs and
+  ordered writes at matching offsets. Slot equality ignores replay offsets.
+  Keep role promotion per draw.
   Unresolved shader routes stay manual. Outside replay the exception is the
   metadata-proven diffuse slot with several unconditional files (untracked runtime
   routes): keep the route naming the labelled hash, else the first, never the Asset

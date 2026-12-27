@@ -9,6 +9,8 @@ the instance-local native evidence.
 import hashlib
 import re
 
+from core.games.archive_extraction import unique_parameters
+
 from . import unreal_materials
 from .runtime import ExtractionCancelled
 
@@ -176,7 +178,6 @@ class MaterialReader:
         facts = dict(local, blend=blend or OPAQUE_BLEND, clip=DEFAULT_CLIP if clip is None else clip, switch=switch)
         effective = {key: {} for key in ("textures", "floats", "vectors", "switches")}
         seen = {key: set() for key in effective}
-        ambiguous_scalars = set()
         ancestors = []
         complete_chain = False
         for path, (row, values) in chain.items():
@@ -194,20 +195,19 @@ class MaterialReader:
             # A null texture override must shadow a valid parent binding too.
             for key, merged in effective.items():
                 # Ambiguous names shadow parents too, without displacing unrelated parameters.
-                names = {}
-                for name in native[key]:
-                    folded = name.casefold()
-                    names[folded] = name if folded not in names else None
+                names = unique_parameters((name, name) for name in native[key])
                 for folded, name in names.items():
-                    if name and folded not in seen[key]:
+                    if folded in seen[key]:
+                        continue
+                    seen[key].add(folded)
+                    if name:
                         merged[name] = native[key][name]
-                    elif not name and key == "floats" and folded not in seen[key]:
-                        ambiguous_scalars.add(folded)
-                seen[key].update(names)
+                    elif key == "floats":
+                        merged[folded] = None
         if self._inherit:
             textures = {name: ref for name, ref in effective["textures"].items() if ref}
             opacity = parameter_name(effective["floats"], self._opacity_scalar)
-            facts.update(effective=effective, ambiguous_scalars=ambiguous_scalars, ancestors=tuple(ancestors),
+            facts.update(effective=effective, ancestors=tuple(ancestors),
                          complete_chain=complete_chain,
                          params={name: ref["package"] for name, ref in textures.items()},
                          references={name: (ref["export_index"], ref["export_name"]) for name, ref in textures.items()},
