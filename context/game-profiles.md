@@ -1,5 +1,8 @@
 # Game profiles
 
+- `geometry.packed_half_uvs` selects consecutive half2 UVs (one to four
+  channels). WWMI capture maps ATTRIBUTE5 to TEXCOORD0 at byte zero.
+
 - Per-game values live only in `src/core/games/profiles/*.json`, loaded and strictly validated by `core.games.registry` (unknown keys, evidence codes, fields, kinds and channels are errors naming the file). Code never branches on a game ID or Asset type for a value a profile owns: game-axis detection weights, texture profile, geometry convention, material rules, Asset type mapping and Asset texture API.
 - The file stem is the profile id; ids and Asset types are unique; `unknown`/`none` are reserved. Game ids and Asset types are persisted contracts (config, metadata, packages): never rename a shipped one.
 - Formats live in `src/core/games/format_profiles/*.json`, validated by `core.games.formats`. A format id is the value on the detection runtime and texture-API axes. Every detection weight on all three axes (game, runtime, texture API) is profile data; game profiles name their `formats`.

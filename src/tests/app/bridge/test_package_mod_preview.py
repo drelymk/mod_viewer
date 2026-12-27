@@ -60,8 +60,9 @@ def test_missing_index_reports_companion_until_ini_takes_precedence(tmp_path):
 
 
 def test_only_container_only_folders_take_the_package_path(tmp_path, monkeypatch):
-    # No registered Asset Folder: nothing links, whatever the machine has configured.
+    # Neither the registered Asset folders nor a saved game catalog may affect this fixture.
     monkeypatch.setattr(extraction_source.asset_folders, "load_registry", lambda: [])
+    monkeypatch.setattr(extraction_source.game_folders, "load_game_source", lambda _: {"path": ""})
     extraction_source._sources.clear()
     preview = _Preview()
     announced = []

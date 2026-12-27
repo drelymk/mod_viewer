@@ -36,6 +36,9 @@ class WwmiBlendRemap:
     vertex_count: int
     reverse_width: int = 2
     forward_width: int = 2
+    # Direct vb4 stores compact indices into the dispatched skeleton, with
+    # no per-vertex compute pass or dependency on the shared Blend length.
+    direct: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,7 +151,7 @@ def skinning_source_key(source_file, bone_id_offset=0, vertex_vg_file=None,
     key = f"{normalized.casefold()}|offset={offset}"
     remap = normalize_skinning_source_file(vertex_vg_file)
     namespace = str(bone_id_namespace or "model")
-    if namespace in ("wwmi_merged", "wwmi_component"):
+    if namespace in ("wwmi_merged", "wwmi_component", "wwmi_compact"):
         key += f"|namespace={namespace}"
     elif remap and namespace != "model":
         key += f"|namespace={namespace}|vertex-vg={remap.casefold()}"
@@ -187,7 +190,7 @@ def skinning_source_descriptor(source):
     if source.bone_id_namespace == "wwmi_merged":
         descriptor.update(legacy_source_key=skinning_source_key(file, offset),
                           legacy_bone_id_offset=offset)
-    elif source.blend_remap:
+    elif source.blend_remap and not source.blend_remap.direct:
         descriptor.update(legacy_source_key=skinning_source_key(file, offset, source.vertex_vg_file, source.bone_id_namespace),
                           legacy_bone_id_offset=0)
     if source.vertex_vg_file and source.bone_id_namespace != "model":
@@ -205,7 +208,7 @@ def skinning_bone_ids_model_wide(source):
         return False
     return bool(
         source.encoding == "wwmi_u16_8"
-        or source.bone_id_namespace == "wwmi_merged"
+        or source.bone_id_namespace in ("wwmi_merged", "wwmi_compact")
         or (source.vertex_vg_file
             and source.bone_id_namespace == "wwmi_vertex_vg"))
 
@@ -241,7 +244,7 @@ def _resolve_vertex_vg_resource(resource_name, resolve_vertex_info,
 
 def resolve_skinning_source(effective_vertex_resources, resolve_vertex_info, *,
                             bone_id_offset=0, remap_resources=None,
-                            unformatted_blend=None):
+                            unformatted_blend=None, verified_vb4=False):
     """Resolve one conservative Blend candidate from active ``vbN`` state.
 
     The caller supplies the resolver already used by draw-group assembly, so
@@ -268,7 +271,7 @@ def resolve_skinning_source(effective_vertex_resources, resolve_vertex_info, *,
         if not filename:
             continue
         evidence = f"{resource_name} {filename}".lower()
-        labeled_blend = "blend" in evidence
+        labeled_blend = "blend" in evidence or (verified_vb4 and _slot == 4)
         if not labeled_blend:
             continue
         try:
@@ -362,7 +365,22 @@ def decode_skinning(source, raw_data, used_vertices, vertex_vg_data=None, *,
         vertex_vg_data = bytes(vertex_vg_data or b"")
     remap = source.blend_remap
     checked_ids = set()
-    if remap:
+    compact_map = None
+    if remap and remap.direct:
+        if (source.vertex_vg_file or source.encoding not in ("wwmi_u8_4", "wwmi_u8_8")
+                or source.bone_id_namespace != "wwmi_compact"
+                or remap.bone_count not in (512, 1024) or not 0 <= remap.remap_id < 1024
+                or not 1 <= remap.compact_count <= 256 or remap.forward_width not in (2, 4)
+                or len(raw_data) % source.stride):
+            raise SkinningPreviewError("invalid_blend_remap", "Invalid compact WWMI Blend layout.")
+        table = bytes(forward_map_data or b"")
+        offset = remap.remap_id * remap.bone_count * remap.forward_width
+        if (len(table) < offset + remap.bone_count * remap.forward_width
+                or len(table) % remap.forward_width):
+            raise SkinningPreviewError("invalid_blend_remap", "The WWMI forward table is truncated.")
+        compact_map = struct.unpack_from(
+            f"<{remap.compact_count}{'H' if remap.forward_width == 2 else 'I'}", table, offset)
+    elif remap:
         # The remapper dispatches custom_vertex_count threads; reads past the
         # buffers return zero and writes are dropped. Vertices past the count
         # keep their raw Blend bytes, so the count must cover every vertex this
@@ -383,7 +401,7 @@ def decode_skinning(source, raw_data, used_vertices, vertex_vg_data=None, *,
             if len(data) < (remap.remap_id + 1) * remap.bone_count * width or len(data) % width:
                 raise SkinningPreviewError("invalid_blend_remap", "The WWMI blend-remap table is truncated.")
     count = len(used_vertices)
-    if not source.vertex_vg_file and count >= _MIN_BATCH_VERTICES:
+    if not source.vertex_vg_file and not remap and count >= _MIN_BATCH_VERTICES:
         # Import only when a stream is large enough to benefit from arrays.
         from .skinning_batch import decode_skinning_batch
         batch = decode_skinning_batch(source, raw_data, used_vertices)
@@ -474,7 +492,12 @@ def decode_skinning(source, raw_data, used_vertices, vertex_vg_data=None, *,
             zero_weight += 1
         for influence, (raw_bone, weight) in enumerate(
                 zip(decoded_indices, values)):
-            if remap and weight > 0:
+            if compact_map is not None:
+                if weight > 0 and (raw_bone >= len(compact_map)
+                                   or compact_map[raw_bone] >= remap.bone_count):
+                    raise SkinningPreviewError("invalid_blend_remap", "Invalid WWMI compact palette ID.")
+                bone = compact_map[raw_bone] if weight > 0 else 0
+            elif remap and weight > 0:
                 shared = int(remapped_indices[influence])
                 if shared not in checked_ids:
                     if shared >= remap.bone_count:
@@ -489,11 +512,13 @@ def decode_skinning(source, raw_data, used_vertices, vertex_vg_data=None, *,
                     if restored != shared:
                         raise SkinningPreviewError("invalid_blend_remap", "The WWMI forward and reverse maps disagree.")
                     checked_ids.add(shared)
-            bone = (int(remapped_indices[influence])
-                    if remapped_indices is not None
-                    else (int(raw_bone)
-                          if source.encoding == "wwmi_u16_8" or source.bone_id_namespace == "wwmi_merged"
-                          else int(raw_bone) + int(source.bone_id_offset)))
+                bone = shared
+            elif remapped_indices is not None:
+                bone = int(remapped_indices[influence])
+            elif source.encoding == "wwmi_u16_8" or source.bone_id_namespace == "wwmi_merged":
+                bone = int(raw_bone)
+            else:
+                bone = int(raw_bone) + int(source.bone_id_offset)
             struct.pack_into("<I", index_bytes,
                              output_offset + influence * 4, bone)
             struct.pack_into("<f", weight_bytes,
@@ -546,7 +571,7 @@ def _decoded_skinning(source, count, index_bytes, weight_bytes, bone_ids,
         "bone_id_namespace": "model",
         "bone_id_offset": int(source.bone_id_offset),
     }
-    if source.vertex_vg_file:
+    if source.vertex_vg_file or source.blend_remap:
         diagnostics["bone_id_namespace"] = source.bone_id_namespace
     return DecodedSkinning(
         vertex_count=count, influence_count=source.influence_count,
@@ -562,6 +587,8 @@ def read_blend_remap_tables(source, resolve, exists, buffers):
     result = {}
     for key, file in (("reverse_map_data", source.blend_remap.reverse_file),
                       ("forward_map_data", source.blend_remap.forward_file)):
+        if source.blend_remap.direct and key == "reverse_map_data":
+            continue
         path = resolve(file)
         if not path or not exists(path):
             raise SkinningPreviewError("invalid_blend_remap", "A WWMI blend-remap table is unavailable.")

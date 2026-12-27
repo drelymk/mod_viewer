@@ -17,6 +17,16 @@
     "package_mods": {
       "notes": "Mod containers use the same project root and reader settings as the game archives."
     },
+    "surface_map": {
+      "parameter": "MRA Map",
+      "encoding": "masks",
+      "parents": [
+        "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_TwoSide",
+        "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_Emissive_TwoSide_NoCastSolidShadow"
+      ],
+      "emissive_parent": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_Emissive_TwoSide_NoCastSolidShadow",
+      "defaults": { "Metallic Min": 0, "Metallic Max": 1, "Roughness Min": 0, "Roughness Max": 1, "Procedure Emissive Intensity": 1 }
+    },
     "unreal_archive": {
       "engine": "GAME_UE5_4",
       "read_container_soft_references": false,
@@ -35,10 +45,32 @@
       "rig_mesh": "_Body\\d+$",
       "animation_root": "Client/Content/ArtRes/AnimRes/Hero/{character}",
       "base_color_parameter": "BaseMap",
+      "normal_parameter": "NormalMap",
+      "inherit_material_parameters": true,
+      "scalar_mask": {
+        "parameter": "Opacity Masked Value",
+        "default": 1,
+        "solid_threshold": 0.99,
+        "parents": ["Client/Content/MasterMaterial/Shaders/Materials/Character/Base/M_NewHair"],
+        "legacy_textures": ["SpecularMask", "Lines_Map", "PromotionMask"],
+        "legacy_scalars": ["BaseKajiya Roughness", "BaseKajiya_SpecularShift", "Kajiya1 Roughness", "Kajiya1_Inner Width"]
+      },
+      "opacity_scalar": "Opacity",
+      "diffuse_aliases": ["BaseColor", "BaseColorTexture", "Diffuse", "DiffuseTexture", "Albedo", "AlbedoMap"],
+      "effect_alpha": true,
+      "translucent_gradient": {
+        "texture": "ColorTex2",
+        "top_color": "TopEmissiveColor1",
+        "bottom_color": "DownEmissiveColor1",
+        "top_opacity": "TopOpacity",
+        "bottom_opacity": "DownOpacity",
+        "opacity_scale": "Opacity_Global"
+      },
       "allow_extra_chains": true,
       "facial_folders": ["PlotEdit/Facial", "PlotEdit/Pupil", "PlotEdit/LookAt"],
       "companion_rest": "skinned",
       "notes": [
+        "The hair master uses Opacity Masked Value (default 1) with saturation at 0.99. Effect variants can also use vertex coverage. BaseMap alpha is not the cutout.",
         "Unreal Engine 5.4 IoStore (toc v7) and pak v11 archives; the main AES key opens the main archives with plain AES. The parser's own SilverPalace version (a custom cipher) fails on the Global build, so the stock Unreal Engine 5.4 version is used.",
         "Most data is downloaded below Saved; the shipped Content/Paks folder is the one that must exist. The game's packages have versioned properties, so a mappings file is optional; it is needed only for mod packages cooked with unversioned properties.",
         "Some modular hero mesh archives require a per-container key. Their version 4 IoStore headers have a soft-reference trailer the standard reader cannot read. Extraction needs the package store and redirects, which come before that trailer.",
@@ -63,13 +95,23 @@
   },
   "texture": {
     "normal_y_sign": -1,
-    "bind_normal_map": false,
+    "bind_normal_map": true,
     "normal_transport_role": "normal_map",
-    "notes": "Assets are built from game archives with base color only; normal and other maps are not bound until their packing is modeled."
+    "notes": "The primary NormalMap uses linear TC_Normalmap BC5 tangent X and Y. Detail and effect maps have independent UV controls."
   },
   "geometry": {
     "reverse_winding": true
   },
-  "materials": [],
+  "materials": [
+    {
+      "texture_apis": "*",
+      "fields": {
+        "normal_xy": ["r", "g"],
+        "metalness": "material_map.r",
+        "roughness": "material_map.g",
+        "emission_source": "diffuse_times_alpha"
+      }
+    }
+  ],
   "notes": "Assets are built from the game archives (no 3DMigoto runtime) in the WWMI component_metadata layout and UEFormat convention of the other Unreal extractions."
 }

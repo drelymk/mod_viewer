@@ -128,7 +128,7 @@ export default {
   'mesh.createToggle': 'Создать переключатель',
   'toggle.noAutomaticKey': 'Нет свободной автоматической привязки. Введите сочетание клавиш, чтобы продолжить.',
   'app.title': 'Mod Viewer',
-  'app.windowTitle': '3DMigoto Mod Viewer',
+  'app.windowTitle': 'Mod Viewer',
   'common.ok': 'ОК',
   'common.cancel': 'Отмена',
   'common.yes': 'Да',
@@ -376,8 +376,7 @@ export default {
   'health.incomplete': 'Диагностику INI не удалось завершить{detail}',
   'dialog.cancel': 'Отмена',
   'dialog.ok': 'ОК',
-  'update.message':
-    'Доступна новая версия 3DMigoto Mod Viewer: {tag} (у вас v{current}).\n\nОткрыть страницу релиза сейчас?',
+  'update.message': 'Доступна новая версия: v{version}. Открыть страницу релиза сейчас?',
   'update.open': 'Открыть страницу релиза',
   'update.skip': 'Пропустить эту версию',
   'update.later': 'Позже',

@@ -33,6 +33,7 @@ def package(tmp_path, monkeypatch):
                                        "HT/Content/Characters/Player/shared/material.uasset"])
     monkeypatch.setattr(extraction_source.asset_folders, "load_registry", lambda: [])
     monkeypatch.setattr(game_folders, "load_game_source", lambda *_: pytest.fail("Unexpected game access"))
+    monkeypatch.setattr(extraction_source, "_listed_characters", lambda *_: set())
     mappings = tmp_path / "sample.usmap"
     mappings.write_bytes(b"\xc4\x30data")
     monkeypatch.setattr(game_folders, "load_mappings", lambda kind: str(mappings) if kind == "NTE" else None)
@@ -306,13 +307,31 @@ def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monk
     internal = mesh.replace("Client/Content/", profile.asset.package_mods.content_root)
     toc = write_container(folder, "sample", [internal + ".uasset"], version=7, pak=pak)
     monkeypatch.setattr(game_folders, "load_game_source", lambda _: pytest.fail("game access"))
+    monkeypatch.setattr(extraction_source, "_listed_characters", lambda *_: set())
     monkeypatch.setattr(game_folders, "load_mappings", lambda _: None)
     monkeypatch.setattr(extraction_source.asset_folders, "load_registry", lambda: [])
     monkeypatch.setattr(archive_runtime.PackageView, "signature", lambda *_: {})
     rows, materials, texture = _rows()
-    for material in materials:
-        params = rows[material][0]["Properties"]["TextureParameterValues"]
-        params[0]["ParameterInfo"]["Name"] = spec.base_color_parameter
+    reads = []
+    rule = spec.translucent_gradient
+    for index, material in enumerate(materials):
+        props = rows[material][0]["Properties"]
+        param = props["TextureParameterValues"][0]
+        param["ParameterInfo"]["Name"] = (spec.base_color_parameter if index < 2 else rule.texture).upper()
+        export = index % 2
+        param["ParameterValue"] = dict(ObjectPath=f"{texture}.{export}", ObjectName=f"Texture2D'Map{export}'")
+    props["VectorParameterValues"] = [
+        dict(ParameterInfo=dict(Name=name), ParameterValue=dict(R=r, G=0, B=b, A=1))
+        for name, r, b in [(rule.top_color, 1, 0), (rule.bottom_color, 0, 1)]]
+    props["ScalarParameterValues"].extend(
+        dict(ParameterInfo=dict(Name=name), ParameterValue=value)
+        for name, value in [(rule.top_opacity, 1), (rule.bottom_opacity, 0), (rule.opacity_scale, 1)])
+    normal = root + "/Surface"
+    rows[normal] = [dict(Type="Texture2D", Name="Surface", Properties=dict(CompressionSettings="TC_Normalmap"))]
+    for material in materials[:2]:
+        rows[material][0]["Properties"]["TextureParameterValues"].append(
+            dict(ParameterInfo=dict(Name=spec.normal_parameter),
+                 ParameterValue=dict(ObjectPath=normal + ".0", ObjectName="Texture2D'Surface'")))
     rows[mesh] = rows.pop(MESH)
     rows[mesh][0]["Properties"] = {"Skeleton": {"ObjectPath": root + "/Rig.Rig"}}
 
@@ -320,8 +339,15 @@ def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monk
         def __init__(self, root_path, files, work, cancel):
             assert root_path == folder
             self.files = files
-            textures = {texture: (bytes(8), dict(format="PF_DXT1", width=4, height=4, srgb=True))}
-            super().__init__(work, rows, textures, {root: [mesh]})
+            super().__init__(work, rows, {}, {root: [mesh]})
+
+        def texture(self, package, destination, *, reference):
+            reads.append((package, reference))
+            data = bytes([255 - reference[0]] * 8)
+            self.textures[package] = data, dict(format="PF_R8G8B8A8", width=1, height=2, srgb=True)
+            if package == normal:
+                self.textures[package] = bytes(16), dict(format="PF_BC5", width=4, height=4, srgb=False)
+            return super().texture(package, destination)
 
         def call(self, operation, **options):
             assert operation == "standalone"
@@ -349,6 +375,12 @@ def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monk
         assert preview._direct.job.finished.wait(5)
         scene = preview._direct.job.snapshot()
         assert scene.rig["parts"] and scene.rig["asset_type"] == profile.asset_type
-        assert [path for path, _, _ in scene.textures] == [texture]
+        assert reads == [(texture, (0, "Map0")), (normal, (0, "Surface")), (texture, (1, "Map1"))]
+        assert len({path for path, _, _, _ in scene.textures}) == 4
+        pixels = {keys[0].rsplit("::", 1)[1]: data[-8:] for _, data, keys, role in scene.textures if role == "diffuse"}
+        normals = [row.get("normal_map_key") for row in result["meshes"].values()]
+        assert normals[0].startswith("normal_map::") and normals[0] == normals[1] and normals[2] is None
+        assert pixels == {"0": bytes([255] * 8), "1": bytes([254] * 8),
+                          "2": bytes([255, 0, 0, 255, 0, 0, 255, 0])}
     finally:
         preview.clear_loaded_model()

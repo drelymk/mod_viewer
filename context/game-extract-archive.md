@@ -27,19 +27,38 @@
   even if the corresponding DDS could not be exported. Use canonical Client/Content/ package paths.
   For archive Diffuse extraction retain the material's Texture2D name and zero-based package export index
   through selection, caching and DDS grouping. A package alone must resolve to exactly one texture.
-- Registration and rebuild share a persistent character catalog per extraction adapter and canonical install.
+  With `inherit_material_parameters`, Metadata.json uses effective bindings while Materials.json preserves
+  instance-local evidence. Match inherited parameter names case-insensitively while retaining their original
+  spelling. Record a non-primary diffuse choice in `unreal.diffuse_parameter` so texture-only overlays
+  replace the selected binding. Nulls and ambiguous case variants shadow ancestors. Prefer the configured base parameter. Resolve alternative diffuse aliases only
+  from a unique compatible sRGB export. A translucent section without base color may bake a static UV
+  gradient from a complete mapped texture, colors and opacity set, or use a unique sRGB effect texture
+  with varying alpha when `effect_alpha` is enabled. Never choose by texture order or character identity.
+- Only the profile's `normal_parameter` may bind a primary tangent map. Require a unique matching
+  Texture2D with `TC_Normalmap` compression and a linear BC5 top mip. Share identical exports
+  across sections and keep the original bytes in a NormalMap extra row. Missing evidence leaves
+  geometry normals. Never substitute a detail, effect or second normal.
+- Resolve `scalar_mask` across the material ancestry before BC3 culling and preview cutoffs.
+  Use the profile's `default` for missing values and `solid_threshold` for solid coverage. Additional
+  vertex effects do not justify cutting by diffuse alpha. Preserve native masked evidence.
+  Only incomplete chains may fall back to the full typed instance signature. Ambiguous
+  scalars cannot prove defaults. New exports mark `coverage_resolved` to preserve that decision.
+- Bind `surface_map` only for verified parent packages, scalar defaults and linear export
+  formats. Preserve distinct MaterialMap and EmissionMap roles for a shared export.
+- Registration and Settings share a persistent character catalog per extraction adapter and canonical install.
   Its fingerprint includes the index version (`runtime.INDEX_VERSION`, not the helper `VERSION`) and profile,
   every archive's relative path, size and mtime, and the selected key and mappings inputs. The
-  `game-{type}-{path hash}.json` cache stores discovery and the Asset Folder index carries its picker snapshot.
+  `game-{type}-{path hash}.json` cache feeds the picker and extraction.
+  Registration ensures it, Settings forces a character scan, and Asset rebuilds never touch it.
   Publish a new catalog atomically only after a complete, stable scan. Upgrade a helper-version catalog only
   for a known compatible version pair with a matching full fingerprint. Per-input stamps explain rebuilds
   (`changed_inputs`); they never authorize reuse. Nested mod changes under flat roots must leave the cache intact.
-- Profiles with `selective_mount_base_folders` trace each character's package and payload archive use in one full
-  index session and record the digest of the staged Asset. Bump `archive_index.SELECTIVE_FORMAT` when extraction
-  changes staged bytes or traced dependencies even if discovery is unchanged. Unbuildable characters have no archive plan. Add and
-  Update first ensure the index, then mount only the character's traced archives and profile base folders. Verify
-  the resulting staged Asset against the index before installation. Missing paths or a digest mismatch fail without
-  falling back to a full mount. The helper accepts only paths in the authorized archive inventory and profile roots.
+- Profiles with `selective_mount_base_folders` scan only character meshes. A null plan means untraced.
+  First Add or Update builds just that Asset with full archive tracing. Merge its archive set and staged
+  digest into the unchanged catalog atomically and install the same output. Later builds mount only the
+  traced archives and profile base folders. Verify the staged digest before installation. Missing paths or
+  mismatches fail without a full retry. Bump `archive_index.SELECTIVE_FORMAT` for staged byte or dependency
+  changes. The helper accepts only paths in the authorized archive inventory and profile roots.
 - Rig: the one character mesh matching `rig_mesh` is the sole rig candidate (a face or accessory mesh can match more captured
   parts and would otherwise win with a smaller skeleton); zero or several are an error. Clips come from
   `animation_root`; props, spawn props, physics layers, shared layers and structural fallback are off.
@@ -50,10 +69,10 @@
   Apply translation and scale locally and rotation in its declared local or mesh space after body crossfades.
 - Only profiles setting `allow_extra_chains: true` may omit entire Skeleton branches from playback only when every rig bone has a unique
   name match and the same parent name. Remap both file rows and authored tracks. The default keeps the leaf-only rule.
-- The same catalog scan traces sequence and montage discovery for every buildable character. The helper must
-  follow IoStore imports during tracing because export types alone miss external Skeleton containers. Each plan in
-  the game index holds the Asset subset and the combined rig subset. Verify the sorted package identities by
-  type on the selective rig mount before conversion. No separate rig cache or first-run training extraction.
+- Only Extract Rig/Animation traces sequence and montage discovery for the selected character. Follow IoStore
+  imports during tracing because export types alone miss external Skeleton containers. Merge the combined
+  rig subset and package digest atomically into the unchanged character plan. Verify sorted package identities
+  by type on the selective rig mount before conversion. Without an Asset plan, use the full rig session.
 - Companions (`pipeline.Layout.companions`, `companion_rest`): leftover components are proven against the other
   eligible meshes from the same filtered character list. With `companion_rest: skinned` a companion's rest pose must equal the rig's only on
   the bones it skins (hair and hats can differ on an unskinned dynamic chain); `all` keeps WuWa's full comparison.

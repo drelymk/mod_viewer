@@ -1,6 +1,6 @@
-# 3DMigoto Mod Viewer - Project Context
+# Mod Viewer - Project Context
 
-A pywebview desktop viewer for ZZZ/ZZMI, Genshin/GIMI, WuWa/WWMI and HSR/SRMI
+A pywebview desktop viewer for 3DMigoto and Unreal Engine package
 mods: Three.js/WebGPU rendering, archive previews, animation reconstruction and
 staged INI/mesh editing.
 
@@ -53,7 +53,7 @@ documentation, comments and tests; use portable fixtures instead.
 | [game-extract-gimi.md](context/game-extract-gimi.md) | Genshin reader, index, attachments, Mecanim motion, controller sequences, props, skill objects |
 | [game-extract-nte.md](context/game-extract-nte.md) | NTE user key and mappings, base-tier textures, character Assets, section exclusion, UE5 clip fields, physics layers |
 | [game-extract-archive.md](context/game-extract-archive.md) | profile-driven Unreal archive games (`asset.unreal_archive`), the helper `archive` mode, layout-driven companions |
-| [game-extract-nte-package-mods.md](context/game-extract-nte-package-mods.md) | NTE package mods: container detection, overlay mount, Asset link, rig reuse, build cache |
+| [game-extract-nte-package-mods.md](context/game-extract-nte-package-mods.md) | Unreal package mods: container detection, overlay mount, Asset link, rig reuse, build cache |
 | [frontend.md](context/frontend.md) | panels, selection, mesh-edit UI, UV inspection, environment, layout, i18n |
 | [builds-tests.md](context/builds-tests.md) | portable builds, native helper SDKs, features.ini, test infrastructure |
 

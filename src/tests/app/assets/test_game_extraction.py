@@ -1439,7 +1439,7 @@ def test_rig_extraction_writes_component_opacity_beside_the_rig(tmp_path, monkey
     assert facts["vectors"] == {"Tint": dict(R=1, G=0.5, B=0, A=1)}
     assert facts["switches"] == {"Detail": True}
     assert document == dict(
-        format="mod-viewer-materials", version=2, game="wuwa", objects={"11111111": [
+        format="mod-viewer-materials", version=2, game="wuwa", coverage_resolved=True, objects={"11111111": [
             dict(index_offset=0, index_count=3, blend_mode="translucent", opacity=0.25, material="MI_Glass")]})
     # The base color goes into the object folder, and Metadata, which names no Diffuse, gains a row for it.
     (dds,) = (output / "AssetFiles/11111111").glob("T_Glass_D-*.dds")

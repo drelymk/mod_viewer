@@ -189,7 +189,8 @@ def run_job(adapter, source, work, sample, metrics):
                 ("build_indexed_meshes", "asset_build"),
                 ("open_source_client", "setup"),
             ):
-                metrics.instrument(hooks, adapter, name, label)
+                if hasattr(adapter, name):
+                    metrics.instrument(hooks, adapter, name, label)
             return len(adapter.indexed_characters(source, work, cancel))
     if sample == "warm":
         status = adapter.index_status(folder)

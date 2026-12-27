@@ -25,6 +25,7 @@ function syncActiveLabels() {
 
 function close(result) {
   $('dialog-backdrop').classList.remove('show');
+  $('dialog-backdrop').classList.remove('has-choice');
   $('dialog-input').style.display = 'none';
   $('dialog-range-field').style.display = 'none';
   $('dialog-extra').style.display = 'none';
@@ -46,6 +47,7 @@ function open(message, { cancelable, inputValue, range, choice } = {}) {
     activeHasInput = hasInput;
     activeRange = range || null;
     activeChoice = choice || null;
+    $('dialog-backdrop').classList.toggle('has-choice', Boolean(activeChoice));
     $('dialog-extra').style.display = activeChoice ? '' : 'none';
     input.style.display = hasInput ? 'block' : 'none';
     input.value = hasInput ? inputValue : '';

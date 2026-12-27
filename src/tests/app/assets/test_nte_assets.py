@@ -236,6 +236,39 @@ def test_build_asset_writes_proven_components_with_shared_texture(tmp_path, monk
     assert second_vb[68 + 20:68 + 28] == bytes([200, 55, 0, 0, 1, 0, 0, 0])
 
 
+@pytest.mark.parametrize("compression,fmt,srgb,accepted", [
+    ("TextureCompressionSettings::TC_Normalmap", "PF_BC5", False, True),
+    ("TC_Masks", "PF_BC5", False, False),
+    ("TC_Normalmap", "PF_BC5", True, False),
+    ("TC_Normalmap", "PF_BC7", False, False),
+])
+def test_character_normal_requires_linear_bc5_and_compression_evidence(tmp_path, monkeypatch, compression, fmt, srgb, accepted):
+    rows, slots, shared = _rows()
+    normal = CHARACTER + "/Detail"
+    rows[normal] = [dict(Type="Texture2D", Name="Detail", Properties=dict(CompressionSettings=compression))]
+    for material in slots[:2]:
+        rows[material][0]["Properties"]["TextureParameterValues"].append(
+            dict(ParameterInfo=dict(Name=nte_assets.NORMAL_PARAMETER), ParameterValue=dict(ObjectPath=_object(normal))))
+    monkeypatch.setattr(archive_assets, "read_mesh", lambda *args, **kwargs: _mesh())
+    textures = {shared: (bytes(8), dict(format="PF_DXT1", width=4, height=4, srgb=True)),
+                normal: (bytes(range(16)), dict(format=fmt, width=4, height=4, srgb=srgb))}
+    client = FakeClient(tmp_path / "work", rows, textures, {f"{PLAYER}/synthetic_char": [MESH]})
+    payload = tmp_path / "asset"
+    report = nte_assets.build_asset(client, "synthetic_char", payload, threading.Event())
+    meta, = payload.glob("*/Metadata.json")
+    parts = json.loads(meta.read_bytes())["components"]
+    bindings = [part["texture_hashes"][0] for part in parts]
+    assert all(row[0][-1] == "Diffuse" for row in bindings)
+    assert len(bindings[2]) == 1 and bindings[0] == bindings[1]
+    if accepted:
+        _, _, _, name, role = bindings[0][1]
+        assert role == "NormalMap" and name.startswith("Components-0-1 ")
+        assert (meta.parent / name).read_bytes()[148:] == bytes(range(16))
+        assert not report["texture_warnings"]
+    else:
+        assert len(bindings[0]) == 1 and report["texture_warnings"][0]["texture"] == normal
+
+
 def test_build_asset_skips_sections_with_empty_material_slots(tmp_path, monkeypatch):
     rows, _materials, shared = _rows()
     rows[MESH][0]["SkeletalMaterials"][1] = {"Material": None}
@@ -367,7 +400,7 @@ def test_list_characters_across_player_roots(tmp_path):
 @pytest.mark.parametrize("disabled", [False, True])
 def test_extracted_packages_drive_offline_replacements(tmp_path, monkeypatch, disabled):
     from app.assets.game_extract import package_preview
-    from app.assets.game_extract.package_original import Original
+    from app.assets.game_extract.package_original import Original, PreviewTexture
     from app.mods.package_modules import extraction_source
     from app.mods.package_modules.models import PackageContainer, PackageSet
 
@@ -407,24 +440,26 @@ def test_extracted_packages_drive_offline_replacements(tmp_path, monkeypatch, di
     _, textures, original = load((other, CHARACTER + "/Unrelated"))
     assert set(textures) == set(original.textures) and len(textures) == 1
     _, textures, _ = load((shared.upper(), other))
-    assert list(textures) == [shared.upper()] and len(textures[shared.upper()]) == 3
+    assert list(textures) == [PreviewTexture(shared.upper())] and len(textures[PreviewTexture(shared.upper())]) == 3
+    replacement = PreviewTexture(override)
+    diffuse = PreviewTexture(shared)
     entries, textures, _ = load((material_paths[0], override, shared))
-    assert len(textures[override]) == 1 and len(textures[shared]) == 2
-    assert entries[textures[override][0]]["opacity"] == 0.4
+    assert len(textures[replacement]) == 1 and len(textures[diffuse]) == 2
+    assert entries[textures[replacement][0]]["opacity"] == 0.4
     rows[material_paths[0]] = _material(MASKED, override)
     entries, textures, _ = load((material_paths[0], override, shared))
-    assert entries[textures[override][0]]["alpha_cutoff"] == materials.DEFAULT_CLIP
+    assert entries[textures[replacement][0]]["alpha_cutoff"] == materials.DEFAULT_CLIP
 
     # The mod changes slot order and omits the original materials. A missing import stays unbound.
     rows[MESH][0]["SkeletalMaterials"] = [{"Material": None}] * 3
     entries, textures, _ = load((MESH, shared))
-    assert len(entries) == 3 and len(textures[shared]) == 2
+    assert len(entries) == 3 and len(textures[diffuse]) == 2
 
     # An empty slot named after an original material takes that material (package paths ignore case).
     slots = rows[MESH][0]["SkeletalMaterials"]
     rows[MESH][0]["SkeletalMaterials"] = [*slots[:2], {"Material": None, "MaterialSlotName": "mat_c"}]
     entries, textures, original = load((MESH, shared))
-    assert len(textures[shared]) == 3
+    assert len(textures[diffuse]) == 3
     assert original.materials(MESH.upper()) == original.materials(MESH) != {}
     rows[MESH][0]["SkeletalMaterials"] = slots
     # A verified import of a fully clipped material must not become an opaque untextured layer.
@@ -436,7 +471,7 @@ def test_extracted_packages_drive_offline_replacements(tmp_path, monkeypatch, di
     report["skipped_sections"] = [skipped]
     report_file.write_text(json.dumps(report), encoding="utf-8")
     entries, textures, _ = load((MESH, shared))
-    assert len(entries) == 2 and set(entries) == set(textures[shared])
+    assert len(entries) == 2 and set(entries) == set(textures[diffuse])
     assert len(load((MESH, masked))[0]) == 3
     skipped["base_color"] = override
     report_file.write_text(json.dumps(report), encoding="utf-8")

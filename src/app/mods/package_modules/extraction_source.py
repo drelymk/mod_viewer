@@ -15,6 +15,7 @@ from app.assets import folders as asset_folders
 from app.assets import index as asset_index
 from app.assets import paths as asset_paths
 from app.assets.game_extract import backends
+from app.settings import game_folders
 from app.assets.game_extract.runtime import VIRTUAL_PREFIX
 from app.assets.loader.component_metadata import _metadata_paths, unreal_references
 from core.games.registry import game_profile
@@ -88,10 +89,16 @@ def _extracted_assets(folders, asset_type, extraction):
                 yield LinkedAsset(asset_type, root, str(record["path"])), sources
 
 
-def _listed_characters(folders):
-    """Casefolded character ids the game listed when *folders* were indexed."""
-    return {item["id"].casefold() for _root, index in folders for item in index.get("characters") or ()
-            if isinstance(item, dict) and isinstance(item.get("id"), str)}
+def _listed_characters(backend, asset_type):
+    """Use the shared game catalog when available, without launching discovery."""
+    try:
+        source = game_folders.load_game_source(asset_type)
+        if not source["path"]:
+            return set()
+        rows = backend.cached_characters(source)
+    except (ValueError, OSError):
+        return set()
+    return {row["id"].casefold() for row in rows}
 
 
 def _characters(package_set, roots):
@@ -168,9 +175,9 @@ class ExtractionSourceLink:
                 name = source["character"]
                 if isinstance(name, str) and name and not packages_in_mod.isdisjoint(source["dependencies"]):
                     replaced.setdefault(name.casefold(), (name, set()))
-        # When the game's own character list is known (kept in the Asset Folder index), a folder below a
+        # When the game's own character list is known, a folder below a
         # player root that it does not list and no Asset names is no character (shared folders sit there too).
-        listed = _listed_characters(folders)
+        listed = _listed_characters(backend, asset_type)
         plans = []
         for key, (name, packages) in replaced.items():
             matches, mesh_replaced = {}, False

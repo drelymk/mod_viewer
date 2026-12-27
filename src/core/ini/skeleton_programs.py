@@ -29,6 +29,15 @@ class WwmiSkeletonProof(NamedTuple):
     remap: object = None
     # Lowercase local sections whose draws run inside the proven bound state.
     helpers: frozenset = frozenset()
+    # A draw-local proof can decode weights without certifying the whole rig.
+    draw_only: bool = False
+    direct_blends: tuple = ()
+    helper_blends: tuple = ()
+    bound_streams: frozenset = frozenset()
+    frame_flags: frozenset = frozenset()
+    merger: str | None = None
+    remapper: str | None = None
+    merge_state: str | None = None
 
 
 def _match(pattern, text):
@@ -175,7 +184,8 @@ def _without_pixel_state(commands):
 
 def _neutral_lists(plain):
     """Local command lists that only set variables or pixel state."""
-    return _local_lists(plain, lambda line: _pixel_line(line) or _local_flag(line))
+    return _local_lists(plain, lambda line: _pixel_line(line) or _local_flag(line)
+                        or _match(r"[xyzw]\d+ = .+", line))
 
 
 def _draw_lists(plain, neutral):
@@ -340,7 +350,7 @@ def native_component_palettes(sections, external_neutral=frozenset()):
     return components, frozenset(altered)
 
 
-def merged_skeleton_layouts(sections, external_neutral=frozenset()):
+def merged_skeleton_layouts(sections, external_neutral=frozenset(), *, draw_bindings=False):
     """Return root-section -> (Blend resource, full component layout) proofs.
 
     ``external_neutral`` names sibling-INI pixel/draw lists (see
@@ -354,4 +364,4 @@ def merged_skeleton_layouts(sections, external_neutral=frozenset()):
     from .skeleton_programs_modern import modern_merged_layouts
 
     plain = _without_pixel_state(commands)
-    return modern_merged_layouts(commands, plain, external_neutral)
+    return modern_merged_layouts(commands, plain, external_neutral, draw_bindings=draw_bindings)

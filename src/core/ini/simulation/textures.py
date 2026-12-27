@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass, field, replace
+from typing import NamedTuple
 
 from .. import condition
 from ..dnf import (DNF_FALSE, DNF_TRUE, dnf_and, next_branch, normalize_dnf,
@@ -18,10 +19,61 @@ _RUNTIME = re.compile(
     r"^run\s*=\s*(?:snapshot|restore)initialtextures$", re.I)
 
 
+class TextureInputs(NamedTuple):
+    tracked: set
+    filters: dict
+    aliases: dict
+    prefix: str | None
+    qualified: dict | None
+    probes: dict
+    probe_writes: set
+
+
+def _probe_programs(commands):
+    """Unique hash-only overrides whose pre commands just update variables."""
+    programs, seen = {}, set()
+    for name, lines in commands.items():
+        if not name.casefold().startswith("textureoverride"):
+            continue
+        hashes = [m[1].lower() for cmd in lines
+                  if (m := re.fullmatch(r"hash\s*=\s*(?:0x)?([a-f0-9]{8})", cmd.text, re.I))]
+        if len(hashes) != 1:
+            continue
+        key = hashes[0]
+        if key in seen:
+            programs.pop(key, None)
+            continue
+        seen.add(key)
+        events, branches = [], []
+        for cmd in lines:
+            line = cmd.text.casefold()
+            if not cmd.runs_in("pre") or re.match(r"(?:hash|match_priority|filter_index)\s*=", line):
+                continue
+            if line.startswith("if "):
+                branches.append(False)
+                events.append(("open", line[3:]))
+            elif line == "endif" and branches:
+                branches.pop()
+                events.append(("close", None))
+            elif branches and not branches[-1] and (line == "else" or line.startswith(("elif ", "else if "))):
+                branches[-1] = line == "else"
+                events.append(("branch", None if line == "else" else line.split("if ", 1)[1]))
+            elif re.match(r"\$\w+\s*=", line):
+                events.append(("assign", line))
+            else:
+                break
+        else:
+            if not branches and any(kind == "assign" for kind, _ in events):
+                programs[key] = events
+    return programs
+
+
 def texture_inputs(commands, markers, tracked, aliases, prefix, qualified):
     """Build one filter table per INI, only for mods needing runtime replay."""
-    if not any(_RUNTIME.search(command.text) or _SAVE.match(command.text)
-               for lines in commands.values() for command in lines):
+    probes = _probe_programs(commands) if any(
+        cmd.text.casefold().startswith("checktextureoverride") for lines in commands.values() for cmd in lines) else {}
+    if not probes and not any(_RUNTIME.search(command.text) or _SAVE.match(command.text)
+                              for lines in commands.values() for command in lines):
         return None
     filters = {}
     for key, values in markers.items():
@@ -29,12 +81,14 @@ def texture_inputs(commands, markers, tracked, aliases, prefix, qualified):
             filters[key] = {f32(float(value)) for value in values}
         except (ValueError, OverflowError):
             filters[key] = {UNKNOWN}
-    return tracked, filters, aliases, prefix, qualified
+    writes = {arg.split("=", 1)[0].strip() for program in probes.values()
+              for kind, arg in program if kind == "assign"}
+    return TextureInputs(tracked, filters, aliases, prefix, qualified, probes, writes)
 
 
 @dataclass
 class TextureTrace:
-    inputs: tuple
+    inputs: TextureInputs
     events: list = field(default_factory=list)
     enabled: bool = False
     formats: bool = False
@@ -44,7 +98,7 @@ class TextureTrace:
             text = value if kind == "assign" else "if " + value
             self.enabled |= bool(_RUNTIME.search(text))
             self.formats |= bool(SLOT_FORMAT.search(value))
-        elif kind == "save":
+        elif kind in ("save", "check"):
             self.enabled = True
         elif kind in ("snapshotinitialtextures", "restoreinitialtextures") or (kind == "write" and value):
             self.enabled = True
@@ -52,7 +106,7 @@ class TextureTrace:
         return len(self.events) - 1
 
     def matches_shader(self, hashes):
-        filters = self.inputs[1]
+        filters = self.inputs.filters
         return any((True, value) in filters for value in hashes)
 
     def save_reference(self, line):
@@ -68,9 +122,10 @@ class _TextureValues(PathValues):
     """Keep toggle variables symbolic and evaluate GPU predicates like the key VM."""
 
     def __init__(self, inputs):
-        tracked, self.filters, self.aliases, prefix, qualified = inputs
-        self.normalization = tracked, prefix, qualified
-        super().__init__(tracked)
+        self.filters, self.aliases = inputs.filters, inputs.aliases
+        self.probes, self.probe_writes = inputs.probes, inputs.probe_writes
+        self.normalization = inputs.tracked, inputs.prefix, inputs.qualified
+        super().__init__(inputs.tracked)
         self.compiled = {}
 
     def _node(self, expression):
@@ -134,7 +189,7 @@ class _TextureValues(PathValues):
             self.values.pop(key, None)
 
     def copy_slot(self, source, target):
-        for prefix in ("write", "@ps-t", "@format_t"):
+        for prefix in ("write", "@ps-t", "@format_t", "hash"):
             key = f"{prefix}{source}"
             dest = f"{prefix}{target}"
             if key in self.values:
@@ -143,6 +198,8 @@ class _TextureValues(PathValues):
                 self.values.pop(dest, None)
 
     def texture(self, slot, hashes, fmt, offset):
+        if self.probes:
+            self.values[f"hash{slot}"] = frozenset(h.lower() for h in hashes) or frozenset([None])
         self.bind(f"@ps-t{slot}", hashes)
         self.values[f"write{slot}"] = frozenset([offset])
         key = f"@format_t{slot}"
@@ -151,24 +208,60 @@ class _TextureValues(PathValues):
         else:
             self.values.pop(key, None)
 
+    def check(self, slot):
+        hashes = self.values.get(f"hash{slot}", ())
+        if len(hashes) != 1:
+            self.discard(self.probe_writes)
+            return
+        stack = []
+        for kind, arg in self.probes.get(next(iter(hashes)), ()):
+            if kind == "open":
+                frame = {}
+                self.open(frame, stack, arg)
+                stack.append(frame)
+            elif kind == "branch":
+                self.next_branch(stack[-1], arg)
+            elif kind == "close":
+                self.close(stack.pop())
+            elif self.active(stack):
+                self.assign(arg)
 
-def replay_slots(bindings, shaders, textures, exists, mod_format):
+
+class _SlotReplay:
+    """One forward execution of the primary texture pass for an exact Asset match."""
+
+    def __init__(self, trace, writes, shaders, textures):
+        self.inputs = writes, shaders, textures
+        self.end = 0
+        self.stack = []
+        self.scopes = []
+        self.uncertain = set()
+        self.conditions = {}
+        self.state = _TextureValues(trace.inputs)
+        for stage, hashes in shaders.items():
+            self.state.bind("@" + stage, hashes, shader=True)
+        self.slots = {item.slot for item in writes.values()} | textures.keys()
+        for slot in self.slots:
+            hashes, fmt = textures.get(slot, ((), None))
+            self.state.texture(slot, hashes, fmt, -1)
+
+
+def replay_slots(bindings, shaders, textures, exists, mod_format, *, cursors=None):
     """Return possible final writes at this draw, preserving their toggle DNFs."""
     writes = {item.replay[1]: item for item in bindings if item.replay}
     if not writes:
         return bindings
     trace, _, end = next(iter(writes.values())).replay
-    state = _TextureValues(trace.inputs)
-    for stage, hashes in shaders.items():
-        state.bind("@" + stage, hashes, shader=True)
-    slots = {item.slot for item in writes.values()} | textures.keys()
-    for slot in slots:
-        hashes, fmt = textures.get(slot, ((), None))
-        state.texture(slot, hashes, fmt, -1)
-    stack = []
-    scopes = []
-    uncertain = set()
-    for index in range(end):
+    # Draw boundaries can fall inside branches. Resume the complete interpreter,
+    # never just the last visible slots. Compare writes by their event offsets.
+    cursor = cursors.get(id(trace)) if cursors is not None else None
+    if cursor is None or end < cursor.end or cursor.inputs != (writes, shaders, textures):
+        cursor = _SlotReplay(trace, writes, shaders, textures)
+        if cursors is not None:
+            cursors[id(trace)] = cursor
+    state, slots = cursor.state, cursor.slots
+    stack, scopes, uncertain = cursor.stack, cursor.scopes, cursor.uncertain
+    for index in range(cursor.end, end):
         kind, arg = trace.events[index]
         if kind == "open":
             branch, proven, unresolved = state.guard(arg, state.values)
@@ -195,6 +288,8 @@ def replay_slots(bindings, shaders, textures, exists, mod_format):
             state.leave_scope(scopes.pop())
         elif kind == "assign":
             state.assign(arg)
+        elif kind == "check":
+            state.check(arg)
         elif kind == "save":
             name, slot = arg
             state.copy_slot(slot, name)
@@ -208,7 +303,7 @@ def replay_slots(bindings, shaders, textures, exists, mod_format):
                 continue
             if any(frame["uncertain"] for frame in stack):
                 uncertain.add(index)
-            writes[index] = replace(item, conditions=state.conditions(stack))
+            cursor.conditions[index] = state.conditions(stack)
             state.texture(item.slot, item.texture_hashes,
                           mod_format(item.file) if trace.formats and item.file else None, index)
         elif kind in ("snapshotinitialtextures", "restoreinitialtextures"):
@@ -217,6 +312,7 @@ def replay_slots(bindings, shaders, textures, exists, mod_format):
                     state.copy_slot(f"saved{slot}", slot)
                 else:
                     state.copy_slot(slot, f"saved{slot}")
+    cursor.end = end
     result = [item for item in bindings if not item.replay]
     if not state.active(stack):
         return result
@@ -224,7 +320,7 @@ def replay_slots(bindings, shaders, textures, exists, mod_format):
         offsets = state.values.get(f"write{slot}", ())
         if uncertain.intersection(offsets):
             continue
-        possible = [replace(writes[i], slot=slot) if writes[i].slot != slot else writes[i]
+        possible = [replace(writes[i], slot=slot, conditions=cursor.conditions[i])
                     for i in sorted(offsets) if i in writes]
         # An unresolved runtime fork cannot promote a speculative write.
         defaults = {item.file for item in possible if not item.conditions}

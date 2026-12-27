@@ -10,7 +10,7 @@ export async function checkForUpdate() {
     const api = await bridgeReady();
     const update = await api.check_for_update?.();
     if (!update) return;
-    const choice = await choiceDialog(t('update.message', { tag: update.tag, current: update.current }), {
+    const choice = await choiceDialog(t('update.message', { version: update.tag.replace(/^[vV]/, '') }), {
       okKey: 'update.open',
       extraKey: 'update.skip',
       cancelKey: 'update.later',

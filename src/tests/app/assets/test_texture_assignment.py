@@ -49,6 +49,37 @@ def test_hash_replacement_and_conditional_null_preserve_independently_stored_def
         assert selected == (None if mode == "1" else "base.dds")
 
 
+def test_slot_replay_reuses_only_shared_draw_snapshots_for_the_same_asset(tmp_path, monkeypatch):
+    from app.assets import enrichment
+
+    sections = {"TextureOverrideMesh": [
+        "run = SnapshotInitialTextures", "ps-t2 = ResourceColor", "drawindexed = 3,0,0",
+        "run = RestoreInitialTextures", "drawindexed = 3,3,0",
+    ]}
+    snapshots = draw_scan._scan_sections_for_draws(sections)["TextureOverrideMesh"]["draws"]
+    before, after = ([replace(item, file="color.dds") for item in draw.slot_textures] for draw in snapshots)
+    assert before == after and before[0].replay != after[0].replay
+    draws = [DrawCall(slot_textures=list(snapshot)) for snapshot in (before, before, after, before)]
+    usage = {
+        "Component 0": {"ps-t2": ["aaaaaaaa-vs=11111111-ps=22222222", "aaaaaaaa-vs=33333333-ps=44444444"],
+                        "ps-t4": ["bbbbbbbb-vs=11111111-ps=22222222", "bbbbbbbb-vs=33333333-ps=44444444"]},
+        "Component 1": {"ps-t3": ["aaaaaaaa-vs=11111111-ps=22222222"]},
+    }
+    (tmp_path / "TextureUsage.json").write_text(json.dumps(usage), encoding="utf-8")
+    binding = AssetComponentBinding(status="exact", component_status="exact", range_status="exact",
+                                    asset_type="WWMI", root=str(tmp_path), asset="Asset", component_ordinal=0,
+                                    detail_metadata="TextureUsage.json")
+    bindings = [binding, binding, binding, replace(binding, component_ordinal=1)]
+    monkeypatch.setattr(enrichment, "_hash_evidence", lambda b, cache: [
+        TextureSemanticEvidence("diffuse", "aaaaaaaa", slot=2 + b.component_ordinal)])
+    with patch.object(enrichment, "_replay_texture_slots", wraps=enrichment._replay_texture_slots) as replay:
+        enrichment.apply([{"draws": draws}], [bindings], inventory={})
+    assert replay.call_count == 3
+    assert [draw.texture_default("diffuse") for draw in draws] == ["color.dds", "color.dds", None, None]
+    assert [[row["slot"] for row in draw.asset_slot_evidence] for draw in draws] == [[2, 2, 4]] * 3 + [[3]]
+    assert draws[0].asset_slot_evidence is not draws[1].asset_slot_evidence
+
+
 def _write_geometry(root):
     (root / "p.buf").write_bytes(struct.pack(
         "<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0))

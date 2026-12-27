@@ -54,7 +54,7 @@ def draw_geometry(draw, group, mod_dir, buffers, sparse_shape_cache, convention)
             "The rendered draw geometry could not be prepared.")
     default_streams = buffers.vertex_streams(
         paths[0], group.get("position_stride"), paths[1],
-        group.get("texcoord_stride"))
+        group.get("texcoord_stride"), packed_half_uvs=convention.packed_half_uvs)
     buffers.raw(paths[2])
     return pack_draw_geometry(
         draw, group,

@@ -134,6 +134,7 @@ function profileRenderSources(profile) {
   return [
     profile?.shadow_mask,
     profile?.metalness,
+    profile?.roughness,
     profile?.specular,
     profile?.specular_area,
     profile?.toon_specular_mask,
@@ -636,7 +637,12 @@ function applyViewerOutput(state, result) {
 }
 
 function createEmissionNode(profile, bindings, hasUv) {
-  if (!hasUv || profile?.emission_source !== 'emission_map_rgb') return vec3(0);
+  if (!hasUv) return vec3(0);
+  if (profile?.emission_source === 'diffuse_times_alpha') {
+    const { diffuse, emission_map: mask } = bindings;
+    return mask.enabledNode.and(diffuse.enabledNode).select(diffuse.textureNode.rgb.mul(mask.textureNode.a), vec3(0));
+  }
+  if (profile?.emission_source !== 'emission_map_rgb') return vec3(0);
   const strength = clamp(float(numericOr(profile.emission_strength, 1)), 0, 1);
   return bindings.emission_map.enabledNode.select(bindings.emission_map.textureNode.rgb.mul(strength), vec3(0));
 }
@@ -1128,7 +1134,15 @@ export function configureGameMaterial(material, profile, options = {}) {
     ? mix(state.studioRoughness, float(0.26), material.metalnessNode)
     : state.studioRoughness;
   const roughness = TSL.materialRoughness;
-  material.roughnessNode = mix(roughness, min(roughness, surface), lighting.studioShading);
+  const fallback = mix(roughness, min(roughness, surface), lighting.studioShading);
+  const mask = resolvedProfile.roughness;
+  material.roughnessNode =
+    packedResponse && validRef(mask)
+      ? state.bindings[mask.source].enabledNode.select(
+          min(roughness, channelNode(mask, state.bindings).max(0.007)),
+          fallback,
+        )
+      : fallback;
   return material;
 }
 
@@ -1211,7 +1225,7 @@ export function getGameMaterialSources(material) {
   for (const source of profileNormalSources(state.profile)) {
     sources.add(source);
   }
-  if (state.profile?.emission_source === 'emission_map_rgb') {
+  if (state.profile?.emission_source) {
     sources.add('emission_map');
   }
   const debugSource = profileDebugSource(state.profile, getMaterialDebugMode(material));

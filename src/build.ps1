@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Build 3DMigoto Mod Viewer into a standalone portable app.
+    Build Mod Viewer into a standalone portable app.
 .DESCRIPTION
     Thin wrapper around build.py that picks a working Python launcher.
     Any arguments are forwarded, e.g.:  .\build.ps1 --onedir

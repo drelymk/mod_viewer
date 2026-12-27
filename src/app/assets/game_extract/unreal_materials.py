@@ -61,7 +61,7 @@ class MaterialExport:
                                     index_sha256=component["index_sha256"]))
 
     def write(self, output, objects, game):
-        evidence = dict(materials=self.materials, components=self.components)
+        evidence = dict(materials=self.materials, components=self.components, coverage_resolved=True)
         try:
             opacity.write(output, objects, game=game, evidence=evidence)
         except OverflowError:

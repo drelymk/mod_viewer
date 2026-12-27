@@ -17,10 +17,11 @@ from ..games.formats import (
 from ..geometry.draw_call import AuthoredDrawCall, SlotTextureBinding
 from ..geometry.identity import (DrawOccurrence, GeometryMatch,
                                   normalize_geometry_hash)
-from .dnf import (DNF_TRUE, build_bool_alias_map, dnf_and, next_branch, open_branch,
+from .dnf import (DNF_TRUE, _clause_key, build_bool_alias_map, dnf_and, next_branch, open_branch,
                   guard_fully_traceable, normalize_dnf, parse_branch_dnf)
 from .menu import extract_menu_var_names
 from .path_values import PathValues
+from .simulation.shape_positions import APPLIER, ShapePositions
 from .simulation.textures import TextureTrace, texture_inputs
 from .state import extract_state_rules
 from .toggles import extract_toggle_var_names
@@ -47,6 +48,8 @@ class _ScannedSections(dict):
         super().__init__(*args, **kwargs)
         self.texture_override_index = texture_override_index
         self.global_compute_resources = {}
+        self.has_blend_dispatch = False
+        self.shape_position_copies = {}
 
 
 def _run_target_name(line, section_lookup):
@@ -188,10 +191,24 @@ def _condition_path(cond_stack):
     return tuple(tuple(frame["branches"]) for frame in cond_stack)
 
 
+def _binding_difference(conditions, excluded):
+    """Subtract one conjunction at a time so dead paths never fill the DNF budget."""
+    if not excluded:
+        return None
+    remaining = conditions
+    for group in excluded:
+        if not _condition_group_is_consistent(group):
+            continue
+        remaining = _condition_difference(remaining, [group])
+        if remaining is None:
+            break
+    return remaining
+
+
 def _buffer_resource_at_draw(history, conditions, fallback):
     """Use the latest assignment implied by the draw, not an unknown write."""
     return next((item["resource"] for item in reversed(history)
-                 if _condition_difference(conditions, item["conditions"]) is None), fallback)
+                 if _binding_difference(conditions, item["conditions"]) is None), fallback)
 
 
 def _branch_scope(cond_stack):
@@ -364,7 +381,7 @@ def _partition_binding_guards(authored, histories, visibility_vars):
                 branches.append(replace(
                     draw, binding_conditions=applicable,
                     conditions=normalize_dnf(applicable, visibility_vars)))
-                remaining = _condition_difference(remaining, item["conditions"])
+                remaining = _binding_difference(remaining, item["conditions"])
                 if remaining is None:
                     break
             else:
@@ -375,6 +392,19 @@ def _partition_binding_guards(authored, histories, visibility_vars):
             resolved.extend(reversed(branches))
         draws = resolved
     return draws
+
+
+def _reuse_binding_split(authored, prefix, alternatives, visibility_vars, animation_vars):
+    """Reuse only the buffer decisions, preserving this draw's state and provenance."""
+    result = []
+    for suffixes, index, vertices in alternatives:
+        guards = [prefix + suffix for suffix in suffixes]
+        visible = normalize_dnf(guards, visibility_vars)
+        conditions, animated = _split_animation_conditions(visible, animation_vars)
+        result.append(replace(authored, binding_conditions=guards, conditions=conditions,
+                              animation_conditions=animated, index_resource=index,
+                              vertex_resources=vertices.copy()))
+    return result
 
 
 def _index_draws_at_join(authored, history, visibility_vars, vertex_history,
@@ -419,8 +449,23 @@ def _index_draws_at_join(authored, history, visibility_vars, vertex_history,
         slot: [split(item)[1] for item in vertex_histories.get(slot, ())]
         for slot in authored.vertex_resources}
     index_assignments = [] if index_dominates else [ordinary_history]
-    draws = _partition_binding_guards(
-        authored, [*index_assignments, *ordinary_vertices.values()], visibility_vars)
+    histories = [*index_assignments, *ordinary_vertices.values()]
+    # Draws between writes often differ only in visibility. A single consistent
+    # conjunction contributes a fixed prefix to each binding alternative. Only
+    # variables read by the assignments can change which resources win.
+    join_key = None
+    if not candidates and ordinary_vertices and len(authored.binding_conditions) == 1:
+        prefix = authored.binding_conditions[0]
+        names = {c["var"] for writes in histories for item in writes
+                 for group in item["conditions"] for c in group}
+        if len({c["var"] for c in prefix}) == len(prefix):
+            relevant = tuple(_clause_key(c) for c in prefix if c["var"] in names)
+            join_key = (len(history), len(vertex_history), index_dominates, authored.index_resource,
+                        tuple(ordinary_vertices), relevant)
+            previous = cache.get("last_split")
+            if previous and previous[0] == join_key:
+                return _reuse_binding_split(authored, prefix, previous[1], visibility_vars, animation_vars)
+    draws = _partition_binding_guards(authored, histories, visibility_vars)
     # Select every binding from the same guard. An absent slot stays untouched;
     # an explicit null remains an occupied slot.
     missing = object()
@@ -442,6 +487,15 @@ def _index_draws_at_join(authored, history, visibility_vars, vertex_history,
             first = draw.animation_bindings[0]
             draw.index_resource = first["index_resource"]
             draw.vertex_resources = first["vertex_resources"]
+    if join_key is not None and len(draws) > 1:
+        # Simplification or the DNF limit can remove the prefix. In that case
+        # keep the ordinary resolution path for subsequent draws.
+        size = len(prefix)
+        if all(draw.binding_conditions and all(group[:size] == prefix for group in draw.binding_conditions)
+               for draw in draws):
+            alternatives = [([group[size:] for group in draw.binding_conditions],
+                             draw.index_resource, draw.vertex_resources) for draw in draws]
+            cache["last_split"] = join_key, alternatives
     return draws
 
 
@@ -476,7 +530,7 @@ def _animation_binding_snapshots(authored, history, vertex_histories, candidates
 def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                              animation_vars=None, qualified_vars=None, *,
                              resources=None, condition_aliases=None,
-                             canonical_vars=None):
+                             canonical_vars=None, frame_flags=()):
     """Scan TextureOverride and CommandList execution state into snapshots."""
     toggle_vars = (gating_vars if gating_vars is not None else
                    gating_var_names(sections))
@@ -485,12 +539,19 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
     canon = (canonical_vars if canonical_vars is not None
              else canonical_var_names(sections))
     vertex_vars = tracked_vars | set(canon.values())
+    # Keep frame evidence private to binding selection. Both a positive
+    # guard and its else branch must agree with the simulated frame.
+    ready = [{"var": canon.get(name, name), "value": "1", "negate": False}
+             for name in sorted(frame_flags) if canon.get(name, name) not in tracked_vars]
     visibility_vars = {f"{var_prefix or ''}{name}" for name in tracked_vars}
     visibility_vars.update((qualified_vars or {}).values())
     section_lookup = {str(name).lower(): name for name in sections}
     commands = {name: tuple(command for raw in lines
                             if (command := parse_command_line(raw)).text)
                 for name, lines in sections.items()}
+    has_applier = any(command.text.lower().replace("/", "\\").endswith(APPLIER)
+                      for block in commands.values() for command in block
+                      if command.text[:3].lower() == "run")
     alias_map = (condition_aliases if condition_aliases is not None
                  else build_bool_alias_map(sections))
     draw_constants = immutable_draw_constants(sections)
@@ -728,7 +789,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             count=arguments[0], start=arguments[1],
             base=arguments[2], conditions=conditions,
             binding_conditions=normalize_dnf(
-                combined, vertex_vars, var_prefix, qualified_vars),
+                dnf_and(combined or DNF_TRUE, [ready]) if ready else combined,
+                vertex_vars, var_prefix, qualified_vars),
             animation_conditions=animation_conditions,
             source=source,
             occurrence=occurrence,
@@ -823,6 +885,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     frame["branches"].append(line)
                     frame["guard"] = match_elif.group(1)
                     _stream_out_branch(info, frame, False)
+                    if shapes:
+                        shapes.branch(frame)
                     values.next_branch(frame, match_elif.group(1).strip())
                 continue
             if low.startswith("if "):
@@ -836,6 +900,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     trace.add("open", line[3:].strip())
                 values.open(frame, cond_stack, line[3:].strip())
                 _stream_out_enter(info, frame)
+                if shapes:
+                    shapes.enter(frame)
                 cond_stack.append(frame)
                 continue
             if low == "else":
@@ -846,6 +912,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     frame["branches"].append(line)
                     frame["guard"] = ""
                     _stream_out_branch(info, frame, True)
+                    if shapes:
+                        shapes.branch(frame)
                     values.next_branch(frame)
                 continue
             if low == "endif":
@@ -855,13 +923,17 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     for slot in closed.get("ref_writes", ()):
                         bind_reference(cond_stack, slot, None)
                     _stream_out_close(info, closed)
-                    values.close(closed)
+                    fallthrough = values.close(closed)
+                    if shapes:
+                        shapes.close(closed, fallthrough)
                 continue
             # A branch proven dead by values this path already assigned never
             # executes: it contributes no state, calls or draws.
             if not values.active(cond_stack):
                 continue
             values.assign(line)
+            if shapes and low.startswith(("cs-", "resource")):
+                shapes.command(low)
             if trace and low.startswith(("$", "local ", "global ")):
                 trace.add("assign", line)
             elif trace and low.startswith("resource"):
@@ -883,6 +955,11 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             check = re.fullmatch(r"checktextureoverride\s*=\s*ps-t(\d+)", line, re.I)
             if check:
                 record_texture_checks(info, (int(check[1]),), cond_stack)
+                if trace and inputs.probe_writes and phase == "pre":
+                    # The matched pre list runs synchronously. Defer branches
+                    # on its outputs until replay knows the current slot hash.
+                    values.discard(inputs.probe_writes)
+                    trace.add("check", int(check[1]))
             match = re.match(r"hash\s*=\s*(\S+)", line, re.I)
             if match:
                 info["_geometry_hash"] = normalize_geometry_hash(
@@ -1073,7 +1150,11 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                         continue
                 external = (line.split("=", 1)[1].strip().replace("/", "\\").casefold()
                             if target_name is None else None)
+                if external == r"customshader\wwmiv1\blendremapper":
+                    scanned.has_blend_dispatch = True
                 pending = info["_helper_args"]
+                if shapes and external and external.startswith("customshader"):
+                    shapes.dispatch(external)
                 if (target_name is None and is_external_library_call(external)
                         and external not in texture_check_sections()
                         and info["_slot_texture_history"].get(EFFECTS_MASK_SLOT)):
@@ -1156,6 +1237,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 {*tracked_vars, *(qualified_vars or {})}),
         }
         trace = TextureTrace(inputs) if inputs else None
+        shapes = ShapePositions(scanned.shape_position_copies) if has_applier else None
         mask_consumed = False
         for phase in ("pre", "post"):
             references = {}

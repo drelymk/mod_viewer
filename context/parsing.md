@@ -31,6 +31,10 @@
   With the `compute_copy_skin` handler, a draw rendering such a `Y` without its own
   Blend is skinned by the dispatch's one file-backed 32-byte `cs-t2` Blend; several
   distinct Blends writing `Y` prove nothing.
+- At the external WWMIv1 ShapeKeyApplier dispatch, the bound cs-t6 supplies
+  rest positions for the referenced cs-u6 output. The shader unbinds cs-u6.
+  Follow subsequent copies in execution order, require one proven base and
+  resolve that chain before considering the global position fallback.
 - A compute-written `RWByteAddressBuffer` pool bound as `vb0` gets geometry only from
   the `compute_pool_skin` proof (`core.ini.pool_skin`): the exact reference skinning
   kernel with file-backed `cs-t1` Position and `cs-t2` Blend, one unconditional `cs-u0`
@@ -49,6 +53,8 @@
   draw's IB even when guards on internal variables defeat DNF proof. A declared IB
   without a file (runtime-built or saved native `ib`) leaves its draw unresolved; the
   group's file never stands in.
+  Reuse buffer selections only within an unchanged section history and matching
+  binding guards. Keep each draw's visibility, source and texture replay boundary.
 - A draw whose path requires `ib == M` (top-level `&&` conjuncts only, tested before
   the path rebinds `ib`) is the component of the one TextureOverride declaring
   `filter_index = M` with one hash; `FIRST_INDEX`/`INDEX_COUNT ==` guards give its
@@ -120,6 +126,14 @@
   namespaced variant value when the recognized guards agree.
   Missing namespaced globals read in preview conditions default to enabled;
   retain resolved values and keep unknown runtime operands unknown.
+  An external WWMIv1 RegisterMod call publishes its result at execution time.
+  Assume a compatible preview host for missing version inputs, respecting
+  supplied version, compatibility and registration values and local definitions.
+  For a proven WWMI status merger, preview both native CBs at its call site.
+  Keep component gates, publication and resets in execution order. Settled
+  readiness flags constrain binding histories without becoming controls.
+  A helper countdown with a verified complete 0..N cycle preserves its finite
+  domain for ordered comparisons. Other unproven writers invalidate it.
   Keep editable key tuples separate from visibility rules. A draw helper
   resetting and conditionally writing a flag can depend on multiple controls;
   replay its complete literal rules, even for combinations dormant at rest.
@@ -140,6 +154,10 @@
   the analysis snapshot.
 
 ## Texture bindings and slots
+
+- Unique hash-only variable probes run synchronously at pre checks against the
+  current binding. Defer pruning branches on probe outputs until slot replay.
+  Ambiguous hashes never select a probe.
 
 - Texture bindings are per-draw execution-order state: keep the latest applicable
   assignment, conditional alternatives and no-map fallbacks for every role. Never
@@ -176,6 +194,9 @@
   expressions and path-local branch joins. Resolve shader and texture filter
   indices per INI, fold GPU guards before deriving toggle DNFs, and preserve
   prior bindings for missing unless_null writes and snapshot restores.
+  Resume replay only within the same exact Asset, trace, captured inputs and
+  ordered writes at matching offsets. Slot equality ignores replay offsets.
+  Keep role promotion per draw.
   Unresolved shader routes stay manual. Outside replay the exception is the
   metadata-proven diffuse slot with several unconditional files (untracked runtime
   routes): keep the route naming the labelled hash, else the first, never the Asset

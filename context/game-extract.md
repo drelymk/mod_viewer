@@ -28,7 +28,9 @@ Rules every game backend follows. Per-game proof lives in
 - A package imported by another (a clip's Skeleton) must resolve to the same copy as a path lookup:
   the helper points every IoStore package id at the copy its path resolves to (the archive read
   last, so live patches win). Otherwise a clip decodes against a base copy of a since-extended
-  Skeleton and its tracks land on the wrong bones (NTE `PatchPaks`).
+  Skeleton and its tracks land on the wrong bones (NTE `PatchPaks`). Reconcile IDs using the
+  first entry per path in provider enumeration order with its path comparer. Rebuild this map
+  after overlays. Per-ID provider lookups repeatedly sort all containers.
 - Never publish private configuration, keys or native logs.
 - NTE and profile-driven archive games are the exceptions to pinned keys: their AES key is
   user-supplied, stored only in local config and sent to the helper over stdin, never argv (see
@@ -114,7 +116,9 @@ Rules every game backend follows. Per-game proof lives in
   `mods.enrichment.apply_asset_opacity`); partial or unbound draws stay opaque. The mask is a channel of
   the draw's own resolved texture, so a mod's light map (hash, `ps-tN` or RabbitFX) is its mask.
 - Material facts require one material export per package. Resolve blend and masked cutoff independently
-  through enabled parent overrides, keeping scalar and texture parameters local to the selected export.
+  through enabled parent overrides. Native evidence stays local to the selected export. Only profiles
+  opting into inheritance merge preview parameters from parents (nearest override wins, including null
+  textures). Bound traversal, stop on cycles and never merge sibling instances.
   NTE writes the file with its Asset; WuWa, ZZZ and Genshin rig extraction
   write it as an optional sidecar installed with the others and kept when a run writes none. A failed
   read is reported (`opacity_error`, `unread_opacity`) and never blocks clips.

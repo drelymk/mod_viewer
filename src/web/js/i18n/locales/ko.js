@@ -127,7 +127,7 @@ export default {
   'mesh.createToggle': '토글 생성',
   'toggle.noAutomaticKey': '자동으로 사용할 수 있는 키가 없습니다. 계속하려면 키를 입력하세요.',
   'app.title': 'Mod Viewer',
-  'app.windowTitle': '3DMigoto Mod Viewer',
+  'app.windowTitle': 'Mod Viewer',
   'common.ok': '확인',
   'common.cancel': '취소',
   'common.yes': '예',
@@ -374,8 +374,7 @@ export default {
   'health.incomplete': 'INI 진단을 완료하지 못했습니다{detail}',
   'dialog.cancel': '취소',
   'dialog.ok': '확인',
-  'update.message':
-    '3DMigoto Mod Viewer의 새 버전을 사용할 수 있습니다: {tag} (현재 v{current}).\n\n지금 릴리스 페이지를 여시겠습니까?',
+  'update.message': '새 버전 v{version}을 사용할 수 있습니다. 지금 릴리스 페이지를 여시겠습니까?',
   'update.open': '릴리스 페이지 열기',
   'update.skip': '이 버전 건너뛰기',
   'update.later': '나중에',

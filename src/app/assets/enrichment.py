@@ -261,6 +261,29 @@ def _component_slot_evidence(binding, cache):
     return result
 
 
+def _slot_diagnostics(bindings, slots):
+    """TextureUsage rows are diagnostics only. Never infer a rendering role from them."""
+    rows = []
+    bound = set()
+    for item in bindings:
+        bound.add(item.slot)
+        for usage in slots.get(item.slot, ()):
+            row = {"resource": item.resource, **usage}
+            if item.file:
+                row["file"] = item.file
+            if item.role_hint:
+                row.update(role=item.role_hint, role_source=item.role_hint_source or "mod_slot_mapping")
+            rows.append(row)
+    for slot, usages in slots.items():
+        if slot not in bound:
+            seen = set()
+            for usage in usages:
+                if usage["texture_hash"] not in seen:
+                    seen.add(usage["texture_hash"])
+                    rows.append(dict(usage))
+    return rows
+
+
 def _primary_inputs(evidence, slots, file_format):
     """Associate shader pairs with the primary pass by exact slot/hash agreement."""
     primary = {}
@@ -284,15 +307,15 @@ def _primary_inputs(evidence, slots, file_format):
     return shaders, textures
 
 
-def _replay_texture_slots(bindings, trace, evidence, slots, exists, file_format):
+def _replay_texture_slots(bindings, trace, evidence, slots, exists, file_format, cursors):
     """Prefer the primary pass. Other captured passes can relocate its labelled diffuse."""
     shaders, textures = _primary_inputs(evidence, slots, file_format if trace.formats else None)
 
-    def replay(stages, inputs):
+    def replay(stages, inputs, cursors=None):
         return replay_slots(bindings, stages, inputs, exists,
-                            lambda name: file_format(name, mod=True))
+                            lambda name: file_format(name, mod=True), cursors=cursors)
 
-    primary = replay(shaders, textures)
+    primary = replay(shaders, textures, cursors)
     diffuse = {(item.slot, item.texture_hash) for item in evidence
                if item.role == "diffuse" and item.slot is not None and item.texture_hash}
     if len(diffuse) != 1 or not all(shaders.values()):
@@ -722,10 +745,14 @@ def _associate_textures(group, records, inventory, filename_matches,
                         asset_names, texture_indexes):
     """Put discovery, slot, hash and filename evidence into one component pool."""
     candidates = {}
+    seen_files = set()
 
     def add_mod(filename, **metadata):
-        if not isinstance(filename, str):
+        # Candidate discovery is first-wins. Buffer variants can repeat the
+        # entire slot history, but each filename needs only one inventory lookup.
+        if not isinstance(filename, str) or filename in seen_files:
             return
+        seen_files.add(filename)
         identity = os.path.normpath(filename.replace("\\", "/")).replace("\\", "/")
         identity = os.path.normcase(identity)
         candidate = inventory.get(identity)
@@ -869,12 +896,15 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
     # hash collapsed across components) cannot attribute a replacement alone.
     # Diffuse keeps plain hash behavior.
     evidence_by_binding = {}
+    slots_by_binding = {}
     hash_owners = {}
     for group_bindings in bindings:
         for binding in group_bindings:
             if binding in evidence_by_binding or not asset_textures.exact_texture_binding(binding):
                 continue
             evidence_by_binding[binding] = _hash_evidence(binding, metadata_cache)
+            if is_component_metadata(binding.asset_type):
+                slots_by_binding[binding] = _component_slot_evidence(binding, metadata_cache)
             component = (binding.root, binding.asset, binding.metadata, binding.geometry_hash)
             for item in evidence_by_binding[binding]:
                 if item.role and item.role != "diffuse":
@@ -902,15 +932,16 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
         declarations = declarations_by_ini[id(resources)]
         records = []
         for draw, binding in zip(group.get("draws", ()), group_bindings):
-            exact = asset_textures.exact_texture_binding(binding)
             evidence = evidence_by_binding.get(binding, [])
-            slots = (_component_slot_evidence(binding, metadata_cache)
-                     if exact and is_component_metadata(binding.asset_type) else {})
+            slots = slots_by_binding.get(binding, {})
             records.append((draw, binding, evidence, slots))
         _associate_textures(
             group, records, inventory, filename_matches, asset_names,
             [index, *texture_indexes])
         located = {}
+        replays = {}
+        cursors = {}
+        last_snapshot = None
         for draw, binding, evidence, slots in records:
             if binding.status == "not_found" and not include_not_found:
                 continue
@@ -948,8 +979,14 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
                         draw.texture_provenance.pop(role)
                         if role == "diffuse":
                             draw.texture_assignments = []
-                effective_slots = _replay_texture_slots(
-                    draw.slot_textures, trace, evidence, slots, mod_file_exists, file_format)
+                # Buffer variants share frozen slot objects. Equality ignores
+                # replay offsets, so use identity while the group owns them.
+                replay_key = binding, tuple(map(id, draw.slot_textures))
+                if replay_key not in replays:
+                    replays[replay_key] = _replay_texture_slots(
+                        draw.slot_textures, trace, evidence, slots, mod_file_exists, file_format,
+                        cursors.setdefault(binding, {}))
+                effective_slots = replays[replay_key]
             _drop_missing_mod_textures(draw, mod_file_exists)
 
             role_hint_evidence = []
@@ -958,34 +995,14 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
                 if _has_mod_texture(draw, role):
                     draw.texture_provenance.setdefault(role, "mod_semantic")
 
-            if is_component_metadata(binding.asset_type):
-                for item in draw.slot_textures:
-                    for usage in slots.get(item.slot, []):
-                        slot_evidence = {"resource": item.resource, **usage}
-                        if item.file:
-                            slot_evidence["file"] = item.file
-                        if item.role_hint:
-                            slot_evidence.update({
-                                "role": item.role_hint,
-                                "role_source": (
-                                    item.role_hint_source
-                                    or "mod_slot_mapping"),
-                            })
-                            # The slot mapping remains diagnostic and the
-                            # parsed mod binding remains authoritative. Do
-                            # not bridge WWMI TextureUsage hashes into the
-                            # replacement/rendering evidence path.
-                        draw.asset_slot_evidence.append(slot_evidence)
-                for usage_values in slots.values():
-                    for usage in usage_values:
-                        texture_hash = usage["texture_hash"]
-                        if not any(
-                                item.get("texture_hash") == texture_hash
-                                and item.get("slot") == usage.get("slot")
-                                for item in draw.asset_slot_evidence):
-                            draw.asset_slot_evidence.append(dict(usage))
-                        # WWMI TextureUsage supplies candidate hashes and
-                        # diagnostics, without inventing rendering roles.
+            if slots:
+                # Diagnostics depend on authored bindings, not replay position.
+                # Share rows, keeping conflicts and Filter additions local to each draw.
+                snapshot = binding, draw.slot_textures
+                if snapshot != last_snapshot:
+                    diagnostics = _slot_diagnostics(draw.slot_textures, slots)
+                    last_snapshot = snapshot
+                draw.asset_slot_evidence.extend(diagnostics)
 
             # Explicit semantic slot hints remain authoritative without
             # inspecting replacement image pixels.

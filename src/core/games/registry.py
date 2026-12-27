@@ -43,7 +43,7 @@ _RULE_KEYS = frozenset({"texture_apis", "material_kind", "id", "fields", "notes"
 _CHANNEL_KEYS = frozenset({"source", "channel", "invert"})
 _CHANNEL_FIELDS = frozenset({
     "normal_data_b", "normal_data_a", "toon_specular_mask", "metal_route",
-    "shadow_mask", "material_id", "metalness", "specular", "specular_area",
+    "shadow_mask", "material_id", "metalness", "roughness", "specular", "specular_area",
 })
 # Rule identity fields are owned by the profile loader, not by rule fields.
 _RULE_EXCLUDED_FIELDS = frozenset({"id", "game", "texture_api", "material_kind"})
@@ -305,7 +305,11 @@ def parse_profile(data, source="<profile>", expected_id=None, *, formats=None):
         _fail(source, "texture.normal_transport_role", str(exc))
 
     geometry = _object(data.get("geometry", {}), source, "geometry",
-                       ("reverse_winding",))
+                       ("reverse_winding", "packed_half_uvs", "notes"))
+    _check_notes(geometry.get("notes"), source, "geometry.notes")
+    packed_half_uvs = geometry.get("packed_half_uvs", False)
+    if not isinstance(packed_half_uvs, bool):
+        _fail(source, "geometry.packed_half_uvs", "must be a boolean")
     reverse_winding = geometry.get("reverse_winding", False)
     if not isinstance(reverse_winding, bool):
         _fail(source, "geometry.reverse_winding", "must be a boolean")
@@ -324,7 +328,7 @@ def parse_profile(data, source="<profile>", expected_id=None, *, formats=None):
         asset=asset,
         detection=MappingProxyType(strengths),
         texture=texture_profile,
-        geometry=GeometryConvention(reverse_winding=reverse_winding),
+        geometry=GeometryConvention(reverse_winding=reverse_winding, packed_half_uvs=packed_half_uvs),
         materials=materials,
         formats=tuple(game_formats),
         view=view,

@@ -2,16 +2,21 @@
 
 A section's material instance supplies its blend family, alpha-mask clip value, the game's opacity
 scalar and its texture parameters. The blend family, masked cutoff and a named static switch follow the
-instance's parent chain; the scalar and texture parameters come from the instance itself.
+instance's parent chain. Profiles can also request inherited preview parameters without changing
+the instance-local native evidence.
 """
 
 import hashlib
 import re
 
+from core.games.archive_extraction import unique_parameters
+
 from . import unreal_materials
+from .runtime import ExtractionCancelled
 
 
 MAX_MATERIAL_DEPTH = 4
+MAX_INHERITED_DEPTH = 16
 DEFAULT_CLIP = 0.3333
 OPAQUE_BLEND = "BLEND_Opaque"
 MASKED_BLEND = "BLEND_Masked"
@@ -48,6 +53,15 @@ def unit(value):
     if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1:
         return float(value)
     return None
+
+
+def parameter_name(parameters, name):
+    """Resolve a configured Unreal name without changing the spelling in exported evidence."""
+    if not name:
+        return None
+    folded = name.casefold()
+    matches = [key for key in parameters if key.casefold() == folded]
+    return matches[0] if len(matches) == 1 else None
 
 
 def mesh_sections(rows):
@@ -88,15 +102,17 @@ class MaterialReader:
     *rows* is ``rows(package, folder)`` returning a package's exported rows; *opacity_scalar* names the
     game's opacity scalar parameter."""
 
-    def __init__(self, rows, work, opacity_scalar, switch=None):
+    def __init__(self, rows, work, opacity_scalar, switch=None, *, inherit=False):
         self._rows, self._work, self._opacity_scalar, self._switch = rows, work, opacity_scalar, switch
+        self._inherit = inherit
+        self._instances = {}
         self._cache = {}
 
-    def facts(self, package):
+    def _instance(self, package):
         from .pipeline import package_name
 
-        if package in self._cache:
-            return self._cache[package]
+        if package in self._instances:
+            return self._instances[package]
         folder = self._work / "materials" / hashlib.sha256(package.encode("utf-8")).hexdigest()[:12]
         material = _material(self._rows(package, folder))
         props = properties(material)
@@ -116,8 +132,25 @@ class MaterialReader:
                 index = re.search(r"\.([0-9]{1,9})'?$", path)
                 obj = re.fullmatch(r"Texture2D'([^']+)'", str(ref.get("ObjectName")))
                 references[name] = (int(index[1]) if index else None, obj[1] if obj else None)
-        blend, clip, switch, current = None, None, None, material
-        for depth in range(MAX_MATERIAL_DEPTH):
+        # Do not retain cooked shader data or unrelated exports in the per-build cache.
+        fields = ("Parent", "BasePropertyOverrides", "BlendMode", "OpacityMaskClipValue",
+                  "bOverride_BlendMode", "bOverride_OpacityMaskClipValue", "StaticParameters",
+                  "TextureParameterValues", "VectorParameterValues", "ScalarParameterValues")
+        instance = dict(Type=material["Type"], Properties={key: props[key] for key in fields if key in props})
+        result = instance, dict(params=params, references=references, opacity=opacity)
+        self._instances[package] = result
+        return result
+
+    def facts(self, package):
+        from .pipeline import package_name
+
+        if package in self._cache:
+            return self._cache[package]
+        current, local = self._instance(package)
+        chain = {package: (current, local)}
+        blend, clip, switch = None, None, None
+        limit = MAX_INHERITED_DEPTH if self._inherit else MAX_MATERIAL_DEPTH
+        for depth in range(limit):
             base = current["Type"] == "Material"
             settings = properties(current) if base else overrides(current)
             if switch is None and self._switch:
@@ -127,17 +160,57 @@ class MaterialReader:
             if clip is None and settings.get("bOverride_OpacityMaskClipValue", True):
                 clip = unit(settings.get("OpacityMaskClipValue"))
             resolved = blend is not None and (blend != MASKED_BLEND or clip is not None)
-            if base or (resolved and (switch is not None or not self._switch)):
+            complete = resolved and (switch is not None or not self._switch)
+            if base or (complete and not self._inherit):
                 break
             parent = package_name((properties(current).get("Parent") or {}).get("ObjectPath"))
-            if not parent or depth == MAX_MATERIAL_DEPTH - 1:
+            if not parent or parent in chain or depth == limit - 1:
                 break
-            current = _material(self._rows(parent, folder))
-        facts = dict(blend=blend or OPAQUE_BLEND, clip=DEFAULT_CLIP if clip is None else clip,
-                     params=params, references=references, opacity=opacity, switch=switch)
-        try:
-            facts["native"] = unreal_materials.describe(package, props, facts)
-        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
-            facts["native"] = None
+            try:
+                chain[parent] = self._instance(parent)
+            except ExtractionCancelled:
+                raise
+            except (OSError, ValueError):
+                if complete:
+                    break
+                raise
+            current = chain[parent][0]
+        facts = dict(local, blend=blend or OPAQUE_BLEND, clip=DEFAULT_CLIP if clip is None else clip, switch=switch)
+        effective = {key: {} for key in ("textures", "floats", "vectors", "switches")}
+        seen = {key: set() for key in effective}
+        ancestors = []
+        complete_chain = False
+        for path, (row, values) in chain.items():
+            try:
+                native = unreal_materials.describe(path, properties(row), dict(facts, **values))
+            except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+                native = None
+            if path == package:
+                facts["native"] = native
+            if not self._inherit or native is None:
+                break
+            complete_chain = row["Type"] == "Material"
+            if native["parent"]:
+                ancestors.append(native["parent"])
+            # A null texture override must shadow a valid parent binding too.
+            for key, merged in effective.items():
+                # Ambiguous names shadow parents too, without displacing unrelated parameters.
+                names = unique_parameters((name, name) for name in native[key])
+                for folded, name in names.items():
+                    if folded in seen[key]:
+                        continue
+                    seen[key].add(folded)
+                    if name:
+                        merged[name] = native[key][name]
+                    elif key == "floats":
+                        merged[folded] = None
+        if self._inherit:
+            textures = {name: ref for name, ref in effective["textures"].items() if ref}
+            opacity = parameter_name(effective["floats"], self._opacity_scalar)
+            facts.update(effective=effective, ancestors=tuple(ancestors),
+                         complete_chain=complete_chain,
+                         params={name: ref["package"] for name, ref in textures.items()},
+                         references={name: (ref["export_index"], ref["export_name"]) for name, ref in textures.items()},
+                         opacity=unit(effective["floats"].get(opacity)))
         self._cache[package] = facts
         return facts

@@ -78,10 +78,14 @@ def test_direct_package_updates_live_meshes_and_preserves_manual_pose(viewer):
       rig.finishRigJointPose(1);
       window.complete = true;
     }""")
-    status.update(revision=3, done=True, rig_complete=True)
+    normal = "normal_map::folder/surface.png"
+    status["textures"][normal] = solid_texture((128, 128, 0))
+    status.update(revision=3, done=True, rig_complete=True, normal_bindings={"mesh-01": normal})
     page.evaluate("status => polls[1].resolve(status)", status)
     page.wait_for_function("window.rig.getRigAnimationState().clips.length === 1")
     assert page.evaluate("rig.hasManualPose() && !rig.getRigAnimationState().selected")
+    assert page.evaluate("before[1].userData.normalMapKey") == normal
+    assert page.evaluate("before[1].userData.texKey") == key
     page.locator("#package-character").select_option("b")
     page.wait_for_function("window.polls.length === 3")
     assert page.evaluate("window.changed") == ["model", "b", False, True]

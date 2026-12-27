@@ -62,7 +62,9 @@
     "normal_transport_role": "normal_data"
   },
   "geometry": {
-    "reverse_winding": true
+    "reverse_winding": true,
+    "packed_half_uvs": true,
+    "notes": "WWMI capture layouts map ATTRIBUTE5 onward to consecutive R16G16_FLOAT UV channels. TEXCOORD0 starts at byte zero."
   },
   "materials": [
     {

@@ -88,7 +88,7 @@ export default {
   'mesh.reason.leaveFaces': 'Leave at least one face unselected',
   'mesh.reason.selectParts': 'Select at least 2 parts from the same mesh',
   'app.title': 'Mod Viewer',
-  'app.windowTitle': '3DMigoto Mod Viewer',
+  'app.windowTitle': 'Mod Viewer',
   'common.ok': 'OK',
   'common.cancel': 'Cancel',
   'common.yes': 'Yes',
@@ -363,8 +363,7 @@ export default {
   'health.incomplete': 'The INI diagnostics could not be completed{detail}',
   'dialog.cancel': 'Cancel',
   'dialog.ok': 'OK',
-  'update.message':
-    'A new version of 3DMigoto Mod Viewer is available: {tag} (you have v{current}).\n\nOpen the release page now?',
+  'update.message': 'A new version is available: v{version}. Open the release page now?',
   'update.open': 'Open release page',
   'update.skip': 'Skip this version',
   'update.later': 'Later',

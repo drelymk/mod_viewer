@@ -129,7 +129,7 @@ export default {
   'mesh.createToggle': 'Crear alternancia',
   'toggle.noAutomaticKey': 'No hay una tecla automática disponible. Introduce una combinación para continuar.',
   'app.title': 'Mod Viewer',
-  'app.windowTitle': '3DMigoto Mod Viewer',
+  'app.windowTitle': 'Mod Viewer',
   'common.ok': 'Aceptar',
   'common.cancel': 'Cancelar',
   'common.yes': 'Sí',
@@ -378,8 +378,7 @@ export default {
   'health.incomplete': 'No se pudo completar el diagnóstico del INI{detail}',
   'dialog.cancel': 'Cancelar',
   'dialog.ok': 'Aceptar',
-  'update.message':
-    'Hay una nueva versión de 3DMigoto Mod Viewer disponible: {tag} (tienes v{current}).\n\n¿Abrir la página de la versión ahora?',
+  'update.message': 'Hay una nueva versión disponible: v{version}. ¿Abrir la página de la versión ahora?',
   'update.open': 'Abrir página de la versión',
   'update.skip': 'Omitir esta versión',
   'update.later': 'Más tarde',

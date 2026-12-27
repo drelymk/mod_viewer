@@ -3,6 +3,8 @@
 import re
 from dataclasses import dataclass
 
+from .skeleton_scopes import binding_scope, helper_draws, pose_pass, saved_slots, status_resets
+
 from .skeleton_programs import (
     _API, _assignment, _control, _draw_body, _draw_lists, _local_flag, _match, _neutral_lists, _pixel_line,
     _MERGER, _OFFSET, _COUNT, _PIXEL_HELPERS, WwmiSkeletonProof,
@@ -439,7 +441,44 @@ def _remap_program(plain, initializer, remapper, targets, blend, component_proxi
     return results
 
 
-def modern_merged_layouts(commands, plain, external_neutral=frozenset()):
+def _draw_bindings(body, binder, cleanup, proxy, plain):
+    """Track direct vb4 substitutions within a verified proxy binding.
+
+    Keep the original control structure for _draw_body. A temporary stream
+    must be restored on the same path before a branch boundary or helper.
+    """
+    projected, bindings = [], []
+    active = None
+    bound = False
+    for line in body:
+        if line == f"run = {binder}":
+            bound = True
+        elif line == f"run = {cleanup}":
+            bound = False
+        if bound and _match(r"(?:ib|vb[0-3]) = (?:ref )?resource\w+", line):
+            continue
+        if bound and line == f"vb4 = ref {proxy}" and active:
+            active = None
+            continue
+        if bound and (direct := _match(r"vb4 = (?:ref )?(resource\w+)", line)):
+            fields = dict(_assignment(item) for item in plain.get(direct[1]) or ())
+            if (active or not fields.get("filename")
+                    or fields.get("format") not in ("r8_uint", "dxgi_format_r8_uint")
+                    or fields.get("stride") not in ("8", "16")):
+                return None
+            active = direct[1]
+            continue
+        if line.startswith("drawindexed = "):
+            bindings.append(active)
+        elif active and not _pixel_line(line):
+            return None
+        projected.append(line)
+    if active:
+        return None
+    return projected, bindings
+
+
+def modern_merged_layouts(commands, plain, external_neutral=frozenset(), *, draw_bindings=False):
     """Recognize complete current stock programs; leave custom programs unproven."""
     if any(name in commands for name in (_MERGER, _BLEND_REMAP, _SKELETON_REMAP, *_PIXEL_HELPERS)):
         return {}
@@ -505,6 +544,10 @@ def modern_merged_layouts(commands, plain, external_neutral=frozenset()):
         return {}
     shaders = {name for name in commands if name.startswith("customshader")} | _draw_lists(plain, neutral)
     components, component_proxies, statuses = {}, {}, []
+    direct_blends = {}
+    helper_blends, scoped, scratch = {}, set(), set()
+    bound_streams, bound_helpers = {}, {}
+    draw_only = False
     for name, lines in plain.items():
         if not name.startswith("textureoverride") or not lines or not any(_OFFSET in line or _COUNT in line for line in lines):
             continue
@@ -520,6 +563,16 @@ def modern_merged_layouts(commands, plain, external_neutral=frozenset()):
         # the same triple (or none) for the component to keep one palette proof.
         block_values = set()
         for body in bodies:
+            if draw_bindings:
+                # A single outer guard skips the complete binding lifetime.
+                if body and body[0].startswith("if ") and _block_end(body, 0) == len(body) - 1:
+                    body = body[1:-1]
+                pair = saved_slots(body, plain)
+                if pair:
+                    scoped.update(pair)
+                    scratch.update(_assignment(line)[0] for line in plain[pair[0]])
+                    body = body[1:-1]
+                body = [line for line in body if not (_match(r"[xyzw]\d+ = .+", line) or _match(_CHECK, line))]
             values = None
             start = _proxy_start(body, proxies, binder) if proxies else None
             if start is not None:
@@ -529,7 +582,34 @@ def modern_merged_layouts(commands, plain, external_neutral=frozenset()):
                     return {}
                 values = tuple(item[1] for item in assignments)
                 body = body[:start] + body[start + 3:]
-            if not _draw_body(body, binder, checks, cleanups[0], shaders):
+            draw_helpers = shaders
+            if draw_bindings:
+                scope = binding_scope(body, binder, cleanups[0], plain)
+                if scope:
+                    body, streams, helpers, saved, nested = scope
+                    bound_streams.setdefault(name, set()).update(streams)
+                    bound_helpers.setdefault(name, set()).update(nested)
+                    scoped.update(helpers)
+                    scratch.update(saved)
+            if draw_bindings and values:
+                if (len(body) >= 2 and body[-1] == f"run = {cleanups[0]}"
+                        and body[-2].startswith("run = commandlist")):
+                    helper = body[-2][6:]
+                    extra = helper_draws(helper, plain)
+                    if extra:
+                        streams, bindings = extra
+                        helper_blends.setdefault(name, {})[helper] = streams
+                        scoped.update(bindings)
+                        scoped.add(helper)
+                        draw_helpers = shaders | {helper}
+                result = _draw_bindings(body, binder, cleanups[0], proxies[0], plain)
+                if result is None:
+                    return {}
+                projected, bindings = result
+                direct_blends.setdefault(name, []).extend(bindings)
+                draw_only |= projected != body
+                body = projected
+            if not _draw_body(body, binder, checks, cleanups[0], draw_helpers):
                 return {}
             block_values.add(values)
         if len(block_values) != 1:
@@ -537,6 +617,11 @@ def modern_merged_layouts(commands, plain, external_neutral=frozenset()):
         components[name], component_proxies[name] = row, block_values.pop()
         statuses.append(status)
     expected_resets = [f"{status} = 0" for status in statuses] if state else []
+    resets, frame_flags = status_resets(resets, statuses)
+    if state:
+        resets = [line for line in resets if not (
+            (capture := _match(r"(\$\w+) = (\$\w+)", line))
+            and capture[1] not in (*statuses, state) and capture[2] in statuses)]
     if not components or len(statuses) != len(set(statuses)) or resets != expected_resets:
         return {}
     if len({row[0] for row in components.values()}) != 1:
@@ -566,6 +651,10 @@ def modern_merged_layouts(commands, plain, external_neutral=frozenset()):
             # null, so that component keeps the native Blend and merged skeleton.
             if values and all(plain.get(value) in (None, []) and value not in assigned for value in values):
                 component_proxies[name] = None
+    local_streams = {item for items in direct_blends.values() for item in items if item}
+    local_streams.update(stream for choices in bound_streams.values() for stream in choices)
+    local_streams.update(item for groups in helper_blends.values() for streams in groups.values()
+                         for item in streams)
     remaps, allowed = {}, {merger, publication, binder, cleanups[0], *components}
     if proxies:
         if len(remap_call) != 1:
@@ -576,6 +665,11 @@ def modern_merged_layouts(commands, plain, external_neutral=frozenset()):
         if len(initializers) != 1 or (None, f"run = {initializers[0]}") not in commands.get("present", ()):
             return {}
         references = {name: [line for _phase, line in lines] for name, lines in commands.items()}
+        if draw_bindings:
+            guarded = {*targets, *outputs, *proxies, blend, *local_streams, *scratch}
+            guarded.update(re.findall(r"resource\w+", " ".join(plain[initializers[0]])))
+            plain = dict(plain)
+            plain[remapper] = pose_pass(plain.get(remapper), commands, guarded, _SKELETON_REMAP)
         remaps = _remap_program(plain, initializers[0], remapper, targets, blend, component_proxies, references)
         if remaps is None:
             return {}
@@ -583,20 +677,46 @@ def modern_merged_layouts(commands, plain, external_neutral=frozenset()):
     elif remap_call or any(component_proxies.values()):
         return {}
     protected = set(targets) | set(outputs) | {blend} | set(proxies or ())
+    if local_streams:
+        for lines in commands.values():
+            for _phase, line in lines:
+                key, value = _assignment(line)
+                if key in local_streams or (key and key.startswith("cs-u") and
+                                            value.removeprefix("ref ") in local_streams):
+                    return {}
     if proxies:
         protected.update(resource for name in (initializers[0], remapper)
                          for line in plain[name] for resource in re.findall(r"resource\w+", line))
+    if scratch & protected:
+        return {}
     for name, lines in commands.items():
-        if name in allowed or name.startswith("resource"):
+        if scratch and name not in scoped and any(_assignment(line)[0] in scratch for _, line in lines):
+            return {}
+        if name in scoped and any(protected.intersection(re.findall(r"resource\w+", line))
+                                  for _, line in lines):
+            return {}
+        if name in allowed or name in scoped or name.startswith("resource"):
             continue
         for _phase, line in lines:
             if line.startswith(("if ", "elif ", "else if ")):
                 continue
             key, value = _assignment(line)
+            if (draw_bindings and remaps and name.startswith("textureoverride")
+                    and key in {"vs-cb3", "vs-cb4"}
+                    and _match(r"ref resource\w+", value)
+                    and value[4:] not in protected
+                    and any(_match(r"hash = [0-9a-f]{8}", item) and item[7:] != layout[0][0]
+                            for item in plain.get(name) or ())):
+                draw_only = True
+                continue
             if (key in {_OFFSET, _COUNT, "vs-cb3", "vs-cb4", "vb4"}
                     or protected.intersection(re.findall(r"resource[\w.\-\\]+", line))
                     or (key == "run" and value in {merger, binder, _MERGER, _BLEND_REMAP, _SKELETON_REMAP})):
                 return {}
     helpers = frozenset(shaders)
-    return {name: WwmiSkeletonProof(blend, layout, remaps.get(values[0]) if values else None, helpers)
+    return {name: WwmiSkeletonProof(blend, layout, remaps.get(values[0]) if values else None,
+                                    helpers.union(helper_blends.get(name, ()), bound_helpers.get(name, ())), draw_only,
+                                    tuple(direct_blends.get(name, ())), tuple(helper_blends.get(name, {}).items()),
+                                    frozenset(bound_streams.get(name, ())), frame_flags, merger,
+                                    remapper if proxies else None, state)
             for name, values in component_proxies.items()}

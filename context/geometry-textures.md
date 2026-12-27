@@ -16,6 +16,9 @@
   the Float32 UV at offset 16 after a varying vec4 that would otherwise win.
   A known layout applies only when its pair is a credible UV; add layouts only
   with evidence from real buffers.
+  For packed half2 channels, prefer credible TEXCOORD0 over wider auxiliary UVs.
+  Preserve that preference through draw rebinds, animation frames, cached streams
+  and texture-save coverage.
 - Initialize OpenBLAS with one worker before lazy NumPy imports (decoders use no
   BLAS; idle worker stacks inflate memory commitment).
 - Keep authored normals; reconstruct only as fallback and never weld for
@@ -28,6 +31,9 @@
   field explicitly as render identity, visibility or provenance, never
   reflectively. Keep numeric VB slots and the untouched-vs-explicit-null
   distinction; VB changes need no IB change.
+  Keep mutually exclusive skinning variants of one render identity separate.
+  Overlapping conflicting sources stay ambiguous. Reuse packed geometry across
+  variants and apply the same split during semantic refresh.
   Texture fields compare as the viewer resolves them: the last unconditional rule
   replaces the default and every earlier rule (a lone unconditional diffuse
   variant is unpublished, so its default decides); authored rules stay unchanged.
@@ -59,8 +65,9 @@
   binder's last-listed alternative.
 - Bridge mesh routes (`load_mod`, `import_mod`, `get_mesh_semantics`,
   `get_semantic_state`) send each texture-variant condition once in
-  `condition_table`; the UI expands it at the bridge boundary and treats the
-  shared conditions as read-only. Loader callers keep expanded payloads.
+  `condition_table` and each ordered Asset slot evidence list once in
+  `slot_evidence_table`. The UI expands both at the bridge boundary and treats
+  shared entries as read-only. Loader callers keep expanded payloads.
 
 ## Texture identity and roles
 

@@ -5,10 +5,9 @@ this adapter for its own extraction id: the archive layout, where characters and
 clips live, which mesh carries the rig and which material parameters to read all come from that
 block. Nothing here names a game. Like NTE, the game folder and AES key (and a mappings file when
 the profile asks for one) are a per-game source saved with the Asset Folder. Character discovery is
-cached per installation and copied to each Asset Folder's index for the picker.
+cached per installation for the picker.
 """
 
-from app.assets.index.index import MAX_CHARACTER_MESHES
 from app.settings import game_folders
 from core.games.registry import extraction_profile
 from . import archive_assets, archive_index, archive_runtime, native, pipeline, runtime, skin_reuse
@@ -17,7 +16,7 @@ from . import archive_assets, archive_index, archive_runtime, native, pipeline, 
 REPORT_FORMAT = "mod-viewer-archive-asset"
 
 
-class Adapter:
+class Adapter(archive_index.CharacterCatalog):
     """The extraction adapter of the profile whose ``asset.extraction`` is *extraction*."""
 
     game_source = True
@@ -50,18 +49,13 @@ class Adapter:
     def preview_state(self, client, character, cancel):
         spec = self.spec
         return archive_assets.AssetState(client, character, cancel, self.EXTRACTION,
-                                         spec.base_color_parameter, spec.opacity_scalar)
+                                         spec.base_color_parameter, spec.opacity_scalar, spec=spec)
 
     def validate_folder(self, folder):
         return archive_runtime.find_root(folder, self.spec, self.label)
 
-    @staticmethod
-    def index_status(folder):
-        return {"state": "unsupported", "meshes": 0}
-
-    @staticmethod
-    def remove_index(folder):
-        return None
+    def installation(self, folder):
+        return archive_runtime.installation(folder, self.spec, self.label)
 
     @staticmethod
     def ensure_index(client, folder, progress, cancel):
@@ -83,9 +77,6 @@ class Adapter:
         return archive_runtime.Client(runtime.ensure_runtime(cancel), source["path"], self.spec, self.label,
                                       source.get("key"), source.get("mappings"), work, cancel, key_manifest=manifest)
 
-    def indexed_characters(self, source, work, cancel):
-        return archive_index.ensure(self, source, work, cancel)["characters"]
-
     # ---- characters ----
 
     def _folder_meshes(self, client, root, character):
@@ -94,7 +85,7 @@ class Adapter:
         meshes = set(client.search("", "SkeletalMesh", folder, recursive=False))
         if spec.exclude_meshes:
             meshes = {mesh for mesh in meshes if not spec.exclude_meshes.search(mesh.rsplit("/", 1)[-1])}
-        if len(meshes) > MAX_CHARACTER_MESHES:
+        if len(meshes) > archive_assets.MAX_CHARACTER_MESHES:
             raise ValueError("The character has too many skeletal meshes to identify its rig safely.")
         return sorted(meshes)
 
@@ -112,7 +103,7 @@ class Adapter:
     def build_indexed_meshes(self, client, character, meshes, payload_dir, cancel, **options):
         spec = self.spec
         return archive_assets.build_asset(client, character, meshes, payload_dir, cancel,
-                                          game=self.EXTRACTION, report_format=REPORT_FORMAT,
+                                          game=self.EXTRACTION, report_format=REPORT_FORMAT, spec=spec,
                                           base_color=spec.base_color_parameter, opacity_scalar=spec.opacity_scalar, **options)
 
     def extract_source_asset(self, source, character, work, payload_dir, cancel):
@@ -126,17 +117,23 @@ class Adapter:
         index = archive_index.ensure(self, source, work, cancel)
         row = next((row for row in index["characters"] if row["id"] == character), None)
         if row is None:
-            raise ValueError("The character is no longer in the game index. Rebuild the Asset Folder index.")
+            raise ValueError("The character is no longer in the game index. Re-index the game in Settings.")
         plan = index["plans"][character]
-        if plan is None:
-            raise ValueError("The game index could not build this character from the installed archives.")
         client = self.open_source_client(source, work, cancel)
         try:
-            client.configure_archives(plan["archives"])
+            if plan is None:
+                client.configure_archives(trace=True)
+            else:
+                client.configure_archives(plan["archives"])
             report = self.build_indexed_meshes(client, character, row["meshes"], payload_dir, cancel)
+            if plan is None:
+                archives = client.call("archiveUsage", reset=True).get("archives")
         finally:
             client.close()
-        if archive_index.payload_digest(payload_dir, cancel) != plan["digest"]:
+        digest = archive_index.payload_digest(payload_dir, cancel)
+        if plan is None:
+            archive_index.store_plan(self, source, index, character, dict(archives=archives, digest=digest), cancel)
+        elif digest != plan["digest"]:
             raise ValueError("The selected archives did not reproduce the indexed Asset. Existing Asset files were preserved.")
         return report
 

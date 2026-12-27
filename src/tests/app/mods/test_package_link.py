@@ -26,10 +26,13 @@ def _write_asset(root, name, character, meshes):
 @pytest.fixture
 def registry(tmp_path, monkeypatch):
     folders = {}
+    monkeypatch.setattr(extraction_source.game_folders, "load_game_source", lambda kind: {"path": str(tmp_path)})
 
     def register(root, records, enabled=True, characters=None):
         folders[str(root)] = {"type": "NTE", "path": str(root), "enabled": enabled}
-        monkeypatch.setitem(indexes, str(root), {"assets": records, **({"characters": characters} if characters else {})})
+        monkeypatch.setitem(indexes, str(root), {"assets": records})
+        monkeypatch.setattr(extraction_source.backends.require_backend("NTE"), "cached_characters",
+                            lambda source: characters or [])
 
     indexes = {}
     monkeypatch.setattr(extraction_source.asset_folders, "load_registry", lambda: list(folders.values()))

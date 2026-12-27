@@ -137,7 +137,7 @@ def build_mesh_result(groups, mod_dir, max_draws=0, geometry=None,
             _vertex_range_reader(buffers, mod_dir, source, group)))
         plans.append((group, unique, draws))
     geometry_plan = {
-        (id(group), draw_geometry_key(draw), animation_geometry_key(family))
+        (id(group), draw_geometry_key(draw), animation_geometry_key(family), geometry_convention)
         for group, _unique, draws in plans for draw, family in draws}
     if geometry_only:
         cache.geometry_start = len(geometry)
@@ -169,14 +169,14 @@ def build_mesh_result(groups, mod_dir, max_draws=0, geometry=None,
             continue
 
         default_streams = buffers.vertex_streams(
-            pos_path, pos_stride, tc_path, tc_stride)
+            pos_path, pos_stride, tc_path, tc_stride, packed_half_uvs=geometry_convention.packed_half_uvs)
         # Preserve the original eager group-IB load and its build-scoped cache.
         buffers.raw(ib_path)
         group_entries = []
 
         for draw, family in draws:
             cache_key = (id(group), draw_geometry_key(draw),
-                         animation_geometry_key(family))
+                         animation_geometry_key(family), geometry_convention)
             cached = cache.draws.get(cache_key)
             prepared = None
             if family is not None and cached is None:

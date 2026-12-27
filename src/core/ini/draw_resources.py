@@ -475,6 +475,8 @@ def _resolve_component_buffers(section_info, resources, resource_copy_sources,
     """
     resources = ResourceTable.normalize(resources)
     vertex_info_cache = {}
+    shape_copies = getattr(section_info, "shape_position_copies", {})
+    shape_results = set(shape_copies)
     descriptor_sources = _collect_resource_descriptor_sources(sections or {})
     descriptor_cache = {}
 
@@ -544,6 +546,8 @@ def _resolve_component_buffers(section_info, resources, resource_copy_sources,
         resolved = dict(resource_info)
         filename = resource_info.get("filename")
         copy_sources = resource_copy_sources.get(cache_key.lower(), ())
+        if bases := shape_copies.get(cache_key.lower()):
+            copy_sources = tuple(bases) if len(bases) == 1 else ()
         missing_file = (filename and copy_sources and resource_source is not None
                         and not file_available(filename))
         if not filename or (missing_file and unambiguous_available_copy(
@@ -553,6 +557,8 @@ def _resolve_component_buffers(section_info, resources, resource_copy_sources,
             resolved = dict(resource_info) if filename else {}
             for candidate in copy_sources:
                 candidate_info = resolve_vertex_info(candidate, visiting)
+                if candidate.lower() in shape_results:
+                    shape_results.add(cache_key.lower())
                 candidate_file = candidate_info.get("filename")
                 if candidate_file and (not missing_file
                                        or file_available(candidate_file)):
@@ -677,7 +683,10 @@ def _resolve_component_buffers(section_info, resources, resource_copy_sources,
         if texcoord and not global_texcoord:
             global_texcoord = texcoord
 
-    if global_position and not _res_get(resources, global_position).get("filename"):
+    # Even through aliases, conflicting shape bases cannot be resolved by
+    # choosing an unrelated float3 stream in declaration order.
+    if (global_position and not resolve_vertex_info(global_position).get("filename")
+            and global_position.lower() not in shape_results):
         for resource_name, resource_info in resources.items():
             fmt = resource_info.get("format", "")
             if (resource_info.get("filename")

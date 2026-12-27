@@ -13,6 +13,97 @@ from core.ini.draw_scan import _scan_sections_for_draws
 from core.ini.sections import ResourceTable, extract_resources, parse_sections
 
 
+def test_shape_dispatch_rest_stream_survives_copy_and_local_vertex_override():
+    sections = parse_sections("model.ini", text=r"""
+[ResourceDetail]
+filename = detail.buf
+format = DXGI_FORMAT_R32G32B32_FLOAT
+stride = 12
+[ResourceBase]
+filename = base.buf
+format = DXGI_FORMAT_R32G32B32_FLOAT
+stride = 12
+[ResourceScratch]
+type = RWBuffer
+format = R32_FLOAT
+[ResourceResult]
+[ResourceAlias]
+[ResourceUV]
+filename = uv.buf
+stride = 8
+[ResourceIndices]
+filename = mesh.buf
+format = DXGI_FORMAT_R32_UINT
+
+[TextureOverrideCallback]
+if $enabled
+    cs-t6 = ResourceDetail
+    cs-u6 = ref ResourceScratch
+    run = CommandListApply
+    ResourceResult = copy ResourceScratch
+    ResourceAlias = ref ResourceResult
+endif
+[CommandListApply]
+cs-t6 = ref ResourceBase
+run = CustomShader\WWMIv1\ShapeKeyApplier
+cs-t6 = null
+[CommandListShared]
+vb0 = ResourceAlias
+vb1 = ResourceUV
+ib = ResourceIndices
+[TextureOverridePart]
+run = CommandListShared
+drawindexed = 3, 0, 0
+vb0 = ResourceDetail
+drawindexed = 3, 3, 0
+""")
+    group, = build_draw_groups(sections, extract_resources(sections))
+    assert group["position_file"] == "base.buf"
+    assert [draw.position_file for draw in group["draws"]] == ["base.buf", "detail.buf"]
+
+    sections["TextureOverrideOther"] = [
+        "cs-t6 = ResourceDetail", "cs-u6 = ResourceScratch",
+        r"run = CustomShader\WWMIv1\ShapeKeyApplier",
+        "ResourceResult = copy ResourceScratch",
+    ]
+    resources = extract_resources(sections)
+    scanned = _scan_sections_for_draws(sections)
+    resolved = _resolve_component_buffers(
+        scanned, resources, _collect_resource_copy_sources(sections, resources))
+    assert resolved["global_position"] == "ResourceAlias"
+    assert not resolved["resolve_vertex_info"]("ResourceAlias").get("filename")
+
+
+@pytest.mark.parametrize("commands, expected", [
+    (r"run = CustomShader\WWMIv1\ShapeKeyApplier", {"resourcebase"}),
+    (r"run = CustomShader\WWMIv1\SkeletonRemapper", set()),
+    ("run = CustomShaderUnknown\n" r"run = CustomShader\WWMIv1\ShapeKeyApplier", set()),
+    ("cs-u6 = null\n" r"run = CustomShader\WWMIv1\ShapeKeyApplier", set()),
+    ("cs-u6 = ResourceOther\n" r"run = CustomShader\WWMIv1\ShapeKeyApplier", set()),
+    ("cs-t6 = null\n" r"run = CustomShader\WWMIv1\ShapeKeyApplier", set()),
+    ("cs-u6 = copy ResourceOut\n" r"run = CustomShader\WWMIv1\ShapeKeyApplier", set()),
+    ("if $mode\ncs-t6 = ResourceOther\nendif\n"
+     r"run = CustomShader\WWMIv1\ShapeKeyApplier", set()),
+    ("$mode = 1\nif $mode == 1\ncs-t6 = ResourceOther\nendif\n"
+     r"run = CustomShader\WWMIv1\ShapeKeyApplier", {"resourceother"}),
+    ("if $mode\ncs-t6 = ResourceOther\nelse\ncs-t6 = ResourceOther\nendif\n"
+     r"run = CustomShader\WWMIv1\ShapeKeyApplier", {"resourceother"}),
+    (r"post run = CustomShader\WWMIv1\ShapeKeyApplier", set()),
+    ("run = CustomShader\\WWMIv1\\ShapeKeyApplier\ncs-t6 = ResourceOther\n"
+     r"run = CustomShader\WWMIv1\ShapeKeyApplier", {"resourcebase"}),
+])
+def test_shape_copy_requires_live_bindings_at_framework_dispatch(commands, expected):
+    sections = parse_sections("model.ini", text=f"""
+[TextureOverrideApply]
+cs-t6 = ResourceBase
+cs-u6 = ResourceOut
+{commands}
+ResourceResult = copy ResourceOut
+""")
+    scanned = _scan_sections_for_draws(sections)
+    assert scanned.shape_position_copies.get("resourceresult", set()) == expected
+
+
 def test_resource_lookup_exact_spelling_and_sibling_isolation():
     records = {
         "ResourceStream": {"filename": "first.buf", "stride": 12},

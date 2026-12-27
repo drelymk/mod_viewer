@@ -499,6 +499,8 @@ def _extraction_fields(backend):
                "package_mods": {"content_root": "AB/Content/", "engine": "invalid"}},
         modules={"load_package_mod": {"package_index": "unreal_iostore"}}),
         "asset.package_mods.engine", id="package-mods-invalid-engine"),
+    pytest.param(lambda d: d.update(geometry={"packed_half_uvs": "yes"}),
+                 "geometry.packed_half_uvs", id="invalid-packed-uv-flag"),
 ])
 def test_invalid_profiles_are_rejected(tmp_path, mutate, fragment):
     data = dict(_MINIMAL)

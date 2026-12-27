@@ -65,7 +65,7 @@ def _uv_candidate_score(pairs, sampled, uv_off, fmt, *, signed=False, balanced=F
 _STRIDE_UV_LAYOUTS = {48: (16, "<ff")}
 
 
-def _detect_uv_best(tc_path, stride, n=4096, data=None):
+def _detect_uv_best(tc_path, stride, n=4096, data=None, *, packed_half_uvs=False):
     """Detect half/float UV pairs at offset 0 or 4 from distributed samples.
 
     A stride with a known layout (``_STRIDE_UV_LAYOUTS``) wins when its UV pair
@@ -109,6 +109,11 @@ def _detect_uv_best(tc_path, stride, n=4096, data=None):
         nonnegative = [(u, v) for u, v in pairs
                        if u >= -0.01 and v >= -0.01]
         score = _uv_candidate_score(nonnegative, sampled, uv_off, fmt)
+        # Consecutive half2 inputs have distinct semantics. A wider spread on
+        # TEXCOORD1 must not displace a credible TEXCOORD0, including signed UVs.
+        if (packed_half_uvs and stride in (4, 8, 12, 16) and (uv_off, fmt) == (0, "<ee")
+                and _uv_candidate_score(pairs, sampled, uv_off, fmt, signed=True)):
+            return uv_off, fmt
         if (uv_off, fmt) == known:
             # A known layout wins outright or stays out of generic ranking.
             if score is not None and score[0]:
@@ -178,6 +183,7 @@ class VertexStreams:
     texcoord_stride: int
     uv_offset: int
     uv_format: str
+    packed_half_uvs: bool = False
 
 
 class BufferStore:
@@ -247,17 +253,19 @@ class BufferStore:
         position_stride,
         texcoord_path,
         texcoord_stride,
+        *,
+        packed_half_uvs=False,
     ):
-        key = (position_path, position_stride, texcoord_path, texcoord_stride)
+        key = (position_path, position_stride, texcoord_path, texcoord_stride, packed_half_uvs)
         if key not in self._streams:
             position_data = self.raw(position_path)
             texcoord_data = self.raw(texcoord_path)
             uv_offset, uv_format = _detect_uv_best(
-                texcoord_path, texcoord_stride, data=texcoord_data)
+                texcoord_path, texcoord_stride, data=texcoord_data, packed_half_uvs=packed_half_uvs)
             self._streams[key] = VertexStreams(
                 position_data, position_stride,
                 texcoord_data, texcoord_stride,
-                uv_offset, uv_format)
+                uv_offset, uv_format, packed_half_uvs)
         return self._streams[key]
 
     def indices(self, path, start, count, index_size=INDEX_SIZE):

@@ -84,6 +84,36 @@ def test_half_uvs_beat_collapsed_floats_and_sparse_auxiliary_data(tmp_path, auxi
     assert struct.unpack_from("<3I", built.geometry.data, mesh["idx"]["offset"]) == (0, 1, 2)
 
 
+@pytest.mark.parametrize("stride", [8, 12, 16])
+def test_packed_uv_channels_keep_primary_on_draw_rebind(tmp_path, stride):
+    from core.geometry.mesh_builder import build_mesh_result
+
+    primary = [(.25, .125), (.375, .125), (.25, .25)]
+    auxiliary = [(0., 0.), (1., 0.), (0., 1.)]
+    data = b"".join(struct.pack("<4e", *uv, *extra).ljust(stride, b"\0")
+                    for uv, extra in zip(primary, auxiliary))
+    for filename, payload in triangle_geometry().items():
+        (tmp_path / filename).write_bytes(payload)
+    path = tmp_path / "channels.buf"
+    path.write_bytes(data)
+    store = buffers.BufferStore()
+    args = (tmp_path / "p.buf", 12, path, stride)
+    assert store.vertex_streams(*args).uv_offset == 4
+    assert store.vertex_streams(*args, packed_half_uvs=True).uv_offset == 0
+    group = {
+        "name": "Component01", "position_file": "p.buf", "position_stride": 12,
+        "texcoord_file": "t.buf", "texcoord_stride": 20, "ib_file": "i.buf", "index_size": 4,
+        "draws": [{"label": "Component01-1", "count": 3, "start": 0, "base": 0,
+                   "texcoord_file": path.name, "texcoord_stride": stride}],
+    }
+    built = build_mesh_result([group], str(tmp_path), game_profile="wuwa")
+    offset = built.meshes["Component01-1"]["uv"]["offset"]
+    assert struct.unpack_from("<6f", built.geometry.data, offset) == (
+        .25, .875, .375, .875, .25, .75)
+    invalid = _texcoord_data(auxiliary, 4, "<ee", stride)
+    assert buffers._detect_uv_best(None, stride, data=invalid, packed_half_uvs=True) == (4, "<ee")
+
+
 def test_signed_uv_detection_preserves_published_mesh_coordinates(tmp_path):
     from core.geometry.mesh_builder import build_mesh_result
 

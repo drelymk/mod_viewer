@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from app.assets import index, paths
@@ -13,6 +14,28 @@ from app.assets.skinning import decode_captured_skinning
 from app.mods.package_modules.extraction_source import _source_of
 
 from . import archive_assets, materials, native, runtime, skin_reuse
+
+
+@dataclass(frozen=True)
+class PreviewTexture:
+    package: str
+    reference: tuple | None = None
+    gradient_material: str | None = None
+    role: str = "diffuse"
+
+
+def preview_texture(state, material, base, blend):
+    """Preserve export identity and defer pixel work until the geometry has been published."""
+    if base:
+        _, reference = state.texture_key(material, base)
+        return PreviewTexture(base, reference)
+    rule = state.spec.translucent_gradient if state.spec else None
+    if rule and material and blend == "translucent":
+        facts = state.reader.facts(material)
+        inputs = archive_assets._gradient_inputs(facts, rule)
+        if inputs:
+            return PreviewTexture(inputs[0], gradient_material=material)
+    return None
 
 
 def asset_stamp(asset):
@@ -145,7 +168,9 @@ class Original:
             matching = candidates.get(material, ())
             if matching:
                 first_part = matching[0]
-                if all(p.unreal == first_part.unreal and p.textures.get("diffuse") == first_part.textures.get("diffuse")
+                if all(p.unreal == first_part.unreal
+                       and all(p.textures.get(role) == first_part.textures.get(role)
+                               for role in ("diffuse", "normal_map", "material_map", "emission_map"))
                        and (p.blend_mode, p.opacity, p.alpha_cutoff) ==
                        (first_part.blend_mode, first_part.opacity, first_part.alpha_cutoff) for p in matching):
                     return first_part
@@ -153,6 +178,52 @@ class Original:
         exact = [p for p in self._of(self.parts, package, ())
                  if not p.unreal and (p.first_index, p.index_count) == (first, count)]
         return exact[0] if len(exact) == 1 else None
+
+    def _linked_texture(self, part, replacements, role, parameter):
+        texture = part.textures.get(role)
+        params = (part.unreal or {}).get("textures", {})
+        source = params.get(materials.parameter_name(params, parameter))
+        if source and source.casefold() in replacements:
+            return PreviewTexture(replacements[source.casefold()], role=role)
+        if texture:
+            binding = PreviewTexture(texture.key, role=role)
+            self.textures[binding] = texture.path
+            return binding
+        return None
+
+    def surfaces(self, part, state, replacements):
+        if not state.surface:
+            return
+        unreal = part.unreal or {}
+        material = replacements.get(unreal.get("material", "").casefold())
+        if material:
+            try:
+                for role, source in state.surface_keys(material).items():
+                    yield PreviewTexture(*source, role=role)
+            except runtime.ExtractionCancelled:
+                raise
+            except (OSError, ValueError):
+                pass
+            return
+        for role in ("material_map", "emission_map"):
+            if part.textures.get(role):
+                yield self._linked_texture(part, replacements, role, state.surface.parameter)
+
+    def normal(self, part, state, replacements):
+        if not state.normal_parameter:
+            return None
+        if part.unreal:
+            material = replacements.get(part.unreal["material"].casefold())
+            if material:
+                try:
+                    key = state.normal_key(material)
+                except runtime.ExtractionCancelled:
+                    raise
+                except (ValueError, OSError):
+                    key = None
+                if key and key[0].casefold() in replacements:
+                    return PreviewTexture(replacements[key[0].casefold()], key[1], role="normal_map")
+        return self._linked_texture(part, replacements, "normal_map", state.normal_parameter)
 
     def appearance(self, part, state, replacements):
         """Prefer a mounted material override, then a replacement of its original diffuse, then the Asset."""
@@ -162,23 +233,22 @@ class Original:
             if material:
                 try:
                     facts = state.reader.facts(material)
-                    override = facts["params"].get(state.base_color)
-                    blend, opacity = materials.blend_mode(facts["blend"]), facts["opacity"]
+                    override = state.diffuse(material, facts)
+                    blend, opacity = materials.blend_mode(state.section_blend(facts)), facts["opacity"]
                     cutoff = facts["clip"] if blend == "masked" else None
+                    if not override:
+                        gradient = preview_texture(state, material, None, blend)
+                        if gradient and gradient.package.casefold() in replacements:
+                            return gradient, blend, opacity, cutoff
                 except runtime.ExtractionCancelled:
                     raise
                 except (ValueError, OSError):
                     override = None
                 if override and override.casefold() in replacements:
-                    return replacements[override.casefold()], blend, opacity, cutoff
-            source = part.unreal["textures"].get(state.base_color)
-            if source and source.casefold() in replacements:
-                return replacements[source.casefold()], blend, opacity, cutoff
-        texture = part.textures.get("diffuse")
-        if texture:
-            self.textures[texture.key] = texture.path
-            return texture.key, blend, opacity, cutoff
-        return None, blend, opacity, cutoff
+                    base = preview_texture(state, material, replacements[override.casefold()], blend)
+                    return base, blend, opacity, cutoff
+        parameter = (part.unreal or {}).get("diffuse_parameter", state.base_color)
+        return self._linked_texture(part, replacements, "diffuse", parameter), blend, opacity, cutoff
 
     def skin(self, data, missing, cancel):
         cache, dumps = {}, {}

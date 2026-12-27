@@ -41,7 +41,9 @@ function initGameFolders(root) {
           : direct
             ? t('gameExtract.noIndexNeeded')
             : state && path
-              ? t('gameIndex.status.' + state.state, state)
+              ? Number.isFinite(state.characters)
+                ? t('folder.characters', { count: state.characters })
+                : t('gameIndex.status.' + state.state, state)
               : t('gameExtract.available');
     }
   };

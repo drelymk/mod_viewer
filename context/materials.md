@@ -76,6 +76,13 @@
 
 ## Native material controls
 
+- NTE and Silver Palace character extraction verifies linear BC5 primary maps. Decode RG as
+  tangent XY with the profile Y sign and reconstruct Z. Only the compiled shader families
+  in `asset.surface_map` prove additional channels. Silver Palace uses linear MRA red for
+  metalness and green for roughness with identity remaps. Its emissive variant multiplies
+  diffuse RGB by BC3 alpha. NTE uses linear BC7 LightMap red for specular strength.
+  Missing maps retain the normal lighting fallback. Never generalize by texture name.
+
 - Archive masked sections publish `alpha_cutoff` separately from soft coverage. Test diffuse alpha
   in the depth-writing pass, keep holes out of the global hull, and drop the cutoff for a constant
   mod blend. Missing textures and UVs stay solid.

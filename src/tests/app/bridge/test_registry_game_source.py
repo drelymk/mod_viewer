@@ -6,7 +6,8 @@ import pytest
 
 from app.assets import folders as asset_folders
 from app.assets import index as asset_index
-from app.assets.game_extract import archive_runtime, backends
+from app.assets.game_extract import archive_runtime, backends, nte
+from app.bridge.rig_extraction import RigExtraction
 from app.bridge.registry import AssetFolderRegistry
 from app.settings import game_folders, paths
 
@@ -76,9 +77,11 @@ def setup(tmp_path, monkeypatch):
     config.write_text(json.dumps({"version": 1, "modFolders": []}), encoding="utf-8")
     monkeypatch.setattr(paths, "config_path", lambda: str(config))
     backend = FakeBackend()
-    monkeypatch.setattr(backends, "backend_for", lambda kind: backend if kind == "NTE" else None)
+    monkeypatch.setattr(nte, "open_source_client", backend.open_source_client)
+    monkeypatch.setattr(nte, "list_characters", backend.list_characters)
     game, mappings = tmp_path / "game", tmp_path / "game.usmap"
-    game.mkdir()
+    (game / "Paks").mkdir(parents=True)
+    (game / "Paks" / "base.pak").write_bytes(b"archive")
     mappings.write_bytes(b"\xc4\x30payload")
     folder = tmp_path / "assets"
     folder.mkdir()
@@ -89,14 +92,21 @@ def setup(tmp_path, monkeypatch):
 GAME = {"folder": "folder-token", "mappings": "mapping-token", "key": KEY}
 
 
-def test_game_asset_folder_stores_characters_saves_the_source_and_rereads_on_rebuild(setup):
+def test_game_folder_shares_discovery_and_only_settings_refreshes_it(setup, monkeypatch):
     registry, backend, folder = setup
 
     response = registry.add_asset_folder("NTE", str(folder), GAME)
 
     assert "error" not in response
-    assert response["folders"][0]["index"]["characterCount"] == 1
-    assert asset_index.load_index("NTE", str(folder))["characters"] == [CHARACTER]
+    assert "characterCount" not in response["folders"][0]["index"]
+    assert "characters" not in asset_index.load_index("NTE", str(folder))
+    assert registry.list_game_characters(str(folder))["characters"] == [CHARACTER]
+    cache, = Path(paths.asset_index_dir()).glob("game-nte-*.json")
+    assert KEY not in cache.read_text(encoding="utf8")
+    other = folder.parent / "other"
+    other.mkdir()
+    assert "error" not in registry.add_asset_folder("NTE", str(other), GAME)
+    assert len(backend.clients) == 1
     saved = game_folders.load_game_source("NTE")
     assert saved["key"] == KEY and saved["path"] and saved["mappings"]
     assert all(client.closed for client in backend.clients)
@@ -105,7 +115,23 @@ def test_game_asset_folder_stores_characters_saves_the_source_and_rereads_on_reb
     response = registry.rebuild_asset_index(str(folder))
 
     assert "error" not in response
-    assert [item["id"] for item in asset_index.load_index("NTE", str(folder))["characters"]] == ["synthetic_a", "synthetic_b"]
+    assert len(backend.clients) == 1
+    assert registry.list_game_characters(str(folder))["characters"] == [CHARACTER]
+    rig = RigExtraction(None)
+    assert rig.index_status("NTE") == {"state": "ready", "characters": 1, "meshes": 1}
+    assert all(backends.capabilities()[kind]["index"] for kind in ("NTE", "SVP"))
+    monkeypatch.setattr(threading.Thread, "start", lambda thread: thread.run())
+    job = rig.start_index("NTE")
+    assert rig.status(job["job_id"])["status"] == "complete"
+    assert len(backend.clients) == 2
+    for root in (folder, other):
+        assert registry.list_game_characters(str(root))["characters"] == backend.characters
+    assert rig.index_status("NTE")["characters"] == 2
+    cache.unlink()
+    assert rig.index_status("NTE")["state"] == "missing"
+    assert "error" not in registry.rebuild_asset_index(str(folder))
+    assert not cache.exists()
+    assert "Settings" in registry.list_game_characters(str(folder))["error"]
 
 
 @pytest.mark.parametrize("game, message", [

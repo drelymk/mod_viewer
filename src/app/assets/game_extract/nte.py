@@ -1,17 +1,17 @@
 """Neverness To Everness adapter for the shared extraction registry.
 
 NTE Assets are built from the game archives. The game folder, AES key and mappings file are a
-per-game source saved with the Asset Folder; there is no game index, so listing characters is
-the only discovery step and it is stored in the Asset Folder's index.
+per-game source saved with the Asset Folder. Character discovery is shared per installation.
 """
 
+from dataclasses import dataclass
 from pathlib import Path
 import shutil
 
 from app.assets import index as asset_index
 from app.settings import game_folders
 from core.games.registry import extraction_profile
-from . import archive_assets, archive_runtime, native, nte_assets, nte_layout, nte_runtime, pipeline, runtime, skin_reuse
+from . import archive_assets, archive_index, archive_runtime, native, nte_assets, nte_layout, nte_runtime, pipeline, runtime, skin_reuse
 from .runtime import ExtractionCancelled
 
 
@@ -28,12 +28,42 @@ def _asset_type():
     return extraction_profile(EXTRACTION).asset_type
 
 
-def index_status(folder):
-    return {"state": "unsupported", "meshes": 0}
+@dataclass(frozen=True)
+class _CharacterSpec:
+    character_roots: tuple = nte_assets.PLAYER_ROOTS
+    character_meshes: str = "{character}"
+    selective_mount_base_folders: tuple = ()
+
+    @staticmethod
+    def folder(template, character):
+        return template.format(character=character)
 
 
-def remove_index(folder):
-    return None
+class _Catalog(archive_index.CharacterCatalog):
+    spec = _CharacterSpec()
+    asset_type = _asset_type()
+    validate_folder = staticmethod(validate_folder)
+
+    def installation(self, folder):
+        root = self.validate_folder(folder)
+        archives = {}
+        for directory in nte_runtime.PATHS["archive_dirs"]:
+            archives.update(archive_runtime.archive_inventory(root, root / directory, False))
+        return root, archives
+
+    def open_source_client(self, source, work, cancel):
+        return open_source_client(source, work, cancel)
+
+    def list_characters(self, client, cancel):
+        return list_characters(client, cancel)
+
+
+_catalog = _Catalog()
+index_status = _catalog.index_status
+remove_index = _catalog.remove_index
+indexed_characters = _catalog.indexed_characters
+cached_characters = _catalog.cached_characters
+rebuild_characters = _catalog.rebuild_characters
 
 
 def ensure_index(client, folder, progress, cancel):

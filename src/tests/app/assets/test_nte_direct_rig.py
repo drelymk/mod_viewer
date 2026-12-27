@@ -37,6 +37,28 @@ def blobs(monkeypatch):
     return published
 
 
+@pytest.mark.parametrize("skeleton, change, expected", [
+    (SKELETON, {}, 1),
+    ("Other", {}, 2),
+    (SKELETON, dict(name="Other"), 2),
+    (SKELETON, dict(translation=[1.01, 2, 3]), 2),
+    (SKELETON, dict(rotation=[0, 0, 1, 0]), 2),
+    (SKELETON, dict(scale=[1, 1, 1.001]), 2),
+])
+def test_reference_round_trip(skeleton, change, expected):
+    mesh = _mesh()
+    mesh["bones"][1].update(translation=[1.0007, 2, 3], rotation=[0, 0, 0, -1], scale=[1, 1, 1.00001])
+    mesh["bones"][1].update(change)
+    package, mesh, _, parts = _input(mesh, "Mesh02")
+    inputs = [_input(_mesh()), (package, mesh, skeleton, parts)]
+    data = direct.build(None, inputs, [], threading.Event(), extraction=None)
+    assert len(data["rigs"]) == expected
+    assert {part["rig_id"] for part in data["parts"].values()} == set(data["rigs"])
+    if expected == 1:
+        rig, = data["rigs"].values()
+        assert rig["version"] == 2 and len(rig["components"]) == 4
+
+
 def test_native_parts_without_assets_and_independent_skeletons(blobs):
     preview = AssetPreview(None)
     generation = preview.clear_preview()

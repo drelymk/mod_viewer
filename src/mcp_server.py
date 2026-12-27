@@ -1,4 +1,4 @@
-"""Optional MCP companion for 3DMigoto Mod Viewer.
+"""Optional MCP companion for Mod Viewer.
 
 Run with ``python src/mcp_server.py`` from an MCP client.  The server reuses
 the same staged edit session as the desktop UI; INI files are not changed
@@ -16,7 +16,7 @@ from app.settings import mod_folders
 from app.runtime import server
 from core.mod_source import ModSourceError
 
-mcp = FastMCP("3DMigoto Mod Viewer")
+mcp = FastMCP("Mod Viewer")
 _inspection_lock = threading.Lock()
 _inspection_publication = None
 

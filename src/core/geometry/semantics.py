@@ -38,18 +38,45 @@ def _rel_source(src, mod_dir, source=None):
     return result
 
 
+def _binding_variants(draws):
+    """Split proven mutually exclusive bindings, retaining overlap ambiguity."""
+    if len(draws) < 2:
+        return [draws]
+    variants = {}
+    for draw in draws:
+        if draw.skinning_source is None or not draw.conditions:
+            return [draws]
+        variants.setdefault((draw.skinning_source, draw.skinning_merged_layout), []).append(draw)
+    if len(variants) == 1:
+        return [draws]
+
+    from ..ini.texture_roles import _condition_group_is_consistent
+
+    previous = []
+    for variant in variants.values():
+        guards = [group for draw in variant for group in draw.conditions]
+        if any(_condition_group_is_consistent([*left, *right])
+               for left in previous for right in guards):
+            return [draws]
+        previous.extend(guards)
+    return variants.values()
+
+
 def deduplicate_draws(group, max_draws=0):
     """Merge repeated draw regions while preserving every gate and source."""
-    merged = {}
-    order = []
     memo = {}
+    regions = {}
     for raw_draw in group["draws"]:
         draw = DrawCall.from_mapping(raw_draw, group)
-        key = draw.render_identity(memo)
-        if key not in merged:
-            merged[key] = {"draw": draw, "alts": [], "sources": []}
-            order.append(key)
-        entry = merged[key]
+        regions.setdefault(draw.render_identity(memo), []).append(draw)
+    variants = (variant for region in regions.values() for variant in _binding_variants(region))
+    unique = [_merge_variant(variant) for variant in variants]
+    return unique[:max_draws] if max_draws else unique
+
+
+def _merge_variant(draws):
+    entry = {"draw": draws[0], "alts": [], "sources": []}
+    for draw in draws:
         if (entry["draw"].skinning_source is not None or draw.skinning_source is not None) and (
                 entry["draw"].skinning_source != draw.skinning_source
                 or entry["draw"].skinning_merged_layout != draw.skinning_merged_layout):
@@ -71,14 +98,9 @@ def deduplicate_draws(group, max_draws=0):
                 if condition_group not in entry["alts"]:
                     entry["alts"].append(condition_group)
 
-    unique = []
-    for key in order:
-        entry = merged[key]
-        draw, alternatives = entry["draw"], entry["alts"]
-        unique.append(replace(
-            draw, conditions=([] if any(not group for group in alternatives) else alternatives),
-            sources=entry["sources"]))
-    return unique[:max_draws] if max_draws else unique
+    alternatives = entry["alts"]
+    return replace(entry["draw"], conditions=[] if [] in alternatives else alternatives,
+                   sources=entry["sources"])
 
 
 # Existing integration fixtures import this private helper from mesh_builder.

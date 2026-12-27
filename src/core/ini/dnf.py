@@ -101,6 +101,19 @@ def _cycle_domains(sections, toggle_keys, menu, var_prefix):
                 if value not in domain:
                     domain.append(value)
 
+    # A helper that counts down to zero then wraps is closed over 0..N.
+    # Require the entire cycle and still reject any other writer below.
+    for section, lines in sections.items():
+        if not section.casefold().startswith("commandlist") or len(lines) != 5:
+            continue
+        match = re.fullmatch(
+            r"if \$(\w+) > 0\n\$\1 = \$\1 - 1\nelse\n\$\1 = (\d+)\nendif",
+            "\n".join(str(line).strip().casefold() for line in lines))
+        if match and match[1] in values and len(match[2]) <= 4:
+            domain = values[match[1]]
+            if len(domain) == int(match[2]) + 1 and set(domain) == {str(i) for i in range(len(domain))}:
+                cycle_sections[match[1]].add(section.casefold())
+
     # A discovered cycle is a complete domain only while its known cycle
     # sections (and one Constants default) are the variable's only writers.
     # Other writes make ordered comparisons fail open; their values are not

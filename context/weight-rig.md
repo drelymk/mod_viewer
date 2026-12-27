@@ -125,17 +125,17 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   through ModSource/BufferStore; invalid or truncated maps fail Weight.
   Shared Asset palettes may reach 1024 entries when a verified proxy
   projects each drawn palette to R8.
-- Exporter variants that cannot change bone-ID mapping keep the proof (mesh scale,
-  CB copies with/without `ref`, spacing, dotted names, pixel/flag state, ignored
-  bare words, merge-only components, null proxies, unused remaps, neutral command
-  lists). A component's proxy triple may follow unconditional pixel setup but must
-  be unconditional and precede the shared binder. Pixel-slot save/restore helpers
-  may use empty placeholders only when every consumer is pixel-only, never touching
-  protected rig resources; their draws inherit the proof only when called from the
-  proven override. Pixel-only commands are projected out of template matching but
-  kept for protected-resource and remap validation; never project variable writes,
-  geometry or compute. Blend stays file-backed; any other writer of vb4, `vs-cb3/4`
-  or protected resources, or another merger/binder run, rejects.
+- Accept neutral exporter variations, merge-only components and unused/null proxies.
+  Each proxy triple precedes its binder unconditionally. Pixel scratch must stay
+  pixel-only. Check protected resources even in projected commands. Geometry/CB
+  saves require private placeholders and exact inverse restores outside draws.
+  Auxiliary pose passes must preserve protected buffers and restore t37.
+  A direct file-backed vb4 under a proven proxy indexes its forward map, never
+  the compute input VertexVG. Track helper draws by root, section and ordinal.
+  Resolve conditional vb4 by execution order and buffer format. Report partial
+  preview coverage when active meshes lack manifest entries.
+  Reject ambiguous bindings, other vb4, vs-cb3/4 or protected resource writers,
+  and extra merger/binder calls.
 - ZZMI merged palette: a root override's closure runs one skin list whose exact
   reference kernel reads a file-backed 32-byte Blend and 40-byte position stream
   against one merge list's output and binds the result as `vb0`. The merge kernel

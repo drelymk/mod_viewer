@@ -48,7 +48,7 @@ def capabilities():
     for kind in GAME_KINDS:
         backend = backend_for(kind)
         result[kind] = {"extraction": backend is not None,
-                        "index": backend is not None and hasattr(backend, "build_index")}
+                        "index": hasattr(backend, "build_index") or hasattr(backend, "rebuild_characters")}
     return result
 
 
