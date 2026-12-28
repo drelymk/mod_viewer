@@ -6,6 +6,13 @@ from app.session import edit as edit_session
 
 
 def pytest_addoption(parser):
+    browser = parser.getgroup("browser validation")
+    browser.addoption("--require-browser", action="store_true",
+                      help="Fail if browser prerequisites are unavailable")
+    browser.addoption("--require-webgpu", action="store_true",
+                      help="Require Edge and a core adapter, and reject skipped web tests")
+    browser.addoption("--browser-artifacts", action="store_true",
+                      help="Save screenshots and traces for failed browser tests")
     parser.addoption(
         "--test-shard", type=int, default=1,
         help="Run one deterministic shard of the collected tests.")

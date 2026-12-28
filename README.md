@@ -4,14 +4,14 @@ Preview 3DMigoto and Unreal Engine character mods in 3D without launching
 the game. Inspect meshes and textures in a WebGPU viewport, pose rigged models
 and play animations from compatible original Assets.
 
-![Mod Viewer](media/3DMigoto%20Mod%20Viewer.gif)
+![Mod Viewer](media/3DMigoto%20Mod%20Viewer.jpg)
 
 | Mod type | What to open | What you can do |
 | --- | --- | --- |
 | 3DMigoto | A folder with INIs, buffers and textures | Preview toggles and animations, inspect weights and stage INI or mesh edits for `Export`. Supports ZZMI, GIMI and WWMI, with limited SRMI support. |
 | Unreal Engine | A folder with `.pak` files or matching `.utoc` and `.ucas` pairs | Preview compatible packages read-only. Neverness To Everness (NTE) and Silver Palace (SVP) can also use [original Assets](#9-work-with-original-assets) built from game files. |
 
-![Mod Viewer](media/3DMigoto%20Mod%20Viewer.jpg)
+![Mod Viewer](media/3DMigoto%20Mod%20Viewer.gif)
 
 ## Quick start
 

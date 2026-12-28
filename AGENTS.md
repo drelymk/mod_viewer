@@ -32,10 +32,20 @@ Report unresolved blockers instead of claiming completion.
 
 ## Testing
 
-- Run `.venv-test\Scripts\python.exe -m pytest -q <paths-or-node-ids>` locally.
+- Check `python tools/dev.py doctor` first. For missing development dependencies
+  run `py -3.12 tools/dev.py setup` once outside concurrent work. See README.
+- Use `python tools/dev.py affected` for suggestions. Review unmapped files and
+  cross-area behavior. Run `python tools/dev.py test <paths-or-node-ids>`
+  locally. Put pytest options after the first path. Leave temporary directories
+  to pytest, including when running separate shards concurrently.
   Run the full suite only on explicit request.
 - Keep GitHub CI test coverage to unit, core, app and integration tests. Reserve
   browser UI and WebGPU/rendering tests for explicit local or dedicated runs.
+  For those runs, probe with `python tools/dev.py doctor --browser` or
+  `--webgpu`. Append `--require-browser` or `--require-webgpu` after the
+  selected test paths when coverage is required. Report skips separately.
+  Use `--browser-artifacts` for failure diagnosis. Keep traces and screenshots
+  local because they can contain page data.
 - Use one scenario for consecutive lifecycle states and parametrization for
   input/output matrices. Avoid redundant setup and assertions. Keep distinct
   security, atomicity, race, public-contract, corpus and rendering regressions
@@ -48,8 +58,13 @@ Report unresolved blockers instead of claiming completion.
 
 ## Quality checks
 
+Use `python tools/dev.py check --changed` for quick feedback during edits.
+Inspect `.quality-reports/changed/` for details. Run the full audit after
+changing shared rules or dependencies and before every commit.
+
 Before every commit, install any missing development dependencies and run
-`python tools/quality_audit.py`. All checks must pass locally on the final contents.
+`python tools/dev.py audit` (the full `tools/quality_audit.py` in the project
+environment). All checks must pass locally on the final contents.
 Rerun after any change. Keep mechanical checks enforced in CI. Never skip or
 weaken checks. The audit includes unrelated working-tree files. Report failures
 from unrelated changes as blockers and leave that work intact.
