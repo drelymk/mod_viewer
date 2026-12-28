@@ -36,11 +36,14 @@ class TextureIndex:
             for role, row in (part.unreal or {}).get("resources", {}).items():
                 texture = part.textures.get(role)
                 digest = row.get("sha256")
-                if (not texture or Path(texture.path).name != row.get("file")
-                        or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)):
+                if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
                     continue
                 key = role, row["package"].casefold(), row["export_index"], row["export_name"]
-                self._files.setdefault(key, {}).setdefault(digest, texture)
+                # Missing files still contribute evidence of conflicting content.
+                matches = self._files.setdefault(key, {})
+                matches.setdefault(digest, None)
+                if texture and Path(texture.path).name == row.get("file") and matches[digest] is None:
+                    matches[digest] = texture
 
     def find(self, role, package, reference, digest=None):
         key = role, package.casefold(), *(reference or (None, None))

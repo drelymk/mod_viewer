@@ -94,6 +94,7 @@ def test_shared_clicks_and_helper_key(tmp_path):
     ("$last = $down", "$last = 0"),
     ("$last == 0", "$last == 1"),
     ("type = hold", "type = toggle"),
+    ("$down = 1", "$down = 0\n[KeyOther]\nkey = VK_RBUTTON\ntype = toggle\n$down = 1"),
     ("[CommandListFlip]", "[TextureOverrideMesh]"),
     ("cursor_y", "cursor_x"),
     ("run = CustomShaderMenu", "run = CommandListMissing"),

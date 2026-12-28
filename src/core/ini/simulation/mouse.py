@@ -7,7 +7,7 @@ from .discovery import (
     KEY_WORK_BUDGET, _action_cycle, _assumptions, _draw_types, _firing_overrides,
 )
 from .machine import Abort, Machine
-from .program import UNKNOWN, format_value, parse_key
+from .program import UNKNOWN, format_value
 
 
 _WRITE = re.compile(r"\$(\w+)\s*=\s*(.+)")
@@ -33,12 +33,8 @@ def _reachable(sections, root, start=0):
     return seen
 
 
-def _inputs(sections, blocks, pressed):
+def _inputs(sections, blocks, held):
     writes, edges = {}, []
-    held = {v for name, lines in sections.items() if name.casefold().startswith("key")
-            and (spec := parse_key(name, lines)).type == "hold"
-            and re.search(r"\bVK_(?:[LRM]BUTTON|XBUTTON[12])\b", spec.key, re.I)
-            for v in spec.vars if v in pressed and float(pressed[v]) == 1}
     if not held:
         return {}, []
     reachable = _reachable(sections, "present")
@@ -125,9 +121,9 @@ def _click_cycle(machine, initial, edge, body, draw_vars):
     return None
 
 
-def mouse_cycles(sections, blocks, pressed, branches, defaults):
+def mouse_cycles(sections, blocks, held, branches, defaults):
     """Require a bounded rectangle, a press edge and a repeatable draw tuple."""
-    axes, edges = _inputs(sections, blocks, pressed)
+    axes, edges = _inputs(sections, blocks, held)
     if not edges or set(axes.values()) != {"x", "y"}:
         return
     machine = Machine(sections, draw_sections=_firing_overrides(sections),

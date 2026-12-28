@@ -199,10 +199,11 @@ class Original:
         params = (part.unreal or {}).get("textures", {})
         source = params.get(materials.parameter_name(params, parameter))
         if source and source.casefold() in replacements:
-            row = part.unreal.get("resources", {}).get(role, {})
-            reference = (row.get("export_index"), row.get("export_name"))
-            return PreviewTexture(replacements[source.casefold()], reference if any(v is not None for v in reference) else None,
-                                  role=role)
+            row = part.unreal.get("resources", {}).get(role)
+            reference = None
+            if row and row["package"].casefold() == source.casefold():
+                reference = row["export_index"], row["export_name"]
+            return PreviewTexture(replacements[source.casefold()], None if reference == (None, None) else reference, role=role)
         if texture:
             binding = PreviewTexture(texture.key, role=role)
             self.textures[binding] = texture.path
