@@ -337,6 +337,53 @@ dependencies change (`--rebuild-helpers` forces it). Set flags in
 loading or mesh editing in the portable build; the checked-in file hides only
 disabled-mod loading.
 
+### Windows development and tests
+
+Install Python 3.12 and Node.js with npm. From the repository root, run
+`py -3.12 tools/dev.py setup`. This installs the development requirements in
+`.venv-test-312` and refreshes `tools/node_modules` from its lockfile. If Node
+24 is missing, setup installs a local Windows x64 copy for the wrapper.
+Existing `.venv-test` environments and global tools are left in place.
+Rerun setup after dependency changes while no other checks are running.
+
+| Command | Purpose |
+| --- | --- |
+| `python tools/dev.py doctor` | Check dependencies, SDK selection, compiler, Edge and frontend assets |
+| `python tools/dev.py doctor --browser` | Require vendored assets and verify headless Edge can open a page |
+| `python tools/dev.py doctor --webgpu` | Also launch headless Edge and request a core adapter |
+| `python tools/dev.py affected` | Suggest tests for changes since HEAD, including untracked files |
+| `python tools/dev.py affected --base main` | Compare the working tree to a different local revision |
+| `python tools/dev.py test src/tests/test_dev.py -ra` | Run selected paths or node IDs with pytest and show skip reasons |
+| `python tools/dev.py check --changed` | Check staged, unstaged and untracked files against HEAD and write `.quality-reports/changed/` |
+| `python tools/dev.py audit` | Run all quality checks and write reports to `.quality-reports/` |
+
+Review suggestions for missing consumers. Browser tests require explicit
+selection. To split a selection across two processes, append
+`--test-shard-count 2 --test-shard 1` and use shard 2 in the other process.
+Pytest cleans successful temporary fixtures and retains recent failures.
+
+The incremental check uses working-tree contents and skips deleted files.
+Shared lint configuration or dependency changes can affect unchanged files.
+Run the full audit for those changes and before committing.
+
+For dedicated browser validation, run a selected test with the relevant flag.
+
+```console
+python tools/dev.py test src/tests/web/test_modules.py::test_import_partition_matches_separate_by_loose_parts --require-browser -rs
+python tools/dev.py test src/tests/web/test_rendering.py::test_environment_backgrounds_are_independent_of_model_geometry_and_clipping --require-webgpu --browser-artifacts
+```
+
+Browser tests normally skip unavailable prerequisites. `--require-browser`
+requires the browser, Playwright and vendored assets. `--require-webgpu`
+also checks for a core adapter and treats ordinary skips in selected web
+tests as failures. See the browser summary for counts and `-rs` for skip reasons.
+
+`--browser-artifacts` records each test's contexts and saves screenshots and
+Playwright trace ZIPs under `.browser-artifacts/` on setup or test failures
+when a context is available. The failure report lists the directory. Open a
+trace locally with `.venv-test-312\Scripts\playwright.exe show-trace <zip-path>`.
+Treat artifacts as private and remove them when done.
+
 ### Optional MCP companion
 
 `python src/mcp_server.py` starts an MCP server that lets an MCP client inspect

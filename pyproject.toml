@@ -1,7 +1,7 @@
 [tool.pytest.ini_options]
 testpaths = ["src/tests"]
 pythonpath = ["src"]
-addopts = "--basetemp=.pytest_tmp"
+tmp_path_retention_policy = "failed"
 python_files = ["test_*.py"]
 python_functions = ["test_*"]
 

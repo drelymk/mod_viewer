@@ -72,22 +72,46 @@ def run_audit(output, name, command, *, cwd=ROOT):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", default=".quality-reports")
+    parser.add_argument("--output")
+    parser.add_argument(
+        "--changed",
+        action="store_true",
+        help="Check only working tree changes against HEAD",
+    )
     args = parser.parse_args()
-    output = (ROOT / args.output).resolve()
+    default = ".quality-reports/changed" if args.changed else ".quality-reports"
+    output = (ROOT / (args.output or default)).resolve()
     output.mkdir(parents=True, exist_ok=True)
-    candidates = subprocess.run(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-        cwd=ROOT,
-        capture_output=True,
-        encoding="utf-8",
-        check=True,
-    ).stdout.split("\0")
+    if args.changed:
+        if __package__:
+            from .dev import changed_paths
+        else:
+            from dev import changed_paths
+
+        candidates = changed_paths("HEAD")
+        print(f"Incremental checks only. Reports in {output}")
+    else:
+        candidates = subprocess.run(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+            cwd=ROOT,
+            capture_output=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout.split("\0")
+    return audit(output, candidates, changed=args.changed)
+
+
+def audit(output, candidates, *, changed):
     files = [
         name
         for name in dict.fromkeys(candidates)
         if name and not name.startswith(VENDOR) and (ROOT / name).is_file()
     ]
+    if changed:
+        print(f"{len(files)} changed files plus context budget")
+        files = [
+            "./" + name if name.startswith(("-", "@", "!")) else name for name in files
+        ]
     python_files = [name for name in files if name.endswith(".py")]
     ruff_format_files = [name for name in python_files if name.startswith("tools/")]
     prettier_files = [
@@ -99,9 +123,21 @@ def main():
     python = sys.executable
     ruff = [python, "-m", "ruff"]
     eslint = ["node", "tools/node_modules/eslint/bin/eslint.js"]
+    js_files = (
+        [name for name in prettier_files if name.startswith("src/web/js/")]
+        if changed
+        else ["src/web/js"]
+    )
+
+    def selected_check(name, command, paths, *, cwd=ROOT):
+        if not paths:
+            print(f"{name}: no matching files")
+            (output / f"{name}.txt").write_text("No matching files\n", encoding="utf-8")
+            return None
+        return run_audit(output, name, [*command, *paths], cwd=cwd)
+
     audits = {
-        "ruff-lint": run_audit(
-            output,
+        "ruff-lint": selected_check(
             "ruff-lint",
             [
                 *ruff,
@@ -110,11 +146,10 @@ def main():
                 "pyproject.toml",
                 "--no-cache",
                 "--output-format=json",
-                *python_files,
             ],
+            python_files,
         ),
-        "ruff-format": run_audit(
-            output,
+        "ruff-format": selected_check(
             "ruff-format",
             [
                 *ruff,
@@ -123,11 +158,10 @@ def main():
                 "pyproject.toml",
                 "--no-cache",
                 "--check",
-                *ruff_format_files,
             ],
+            ruff_format_files,
         ),
-        "prettier": run_audit(
-            output,
+        "prettier": selected_check(
             "prettier",
             [
                 "node",
@@ -137,28 +171,29 @@ def main():
                 "--ignore-path",
                 "tools/config/prettierignore",
                 "--check",
-                *prettier_files,
             ],
+            prettier_files,
         ),
-        "eslint": run_audit(
-            output,
+        "eslint": selected_check(
             "eslint",
             [
                 *eslint,
                 "--config",
                 "tools/config/eslint.config.mjs",
-                "src/web/js",
                 "--max-warnings=0",
                 "--format=json",
             ],
+            js_files,
         ),
     }
     failures = {
-        "audit-tool-errors": int(any(status > 1 for status in audits.values())),
-        "python-lint": int(audits["ruff-lint"] != 0),
-        "python-format": int(audits["ruff-format"] != 0),
-        "web-format": int(audits["prettier"] != 0),
-        "javascript-lint": int(audits["eslint"] != 0),
+        "audit-tool-errors": int(
+            any(status > 1 for status in audits.values() if status is not None)
+        ),
+        "python-lint": int(bool(audits["ruff-lint"])),
+        "python-format": int(bool(audits["ruff-format"])),
+        "web-format": int(bool(audits["prettier"])),
+        "javascript-lint": int(bool(audits["eslint"])),
         "context-budget": check_context_budget(output),
     }
     text_files = []
@@ -171,27 +206,25 @@ def main():
         except UnicodeDecodeError:
             continue
         text_files.append(name)
-    failures["codespell"] = run_audit(
-        output,
+    failures["codespell"] = selected_check(
         "codespell",
         [
             python,
             "-m",
             "codespell_lib",
             "--toml=pyproject.toml",
-            *text_files,
         ],
+        text_files,
     )
-    failures["check_merge_conflict"] = run_audit(
-        output,
+    failures["check_merge_conflict"] = selected_check(
         "check_merge_conflict",
         [
             python,
             "-m",
             "pre_commit_hooks.check_merge_conflict",
             "--assume-in-merge",
-            *text_files,
         ],
+        text_files,
     )
     hooks = {
         "trailing_whitespace_fixer": ([], text_files),
@@ -210,19 +243,12 @@ def main():
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
         for hook, (options, selected) in hooks.items():
-            if selected:
-                failures[hook] = run_audit(
-                    output,
-                    hook,
-                    [
-                        python,
-                        "-m",
-                        f"pre_commit_hooks.{hook}",
-                        *options,
-                        *selected,
-                    ],
-                    cwd=copies,
-                )
+            failures[hook] = selected_check(
+                hook,
+                [python, "-m", f"pre_commit_hooks.{hook}", *options],
+                selected,
+                cwd=copies,
+            )
     (output / "summary.json").write_text(
         json.dumps({"audits": audits, "required_checks": failures}, indent=2) + "\n",
         encoding="utf-8",

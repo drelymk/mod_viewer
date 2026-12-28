@@ -12,29 +12,53 @@ from PIL import Image
 from app.settings import paths as paths
 from app.runtime import server as server
 
-playwright = pytest.importorskip("playwright.sync_api")
+from . import EDGE_ARGS
+
+
+def unavailable(config, message):
+    if config.getoption("--require-browser") or config.getoption("--require-webgpu"):
+        pytest.fail(message, pytrace=False)
+    pytest.skip(message)
+
+
+def record_context(request, context):
+    if request.config.getoption("--browser-artifacts"):
+        context.tracing.start(screenshots=True, snapshots=True)
+        request.node.browser_contexts = getattr(request.node, "browser_contexts", [])
+        request.node.browser_contexts.append(context)
+
+
+def require_adapter(page):
+    if not page.evaluate("async () => !!navigator.gpu && !!await navigator.gpu.requestAdapter({featureLevel:'core'})"):
+        pytest.skip("viewer tests require a compatible WebGPU adapter")
 
 
 @pytest.fixture(scope="session")
-def frontend_url():
+def frontend_url(pytestconfig):
     if not paths.has_vendored_three():
-        pytest.skip("frontend smoke tests require the vendored Three.js assets")
+        unavailable(pytestconfig, "frontend smoke tests require the vendored Three.js assets")
     return server.start()
 
 
 @pytest.fixture(scope="session")
-def edge_browser():
+def edge_browser(pytestconfig):
+    try:
+        import playwright.sync_api as playwright
+    except ImportError:
+        playwright = None
+    if playwright is None:
+        unavailable(pytestconfig, "frontend smoke tests require Playwright")
     with playwright.sync_playwright() as runtime:
         try:
             # Tests use the local server directly. Ambient proxy discovery can
             # otherwise delay the first request in every isolated context.
             browser = runtime.chromium.launch(
                 channel="msedge", headless=True,
-                args=["--no-proxy-server", "--enable-unsafe-webgpu",
-                      "--disable-gpu-sandbox", "--ignore-gpu-blocklist",
-                      "--use-webgpu-adapter=d3d11"])
+                args=EDGE_ARGS)
         except playwright.Error:
-            pytest.skip("frontend smoke tests require a compatible browser runtime")
+            browser = None
+        if browser is None:
+            unavailable(pytestconfig, "frontend smoke tests require a compatible browser runtime")
         yield browser
         browser.close()
 
@@ -61,29 +85,31 @@ def module_context(edge_browser):
 
 
 @pytest.fixture
-def module_page(module_context, frontend_url, module_document):
+def module_page(module_context, frontend_url, module_document, request):
     """Isolate module contracts without starting the viewer or its GPU scene."""
+    record_context(request, module_context)
     page = module_context.new_page()
-    try:
-        # Import subjects explicitly on the real server's origin, with no app
-        # entrypoint, editor scripts, UI stylesheet, or renderer startup.
-        url = frontend_url.rstrip("/") + "/__module_test__.html"
-        page.route(url, lambda route: route.fulfill(
-            status=200, content_type="text/html", body=module_document))
-        page.goto(url)
-        yield page
-    finally:
-        page.close()
+    request.addfinalizer(page.close)
+    # Import subjects explicitly on the real server's origin, with no app
+    # entrypoint, editor scripts, UI stylesheet, or renderer startup.
+    url = frontend_url.rstrip("/") + "/__module_test__.html"
+    page.route(url, lambda route: route.fulfill(
+        status=200, content_type="text/html", body=module_document))
+    page.goto(url)
+    if request.config.getoption("--require-webgpu"):
+        require_adapter(page)
+    return page
 
 
 @pytest.fixture
-def viewer(edge_browser, frontend_url):
+def viewer(edge_browser, frontend_url, request):
     """Isolated viewer pages with an observable native bridge double."""
     contexts = []
 
     def create(responses, pending=None, startup=None, native=None, preferences=None, autohide=False):
         context = edge_browser.new_context(bypass_csp=True, viewport={"width": 1280, "height": 900})
         contexts.append(context)
+        record_context(request, context)
         state = json.dumps({
             "pending": pending or {}, "startup": startup,
             "controls": {path: value.get('controls', {}) for path, value in responses.items()},
@@ -226,12 +252,7 @@ def viewer(edge_browser, frontend_url):
         context.expose_binding('__fixtureLoad', load_fixture)
         page = context.new_page()
         page.goto(frontend_url)
-        available = page.evaluate("""async () => {
-          if (!navigator.gpu) return false;
-          return !!await navigator.gpu.requestAdapter({featureLevel: 'core'});
-        }""")
-        if not available:
-            pytest.skip('viewer tests require a compatible WebGPU adapter')
+        require_adapter(page)
         page.wait_for_function('window.modViewer !== undefined')
         if autohide:
             page.wait_for_function("document.getElementById('panel-autohide-btn').getAttribute('aria-pressed') === 'true'")

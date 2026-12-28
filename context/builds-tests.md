@@ -22,6 +22,18 @@
 
 ## Test suites and benchmarks
 
+- The Windows development wrapper uses a separate Python 3.12 environment and
+  Node 24 for audits, matching CI major versions. Setup owns dependency changes.
+  Doctor reports optional native and browser gaps separately. GPU probing is opt-in.
+- Keep pytest's numbered, lock-protected temporary roots and retention cleanup.
+  A shared explicit basetemp is cleared on first use and races concurrent runs.
+  Shards split the same ordered collection. Use identical selections and counts.
+- Affected-test suggestions are advisory. Include both sides of renames and
+  untracked files, flag unknown paths and keep browser execution explicit.
+- Incremental checks share the full audit's rules and disposable hygiene copies.
+  Skip empty tool selections to avoid implicit repository scans. Keep reports
+  separate and retain the complete context budget and link checks.
+
 - The default pytest suite is self-contained; real-mod corpus checks are opt-in via
   `MOD_VIEWER_TEST_CORPUS`. Test environment and test design rules are in AGENTS.md.
   Avoid tests that merely mirror constants; add regressions to the nearest existing
@@ -31,6 +43,10 @@
   lightweight module fixture. Bypass ambient proxies for loopback; prefer observable
   readiness over sleeps. Mock `window.pywebview.api` instead of importing GUI-bound
   `app.bridge.api` into browser fixtures.
+- Readiness probes use the fixture's Edge flags. Required browser validation
+  fails on missing prerequisites. Required WebGPU validation also rejects skips.
+  Tracing is opt-in, per test even on reused module contexts. Save failures
+  locally before pages close and discard successful traces.
 - Benchmark texture concurrency, lazy loading or transport changes with
   `tools/benchmark_texture_pipeline.py`.
 - The context files have a size budget enforced by `tools/quality_audit.py`. When a
