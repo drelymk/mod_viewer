@@ -13,6 +13,95 @@ from core.ini.draw_scan import _scan_sections_for_draws
 from core.ini.sections import ResourceTable, extract_resources, parse_sections
 
 
+@pytest.mark.parametrize("binding", [
+    "vb0 = ResourceSaved",
+    "vb0 = ResourcePrevious\nvb3 = ResourceSaved",
+])
+def test_saved_vertex_buffer_only_applies_between_bind_and_restore(binding):
+    sections = parse_sections("model.ini", text="""
+[ResourceBodyPosition]
+filename = body.buf
+stride = 40
+[ResourceLegsPosition]
+filename = legs.buf
+stride = 40
+[ResourceSaved]
+[ResourceKeep]
+[ResourceUV]
+filename = uv.buf
+stride = 20
+[ResourceBodyIB]
+filename = body.ib
+format = R32_UINT
+[ResourceLegsIB]
+filename = legs.ib
+format = R32_UINT
+[ResourceBodyBlend]
+filename = body_blend.buf
+stride = 32
+[ResourceLegsBlend]
+filename = legs_blend.buf
+stride = 32
+[TextureOverrideModelBodyBlend]
+hash = 11111111
+vb2 = ResourceBodyBlend
+vb0 = ResourceBodyPosition
+draw = 4, 0
+[TextureOverrideModelLegsBlend]
+hash = 22222222
+vb2 = ResourceLegsBlend
+vb0 = ResourceLegsPosition
+draw = 4, 0
+[TextureOverrideModelLegsTexcoord]
+vb1 = ResourceUV
+[CommandListDefaults]
+vb0 = ResourceLegsPosition
+vb1 = ResourceUV
+[TextureOverrideModelBodyIB]
+ib = ResourceBodyIB
+ResourceSaved = ref vb0
+ResourcePrevious = ref vb3
+[TextureOverrideModelLegsIB]
+ib = ResourceLegsIB
+drawindexed = 3, 0, 0
+ResourceKeep = ref vb0
+{binding}
+vb1 = ResourceUV
+ib = ResourceBodyIB
+drawindexed = 3, 0, 0
+vb0 = ResourceKeep
+ib = ResourceLegsIB
+drawindexed = 3, 3, 0
+""".format(binding=binding))
+    draws = build_draw_groups(sections, extract_resources(sections))[0]["draws"]
+    assert [(draw.ib_file, draw.position_file) for draw in draws] == [
+        ("legs.ib", "legs.buf"), ("body.ib", "body.buf"), ("legs.ib", "legs.buf")]
+    assert [(draw.skinning_source.file, draw.skinning_source.native_palette_hashes)
+            for draw in draws] == [
+        ("legs_blend.buf", ("22222222",)), ("body_blend.buf", ("11111111",)),
+        ("legs_blend.buf", ("22222222",))]
+
+
+def test_previous_stream_requires_reciprocal_binding_and_unique_writer():
+    sections = parse_sections("model.ini", text="""
+[TextureOverridePartPosition]
+vb0 = ResourcePosition
+[TextureOverridePartIB]
+ResourceCurrent = ref vb0
+ResourcePrevious = ref vb3
+ResourceOther = ref vb0
+ResourceShared = ref vb3
+[CommandListOverwrite]
+ResourceShared = ref vb3
+""")
+    resources = extract_resources(sections)
+    scanned = _scan_sections_for_draws(sections, resources=resources)
+    capture = _resolve_component_buffers(scanned, resources, {}, sections=sections)["captured_position"]
+    assert capture({0: "ResourcePrevious"}) is None
+    assert capture({0: "ResourcePrevious", 3: "ResourceOther"}) is None
+    assert capture({0: "ResourceShared", 3: "ResourceOther"}) is None
+
+
 def test_shape_dispatch_rest_stream_survives_copy_and_local_vertex_override():
     sections = parse_sections("model.ini", text=r"""
 [ResourceDetail]

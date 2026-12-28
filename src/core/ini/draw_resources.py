@@ -671,6 +671,49 @@ def _resolve_component_buffers(section_info, resources, resource_copy_sources,
         for component in component_positions if component in component_texcoords
     }
 
+    # A saved vb0 refers to the buffer bound at the override, whose Position
+    # is supplied by the matching component's vertex override. Only use a
+    # unique component pairing and reject competing writes to the saved slot.
+    saved_writes = {}
+    pairs = {}
+    save_re = re.compile(r"^\s*Resource\S+\s*=\s*(ref(?:erence)?\s+)?vb0\s*$", re.I)
+    previous_re = re.compile(r"^\s*(Resource\S+)\s*=\s*ref(?:erence)?\s+vb3\s*$", re.I)
+    write_re = re.compile(r"^\s*(Resource\S+)\s*=", re.I)
+    vb0_re = re.compile(r"^\s*vb0\s*=", re.I)
+    vb3_re = re.compile(r"^\s*vb3\s*=", re.I)
+    for name, lines in (sections or {}).items():
+        component = re.fullmatch(r"TextureOverride(.+)IB", name, re.I)
+        position = component_positions.get(component[1].lower()) if component else None
+        commands = [parse_command_line(raw).text for raw in lines]
+        if any(vb0_re.match(line) for line in commands):
+            position = None
+        can_pair = position and not any(vb3_re.match(line) for line in commands)
+        for index, line in enumerate(commands):
+            if match := write_re.match(line):
+                save = save_re.match(line)
+                source = position if save else None
+                saved_writes.setdefault(match[1].lower(), []).append(source)
+                if (can_pair and save and save[1] and index + 1 < len(commands)
+                        and (partner := previous_re.match(commands[index + 1]))):
+                    pairs[partner[1].lower()] = match[1].lower()
+    saved_positions = {
+        resource: sources[0] for resource, sources in saved_writes.items()
+        if len(set(sources)) == 1 and None not in sources
+    }
+    # A prior-frame stream represents the same geometry only when the draw
+    # reverses the captured pair. A standalone vb3 is not a Position.
+    swapped_positions = {
+        (previous, current): saved_positions[current] for previous, current in pairs.items()
+        if current in saved_positions and saved_writes[previous] == [None]
+        and len(saved_writes[current]) == 1
+    }
+
+    def captured_position(slots):
+        current = (slots.get(0) or "").lower()
+        return saved_positions.get(current) or swapped_positions.get(
+            (current, (slots.get(3) or "").lower()))
+
+
     global_ib, global_position, global_texcoord = None, None, None
     for name, info in section_info.items():
         if not name.lower().startswith("commandlist"):
@@ -696,6 +739,7 @@ def _resolve_component_buffers(section_info, resources, resource_copy_sources,
 
     return {
         "resolve_vertex_info": resolve_vertex_info,
+        "captured_position": captured_position,
         "vertex_binding_index": _build_vertex_binding_index(
             section_info, sections or {},
             resource_copy_sources),

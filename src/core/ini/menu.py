@@ -11,6 +11,9 @@ from . import condition
 from .control_flow import ControlFlow
 from .sections import ResourceTable, canonical_var_names, first_source, line_source
 from .simulation.discovery import MenuSimulation
+from .simulation.machine import Abort
+from .simulation.mouse import mouse_cycles
+from .simulation.program import parse_key
 
 # A branch head that dispatches on an integer slot: `$clickedSlot == 3`.
 _SLOT_RE = re.compile(r'\$(\w+)\s*={2,3}\s*(\d+)$')
@@ -804,7 +807,7 @@ def _static_numeric_defaults(sections):
 
 def _mouse_press_vars(sections):
     """Find variables set by mouse-bound Key sections."""
-    pressed = {}
+    pressed, held = {}, set()
     mouse_key = re.compile(r'VK_(?:[LRM]BUTTON|XBUTTON[12])$', re.I)
     for section, lines in sections.items():
         if not str(section).casefold().startswith("key"):
@@ -815,13 +818,13 @@ def _mouse_press_vars(sections):
         if not any(mouse_key.fullmatch(token) for key in keys
                    for token in key.split()):
             continue
-        for line in cleaned:
-            assignment = _ASSIGN_RE.fullmatch(line)
-            if assignment and _LITERAL_RE.fullmatch(assignment.group(2).strip()):
-                value = assignment.group(2).strip()
-                if float(value) != 0:
-                    pressed[assignment.group(1).casefold()] = value
-    return pressed
+        spec = parse_key(section, cleaned)
+        for name, value in spec.vars.items():
+            if _LITERAL_RE.fullmatch(value) and float(value) != 0:
+                pressed[name] = value
+                if spec.type == "hold" and float(value) == 1:
+                    held.add(name)
+    return pressed, held
 
 
 def _cursor_facts(node):
@@ -894,8 +897,9 @@ def _satisfied(guard, defaults):
         if name.casefold() in defaults}) == condition.TRUE
 
 
-def _mouse_button_items(sections, blocks, defaults, pressed, simulation):
+def _mouse_button_items(sections, blocks, defaults, simulation):
     """Discover inline and helper actions through the same mouse hit regions."""
+    pressed, held = _mouse_press_vars(sections)
     if not pressed:
         return []
     branches = [(section, *record) for section, parsed in blocks.items()
@@ -931,6 +935,17 @@ def _mouse_button_items(sections, blocks, defaults, pressed, simulation):
         if not _inactive(guard, defaults):
             src = line_source(sections[section][branch["start"] - 1]) or first_source(sections[section]) or {}
             found.append((slot, section, actions, src, region))
+    try:
+        simulated = list(mouse_cycles(sections, blocks, held, branches, defaults))
+    except (Abort, RecursionError, ArithmeticError):
+        simulated = []
+    order = {name: index for index, name in enumerate(sections)}
+    simulated.sort(key=lambda item: (order[item[0]], item[1]["start"]))
+    for section, branch, actions in simulated:
+        if branch["start"] >= consumed.get(section, -1):
+            src = line_source(sections[section][branch["start"] - 1]) or {}
+            found.append((ordinal, section, actions, src, None))
+            ordinal += 1
     return found if len(found) >= _MIN_SLOTS else []
 
 
@@ -1094,7 +1109,7 @@ def extract_menu_toggles(sections, var_prefix=None, source=None,
         name: _conditional_blocks(lines) for name, lines in sections.items()
         if name.casefold().startswith('key')}}
     simulation = MenuSimulation(sections)
-    defaults, pressed = _static_numeric_defaults(sections), _mouse_press_vars(sections)
+    defaults = _static_numeric_defaults(sections)
     renderers = {name for name, lines in sections.items()
                  if name.casefold().startswith('customshader') and any(
                      re.match(r'draw(?:indexed)?\s*=', _clean_line(line), re.I)
@@ -1186,7 +1201,7 @@ def extract_menu_toggles(sections, var_prefix=None, source=None,
                     if image:
                         entry["image_file"] = image
 
-    mouse_items = _mouse_button_items(sections, blocks, defaults, pressed, simulation)
+    mouse_items = _mouse_button_items(sections, blocks, defaults, simulation)
     mouse_arrows = {}
     for index, item in enumerate(mouse_items):
         _slot, section, actions, _src, _region_value = item

@@ -1,10 +1,10 @@
 """Bounded alternatives from the mod-only mount and linked Asset components."""
 
 import mmap
-import re
 import tempfile
 
 from . import native
+from .package_matching import match, name_tokens
 from .runtime import ExtractionCancelled, MAX_EXPORT_BYTES, MAX_WORK_BYTES, VIRTUAL_PREFIX, check_cancelled
 from .wuwa_props import MAX_TEXTURE_BYTES, MAX_TEXTURE_READS, _dds
 
@@ -15,8 +15,7 @@ _DATA = {"m", "mask", "masks", "id", "orm", "rma", "mra", "arm", "ao", "roughnes
 
 
 def hint(package, info):
-    stem = package.rsplit("/", 1)[-1]
-    words = re.findall("[a-z]+", re.sub("([a-z])([A-Z])", r"\1_\2", stem).casefold())
+    words = [word for word in name_tokens(package) if word.isalpha()]
     suffix = words[-1] if words else ""
     if suffix in {"map", "texture", "k"} and len(words) > 1:
         suffix = words[-2]
@@ -45,8 +44,6 @@ def _backed_dds(data):
 
 
 def discover(state, job, geometry, entries, published, original):
-    from .package_matching import match
-
     # A mod replacement can hide the original DDS. Keep it selectable without changing precedence.
     assets = {texture.key: texture for parts in original.parts.values() for part in parts
               for role, texture in part.textures.items() if role in ("diffuse", "normal_map")

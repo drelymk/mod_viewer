@@ -11,8 +11,8 @@ sample is brighter than its right neighbour; an all-zero result falls back to
 ``floor((1 - confidence) * 64)`` differing bits (default confidence 0.75), the
 best distance wins and ties bind every tied slot.
 
-Captured Asset textures usually keep only mip 0, so the preferred mip is
-rebuilt with a box reduction. The hash is therefore close to, not always equal
+For captures with only mip 0, rebuild the preferred mip by box reduction.
+The resulting approximation is close to, not always equal
 to, the runtime value; callers rely on the runtime's own nearest-match rule and
 must keep ties or misses unresolved.
 """
@@ -22,8 +22,9 @@ from __future__ import annotations
 import functools
 import math
 import os
+import struct
 
-from .dds import inspect_dds
+from .dds import inspect_dds, inspect_dds_layout
 
 DEFAULT_CONFIDENCE = 0.75
 PREFERRED_MIP_SIZE = 256
@@ -153,19 +154,42 @@ def _cached_dhash(path, _mtime_ns, _size):
     return _compute(path)
 
 
+def _load_mip(path, layout, level):
+    """Expose one validated mip to the shared decoder as a standalone DDS."""
+    from .pipeline import load_texture_image_full
+
+    if not level:
+        return load_texture_image_full(path, preserve_alpha=True)
+    mip = layout.mips[level]
+    try:
+        with open(path, "rb") as stream:
+            header = bytearray(stream.read(layout.data_offset))
+            stream.seek(mip.offset)
+            data = stream.read(mip.length)
+    except OSError:
+        return None
+    if len(header) != layout.data_offset or len(data) != mip.length:
+        return None
+    pitch = mip.length if layout.info.compressed else mip.units_x * mip.bytes_per_unit
+    struct.pack_into("<III", header, 12, mip.height, mip.width, pitch)
+    struct.pack_into("<I", header, 28, 1)
+    return load_texture_image_full(header + data, preserve_alpha=True, source_name=path)
+
+
 def _compute(path):
     import numpy as np
 
-    from .pipeline import load_texture_image_full
-
-    info = inspect_dds(path)
-    if info is None:
+    layout = inspect_dds_layout(path)
+    if layout is None:
         return None
-    image = load_texture_image_full(path, preserve_alpha=True)
+    info = layout.info
+    preferred = _preferred_level(info.width, info.height)
+    level = min(preferred, info.mip_count - 1)
+    image = _load_mip(path, layout, level)
     if image is None:
         return None
     pixels = np.asarray(image.convert("RGBA"))
-    factor = 1 << _preferred_level(*image.size)
+    factor = 1 << preferred if info.mip_count == 1 else 1
     if factor > 1:
         # Straight (not premultiplied) box mean per channel, like a mip chain;
         # Pillow's RGBA reduction weights colour by alpha. Reduce the 8-bit

@@ -269,6 +269,36 @@ def test_character_normal_requires_linear_bc5_and_compression_evidence(tmp_path,
         assert len(bindings[0]) == 1 and report["texture_warnings"][0]["texture"] == normal
 
 
+def test_asset_shader_hints_round_trip_without_changing_native_bindings(tmp_path, monkeypatch):
+    from app.assets.loader.component_metadata import unreal_references
+    from app.assets.shader_evidence import linked
+
+    rows, slots, shared = _rows()
+    master = CHARACTER + "/Master"
+    mask = (1 << 40) | (1 << 10)
+    info = dict(Name=nte_assets.NORMAL_PARAMETER, Association="GlobalParameter", Index=-1)
+    data = {"PropertyConnectedMask": mask, "RuntimeEntries[3]": {"ParameterInfoSet": [info]},
+            "TextureValues": [{"AssetPathName": "/Game/Common/Default.Default"}]}
+    rows[master] = [dict(Type="Material", CachedExpressionData=data)]
+    for slot in slots:
+        rows[slot][0]["Properties"]["Parent"] = {"ObjectPath": _object(master)}
+    rows[slots[1]][0]["Properties"]["TextureParameterValues"].append(dict(ParameterInfo=info, ParameterValue=None))
+    rows[slots[2]][0]["CachedExpressionData"] = {"PropertyConnectedMask": 32}
+    monkeypatch.setattr(archive_assets, "read_mesh", lambda *args, **kwargs: _mesh())
+    textures = {shared: (bytes(8), dict(format="PF_DXT1", width=4, height=4, srgb=True))}
+    client = FakeClient(tmp_path / "work", rows, textures, {CHARACTER: [MESH]})
+    payload = tmp_path / "asset"
+    nte_assets.build_asset(client, "synthetic_char", payload, threading.Event())
+    components = json.loads(next(payload.glob("*/Metadata.json")).read_bytes())["components"]
+    first, cleared, local = map(unreal_references, components)
+    assert first["textures"] == {"BaseColor": shared}
+    assert linked(first, {}) == dict(chain=[slots[0], master], mask=mask, defaults={"normal_map": "Client/Content/Common/Default"})
+    assert linked(first, {master.casefold(): master}) is None
+    assert linked(first, {slots[0].casefold(): slots[0]}) is None
+    assert cleared["shader"]["defaults"] == {}
+    assert local["shader"]["mask"] == 32
+
+
 def test_build_asset_skips_sections_with_empty_material_slots(tmp_path, monkeypatch):
     rows, _materials, shared = _rows()
     rows[MESH][0]["SkeletalMaterials"][1] = {"Material": None}
@@ -366,6 +396,54 @@ def test_build_asset_records_no_opacity_outside_the_unit_range(tmp_path, monkeyp
     else:
         assert len(document["components"]) == 2
     assert third["blend_mode"] == "translucent" and "opacity" not in third
+
+
+def test_asset_and_parent_only_mod_share_extracted_resources(tmp_path, monkeypatch):
+    from app.assets.game_extract import package_preview
+    from app.assets.game_extract.package_original import Original
+    from app.mods.package_modules import extraction_source
+    from app.mods.package_modules.models import PackageContainer, PackageSet
+
+    rows, slots, shared = _rows()
+    parent, other = CHARACTER + "/parent", CHARACTER + "/other"
+    rows[slots[0]] = _material(OPAQUE)
+    rows[slots[0]][0]["Properties"]["Parent"] = {"ObjectPath": _object(parent)}
+    rows[parent] = _material(OPAQUE, shared)
+    rows[slots[1]] = _material(OPAQUE, other)
+    monkeypatch.setattr(archive_assets, "read_mesh", lambda *args, **kwargs: _mesh())
+    textures = {path: (bytes([i]) * 8, dict(format="PF_DXT1", width=4, height=4, srgb=False))
+                for i, path in enumerate((shared, other))}
+    client = FakeClient(tmp_path / "work", rows, textures, {CHARACTER: [MESH]})
+    payload = tmp_path / "asset"
+    cancel = threading.Event()
+    nte_assets.build_asset(client, "synthetic_char", payload, cancel)
+    metadata = next(payload.glob("*/Metadata.json"))
+    section = json.loads(metadata.read_text(encoding="utf-8"))["components"][0]["unreal_section"]
+    assert section["slot"] == section["first_index"] == 0
+    assert section["resources"]["diffuse"]["package"] == shared
+    relative = metadata.relative_to(tmp_path).as_posix()
+    record = {"path": payload.name, "geometry": [{"hash": metadata.parent.name, "metadata": relative}]}
+    catalog = {"assets": [record]}
+    monkeypatch.setattr(extraction_source, "_asset_folders", lambda _: [(str(tmp_path), catalog)])
+    monkeypatch.setattr(extraction_source.asset_index, "load_index", lambda *_: catalog)
+    indexed = PackageSet((PackageContainer("bundle", None, None, True, (parent,)),), ())
+    plan = extraction_source.ExtractionSourceLink().link(indexed, "nte")
+    original = Original(plan.characters[0].asset, "nte", cancel)
+    first, second, third = original.parts[MESH]
+    assert first.textures["diffuse"] == third.textures["diffuse"] != second.textures["diffuse"]
+    assert original.snapshot["packages"][slots[0]]["Properties"]["TextureParameterValues"] == []
+    replacement = _material(OPAQUE, other)
+    mod = FakeClient(tmp_path / "preview", {parent: replacement}, {}, {})
+
+    def preview():
+        state = nte_assets.preview_state(mod, "synthetic_char", cancel)
+        return package_preview._geometry(state, plan, [], original, [])[4]
+
+    bindings = preview()
+    assert {original.textures[key]: len(keys) for key, keys in bindings.items()} == {
+        second.textures["diffuse"].path: 2, third.textures["diffuse"].path: 1}
+    replacement[0]["Properties"]["TextureParameterValues"][0]["ParameterValue"] = None
+    assert sum(map(len, preview().values())) == 2
 
 
 def test_build_asset_rejects_unsafe_character_ids(tmp_path):

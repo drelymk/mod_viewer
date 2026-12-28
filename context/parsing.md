@@ -36,6 +36,11 @@
   With the `compute_copy_skin` handler, a draw rendering such a `Y` without its own
   Blend is skinned by the dispatch's one file-backed 32-byte `cs-t2` Blend; several
   distinct Blends writing `Y` prove nothing.
+- Resolve `ref vb0` only for a unique saving IB component Position and
+  explicit draw binding, never group defaults. Reject conflicting saves.
+  Without vb2, prefer its proven Blend over the drawing component's weights.
+  Adjacent unique vb0/vb3 refs keep that Position and Blend when a draw
+  binds the pair in reverse. Never infer Position from vb3 alone.
 
 ## Shape keys and compute writes
 
@@ -124,10 +129,11 @@
 
 ### Helpers and inherited bindings
 
-- Slot and mouse helpers use the key simulator's preview globals and inferred
-  variant guards. When static action resolution fails, simulate the isolated
-  click with the shared bounded loop detector. Require self-contained reads
-  and complete tuple writes in every branch, preserving reset columns.
+- Slot/mouse helpers use preview globals and variant guards. Simulate unresolved
+  clicks as bounded, self-contained loops with complete tuples including resets.
+  Derived XY regions need a held-button edge and draw cycles or distinct choices.
+- Explicit namespace peers may share control execution with one geometry owner.
+  Reject collisions. Keep shared controls read-only and resources per INI.
 
 - Inherited conditional vertex streams use ordered per-slot histories and the
   same guard partition as direct writes. Split shared draws only on visible,
@@ -137,13 +143,10 @@
 
 ### XXMI simulation
 
-- `toggle_discovery: xxmi_simulation` (`core.ini.simulation`) presses each key in
-  a simulated XXMI frame: firing draws (pre, post), `[Present]` pre, the key, then
-  `[Present]` post. Draws fire only for TextureOverrides sharing a hash with the
-  mod's own geometry. The first condition in each override can supply a
-  namespaced variant value when the recognized guards agree.
-  Missing namespaced globals read in preview conditions default to enabled;
-  retain resolved values and keep unknown runtime operands unknown.
+- `toggle_discovery: xxmi_simulation` runs draws (pre/post), Present pre, key,
+  Present post. Fire only TextureOverrides sharing a mod geometry hash.
+  Infer variants from agreeing first override guards. Enable missing namespaced
+  condition inputs, preserving known values and unknown runtime operands.
   An external WWMIv1 RegisterMod call publishes its result at execution time.
   Assume a compatible preview host for missing version inputs, respecting
   supplied version, compatibility and registration values and local definitions.

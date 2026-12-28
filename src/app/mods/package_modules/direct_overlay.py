@@ -136,11 +136,8 @@ class DirectJob:
     def rig(self, data):
         self._update(rig=data)
 
-    def candidates(self, items, automatic):
-        self._update(candidates=items, automatic=automatic)
-
-    def textures_complete(self):
-        self._update(textures_complete=True)
+    def textures_complete(self, candidates, automatic):
+        self._update(textures_complete=True, candidates=candidates, automatic=automatic)
 
     def warning(self, code, message):
         self._update(warnings=(*self._scene.warnings, {"code": code, "message": message}))

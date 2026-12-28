@@ -8,6 +8,11 @@ from app.mods import package_modules
 from app.mods.package_modules import extraction_source
 from app.mods.package_modules.models import PackageContainer, PackageSet
 from core.package_mods.package_id import package_id
+from core.package_mods.iostore import TocIndex
+from core.games.registry import game_profile
+from app.mods.package_modules.package_resolver import resolve
+from app.mods.package_modules.unreal_iostore import DiscoverySnapshot
+from core.mod_source import DirectoryModSource
 
 ROOT = "Client/Content/Characters/Player"
 
@@ -26,12 +31,13 @@ def _write_asset(root, name, character, meshes):
 @pytest.fixture
 def registry(tmp_path, monkeypatch):
     folders = {}
-    monkeypatch.setattr(extraction_source.game_folders, "load_game_source", lambda kind: {"path": str(tmp_path)})
+    monkeypatch.setattr(extraction_source.game_folders, "load_game_folders", lambda: {"NTE": str(tmp_path)})
+    monkeypatch.setattr(extraction_source.game_folders, "load_game_source", lambda *_: pytest.fail("Unexpected game access"))
 
     def register(root, records, enabled=True, characters=None):
         folders[str(root)] = {"type": "NTE", "path": str(root), "enabled": enabled}
         monkeypatch.setitem(indexes, str(root), {"assets": records})
-        monkeypatch.setattr(extraction_source.backends.require_backend("NTE"), "cached_characters",
+        monkeypatch.setattr(extraction_source.backends.require_backend("NTE"), "preview_characters",
                             lambda source: characters or [])
 
     indexes = {}
@@ -76,20 +82,22 @@ def test_a_package_labeled_outside_the_player_root_is_relabeled_only_by_its_id(t
     # Packed without every folder of the root: labeled straight below the content root.
     shallow = "Client/Content/Hero/Mesh/Hero_hat"
     suffix = "Client/Content/Player/Hero/Mesh/Accessory"
-    container = PackageContainer(
-        "mod_P.utoc", None, None, True, (proven, unrelated, shallow, suffix),
+    paths = (proven, unrelated, shallow, suffix)
+    toc = TocIndex(8, tuple(path.replace("Client/", "HT/") + ".uasset" for path in paths),
         (package_id("/Game/Characters/Player/Hero/Mesh/Hero_skin"), package_id("/Game/Elsewhere/Mesh/Other_skin"),
          package_id("/Game/Characters/Player/Hero/Mesh/Hero_hat"),
          package_id("/Game/Characters/Player/Hero/Mesh/Accessory")))
 
+    packages, ids, outside, resolved = resolve(DiscoverySnapshot(DirectoryModSource(str(tmp_path))), None, toc,
+                                                game_profile("nte").asset.package_mods)
+    assert outside == 1  # The unrelated label has a contradictory id and no verified replacement.
+    container = PackageContainer("mod_P.utoc", None, None, True, packages, ids, resolved)
     plan = _link(PackageSet((container,), ()))
 
     assert [(item.id, item.replaced_mesh, item.asset and item.asset.path) for item in plan.characters] == [("Hero", True, "Hero")]
     assert plan.package_set.containers[0].packages == (
-        f"{ROOT}/Hero/Mesh/Hero_skin", unrelated, f"{ROOT}/Hero/Mesh/Hero_hat", f"{ROOT}/Hero/Mesh/Accessory")
-    assert plan.package_set.containers[0].relabels == (
-        (proven, f"{ROOT}/Hero/Mesh/Hero_skin"), (shallow, f"{ROOT}/Hero/Mesh/Hero_hat"),
-        (suffix, f"{ROOT}/Hero/Mesh/Accessory"))
+        f"{ROOT}/Hero/Mesh/Hero_skin", f"{ROOT}/Hero/Mesh/Hero_hat", f"{ROOT}/Hero/Mesh/Accessory")
+    assert plan.package_set.containers[0].resolved_packages == packages
 
 
 def test_two_matching_assets_are_ambiguous_and_disabled_folders_are_ignored(tmp_path, registry):

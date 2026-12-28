@@ -1,11 +1,13 @@
 """Conservative, reversible defaults for missing Unreal materials."""
 
+from collections import Counter
 import re
 import struct
 
 import numpy as np
 from PIL import Image, ImageDraw
 
+from app.assets.shader_evidence import connected
 from .runtime import check_cancelled
 
 _GRID = 128
@@ -14,22 +16,28 @@ _GENERIC = {"mi", "m", "mat", "material", "instance", "t", "tex", "texture", "pl
 _FORMATS = {72: (8, "RGBA", 1), 78: (16, "RGBA", 3), 99: (16, "RGBA", 7), 83: (16, "RGB", 5)}
 
 
-def _tokens(path):
+def name_tokens(path):
     stem = path.rsplit("/", 1)[-1]
     return re.findall("[a-z]+|[0-9]+", re.sub("([a-z])([A-Z])", r"\1_\2", stem).casefold())
 
 
-def _compatible(slot, texture):
-    words = [word for word in _tokens(slot) if word not in _GENERIC]
+def _slot_identity(slot):
+    words = [word for word in slot if word not in _GENERIC]
     # Some exporters append a duplicate counter to an already numbered slot.
     if len(words) >= 3 and words[-2].isdigit() and re.fullmatch("0[0-9]{2}", words[-1]):
         words.pop()
     names = {word for word in words if word.isalpha()}
     numbers = [word.lstrip("0") for word in words if word.isdigit()]
-    named = set(texture) - _GENERIC - {"d", "n", "diffuse", "normal", "albedo", "bc", "base", "color", "basecolor"}
-    return (bool(names) and names.issubset(texture)
-            and numbers == [word.lstrip("0") for word in texture if word.isdigit()]
-            and (bool(numbers) or len(names) >= 2 or names == named))
+    return names, numbers
+
+
+def _compatible(names, numbers, texture):
+    if not names or not names.issubset(texture):
+        return False
+    if numbers != [word.lstrip("0") for word in texture if word.isdigit()]:
+        return False
+    return bool(numbers) or len(names) >= 2 or names == set(texture) - _GENERIC - {
+        "d", "n", "diffuse", "normal", "albedo", "bc", "base", "color", "basecolor"}
 
 
 def _coverage(blob, entry):
@@ -75,9 +83,9 @@ def _detail(data, role):
     return (np.maximum(dx, dy).max(2) > 18) & (pixels[:, :, 3] > 128)
 
 
-def _atlas_identity(path):
+def _atlas_identity(path, tokens):
     """Group role siblings by folder and stem, allowing a role before a numeric suffix."""
-    words = _tokens(path)
+    words = tokens.copy()
     while words and words[0] in _GENERIC:
         words.pop(0)
     suffix = next((i for i in reversed(range(len(words))) if words[i].isalpha()), None)
@@ -86,10 +94,8 @@ def _atlas_identity(path):
     return path.rpartition("/")[0].casefold(), tuple(words)
 
 
-def _family(source, slot, identity):
+def _family(source, mesh, words, identity):
     folder, stem = identity
-    mesh = set(_tokens(source)) - _GENERIC
-    words = _tokens(slot)
     numbers = [word for word in words if word.isdigit()]
     # Require a shared mesh/atlas name and corroborate it with the slot's ID or name.
     # Additional slot numbers can denote a different material or outfit.
@@ -101,11 +107,11 @@ def _family(source, slot, identity):
     if not numbers and names.isdisjoint(words):
         return None
     # Require separate part evidence, e.g. a slot and texture folder both naming a garment.
-    parts = (set(_tokens(folder)) | set(stem)) - mesh - _GENERIC
+    parts = (set(name_tokens(folder)) | set(stem)) - mesh - _GENERIC
     if not any(word.isalpha() and len(word) > 1 and word in parts for word in words):
         return None
     if words[-1].isalpha() and len(words[-1]) == 1:
-        words.pop()
+        words = words[:-1]
     return source, tuple(words), identity
 
 
@@ -138,12 +144,15 @@ def _detail_map(data, role):
 
 
 def _matches(entry, eligible, atlases):
-    slot = entry["package_material"]
-    exact = [(path, data, role) for path, data, role, tokens in eligible if _compatible(slot, tokens)]
+    slot = name_tokens(entry["package_material"])
+    names, numbers = _slot_identity(slot)
+    exact = [(path, data, role) for path, data, role, tokens in eligible if _compatible(names, numbers, tokens)]
     if exact:
         return None, exact
+    source = entry["source"]
+    mesh = set(name_tokens(source)) - _GENERIC
     possible = [(family, items) for identity, items in atlases.items()
-                if (family := _family(entry["source"], slot, identity))]
+                if (family := _family(source, mesh, slot, identity))]
     if len(possible) != 1:
         return None, []
     family, items = possible[0]
@@ -153,16 +162,16 @@ def _matches(entry, eligible, atlases):
     return family, items
 
 
-def match(blob, entries, candidates, cancel):
+def _spatial(blob, entries, candidates, cancel):
     """Prefer exact slot matches. A shared atlas needs independent color and normal evidence."""
     defaults, details, groups = {}, {}, {}
-    eligible = [(path, data, role, _tokens(path)) for path, data, role, hint in candidates
+    eligible = [(path, data, role, name_tokens(path)) for path, data, role, hint in candidates
                 if (hint, role) in {("color", "diffuse"), ("normal", "normal_map")}]
     if not eligible:
         return {}
     atlases = {}
-    for path, data, role, _ in eligible:
-        atlases.setdefault(_atlas_identity(path), []).append((path, data, role))
+    for path, data, role, tokens in eligible:
+        atlases.setdefault(_atlas_identity(path, tokens), []).append((path, data, role))
     remaining = 250_000
     for key, entry in entries.items():
         slot = entry.get("package_material")
@@ -180,8 +189,9 @@ def match(blob, entries, candidates, cancel):
         if mask is None:
             continue
         selected = {}
+        counts = Counter(role for _, _, role in matches)
         for path, data, role in matches:
-            if sum(other == role for _, _, other in matches) != 1:
+            if counts[role] != 1:
                 continue
             if path not in details:
                 details[path] = _detail_map(data, role)
@@ -210,3 +220,27 @@ def match(blob, entries, candidates, cancel):
             if key not in defaults and _smooth_sibling(mask, anchor, maps["diffuse"], maps["normal_map"]):
                 defaults[key] = selected
     return defaults
+
+
+def match(blob, entries, candidates, cancel):
+    """Apply shader hints only to reversible suggestions, never to proven or manual bindings."""
+    guesses = _spatial(blob, entries, candidates, cancel)
+    available = {}
+    for path, _, role, hint in candidates:
+        if (role, hint) in {("diffuse", "color"), ("diffuse", "srgb"), ("normal_map", "normal")}:
+            identity = role, path.casefold()
+            available[identity] = None if identity in available else path
+    result = {}
+    for key, entry in entries.items():
+        check_cancelled(cancel)
+        selected = dict(guesses.get(key, {}))
+        for role, package in entry.get("shader_defaults", {}).items():
+            path = available.get((role, package.casefold()))
+            if path and not (role == "diffuse" and entry.get("texture_pending")):
+                selected[role] = role + "::" + path + ".dds"
+        selected = {role: value for role, value in selected.items()
+                    if connected(entry.get("shader_mask"), role) is not False
+                    and entry.get("shader_compiled", {}).get(role) is not False}
+        if selected:
+            result[key] = selected
+    return result

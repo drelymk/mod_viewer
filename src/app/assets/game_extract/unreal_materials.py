@@ -60,8 +60,15 @@ class MaterialExport:
                                     geometry_hash=component["geometry_hash"], vertex_sha256=component["vertex_sha256"],
                                     index_sha256=component["index_sha256"]))
 
-    def write(self, output, objects, game):
+    def write(self, output, objects, game, *, unreal=None):
         evidence = dict(materials=self.materials, components=self.components, coverage_resolved=True)
+        if unreal:
+            try:
+                opacity.write(output, objects, game=game, evidence=dict(evidence, unreal=unreal))
+                return dict(material_components=len(self.components), unread_materials=self.unread)
+            except (OverflowError, ValueError):
+                # Optional hierarchy must not displace the proven component evidence.
+                pass
         try:
             opacity.write(output, objects, game=game, evidence=evidence)
         except OverflowError:

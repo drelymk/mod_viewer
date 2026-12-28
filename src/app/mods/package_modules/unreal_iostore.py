@@ -1,16 +1,17 @@
 """``package_index``: Unreal IoStore containers (``.utoc`` + ``.ucas``) of a mod folder."""
 
+from functools import lru_cache
 import json
 import tempfile
 
+from core.games.registry import package_mod_profiles
 from core.package_mods.iostore import TocIndex
 from core.mod_source import DirectoryModSource
 from core.package_mods import find_containers, read_toc
 
-from app.assets.game_extract.runtime import VIRTUAL_PREFIX
-
 from . import register
 from .models import PackageContainer, PackageSet, identity
+from .package_resolver import candidate, resolve
 
 
 class UnreadableToc(ValueError):
@@ -26,6 +27,13 @@ class DiscoverySnapshot:
         self.stamps.update({path: identity(path) for path in self.found.standalone})
         self.cache = {}
         self.spool = None
+        self.cancel = None
+        self.headers = {}
+        self.needs_headers = False
+        # A verified match for one profile also rules out speculative probes for the others.
+        self.roots = tuple(dict.fromkeys(root for profile in package_mod_profiles()
+                                         for root in profile.asset.package_mods.relative_roots))
+        self.candidate = lru_cache(maxsize=4096)(candidate)
 
     def read(self, item):
         path = item.toc
@@ -60,26 +68,10 @@ def snapshot(source):
     return getattr(source, "package_snapshot", None) or DiscoverySnapshot(source)
 
 
-_PACKAGE_EXTENSION = ".uasset"
-
-
-def _packages(toc, content_root):
-    """``(virtual package paths, their package ids, files outside the content root)`` of one container."""
-    prefix = content_root.casefold()
-    packages, identities, outside = [], [], 0
-    for path, package_id in zip(toc.files, toc.package_ids):
-        if not path.casefold().startswith(prefix):
-            outside += 1
-        elif path.lower().endswith(_PACKAGE_EXTENSION):
-            packages.append(VIRTUAL_PREFIX + path[len(content_root):-len(_PACKAGE_EXTENSION)])
-            identities.append(package_id)
-    return tuple(packages), tuple(identities), outside
-
-
 @register("package_index", "unreal_iostore")
 class IoStorePackageIndex:
     def detect(self, source, spec):
-        """Whether the folder holds a readable container with packages under the game's content root."""
+        """Whether a validated mount or package identity identifies the profile."""
         if not isinstance(source, DirectoryModSource):
             return False
         request = snapshot(source)
@@ -89,9 +81,7 @@ class IoStorePackageIndex:
                 toc = request.read(container)
             except UnreadableToc:
                 continue
-            prefix = spec.content_root.casefold()
-            if any(path.casefold().startswith(prefix) and path.lower().endswith(_PACKAGE_EXTENSION)
-                   for path in toc.files):
+            if resolve(request, container, toc, spec)[0]:
                 return True
         return False
 
@@ -107,17 +97,18 @@ class IoStorePackageIndex:
             except UnreadableToc as error:
                 warnings.append({"code": "container_unreadable", "name": container.name, "reason": str(error)})
                 continue
-            packages, identities, outside = _packages(toc, spec.content_root)
+            packages, identities, outside, resolved = resolve(request, container, toc, spec)
             if outside:
                 warnings.append({"code": "outside_content_root", "name": container.name})
             for package in packages:
-                other = owners.setdefault(package.casefold(), container.toc)
-                if other != container.toc:
+                other = owners.get(package.casefold())
+                if other is not None:
                     raise ValueError(
                         f"Package containers {other.name} and {container.name} replace the same package.")
+                owners[package.casefold()] = container.toc
             containers.append(PackageContainer(
                 container.name, container.toc, container.cas, container.enabled, packages, identities,
-                snapshot=request.stamps[container.toc]))
+                snapshot=request.stamps[container.toc], resolved_packages=resolved))
         if not containers:
             raise ValueError("No readable package containers were found in this folder.")
         return PackageSet(tuple(containers), tuple(warnings))

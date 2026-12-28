@@ -7,6 +7,7 @@ using CUE4Parse.FileProvider;
 using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Animation;
+using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Texture;
@@ -23,6 +24,7 @@ using CUE4Parse_Conversion.Exporters;
 using CUE4Parse.UE4.Assets.Exports.Engine;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
+using CUE4Parse.UE4.Readers;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System.Diagnostics.CodeAnalysis;
@@ -34,6 +36,7 @@ internal static class Program
     // No general CLI, hosting framework or MCP surface: one private extraction job.
     public static async Task<int> Main(string[] args)
     {
+        UMaterialInterface.ReadTextureUniforms = TextureUniforms.Read;
         if (args is ["--self-test"])
         {
             Contract.Verify();
@@ -105,7 +108,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
     // Package mods: unencrypted containers mounted above every game archive (view-only).
     private const long TopReadOrder = 1_000_000;
     private string[] overlay = [];
-    private Dictionary<string, string> relabels = [];
+    private string[] resolvedPackages = [];
     private readonly List<IoStoreReader> overlays = [];
     private readonly Dictionary<string, string[]> types = new(StringComparer.OrdinalIgnoreCase);
 
@@ -123,7 +126,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         return keyPairs;
     }
 
-    private async Task Mount()
+    private async Task Mount(bool headersOnly = false)
     {
         if (provider is not null) return;
         if (!layout.Configured) throw new InvalidDataException();
@@ -135,6 +138,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         var mounted = await Open(layout, layout.Root, userKeys);
         try { MountOverlay(mounted); }
         catch { mounted.Dispose(); throw; }
+        if (headersOnly) { provider = mounted; return; }
         if (layout.RealPrefix.Length == 0)
         {
             var roots = mounted.Files.Values.Where(file => file.IsUePackage)
@@ -142,10 +146,13 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
                 .Where(parts => parts.Length >= 3 && parts[1].Equals("Content", StringComparison.OrdinalIgnoreCase)
                     && !parts[0].Equals("Engine", StringComparison.OrdinalIgnoreCase))
                 .Select(parts => parts[0] + "/Content/").Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+            // FixPath caches the project name during mount. Keep exported /Game paths in that namespace.
+            if (roots.Length == 0 && resolvedPackages.Length > 0)
+                roots = [Contract.Segment(mounted.ProjectName) + "/Content/"];
             if (roots.Length != 1) { mounted.Dispose(); throw new InvalidDataException(); }
             layout = layout with { RealPrefix = roots[0] };
         }
-        if (relabels.Count > 0)
+        if (resolvedPackages.Length > 0)
         {
             try { Relabel(mounted); }
             catch { mounted.Dispose(); throw; }
@@ -244,7 +251,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
                 target = new FIoStoreEntry(reader, stem + "." + file.Extension, chunks[entry.ChunkId]);
                 relabeled[file] = target;
             }
-            files[target.Path] = target;
+            if (!files.TryAdd(target.Path, target)) throw new InvalidDataException();
         }
         var byId = reader.PackageIdIndex.ToDictionary(pair => pair.Key, pair => relabeled.GetValueOrDefault(pair.Value, pair.Value));
         return (files, byId);
@@ -254,25 +261,32 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
     // another path, and each new label must hash to the package's own id, which proves the mod replaces that package.
     private void Relabel(DefaultFileProvider mounted)
     {
-        var stems = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (from, to) in relabels) stems[layout.Real(from)] = layout.Real(to);
+        var targets = resolvedPackages.ToDictionary(
+            path => FPackageId.FromName("/Game/" + path[Contract.VirtualPrefix.Length..]).id,
+            layout.Real);
         var readers = mounted.MountedVfs.ToArray();
-        foreach (var reader in readers.OfType<IoStoreReader>())
-            foreach (var file in reader.Files.Values)
-                if (file is FIoStoreEntry { IsPackageData: true, IsOptionalPackage: false } entry
-                    && stems.TryGetValue(entry.PathWithoutExtension, out var stem)
-                    && FPackageId.FromName("/Game/" + stem[layout.RealPrefix.Length..]).id != entry.ChunkId.AsPackageId().id)
-                    throw new InvalidDataException();
         mounted.Files.Clear();
+        var seen = new HashSet<ulong>();
         foreach (var vfs in readers)
         {
             if (vfs is IoStoreReader reader)
             {
+                // Labels are local to a container. Different containers may use the same placeholder.
+                var stems = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var file in reader.Files.Values)
+                {
+                    if (file is not FIoStoreEntry { IsPackageData: true, IsOptionalPackage: false } entry) continue;
+                    var id = entry.ChunkId.AsPackageId().id;
+                    if (!targets.TryGetValue(id, out var target)) continue;
+                    if (!seen.Add(id)) throw new InvalidDataException();
+                    stems.Add(entry.PathWithoutExtension, target);
+                }
                 var (files, ids) = Relabeled(reader, stems);
                 mounted.Files.AddFiles(files, reader.ReadOrder, ids);
             }
             else mounted.Files.AddFiles(vfs.Files, vfs.ReadOrder);
         }
+        if (seen.Count != targets.Count) throw new InvalidDataException();
     }
 
     internal static Dictionary<string, GameFile> PathWinners(DefaultFileProvider mounted)
@@ -318,6 +332,89 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         return mounted;
     }
 
+    // Read only the Zen summary and the selected name. Never deserialize exports during discovery.
+    private static string? HeaderName(FIoStoreEntry entry)
+    {
+        var size = (uint)Math.Min(entry.Size, 1024 * 1024);
+        if (size < 64) return null;
+        using var ar = entry.CreateReader(new CUE4Parse.UE4.Assets.Objects.FByteBulkDataHeader(0, 0, size, 0, default));
+        return ReadZenName(ar, entry.Size);
+    }
+
+    internal static string? ReadZenName(FArchive ar, long packageSize)
+    {
+        if (ar.Game < EGame.GAME_UE5_0 || ar.Length < 64) return null;
+        var summary = new FZenPackageSummary(ar);
+        if (summary.Name.IsGlobal || summary.HeaderSize > packageSize) return null;
+        var end = Math.Min(ar.Length, summary.HeaderSize);
+        if (summary.bHasVersioningInfo != 0)
+        {
+            // Zen version, UE4/UE5 and licensee versions, then optimized custom versions.
+            if (ar.Position + 20 > end) return null;
+            ar.Position += 16;
+            var versions = ar.Read<int>();
+            if (versions is < 0 or > 4096) return null;
+            ar.Position += 20 * versions;
+        }
+        if (ar.Ver >= EUnrealEngineObjectUE5Version.VERSE_CELLS) ar.Position += 8;
+        if (ar.Position + 16 > end) return null;
+        var count = ar.Read<int>();
+        if (count is < 1 or > 100000 || summary.Name.NameIndex >= count) return null;
+        ar.Position += 12 + 8 * count;
+        var offset = ar.Position + 2 * count;
+        if (offset > end) return null;
+        for (var i = 0; i <= summary.Name.NameIndex; i++)
+        {
+            var header = ar.Read<FSerializedNameHeader>();
+            var length = (int)header.Length * (header.IsUtf16 ? 2 : 1);
+            if (offset + length > end) return null;
+            if (i == summary.Name.NameIndex)
+            {
+                if (length > 4096) return null;
+                ar.Position = offset;
+                var encoding = header.IsUtf16 ? System.Text.Encoding.Unicode : System.Text.Encoding.UTF8;
+                var text = encoding.GetString(ar.ReadBytes(length));
+                return summary.Name.ExtraIndex == 0 ? text : text + "_" + (summary.Name.ExtraIndex - 1);
+            }
+            offset += length;
+        }
+        return null;
+    }
+
+    // Virtual names only. Native file destinations still require Contract.Segment.
+    private static string VirtualIdentity(string path)
+    {
+        if (path.Length > 1024 || !path.StartsWith(Contract.VirtualPrefix, StringComparison.Ordinal))
+            throw new InvalidDataException();
+        foreach (var segment in path.Split('/'))
+            if (segment.Length is < 1 or > 256 || segment.Any(c => !char.IsLetterOrDigit(c) && c is not ('_' or '-')))
+                throw new InvalidDataException();
+        return path;
+    }
+
+    private object PackageHeaders(ulong[] ids)
+    {
+        if (ids.Length > 4096) throw new InvalidDataException();
+        var requested = ids.ToHashSet();
+        var names = new Dictionary<ulong, string>();
+        foreach (var reader in provider!.MountedVfs.OfType<IoStoreReader>())
+            foreach (var file in reader.Files.Values)
+            {
+                if (file is not FIoStoreEntry { IsPackageData: true, IsOptionalPackage: false } entry) continue;
+                var id = entry.ChunkId.AsPackageId().id;
+                if (!requested.Remove(id)) continue;
+                try
+                {
+                    var name = HeaderName(entry);
+                    if (name is not null && name.StartsWith("/Game/", StringComparison.OrdinalIgnoreCase)
+                        && FPackageId.FromName(name).id == id)
+                        names[id] = VirtualIdentity(Contract.VirtualPrefix + name[6..]);
+                }
+                catch (Exception error) when (error is not OutOfMemoryException) { /* Ignore unreadable optional headers. */ }
+            }
+        return new { names };
+    }
+
     public async Task<object> Execute(JObject request)
     {
         var operation = (string?)request["op"];
@@ -335,7 +432,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             userKeys = Contract.UserKeys(request, layout.Game == "archive");
             return new { ok = true };
         }
-        if (operation == "standalone")
+        if (operation is "standalone" or "packageHeaders")
         {
             if (layout.Configured || provider is not null) throw new InvalidDataException();
             var files = request["files"]?.ToObject<string[]>();
@@ -349,9 +446,6 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
                 else if (!file.EndsWith(".pak", StringComparison.OrdinalIgnoreCase) || !File.Exists(file)
                     || File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException();
             }
-            var labels = request["relabels"]?.ToObject<Dictionary<string, string>>() ?? [];
-            if (labels.Count > 65536 || labels.Any(pair => !pair.Key.StartsWith(Contract.VirtualPrefix, StringComparison.Ordinal)
-                || !pair.Value.StartsWith(Contract.VirtualPrefix, StringComparison.Ordinal))) throw new InvalidDataException();
             var version = (string?)request["engine"] switch
             {
                 "ue4" => EGame.GAME_UE4_LATEST,
@@ -369,7 +463,16 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
                 Mappings = Contract.Mappings(request),
                 ReadContainerSoftReferences = (bool?)request["readContainerSoftReferences"] ?? true
             };
-            relabels = labels;
+            resolvedPackages = request["resolvedPackages"]?.ToObject<string[]>() ?? [];
+            if (resolvedPackages.Length > 65536) throw new InvalidDataException();
+            foreach (var package in resolvedPackages) VirtualIdentity(package);
+            if (operation == "packageHeaders")
+            {
+                if (files.Length != 1 || !files[0].EndsWith(".utoc", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException();
+                await Mount(headersOnly: true);
+                return PackageHeaders(request["ids"]?.ToObject<ulong[]>() ?? []);
+            }
             await Mount();
             return new { count = packages.Length };
         }
@@ -548,7 +651,13 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
                 continue;
             }
             JToken token;
-            try { token = JToken.FromObject(package.ExportsLazy[index].Value, serializer); }
+            try
+            {
+                var export = package.ExportsLazy[index].Value;
+                token = JToken.FromObject(export, serializer);
+                if (export is UMaterialInterface { TextureUniforms: { } maps })
+                    token["CompiledTextureParameters"] = JArray.FromObject(maps);
+            }
             catch
             {
                 var resolved = Resolve(package, index);
@@ -597,7 +706,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         var level = dto.LODs.First();
         if (level.Vertices.Length is < 1 or > 500000 || level.Indices.Length is < 3 or > 3000000 ||
             dto.Bones.Length is < 1 or > 4096 || level.Sections.Length is < 1 or > 4096 ||
-            level.ExtraUvs.Length > 15 || level.Vertices.Length * (level.ExtraUvs.Length + 1) > 1000000)
+            level.ExtraUvs.Length > 15)
             throw new InvalidDataException();
         using var writer = new BinaryWriter(File.Create(Path.Combine(work, "preview.bin")));
         void Vector(FVector value)
@@ -616,7 +725,9 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             writer.Write(vertex.Uv.U);
             writer.Write(vertex.Uv.V);
         }
-        foreach (var channel in level.ExtraUvs)
+        // Direct preview renders UV0. Omit auxiliary channels if they exceed the decoder budget.
+        var extraUvs = level.Vertices.Length * (level.ExtraUvs.Length + 1) <= 1000000 ? level.ExtraUvs : [];
+        foreach (var channel in extraUvs)
         {
             if (channel.Length != level.Vertices.Length) throw new InvalidDataException();
             foreach (var uv in channel)
@@ -684,7 +795,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             package = resolved,
             level = level.SourceLodIndex,
             vertices = level.Vertices.Length,
-            channels = level.ExtraUvs.Length + 1,
+            channels = extraUvs.Length + 1,
             indices = level.Indices.Length,
             sections = level.Sections.Length,
             materialImports = mesh.Materials.Select(OriginalMaterial).ToArray(),
@@ -911,9 +1022,37 @@ internal static class Contract
             throw new InvalidOperationException("Package priority differs from provider path lookup.");
     }
 
+    private static void VerifyPackageHeaders()
+    {
+        // Synthetic UE5.4 summary with a non-first, wide, numbered package name.
+        var path = "/Game/Actors/Model";
+        var bytes = new byte[52 + 16 + 16 + 4 + 1 + path.Length * 2];
+        using var writer = new BinaryWriter(new MemoryStream(bytes));
+        writer.Write(0);
+        writer.Write(bytes.Length);
+        writer.Write(1);
+        writer.Write(3);
+        writer.BaseStream.Position = 52;
+        writer.Write(2);
+        writer.Write(1 + path.Length * 2);
+        writer.BaseStream.Position = 84;
+        writer.Write(new byte[] { 0, 1, 128, (byte)path.Length, 65 });
+        writer.Write(System.Text.Encoding.Unicode.GetBytes(path));
+        string? Read()
+        {
+            using var ar = new FByteArchive("sample", bytes, new VersionContainer(EGame.GAME_UE5_4));
+            return GameSession.ReadZenName(ar, bytes.Length);
+        }
+        if (Read() != path + "_2") throw new InvalidDataException();
+        bytes[87] = 255;
+        if (Read() is not null) throw new InvalidDataException();
+    }
+
     public static void Verify()
     {
         VerifyPathWinners();
+        TextureUniforms.Verify();
+        VerifyPackageHeaders();
         Package("Client/Content/Character/Body_01");
         Key("0x" + new string('a', 64));
         foreach (var key in new[] { "", "0x", "0x" + new string('g', 64), new string('a', 66), "0x" + new string('a', 63) })
