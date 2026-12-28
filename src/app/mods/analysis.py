@@ -14,6 +14,7 @@ from core.ini.snapshot import IniRecord, ModIniSnapshot
 from core.ini.draw_scan import gating_var_names
 from core.ini.menu import extract_controller_toggles
 from core.ini.simulation import namespaced_initial_globals
+from core.ini.simulation.shared import bind_control_scopes
 from core.ini.skeleton_programs import pixel_draw_lists
 from core.ini.sections import (canonical_var_names, extract_ini_namespace,
                                extract_resources, sections_from_document)
@@ -345,12 +346,11 @@ def _sibling_pixel_draw_lists(ini_records, namespace_targets):
 
 
 def _mod_globals(entries):
-    entries = list(entries)
-    counts = Counter((namespace or "").casefold() for namespace, _ in entries)
+    globals_by_file = [namespaced_initial_globals(ns, sections) for ns, sections in entries]
+    counts = Counter(name for values in globals_by_file for name in values)
     result = {}
-    for namespace, sections in entries:
-        if counts[(namespace or "").casefold()] == 1:
-            result.update(namespaced_initial_globals(namespace, sections))
+    for values in globals_by_file:
+        result.update((name, value) for name, value in values.items() if counts[name] == 1)
     return result
 
 
@@ -404,6 +404,7 @@ def analyze_mod_inis(ini_paths, folder_path=None, overrides=None,
         if namespace:
             namespace_candidates.setdefault(namespace.casefold(), []).append(
                 record)
+    bind_control_scopes(namespace_candidates)
     namespace_targets = {
         namespace: records[0]
         for namespace, records in namespace_candidates.items()
@@ -490,6 +491,7 @@ class _ModAnalysis:
         resources = record["resources"]
         analysis = analyze_ini(
             secs, resources=resources, var_prefix=var_prefix, source=source_name,
+            control_scope=record.get("control_scope"),
             seen=seen_labels,
             extra_gating_vars=record["extra_gating_vars"],
             qualified_vars=qualified_vars,
@@ -564,21 +566,14 @@ class _ModAnalysis:
                 continue
             self.toggle_keys[key] = info
         self.menu_slots.update(ini_menu)
-        has_controls = (
-            any(info.get("section", "").lower() != PRESENT_SECTION.lower()
-                for info in ini_toggles.values())
-            or bool(ini_menu)
-            or bool(shape_sliders)
-        )
-        capture_vars = []
-        if has_controls:
+        capture_keys = [info for info in ini_toggles.values() if not info.get("shared")
+                        and info.get("section", "").lower() != PRESENT_SECTION.lower()]
+        capture_menu = [info for info in ini_menu.values() if not info.get("shared")]
+        if capture_keys or capture_menu or shape_sliders:
             rel = _ini_rel(ini_path, folder_path, source=source)
-            for info in ini_toggles.values():
-                if info.get("section", "").lower() == PRESENT_SECTION.lower():
-                    continue
-                capture_vars.extend(info.get("vars", {}))
-            capture_vars.extend(info.get("var") for info in ini_menu.values())
-            capture_vars.extend(cycle["var"] for info in ini_menu.values()
+            capture_vars = [var for info in capture_keys for var in info.get("vars", {})]
+            capture_vars.extend(info.get("var") for info in capture_menu)
+            capture_vars.extend(cycle["var"] for info in capture_menu
                                 for cycle in info.get("cycles", ()))
             capture_vars.extend(info.get("var") for info in shape_sliders)
             capture_vars = list(dict.fromkeys(

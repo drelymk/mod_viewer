@@ -398,20 +398,20 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         var requested = ids.ToHashSet();
         var names = new Dictionary<ulong, string>();
         foreach (var reader in provider!.MountedVfs.OfType<IoStoreReader>())
-        foreach (var file in reader.Files.Values)
-        {
-            if (file is not FIoStoreEntry { IsPackageData: true, IsOptionalPackage: false } entry) continue;
-            var id = entry.ChunkId.AsPackageId().id;
-            if (!requested.Remove(id)) continue;
-            try
+            foreach (var file in reader.Files.Values)
             {
-                var name = HeaderName(entry);
-                if (name is not null && name.StartsWith("/Game/", StringComparison.OrdinalIgnoreCase)
-                    && FPackageId.FromName(name).id == id)
-                    names[id] = VirtualIdentity(Contract.VirtualPrefix + name[6..]);
+                if (file is not FIoStoreEntry { IsPackageData: true, IsOptionalPackage: false } entry) continue;
+                var id = entry.ChunkId.AsPackageId().id;
+                if (!requested.Remove(id)) continue;
+                try
+                {
+                    var name = HeaderName(entry);
+                    if (name is not null && name.StartsWith("/Game/", StringComparison.OrdinalIgnoreCase)
+                        && FPackageId.FromName(name).id == id)
+                        names[id] = VirtualIdentity(Contract.VirtualPrefix + name[6..]);
+                }
+                catch (Exception error) when (error is not OutOfMemoryException) { /* Ignore unreadable optional headers. */ }
             }
-            catch (Exception error) when (error is not OutOfMemoryException) { /* Ignore unreadable optional headers. */ }
-        }
         return new { names };
     }
 

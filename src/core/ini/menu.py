@@ -11,6 +11,8 @@ from . import condition
 from .control_flow import ControlFlow
 from .sections import ResourceTable, canonical_var_names, first_source, line_source
 from .simulation.discovery import MenuSimulation
+from .simulation.machine import Abort
+from .simulation.mouse import mouse_cycles
 
 # A branch head that dispatches on an integer slot: `$clickedSlot == 3`.
 _SLOT_RE = re.compile(r'\$(\w+)\s*={2,3}\s*(\d+)$')
@@ -931,6 +933,17 @@ def _mouse_button_items(sections, blocks, defaults, pressed, simulation):
         if not _inactive(guard, defaults):
             src = line_source(sections[section][branch["start"] - 1]) or first_source(sections[section]) or {}
             found.append((slot, section, actions, src, region))
+    try:
+        simulated = list(mouse_cycles(sections, blocks, pressed, branches, defaults))
+    except (Abort, RecursionError, ArithmeticError):
+        simulated = []
+    order = {name: index for index, name in enumerate(sections)}
+    simulated.sort(key=lambda item: (order[item[0]], item[1]["start"]))
+    for section, branch, actions in simulated:
+        if branch["start"] >= consumed.get(section, -1):
+            src = line_source(sections[section][branch["start"] - 1]) or {}
+            found.append((ordinal, section, actions, src, None))
+            ordinal += 1
     return found if len(found) >= _MIN_SLOTS else []
 
 
