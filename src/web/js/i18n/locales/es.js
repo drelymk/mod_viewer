@@ -468,6 +468,10 @@ export default {
   'inspector.automatic': 'Automático',
   'inspector.none': 'Ninguno',
   'inspector.available': '{count} disponibles',
+  'inspector.packageHints': '{name} · Roles sugeridos. Las selecciones se guardan en la carpeta del mod.',
+  'inspector.packageSession':
+    '{name} · Roles sugeridos. Las selecciones solo duran durante esta vista previa del archivo.',
+  'inspector.packageMask': 'Máscara',
   'inspector.noneDiscovered': 'No se descubrieron texturas',
   'inspector.saveTexture': 'Guardar en textura…',
   'inspector.adjustBeforeSave': 'Ajusta el color de una malla antes de guardar.',

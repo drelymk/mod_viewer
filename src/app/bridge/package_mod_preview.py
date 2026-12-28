@@ -2,7 +2,7 @@
 
 The module chain is chosen by the game profile (``core.games.registry.package_mod_profiles``) and
 reached only through ``app.mods.package_modules.resolve``; this class orchestrates it, never names a
-game. Both the in-memory preview and private Asset conversion leave the mod, game and Asset folders unchanged.
+game. Only explicit texture choices can write viewer metadata in an authorized mod directory.
 """
 
 from dataclasses import replace
@@ -61,6 +61,16 @@ class PackageModPreview:
             except (ValueError, OSError):
                 return {"error": "Could not update the package preview."}
 
+    def save_texture(self, session, section, role, key):
+        with self._lock:
+            if not self._direct or self._direct.session != session or not self._direct.choices:
+                return {"error": "The package preview is no longer active."}
+            try:
+                self._direct.check_folder()
+                return self._direct.choices.save(section, role, key)
+            except (ValueError, OSError):
+                return {"error": "Could not save the package texture selection."}
+
     def _begin(self):
         cancel = threading.Event()
         with self._lock:
@@ -79,12 +89,14 @@ class PackageModPreview:
             source = mod_source_for_path(folder)
         except ModSourceError:
             return None  # The ordinary archive loader reports invalid sources.
+        metadata_folder = None if source.virtual else source.source_path
         if source.virtual:
             source = stage_containers(source)
             if source is None:
                 return None
         elif not os.path.isdir(folder):
             return None
+        source.package_metadata_folder = metadata_folder
         source.package_snapshot = DiscoverySnapshot(source)
         accepting = [profile for profile in package_mod_profiles()
                      if package_modules.resolve(profile.id, "package_index").detect(
@@ -146,7 +158,8 @@ class PackageModPreview:
                 with self._lock:
                     check_cancelled(cancel)
                     preview = DirectPreview(self._asset_preview, generation, built.job,
-                                            [*package_set.warnings, *chosen.warnings])
+                                            [*package_set.warnings, *chosen.warnings], source.package_metadata_folder,
+                                            self._access.mod_folder)
                     try:
                         payload, direct = preview.publish(plan)
                     except Exception:

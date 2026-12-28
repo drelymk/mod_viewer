@@ -62,7 +62,7 @@
 - Mod Folder browsing lists immediate children deterministically and skips
   symlink escapes. Navigation never loads/validates mods, discovers INIs or shows
   root Edit/Delete on ordinary children.
-- Read-only package mods come from authorized directories or private staging of authorized archives. The helper receives Python-validated absolute container paths, the build lives in an app-owned cache and the original's Asset Folder is chosen from the registry, never by the browser. Nothing is written to the mod, game or Asset folders.
+- Read-only package mods come from authorized directories or private staging of authorized archives. The helper receives Python-validated absolute container paths, the build lives in an app-owned cache and the original's Asset Folder is chosen from the registry, never by the browser. Reauthorize the original directory for manual package texture metadata. Never write to containers, archive staging, game resources or Asset folders.
 - ZIP, 7z and RAR mods are virtual, read-only `ModSource`s: normalize member
   paths, reject traversal and case-ambiguous members, keep resource lookup inside
   the archive. 7z/RAR readers retain a private extraction for lazy size-checked reads.

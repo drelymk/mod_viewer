@@ -447,7 +447,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
     private object Search(JObject request)
     {
         var kind = (string?)request["type"];
-        if (kind is not ("StaticMesh" or "SkeletalMesh" or "AnimSequence" or "AnimMontage" or "AnimBlueprintGeneratedClass")) throw new InvalidDataException();
+        if (kind is not ("Texture2D" or "StaticMesh" or "SkeletalMesh" or "AnimSequence" or "AnimMontage" or "AnimBlueprintGeneratedClass")) throw new InvalidDataException();
         var prefix = (string?)request["under"] == "Client/Content" && layout.ArchiveSubset is not null
             ? Contract.VirtualPrefix : Contract.Package((string?)request["under"]) + "/";
         var recursive = (bool?)request["recursive"] ?? true;
@@ -514,7 +514,15 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         return new
         {
             rootFiles = new[] { target },
-            texture = new { width = mip.SizeX, height = mip.SizeY, format = texture.Format.ToString(), srgb = texture.SRGB }
+            texture = new
+            {
+                width = mip.SizeX,
+                height = mip.SizeY,
+                format = texture.Format.ToString(),
+                srgb = texture.SRGB,
+                compression = texture.CompressionSettings.ToString(),
+                group = texture.LODGroup.ToString()
+            }
         };
     }
 

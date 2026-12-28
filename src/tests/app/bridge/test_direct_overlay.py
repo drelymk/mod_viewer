@@ -1,5 +1,6 @@
 """Exercise both model builders through the same profile slot and authorized package route."""
 
+import json
 import struct
 import threading
 from zipfile import ZipFile
@@ -45,7 +46,7 @@ def package(tmp_path, monkeypatch):
     rows[MESH][0]["Properties"] = {"Skeleton": {"ObjectPath": CHARACTER + "/Skeleton.Skeleton"}}
 
     class Client(FakeClient):
-        def preview_mesh(self, package):
+        def preview_mesh(self, package, *, materials=()):
             if package == CHARACTER + "/Unreadable":
                 raise ValueError("Invalid preview")
             assert package == MESH
@@ -142,6 +143,9 @@ def test_direct_geometry_texture_rig_then_cached_reopen(package, has_empty_libra
     final = preview.status(status["session"], status["revision"])
     assert any(w["code"] == "animation_error" for w in final["warnings"]) == has_empty_library
     assert final["done"] and len(final["textures"]) == 1 and len(final["bindings"]) == 3
+    section = next(iter(payload["meshes"]))
+    assert final["automatic"][section] == {"diffuse": final["bindings"][section]}
+    assert preview.save_texture(status["session"], section, "diffuse", None)["saved"]
     assert set(final["skinned"]) == set(payload["meshes"])
     skin = preview._asset_preview.get_skinning_preview(final["rig_session"])
     assert len(skin["game_rigs"]) == 1
@@ -151,6 +155,7 @@ def test_direct_geometry_texture_rig_then_cached_reopen(package, has_empty_libra
     previous = preview._direct.publication
     cached = preview.load_if_package(folder)
     assert len(opened) == 1
+    assert cached["metadata"]["package_mod"]["direct"]["selections"] == {section: {"diffuse": None}}
     assert cached["geometry"]["url"] != payload["geometry"]["url"]
     assert cached["textures"] != final["textures"] and len(cached["textures"]) == 1
     assert cached["metadata"]["asset"]["rig_session"] != final["rig_session"]
@@ -164,6 +169,44 @@ def test_direct_geometry_texture_rig_then_cached_reopen(package, has_empty_libra
     monkeypatch.setattr(game_folders, "load_mappings", lambda _: None)
     assert ".usmap" in preview.load_if_package(folder)["error"]
     assert len(opened) == 2
+
+
+def _link_asset(tmp_path, monkeypatch, **source):
+    from tests.app.assets.test_nte_assets import _build
+    from app.assets.textures import asset_texture_key
+
+    _, asset, _, _, _ = _build(tmp_path, monkeypatch)
+    metadata = next(asset.glob("*/Metadata.json"))
+    original = next(asset.rglob("*.dds"))
+    if source:
+        document = json.loads(metadata.read_text(encoding="utf-8"))
+        document["source"].update(source)
+        metadata.write_text(json.dumps(document), encoding="utf-8")
+    record = {"path": asset.name, "geometry": [{"hash": metadata.parent.name,
+                                               "metadata": metadata.relative_to(tmp_path).as_posix()}]}
+    catalog = {"assets": [record]}
+    monkeypatch.setattr(extraction_source, "_asset_folders", lambda _: [(str(tmp_path), catalog)])
+    monkeypatch.setattr(extraction_source.asset_index, "load_index", lambda *_: catalog)
+    return asset.name, metadata, asset_texture_key(tmp_path, original)
+
+
+def test_linked_package_keeps_original_dds_as_a_mod_local_alternative(package, tmp_path, monkeypatch):
+    preview, folder, _, gate = package
+    asset, metadata, key = _link_asset(tmp_path, monkeypatch)
+    before = metadata.read_bytes()
+    gate.set()
+    payload = preview.load_if_package(folder)
+    info = payload["metadata"]["package_mod"]
+    assert info["characters"][0]["linked_asset"] == asset
+    direct = info["direct"]
+    section = next(iter(payload["meshes"]))
+    default = direct["bindings"][section]
+    assert set(direct["candidates"]) == set(payload["textures"]) == {key, default}
+    assert direct["automatic"][section] == {"diffuse": default}
+    assert preview.save_texture(direct["session"], section, "diffuse", key)["saved"]
+    reopened = preview.load_if_package(folder)["metadata"]["package_mod"]["direct"]
+    assert reopened["selections"] == {section: {"diffuse": key}}
+    assert metadata.read_bytes() == before
 
 
 def test_cancel_before_texture_completion_never_admits_cache_or_updates_replacement(package):
@@ -253,6 +296,10 @@ def test_standalone_preview_uses_only_discovered_mesh_choices(tmp_path, monkeypa
             assert len(files) == 1 and files[0].endswith(".pak" if kind.startswith("pak") else ".utoc")
             self.work = work
 
+        def search(self, query, kind, under):
+            assert kind == "Texture2D"
+            return []
+
         def discover(self, candidate):
             probes.append(candidate)
             if candidate != engine:
@@ -312,6 +359,7 @@ def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monk
     monkeypatch.setattr(extraction_source.asset_folders, "load_registry", lambda: [])
     monkeypatch.setattr(archive_runtime.PackageView, "signature", lambda *_: {})
     rows, materials, texture = _rows()
+    asset, _, asset_key = _link_asset(tmp_path, monkeypatch, game=profile.asset.extraction, character=name, mesh=mesh)
     reads = []
     rule = spec.translucent_gradient
     for index, material in enumerate(materials):
@@ -339,7 +387,7 @@ def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monk
         def __init__(self, root_path, files, work, cancel):
             assert root_path == folder
             self.files = files
-            super().__init__(work, rows, {}, {root: [mesh]})
+            super().__init__(work, rows, {}, {root: [mesh], "Client/Content": [texture, normal]})
 
         def texture(self, package, destination, *, reference):
             reads.append((package, reference))
@@ -354,7 +402,7 @@ def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monk
             assert options == dict(files=(str(toc),), engine=spec.engine, mappings=None,
                                    readContainerSoftReferences=spec.read_container_soft_references)
 
-        def preview_mesh(self, package):
+        def preview_mesh(self, package, *, materials=()):
             assert package == mesh
             return dict(_mesh(), bones=[dict(name=f"Bone{i}", parent=i - 1, translation=[0., 0., 0.],
                                               rotation=[0., 0., 0., 1.], scale=[1., 1., 1.]) for i in range(4)])
@@ -380,7 +428,158 @@ def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monk
         pixels = {keys[0].rsplit("::", 1)[1]: data[-8:] for _, data, keys, role in scene.textures if role == "diffuse"}
         normals = [row.get("normal_map_key") for row in result["meshes"].values()]
         assert normals[0].startswith("normal_map::") and normals[0] == normals[1] and normals[2] is None
+        direct = info["direct"]
+        assert info["characters"][0]["linked_asset"] == asset
+        assert asset_key in direct["candidates"]
+        assert set(direct["candidates"]) == set(direct["textures"])
+        sections = list(result["meshes"])
+        assert direct["automatic"][sections[0]] == {"diffuse": direct["bindings"][sections[0]], "normal_map": normals[0]}
+        assert preview.save_texture(direct["session"], sections[0], "normal_map", None)["saved"]
+        alternate = direct["bindings"][sections[1]]
+        assert preview.save_texture(direct["session"], sections[0], "diffuse", alternate)["saved"]
+        assert "error" in preview.save_texture(direct["session"], sections[0], "normal_map", alternate)
         assert pixels == {"0": bytes([255] * 8), "1": bytes([254] * 8),
                           "2": bytes([255, 0, 0, 255, 0, 0, 255, 0])}
     finally:
         preview.clear_loaded_model()
+
+
+def test_package_texture_candidates_are_local_to_the_section_and_session(tmp_path, monkeypatch):
+    from app.mods.package_modules import standalone
+    from app.settings import config
+
+    folder = tmp_path / "bundle"
+    folder.mkdir()
+    (folder / "sample.pak").write_bytes(b"fixture")
+    monkeypatch.setattr(config.paths, "config_path", lambda: tmp_path / "config.json")
+    root = "Client/Content/Items/"
+    color = "diffuse::" + root + "Surface_BC.dds"
+    normal = "normal_map::" + root + "Surface_N_02.dds"
+
+    class Client:
+        def __init__(self, root, files, work, cancel):
+            self.work = work
+
+        def discover(self, engine):
+            return [root + "Shape"]
+
+        def preview_mesh(self, package):
+            return dict(_mesh(), static=True)
+
+        def export(self, *args):
+            raise ValueError("Missing materials")
+
+        def search(self, query, kind, under):
+            assert (query, kind, under) == ("", "Texture2D", "Client/Content")
+            return [root + name for name in ("Surface_BC", "Surface_N_02", "Broken")]
+
+        def texture(self, package, folder):
+            if package.endswith("/Broken"):
+                raise ValueError("Ambiguous export")
+            file = self.work / "mip"
+            file.write_bytes(bytes(16))
+            linear = package.endswith("_02")
+            return file, dict(width=4, height=4, format="PF_BC5" if linear else "PF_BC7", srgb=not linear)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(standalone, "Client", Client)
+    access = _Access()
+    preview = PackageModPreview(access, AssetPreview(access))
+    try:
+        def load():
+            payload = preview.load_if_package(str(folder))
+            return next(iter(payload["meshes"])), payload["metadata"]["package_mod"]["direct"]
+
+        section, status = load()
+        session = status["session"]
+        assert status["candidates"] == {color: "color", normal: "normal"}
+        assert not status["bindings"] and not status["normal_bindings"]
+        assert any(w["code"] == "texture_error" for w in status["warnings"])
+        assert "error" in preview.save_texture(session, section, "diffuse", normal)
+        assert "error" in preview.save_texture(session, section, "diffuse", "diffuse::outside.dds")
+        assert "error" in preview.save_texture(session, "unknown", "diffuse", color)
+        assert not (tmp_path / "config.json").exists()
+        from app.mods import metadata
+        sidecar = folder / metadata.METADATA_NAME
+        assert not sidecar.exists()
+        metadata.save_mesh_names(str(folder), {"mesh": "Label"})
+        with monkeypatch.context() as patch:
+            patch.setattr(preview._direct, "authorize", lambda path: str(tmp_path))
+            assert "error" in preview.save_texture(session, section, "diffuse", color)
+        assert preview.save_texture(session, section, "diffuse", color)["saved"]
+        assert preview.save_texture(session, section, "normal_map", normal)["saved"]
+        assert not (tmp_path / "config.json").exists()
+        data = metadata.load(folder)
+        assert data["mesh_names"] == {"mesh": "Label"}
+        assert list(data["package_textures"].values()) == [{"diffuse": color, "normal_map": normal}]
+        preview.clear_loaded_model()
+        folder = folder.rename(tmp_path / "moved")
+        _, reopened = load()
+        assert reopened["selections"] == {section: {"diffuse": color, "normal_map": normal}}
+        assert "error" in preview.save_texture(session, section, "diffuse", None)
+        assert preview.save_texture(reopened["session"], section, "diffuse", None)["saved"]
+        assert load()[1]["selections"] == {section: {"normal_map": normal}}
+        archive = tmp_path / "sample.zip"
+        with ZipFile(archive, "w") as bundle:
+            bundle.writestr("sample.pak", b"fixture")
+        folder = archive
+        _, staged = load()
+        assert not staged["persistent_choices"]
+        assert preview.save_texture(staged["session"], section, "diffuse", color) == {
+            "saved": True, "persistent": False}
+        assert not load()[1]["selections"]
+        assert not (tmp_path / metadata.METADATA_NAME).exists()
+        assert not (tmp_path / "config.json").exists()
+    finally:
+        preview.clear_loaded_model()
+
+
+@pytest.mark.parametrize("stem, compression, expected", [
+    ("Surface_Albedo", "TC_Default", "color"),
+    ("Surface_BaseColor_02", "TC_Default", "color"),
+    ("Surface_D", "TC_Masks", "mask"),
+    ("Surface_ORM", "TC_Default", "mask"),
+    ("Surface_ID", "TC_Default", "mask"),
+    ("SurfaceNormalMap", "TC_Default", "normal"),
+    ("Surface_N01", "TC_Default", "normal"),
+    ("Surface_Albedo_4K", "TC_Default", "color"),
+    ("Surface_NRM", "TC_Default", "normal"),
+    ("Surface_D", "TC_Normalmap", "normal"),
+    ("Surface", "TC_Default", "srgb"),
+])
+def test_package_role_hints(stem, compression, expected):
+    from app.assets.game_extract.package_candidates import hint
+
+    assert hint(stem, dict(format="PF_BC7", srgb=True, compression=compression)) == expected
+
+
+def test_package_selection_can_suppress_or_restore_automatic_defaults(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app.bridge.package_choices import PackageChoices
+    from app.settings import config
+
+    monkeypatch.setattr(config.paths, "config_path", lambda: tmp_path / "config.json")
+    default = "diffuse::A.dds"
+    normal = "normal_map::N.dds"
+    scene = SimpleNamespace(character=SimpleNamespace(id="item"), geometry=b"geometry",
+                            meshes={"section": {"package_material": "Slot"}},
+                            automatic={"section": {"diffuse": default, "normal_map": normal}})
+    items = {default: "color", "diffuse::B.dds": "color", normal: "normal"}
+    bound = "normal_map::bound.dds"
+
+    def reopen():
+        choices = PackageChoices(tmp_path, scene, items, {"normal_map": {"section": bound}})
+        choices.restore()
+        return choices
+
+    choices = reopen()
+    assert choices.automatic == {"section": {"diffuse": default, "normal_map": bound}}
+    assert not choices.saved
+    choices.save("section", "diffuse", None)
+    assert reopen().saved == {"section": {"diffuse": None}}
+    choices.save("section", "diffuse", "diffuse::B.dds")
+    assert reopen().saved == {"section": {"diffuse": "diffuse::B.dds"}}
+    choices.save("section", "diffuse", default)
+    assert not reopen().saved

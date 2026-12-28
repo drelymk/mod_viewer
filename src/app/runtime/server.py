@@ -17,6 +17,7 @@ the vendored WebGPU and TSL entry points.
 
 import functools
 import http.server
+import mmap
 import os
 import secrets
 import socketserver
@@ -66,7 +67,7 @@ class TextureSource:
     role: str = "diffuse"
     suffix: str = ".png"
     native_dds: bool = False
-    data: bytes | None = None
+    data: bytes | mmap.mmap | None = None
     logical_path: str | None = None
     mod_source: object | None = None
     source_ref: object | None = None
@@ -167,7 +168,8 @@ class TexturePublication:
 
     def register_dds_bytes(self, logical_path, data, role="diffuse"):
         """Register one validated, immutable mip owned by a package preview."""
-        if not isinstance(data, bytes) or not native_dds_info_from_header(
+        immutable = isinstance(data, bytes) or (isinstance(data, mmap.mmap) and memoryview(data).readonly)
+        if not immutable or not native_dds_info_from_header(
                 data[:148], len(data), MAX_MODEL_DDS_SIZE, source_name=logical_path):
             return None
         role = normalize_texture_role(role)

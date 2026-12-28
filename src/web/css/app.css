@@ -1436,6 +1436,11 @@ button:focus-visible, input:focus-visible, select:focus-visible,
 .inspector-texture-option:hover, .inspector-texture-option.selected {
   color: var(--accent-soft); border-color: var(--accent-soft); background: var(--surface-active);
 }
+.package-choices .inspector-texture-list { max-height: 220px; overflow-y: auto; }
+.package-choices .inspector-texture-option { display: flex; align-items: center; gap: 6px; flex: none; }
+.package-choices canvas { width: 40px; height: 40px; object-fit: contain; }
+.package-choices span { white-space: normal; overflow-wrap: anywhere; }
+.package-choices .inspector-muted { overflow-wrap: anywhere; }
 .inspector-color-section { gap: 8px; }
 .inspector-color-control {
   display: grid; grid-template-columns: 76px minmax(0, 1fr) 44px;

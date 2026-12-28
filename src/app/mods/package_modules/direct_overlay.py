@@ -2,6 +2,7 @@
 
 from collections import OrderedDict
 from dataclasses import dataclass, fields, is_dataclass, replace
+import mmap
 from pathlib import Path
 import sys
 import tempfile
@@ -27,6 +28,8 @@ class Scene:
     profiles: dict
     textures: tuple = ()
     textures_complete: bool = False
+    candidates: tuple = ()
+    automatic: dict | None = None
     rig: dict | None = None
     warnings: tuple = ()
     revision: int = 1
@@ -39,6 +42,8 @@ def _size(value, seen):
         return 0
     seen.add(id(value))
     size = sys.getsizeof(value)
+    if isinstance(value, mmap.mmap):
+        return size + len(value)
     if isinstance(value, dict):
         size += sum(_size(k, seen) + _size(v, seen) for k, v in value.items())
     elif isinstance(value, (list, tuple, set, frozenset)):
@@ -130,6 +135,9 @@ class DirectJob:
 
     def rig(self, data):
         self._update(rig=data)
+
+    def candidates(self, items, automatic):
+        self._update(candidates=items, automatic=automatic)
 
     def textures_complete(self):
         self._update(textures_complete=True)
