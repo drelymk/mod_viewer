@@ -12,6 +12,22 @@ import { setWeightRigAssetContext, refreshPackageRig } from '../weight-rig/weigh
 
 let session = null;
 
+function offerCandidates(entry, key, status) {
+  if (!entry.package_material || entry.packageChoices || !Object.keys(status.candidates || {}).length) return false;
+  const automatic = status.automatic?.[key] || {};
+  const selected = { ...automatic, ...status.selections?.[key] };
+  entry.packageChoices = {
+    session: status.session,
+    items: status.candidates,
+    persistent: status.persistent_choices !== false,
+    automatic,
+  };
+  entry.tex_key = selected.diffuse ?? null;
+  entry.normal_map_key = selected.normal_map ?? null;
+  entry.texture_pending = !!entry.tex_key;
+  return true;
+}
+
 export function cancelPackagePreview(id) {
   if (session === id) {
     session = null;
@@ -42,6 +58,7 @@ export function preparePackagePreview(payload) {
   // The panel and live mesh keep the same array for the entire preview.
   for (const [key, entry] of Object.entries(payload.meshes)) {
     if (entry.tex_key) entry.texture_pending = true;
+    offerCandidates(entry, key, direct);
     if (!entry.texture_pool_id) {
       entry.texture_pool_id = key;
       payload.texture_pools[key] = [];
@@ -70,10 +87,13 @@ function applyTextures(status) {
   const changed = [];
   for (const mesh of activeMeshes) {
     const data = mesh.userData;
-    const key = status.bindings[data.semanticKey];
+    // Once the complete inventory is installed, subsequent rig snapshots repeat the
+    // original bindings. Keep the live per-section choices, including explicit clears.
+    const installed = data.assetEntry.packageChoices;
+    const key = installed ? data.defaultTexKey : status.bindings[data.semanticKey];
     let mapChanged = false;
     for (const [bindings, slot, field] of [
-      [status.normal_bindings, 'defaultNormalMapKey', 'normal_map_key'],
+      [installed ? null : status.normal_bindings, 'defaultNormalMapKey', 'normal_map_key'],
       [status.material_bindings, 'defaultMaterialMapKey', 'material_map_key'],
       [status.emission_bindings, 'defaultEmissionMapKey', 'emission_map_key'],
     ]) {
@@ -92,7 +112,12 @@ function applyTextures(status) {
       data.defaultTexKey = key;
       data.assetEntry.tex_key = key;
     }
-    const missingDiffuse = status.textures_complete && !key && data.pendingAlpha;
+    if (offerCandidates(data.assetEntry, data.semanticKey, status)) {
+      data.defaultTexKey = data.assetEntry.tex_key;
+      data.defaultNormalMapKey = data.assetEntry.normal_map_key || null;
+      mapChanged = true;
+    }
+    const missingDiffuse = status.textures_complete && !data.defaultTexKey && data.pendingAlpha;
     if (missingDiffuse) {
       data.pendingAlpha = false;
       mesh.geometry.setDrawRange(0, Infinity);

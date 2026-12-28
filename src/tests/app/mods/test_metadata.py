@@ -402,3 +402,26 @@ def test_metadata_hydration_requires_canonical_payload_identity(tmp_path, kind, 
             metadata.hydrate_textures(str(tmp_path), payload, data)
         else:
             getattr(metadata, f"hydrate_{kind}")(payload, data)
+
+
+@pytest.mark.parametrize("content", ["{", "[]", '{"package_textures":[]}', '{"package_textures":{"part":42}}'])
+def test_package_texture_save_preserves_invalid_metadata(tmp_path, content):
+    from app.mods import metadata_storage
+
+    path = tmp_path / metadata.METADATA_NAME
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError):
+        metadata_storage.save_package_texture(tmp_path, "part", "diffuse", "diffuse::Color.dds", reset=False)
+    assert path.read_text(encoding="utf-8") == content
+
+
+def test_package_texture_write_uses_private_temp_and_preserves_other_roles(tmp_path):
+    from app.mods import metadata_storage
+
+    existing = tmp_path / (metadata.METADATA_NAME + ".tmp")
+    existing.write_bytes(b"untouched")
+    metadata_storage.save_package_texture(tmp_path, "part", "normal_map", None, reset=False)
+    metadata_storage.save_package_texture(tmp_path, "part", "diffuse", "diffuse::Color.dds", reset=False)
+    metadata_storage.save_package_texture(tmp_path, "part", "diffuse", None, reset=True)
+    assert metadata_storage.package_textures(tmp_path) == {"part": {"normal_map": None}}
+    assert existing.read_bytes() == b"untouched"

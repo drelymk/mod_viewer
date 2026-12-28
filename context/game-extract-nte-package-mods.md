@@ -2,8 +2,8 @@
 
 Shared NTE rules are in [game-extract-nte.md](game-extract-nte.md). A package mod is a folder of IoStore containers
 (`<name>.pak` stub + `.utoc` + `.ucas`) that replace packages of the game's own archives; `<name>.pak.disabled` means the
-game's mod manager switched it off. The viewer only reads them: nothing is written to the mod folder, the game folder or any
-Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mod`; the pipeline
+game's mod manager switched it off. Keep containers, game resources and Asset Folders read-only. Explicit texture choices may
+write viewer metadata in the selected mod directory. Profile data is `asset.package_mods` plus `modules.load_package_mod`; the pipeline
 (`package_index` -> `asset_link` -> `model_build`, defaults `none`) is in `app.mods.package_modules`, orchestrated by
 `bridge/package_mod_preview.py`, and the container reader is GUI-free `core.package_mods`.
 
@@ -95,6 +95,23 @@ Asset Folder. Profile data is `asset.package_mods` plus `modules.load_package_mo
   per material after geometry publication, sharing the source mip.
   Publish confirmed normal maps separately in `normal_bindings` under the normal_map role.
   A late normal must preserve the diffuse choice and never enter its texture pool.
+- All direct sections with UVs share the package picker. Reuse published diffuse and normal DDS keys
+  and URLs, including linked Asset components, then offer unbound mod textures and replaced Asset DDS
+  within the read and output limits. The candidate RAM budget chooses storage only. Spill excess DDS
+  to temporary read-only mappings and count their full size against the scene cache. Preserve canonical
+  Asset keys and distinct export and bake identities.
+  Material and emission maps stay separate. Proven bindings are the defaults. Later rig updates must
+  leave manual selections and clears intact.
+  Keep bounded, unambiguous DDS candidates separate from bindings. Compression settings, texture group,
+  format, sRGB and filenames suggest roles only. For complete inventories, offer reversible automatic
+  defaults using compatible slot names and absolute or relative detail concentration in non-tiled UVs.
+  A character-level match requires part evidence and a unique same-size diffuse/normal atlas pair.
+  Share with smooth sibling sections only for distinct footprints with local contrast on both maps.
+  Sample bounded blocks on the worker. Explicit choices including None override these defaults.
+  Offer linear BC5 normals separately. Remember explicit
+  choices in the mod's .mod_viewer.json under package_textures per character, geometry and section,
+  independent of the folder path. Archive choices last only for the current preview. Revalidate against the active
+  publication on restore and save. Never persist URLs or mutate cached scenes.
 - Publish the geometry blob once. The UI opts in to cumulative session/revision snapshots for
   lazy in-memory DDS bindings, skinning and then physics and clips. Synchronous clients wait
   for the same job. Reject stale updates even for a reload of the same folder and character.

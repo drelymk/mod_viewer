@@ -467,6 +467,10 @@ export default {
   'inspector.automatic': 'Автоматически',
   'inspector.none': 'Нет',
   'inspector.available': 'Доступно: {count}',
+  'inspector.packageHints': '{name} · Назначение предположительное. Выбор сохраняется в папке мода.',
+  'inspector.packageSession':
+    '{name} · Назначение предположительное. Выбор действует только при текущем просмотре архива.',
+  'inspector.packageMask': 'Маска',
   'inspector.noneDiscovered': 'Текстуры не найдены',
   'inspector.saveTexture': 'Сохранить в текстуру…',
   'inspector.adjustBeforeSave': 'Перед сохранением измените цвет меша.',

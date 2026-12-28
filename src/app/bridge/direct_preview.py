@@ -3,13 +3,19 @@
 from copy import deepcopy
 import uuid
 
+from app.assets.textures import is_asset_texture_key
 from app.runtime import server
+from core.textures import split_texture_key
+from .package_choices import PackageChoices
 
 
 class DirectPreview:
     """Owned by PackageModPreview. All calls are serialized by its generation lock."""
 
-    def __init__(self, asset_preview, generation, job, warnings):
+    def __init__(self, asset_preview, generation, job, warnings, path, authorize):
+        self.authorize = authorize
+        self.path = path
+        self.choices = None
         self.session = uuid.uuid4().hex
         self.job = job
         self.asset_preview = asset_preview
@@ -26,27 +32,49 @@ class DirectPreview:
         self._maps = {role: {} for role in ("normal_map", "material_map", "emission_map")}
         self._loaded = 0
 
+    def check_folder(self):
+        if self.path is not None and self.authorize(self.path) != self.path:
+            raise PermissionError("The selected mod folder changed.")
+
     def close(self):
         self.job.cancel.set()
         server.release_texture_publication(self.publication)
         if self.geometry_url:
             server.release_geometry(self.geometry_url)
 
+    def _publish_texture(self, path, data, role):
+        # Asset keys already include the role and extension. Unreal paths identify packages.
+        logical = split_texture_key(path)[1] if is_asset_texture_key(path) else path + ".dds"
+        key = role + "::" + logical
+        if key not in self._textures:
+            url = self.publication.register_dds_bytes(logical, data, role)
+            if not url:
+                self.warnings.append({"code": "texture_error", "message": "Unsupported DDS texture."})
+                return None
+            self._textures[key] = url
+        return key
+
     def status(self, revision, scene=None):
         scene = scene or self.job.snapshot()
         if revision == scene.revision == self._revision:
             return {"unchanged": True}
         for path, data, keys, role in scene.textures[self._loaded:]:
-            logical = path + ".dds"
-            url = self.publication.register_dds_bytes(logical, data)
-            if url:
-                key = role + "::" + logical
-                self._textures[key] = url
+            if key := self._publish_texture(path, data, role):
                 bindings = self._bindings if role == "diffuse" else self._maps[role]
                 bindings.update(dict.fromkeys(keys, key))
-            else:
-                self.warnings.append({"code": "texture_error", "message": "Unsupported DDS texture."})
             self._loaded += 1
+        if scene.textures_complete and self.choices is None and (scene.candidates or self._bindings or self._maps["normal_map"]):
+            bindings = {"diffuse": self._bindings, "normal_map": self._maps["normal_map"]}
+            items = {}
+            for path, data, role, hint in scene.candidates:
+                if key := self._publish_texture(path, data, role):
+                    items[key] = hint
+            self.choices = PackageChoices(self.path, scene, items, bindings)
+            try:
+                self.check_folder()
+                self.choices.restore()
+            except (ValueError, OSError):
+                self.warnings.append({"code": "texture_error", "message": "Could not restore package textures."})
         if scene.rig is not None and self._rig is not scene.rig:
             self._rig_token, self._skinned = self.asset_preview.install_direct_rig(self.generation, scene.rig)
             self._rig = scene.rig
@@ -55,6 +83,10 @@ class DirectPreview:
         return dict(session=self.session, revision=scene.revision, done=scene.done,
                     rig_complete=scene.done, textures_complete=scene.textures_complete or scene.done,
                     rig_session=self._rig_token, skinned=self._skinned,
+                    persistent_choices=self.path is not None,
+                    candidates=self.choices.items if self.choices else {},
+                    automatic=self.choices.automatic if self.choices else {},
+                    selections=deepcopy(self.choices.saved) if self.choices else {},
                     bindings=dict(self._bindings), textures=dict(self._textures),
                     normal_bindings=dict(self._maps["normal_map"]), material_bindings=dict(self._maps["material_map"]),
                     emission_bindings=dict(self._maps["emission_map"]),

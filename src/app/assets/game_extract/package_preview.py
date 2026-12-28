@@ -127,7 +127,7 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
             ordinal = ordinals[first]
             cutoff = state.reader.facts(material)["clip"] if blend == "masked" else None
             base = preview_texture(state, material, base, blend)
-            part = None
+            part = name = slot_name = None
             if not base:
                 slot = sections.get(first, {}).get("MaterialIndex")
                 imports = mesh.get("material_imports", ())
@@ -136,6 +136,7 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
                     # A mod may leave a slot's material empty; the Asset's component of that material name is the
                     # same game material the slot is named after.
                     label = (slots[slot] or {}).get("MaterialSlotName")
+                    slot_name = label if isinstance(label, str) else None
                     named = [key for key in candidates if key == label or key.rsplit("/", 1)[-1] == label]
                     name = named[0] if isinstance(label, str) and len(named) == 1 else None
                 if not material and name and original.fully_masked(package, name, candidates, replacements):
@@ -147,6 +148,8 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
             label = f"{mesh['name']} Component{ordinal + 1:03d} {material.rsplit('/', 1)[-1]}"
             refs, vertices = _pack_section(blob, mesh, package, first, count, reverse)
             add_section(key, package, label, ordinal, first, count, refs, (base, blend, opacity, cutoff))
+            if mesh["uv"]:
+                entries[key]["package_material"] = material or name or slot_name or package
             if mesh["uv"] and state.normal_parameter:
                 try:
                     source = state.normal_key(material)
@@ -184,6 +187,7 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
             if part.uvs and (normal := original.normal(part, state, replacements)):
                 textures.setdefault(normal, []).append(key)
             if part.uvs:
+                entries[key]["package_material"] = (part.unreal or {}).get("material") or part.label or package
                 for binding in original.surfaces(part, state, replacements):
                     textures.setdefault(binding, []).append(key)
             missing.append((key, package, part))
@@ -216,12 +220,13 @@ def publish(state, plan, chosen, choices, packages, job, *, standalone=False):
         job.warning("mesh_error", f"Could not read mesh {package}. The preview is incomplete.{hint}")
     for package in dict.fromkeys(warning["texture"] for warning in state.texture_warnings):
         job.warning("texture_error", f"Could not resolve the base color for {package}.")
+    published = set()
     for binding in sorted(textures, key=lambda item: (item.package, item.reference) not in state.textures):
         check_cancelled(job.cancel)
         package, reference, role = binding.package, binding.reference, binding.role
         logical = package
         try:
-            if reference or binding.gradient_material or role != "diffuse":
+            if reference or binding.gradient_material:
                 # Distinct exports and material-specific bakes need distinct in-memory DDS URLs.
                 logical += "." + hashlib.sha256(repr(binding).encode()).hexdigest()
             if binding.gradient_material:
@@ -245,7 +250,12 @@ def publish(state, plan, chosen, choices, packages, job, *, standalone=False):
             job.warning("texture_error", f"Could not load {role} {package}.")
             continue
         job.texture(logical, data, textures[binding], role)
+        if not binding.gradient_material:
+            published.add(package.casefold())
     state.textures.clear()
+    if any("package_material" in entry for entry in entries.values()):
+        from .package_candidates import discover
+        job.candidates(*discover(state, job, geometry, entries, published, original))
     job.textures_complete()
     from . import package_rig
     job.rig(package_rig.build(state.client, meshes, plan.original_roots(chosen), job.cancel, on_manual=job.rig,

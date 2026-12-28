@@ -15,6 +15,7 @@ import { getLoosePartSource } from '../mesh/loose-parts.js';
 import { assetDetailLabel, assetMatchLabel, assetSummaryLabel } from './asset-diagnostics.js';
 import { textureDisplayLabel } from '../textures/texture-key.js';
 import { meshUnderlyingVisible } from '../mesh/mesh-state.js';
+import { buildPackageChoices } from './package-choices.js';
 import { createUVView } from './uv-view.js';
 
 const meshRecords = new WeakMap();
@@ -270,6 +271,11 @@ function buildTextureControls(content, record, mesh) {
   title.className = 'inspector-section-title';
   title.textContent = t('inspector.texture');
   section.appendChild(title);
+  if (mesh.userData.assetEntry?.packageChoices) {
+    buildPackageChoices(section, mesh);
+    content.appendChild(section);
+    return;
+  }
   const pool = component?.texturePool || [];
   const override = component?.getTextureOverride?.(mesh) || {
     value: undefined,
@@ -318,6 +324,7 @@ function buildTextureControls(content, record, mesh) {
 
 function updateTextureControlState(content, mesh, component) {
   const pool = component?.texturePool || [];
+  if (mesh.userData.assetEntry?.packageChoices) return;
   const override = component?.getTextureOverride?.(mesh);
   if (!override) return;
   const automatic = content.querySelector('.inspector-texture-option[data-texture-choice="automatic"]');
@@ -698,6 +705,10 @@ function updateInspectorState() {
     const visibility = content.querySelector('.inspector-visibility-btn');
     if (visibility) updateVisibilityButton(visibility, current.mesh);
     const source = semanticMesh(current.mesh);
+    if (source.userData.assetEntry?.packageChoices && !content.querySelector('.package-choices')) {
+      buildMesh(current.mesh, current.record);
+      return;
+    }
     updateTextureControlState(content, source, current.record.component);
     if (!updateColorControlState(content, source)) {
       buildMesh(current.mesh, current.record);

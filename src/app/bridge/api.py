@@ -427,6 +427,9 @@ class ModViewerAPI:
     def get_package_preview(self, session, revision):
         return self._package_mods.status(session, revision)
 
+    def save_package_texture(self, session, section, role, key):
+        return self._package_mods.save_texture(session, section, role, key)
+
     def cancel_package_preview(self, session):
         return isinstance(session, str) and self._package_mods.clear_loaded_model(session)
 

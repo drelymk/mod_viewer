@@ -93,6 +93,7 @@ EXPECTED_API_METHODS = {
     "load_mod",
     "load_package_mod_character",
     "get_package_preview",
+    "save_package_texture",
     "cancel_package_preview",
     "import_mod",
     "open_mod_folder",
