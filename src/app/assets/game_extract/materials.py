@@ -10,6 +10,7 @@ import hashlib
 import re
 
 from core.games.archive_extraction import unique_parameters
+from app.assets import shader_evidence
 
 from . import unreal_materials
 from .runtime import ExtractionCancelled
@@ -102,20 +103,62 @@ class MaterialReader:
     *rows* is ``rows(package, folder)`` returning a package's exported rows; *opacity_scalar* names the
     game's opacity scalar parameter."""
 
-    def __init__(self, rows, work, opacity_scalar, switch=None, *, inherit=False):
+    def __init__(self, rows, work, opacity_scalar, switch=None, *, inherit=False, shader_parameters=None,
+                 inherit_textures=False):
+        self._shader_parameters = shader_parameters
+        self._inherit_textures = inherit_textures
+        self._linked = {}
         self._rows, self._work, self._opacity_scalar, self._switch = rows, work, opacity_scalar, switch
         self._inherit = inherit
         self._instances = {}
         self._cache = {}
 
-    def _instance(self, package):
-        from .pipeline import package_name
+    def snapshot(self):
+        """One local row per package. Keep null overrides and shader permutations distinct."""
+        result = {}
+        for path, (row, values) in self._instances.items():
+            mask, defaults = values.get("shader", (None, {}))
+            item = dict(row, mask=mask, defaults=defaults)
+            if "compiled" in values:
+                item["compiled"] = values["compiled"]
+            result[path] = item
+        return dict(version=1, packages=result)
 
+    def link(self, snapshot, replacements):
+        if not isinstance(snapshot, dict) or snapshot.get("version") != 1:
+            return
+        packages = snapshot.get("packages")
+        if not isinstance(packages, dict) or len(packages) > 4096:
+            return
+        for path, row in packages.items():
+            if not shader_evidence.valid_unreal_package(path) or path.casefold() in replacements:
+                continue
+            key = path.casefold()
+            self._linked[key] = row if key not in self._linked else None
+
+    def linked(self, package):
+        return self._linked.get(package.casefold()) is not None
+
+    def _instance(self, package):
         if package in self._instances:
             return self._instances[package]
         folder = self._work / "materials" / hashlib.sha256(package.encode("utf-8")).hexdigest()[:12]
-        material = _material(self._rows(package, folder))
+        linked = self._linked.get(package.casefold())
+        material = _material([linked] if linked is not None else self._rows(package, folder))
+        try:
+            result = self._parse_instance(material, package if linked is not None else None)
+        except (TypeError, AttributeError, KeyError, OverflowError) as error:
+            raise ValueError("Invalid material properties.") from error
+        self._instances[package] = result
+        return result
+
+    def _parse_instance(self, material, linked):
+        from .pipeline import package_name
+
         props = properties(material)
+        if linked and any(props.get(k) and not isinstance(props[k], dict)
+                          for k in ("Parent", "BasePropertyOverrides", "StaticParameters")):
+            raise ValueError("Invalid linked material properties.")
         params, references, opacity = {}, {}, None
         for entry in props.get("ScalarParameterValues") or []:
             if isinstance(entry, dict) and (entry.get("ParameterInfo") or {}).get("Name") == self._opacity_scalar:
@@ -138,8 +181,28 @@ class MaterialReader:
                   "TextureParameterValues", "VectorParameterValues", "ScalarParameterValues")
         instance = dict(Type=material["Type"], Properties={key: props[key] for key in fields if key in props})
         result = instance, dict(params=params, references=references, opacity=opacity)
-        self._instances[package] = result
+        if linked:
+            hints = shader_evidence.read(dict(material, chain=[linked]), linked) or {}
+            result[1]["shader"] = hints.get("mask"), hints.get("defaults", {})
+            if "compiled" in material:
+                result[1]["compiled"] = hints.get("compiled", {})
+        elif self._shader_parameters:
+            result[1]["shader"] = shader_evidence.extract(material, self._shader_parameters)
+            if "CompiledTextureParameters" in material:
+                result[1]["compiled"] = shader_evidence.compiled_roles(
+                    material["CompiledTextureParameters"], self._shader_parameters)
         return result
+
+    def cached_shader(self, package):
+        shader = self._cache.get(package, {}).get("shader")
+        if shader:
+            return shader
+        # A mod can ship its own compiled permutation without shipping the parent.
+        # Only the mounted object's own uniforms survive an incomplete chain.
+        local = self._instances.get(package)
+        if local and local[1].get("compiled"):
+            return dict(mask=None, defaults={}, compiled=local[1]["compiled"])
+        return None
 
     def facts(self, package):
         from .pipeline import package_name
@@ -161,7 +224,7 @@ class MaterialReader:
                 clip = unit(settings.get("OpacityMaskClipValue"))
             resolved = blend is not None and (blend != MASKED_BLEND or clip is not None)
             complete = resolved and (switch is not None or not self._switch)
-            if base or (complete and not self._inherit):
+            if base or (complete and not (self._inherit or self._inherit_textures or self._shader_parameters)):
                 break
             parent = package_name((properties(current).get("Parent") or {}).get("ObjectPath"))
             if not parent or parent in chain or depth == limit - 1:
@@ -176,6 +239,8 @@ class MaterialReader:
                 raise
             current = chain[parent][0]
         facts = dict(local, blend=blend or OPAQUE_BLEND, clip=DEFAULT_CLIP if clip is None else clip, switch=switch)
+        if self._shader_parameters:
+            facts["shader"] = shader_evidence.resolve(chain, self._shader_parameters)
         effective = {key: {} for key in ("textures", "floats", "vectors", "switches")}
         seen = {key: set() for key in effective}
         ancestors = []
@@ -187,7 +252,7 @@ class MaterialReader:
                 native = None
             if path == package:
                 facts["native"] = native
-            if not self._inherit or native is None:
+            if not (self._inherit or self._inherit_textures) or native is None:
                 break
             complete_chain = row["Type"] == "Material"
             if native["parent"]:
@@ -204,13 +269,13 @@ class MaterialReader:
                         merged[name] = native[key][name]
                     elif key == "floats":
                         merged[folded] = None
-        if self._inherit:
+        if self._inherit or (self._inherit_textures and facts["native"] is not None):
             textures = {name: ref for name, ref in effective["textures"].items() if ref}
             opacity = parameter_name(effective["floats"], self._opacity_scalar)
             facts.update(effective=effective, ancestors=tuple(ancestors),
                          complete_chain=complete_chain,
                          params={name: ref["package"] for name, ref in textures.items()},
                          references={name: (ref["export_index"], ref["export_name"]) for name, ref in textures.items()},
-                         opacity=unit(effective["floats"].get(opacity)))
+                         opacity=unit(effective["floats"].get(opacity)) if self._inherit else local["opacity"])
         self._cache[package] = facts
         return facts

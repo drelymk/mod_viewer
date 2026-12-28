@@ -169,7 +169,9 @@ class AssetState:
         self.surface = extraction_profile(game).asset.surface_map if self.normal_parameter else None
         self.selected = {}
         self.texture_metadata = {}
-        self.reader = MaterialReader(self.rows, self.work, opacity_scalar,
+        parameters = {"diffuse": base_color, "normal_map": self.normal_parameter} if self.normal_parameter else None
+        self.reader = MaterialReader(self.rows, self.work, opacity_scalar, shader_parameters=parameters,
+                                     inherit_textures=bool(parameters and not spec),
                                      inherit=bool(spec and spec.inherit_material_parameters))
         self.skipped, self.texture_warnings, self.meshes = [], [], []
         # Object folder -> the blend mode and opacity of each written component (the Materials.json sidecar).
@@ -184,10 +186,12 @@ class AssetState:
         return rows
 
     def texture_key(self, material, package):
-        from .archive_runtime import Client, PackageClient
+        from .archive_runtime import BaseArchiveClient
 
-        if package and isinstance(self.client, (Client, PackageClient)):
-            return package, _reference(self.reader.facts(material), self.selected.get(material, self.base_color))
+        if package and isinstance(self.client, BaseArchiveClient):
+            facts = self.reader.facts(material)
+            name = parameter_name(facts["params"], self.selected.get(material, self.base_color))
+            return package, _reference(facts, name)
         return package, None
 
     def normal_key(self, material):
@@ -266,7 +270,7 @@ class AssetState:
 
     def diffuse(self, material, facts):
         if not self.spec or not facts.get("native"):
-            return facts["params"].get(self.base_color)
+            return facts["params"].get(parameter_name(facts["params"], self.base_color))
         if material not in self.selected:
             primary = parameter_name(facts["params"], self.base_color)
             if primary in facts["params"]:
@@ -331,12 +335,15 @@ class AssetState:
         return entry
 
 
-def _sections(state, package, mesh, metadata, *, partial=False):
+def _sections(state, package, mesh, metadata, *, partial=False, linked=()):
     """The mesh's drawn sections as (first, count, material package, base color package, blend mode, opacity), recording skips."""
     sections, slots = mesh_sections(metadata)
     kept = []
     for first, count in mesh["sections"]:
         material = section_material(sections, slots, first)
+        if material in linked:
+            kept.append((first, count, material, None, "opaque", 1.0))
+            continue
         if not material and partial:
             kept.append((first, count, "", None, "opaque", 1.0))
             continue
@@ -445,7 +452,9 @@ def _write_object(state, package, payload):
     vb0 = hashlib.sha256(package.encode("utf-8")).hexdigest()[:8]
     folder = state.work / vb0
     mesh = read_mesh(state.client.export("mesh", package, folder / "mesh")[0], normals=True)
-    kept = _sections(state, package, mesh, state.rows(package, folder / "meta"))
+    metadata = state.rows(package, folder / "meta")
+    kept = _sections(state, package, mesh, metadata)
+    sections, _ = mesh_sections(metadata)
     if not kept:
         return None
     parts = []
@@ -494,7 +503,7 @@ def _write_object(state, package, payload):
         digest = hashlib.sha256(info["data"]).hexdigest()[:8]
         name = "Components-" + "-".join(map(str, ordinals)) + f" t={digest}.dds"
         (out / name).write_bytes(dds)
-        textures[role, texture_package] = (digest, name)
+        textures[role, texture_package] = (digest, name, hashlib.sha256(dds).hexdigest())
     components, index_total, vertex_total = [], 0, 0
     for part in parts:
         number = part["ordinal"]
@@ -516,22 +525,38 @@ def _write_object(state, package, payload):
             except ValueError as error:
                 name = parameter_name(facts["params"], translucent_gradient.texture)
                 state.texture_warnings.append(dict(texture=facts["params"].get(name), reason=str(error)))
-        for role, slot, label in (("base", "TextureSlot00", "Diffuse"), ("normal", "TextureExtra01", "NormalMap")):
-            if (role, part[role]) in textures:
-                digest, name = textures[role, part[role]]
+        resources = {}
+
+        def record(role, key, slot, label, transport):
+            path, reference = key
+            index, export = reference or (None, None)
+            binding = resources[transport] = dict(package=path, export_index=index, export_name=export)
+            if (role, key) in textures:
+                digest, name, sha = textures[role, key]
+                binding.update(file=name, sha256=sha)
                 rows.append([slot, ".dds", digest, name, label])
+
+        if part["base"][0]:
+            record("base", part["base"], "TextureSlot00", "Diffuse", "diffuse")
+        if part["normal"]:
+            record("normal", part["normal"], "TextureExtra01", "NormalMap", "normal_map")
         surface = part["surface"].get("material_map")
-        if ("surface", surface) in textures:
-            digest, name = textures["surface", surface]
-            rows.append(["TextureExtra02", ".dds", digest, name, "MaterialMap"])
+        if surface:
+            record("surface", surface, "TextureExtra02", "MaterialMap", "material_map")
             if "emission_map" in part["surface"] and surface in alpha_maps:
-                rows.append(["TextureExtra03", ".dds", digest, name, "EmissionMap"])
+                record("surface", surface, "TextureExtra03", "EmissionMap", "emission_map")
         component = dict(component_name=f"Object_{vb0} Component{number + 1:03d} {part['material'].rsplit('/', 1)[-1]}",
                          classification="A", index_offset=index_total, index_count=part["count"],
                          vertex_count=len(part["native"]), ib_hash=vb0, texture_hashes=[rows],
+                         unreal_section=dict(first_index=part["first"], slot=sections[part["first"]]["MaterialIndex"],
+                                             resources=resources),
                          unreal={"material": part["material"],
                                  "textures": dict(sorted(facts["params"].items()))})
         selected = state.selected.get(part["material"])
+        if facts.get("ancestors"):
+            component["unreal"]["parents"] = facts["ancestors"]
+        if facts.get("shader"):
+            component["unreal"]["shader"] = facts["shader"]
         if selected and selected != state.base_color:
             component["unreal"]["diffuse_parameter"] = selected
         state.opacity.setdefault(vb0, []).append(opacity_sidecar.entry(
@@ -578,7 +603,7 @@ def build_asset(client, character, meshes, payload_dir, cancel, *, game, report_
                   skipped_sections=state.skipped,
                   texture_warnings=sorted({(w["texture"], w["reason"]): w for w in state.texture_warnings}.values(),
                                           key=lambda warning: (warning["texture"] or "", warning["reason"])))
-    report.update(state.materials.write(payload, state.opacity, game))
+    report.update(state.materials.write(payload, state.opacity, game, unreal=state.reader.snapshot()))
     (payload / "extraction_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report
 

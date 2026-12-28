@@ -66,6 +66,14 @@ cached_characters = _catalog.cached_characters
 rebuild_characters = _catalog.rebuild_characters
 
 
+def preview_characters(folder):
+    for relative in (*nte_runtime.PATHS["content_candidates"], ""):
+        rows = _catalog.preview_characters(Path(folder) / relative)
+        if rows:
+            return rows
+    return []
+
+
 def ensure_index(client, folder, progress, cancel):
     return None
 

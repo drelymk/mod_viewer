@@ -31,6 +31,7 @@ def test_dense_direct_preview_within_buffer_budget():
 def package(tmp_path, monkeypatch):
     folder = tmp_path / "package"
     write_container(folder, "bundle", ["HT/Content/Characters/Player/synthetic_char/synthetic_skin.uasset",
+                                       "HT/Content/Characters/Player/synthetic_char/tex_shared.uasset",
                                        "HT/Content/Characters/Player/shared/material.uasset"])
     monkeypatch.setattr(extraction_source.asset_folders, "load_registry", lambda: [])
     monkeypatch.setattr(game_folders, "load_game_source", lambda *_: pytest.fail("Unexpected game access"))

@@ -11,6 +11,7 @@ from core.geometry.migoto_dump import pack_indices
 from core.geometry.transport import GeometryBlob, canonicalize_uvs
 from core.geometry.vertex_attributes import VertexAttributeSource, decode_normals
 from core.materials.profiles import material_profile_for
+from app.assets import shader_evidence
 from . import archive_assets, native, pipeline
 from .package_original import Original, PreviewTexture, preview_texture
 from .runtime import ExtractionCancelled, check_cancelled
@@ -94,6 +95,22 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
             textures.setdefault(base, []).append(key)
 
     replacements = {p.casefold(): p for item in plan.package_set.containers for p in item.packages}
+    if getattr(original, "snapshot", None):
+        state.reader.link(original.snapshot, replacements)
+
+    def add_shader(key, material, part):
+        if not material:
+            return
+        if material.casefold() in replacements:
+            shader = state.reader.cached_shader(material)
+        else:
+            shader = shader_evidence.linked(part.unreal, replacements) if part else None
+        if shader:
+            entries[key]["shader_mask"] = shader["mask"]
+            entries[key]["shader_defaults"] = shader["defaults"]
+            if "compiled" in shader:
+                entries[key]["shader_compiled"] = shader["compiled"]
+
     listed = set()
     for number, package in enumerate(packages):
         check_cancelled(state.cancel)
@@ -111,9 +128,10 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
             continue
         folder = state.work / str(number)
         metadata = []
+        linked = {path for path, parts in candidates.items() if parts and state.reader.linked(path)}
         try:
             metadata = state.rows(package, folder / "meta")
-            kept = archive_assets._sections(state, package, mesh, metadata, partial=True)
+            kept = archive_assets._sections(state, package, mesh, metadata, partial=True, linked=linked)
             sections, slots = archive_assets.mesh_sections(metadata)
         except ExtractionCancelled:
             raise
@@ -128,10 +146,12 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
             cutoff = state.reader.facts(material)["clip"] if blend == "masked" else None
             base = preview_texture(state, material, base, blend)
             part = name = slot_name = None
+            imported = None
             if not base:
                 slot = sections.get(first, {}).get("MaterialIndex")
                 imports = mesh.get("material_imports", ())
                 name = imports[slot] if type(slot) is int and 0 <= slot < len(imports) else None
+                imported = name
                 if name is None and type(slot) is int and 0 <= slot < len(slots):
                     # A mod may leave a slot's material empty; the Asset's component of that material name is the
                     # same game material the slot is named after.
@@ -150,12 +170,14 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
             add_section(key, package, label, ordinal, first, count, refs, (base, blend, opacity, cutoff))
             if mesh["uv"]:
                 entries[key]["package_material"] = material or name or slot_name or package
+                add_shader(key, material or imported, part)
             if mesh["uv"] and state.normal_parameter:
                 try:
-                    source = state.normal_key(material)
-                    for role, surface in state.surface_keys(material).items():
+                    mounted = material if material not in linked else None
+                    source = state.normal_key(mounted)
+                    for role, surface in state.surface_keys(mounted).items():
                         textures.setdefault(PreviewTexture(*surface, role=role), []).append(key)
-                    if part and not material:
+                    if part and not mounted:
                         for binding in original.surfaces(part, state, replacements):
                             textures.setdefault(binding, []).append(key)
                 except ExtractionCancelled:
@@ -188,6 +210,7 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
                 textures.setdefault(normal, []).append(key)
             if part.uvs:
                 entries[key]["package_material"] = (part.unreal or {}).get("material") or part.label or package
+                add_shader(key, (part.unreal or {}).get("material"), part)
                 for binding in original.surfaces(part, state, replacements):
                     textures.setdefault(binding, []).append(key)
             missing.append((key, package, part))
@@ -195,7 +218,10 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
         if failed:
             raise ValueError(f"Could not read mesh {failed[0]}.")
         raise ValueError("The selected character has no drawable sections.")
-    return blob.to_bytes(), entries, {profile.id: profile.to_metadata()}, meshes, textures
+    resolved = {}
+    for binding, keys in textures.items():
+        resolved.setdefault(original.resolve(binding, replacements), []).extend(keys)
+    return blob.to_bytes(), entries, {profile.id: profile.to_metadata()}, meshes, resolved
 
 
 def preview(client, plan, character, job, assets):
@@ -253,10 +279,11 @@ def publish(state, plan, chosen, choices, packages, job, *, standalone=False):
         if not binding.gradient_material:
             published.add(package.casefold())
     state.textures.clear()
+    candidates, automatic = (), {}
     if any("package_material" in entry for entry in entries.values()):
         from .package_candidates import discover
-        job.candidates(*discover(state, job, geometry, entries, published, original))
-    job.textures_complete()
+        candidates, automatic = discover(state, job, geometry, entries, published, original)
+    job.textures_complete(candidates, automatic)
     from . import package_rig
     job.rig(package_rig.build(state.client, meshes, plan.original_roots(chosen), job.cancel, on_manual=job.rig,
                               extraction=state.game, original=original, missing=missing))

@@ -86,6 +86,20 @@ def test_texture_hash_reduces_to_the_preferred_mip_and_caches_by_file_state(tmp_
     assert dhash.texture_dhash(str(tmp_path / "missing.dds")) is None
 
 
+@pytest.mark.parametrize(("size", "count"), [(512, 3), (1024, 2)])
+def test_hash_uses_smallest_eligible_embedded_mip(tmp_path, size, count):
+    path = tmp_path / "chain.dds"
+    side = size // 2
+    ramp = np.linspace(255, 0, side, dtype=np.uint8)
+    pixels = np.broadcast_to(ramp[None, :, None], (side, side, 4))
+    payload = bytes(size * size * 4) + pixels.tobytes()
+    if count == 3:
+        payload += bytes(128 * 128 * 4)
+    path.write_bytes(uncompressed_dds(payload, width=size, height=size,
+                                      mip_count=count, dxgi_format=28))
+    assert dhash.texture_dhash(path) == ("rgba8_unorm", (1 << 64) - 1)
+
+
 def test_filter_match_replays_format_limit_best_distance_and_ties(monkeypatch):
     from types import SimpleNamespace
 

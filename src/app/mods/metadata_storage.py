@@ -75,8 +75,10 @@ def save_package_texture(folder_path, identity, role, key, *, reset):
         values = records.setdefault(identity, {})
         if not isinstance(values, dict):
             raise ValueError("Invalid package texture choices.")
+        if (reset and role not in values) or (not reset and role in values and values[role] == key):
+            return {"saved": True}
         if reset:
-            values.pop(role, None)
+            del values[role]
         else:
             values[role] = key
         if not values:

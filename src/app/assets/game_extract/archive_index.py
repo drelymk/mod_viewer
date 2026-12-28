@@ -16,7 +16,7 @@ from .archive_assets import MAX_CHARACTERS, MAX_CHARACTER_MESHES
 MAX_CHARACTER_ID = 200
 FORMAT = 4
 # Selective plans also bind the extracted bytes, including material-selected texture exports.
-SELECTIVE_FORMAT = 12
+SELECTIVE_FORMAT = 13
 MAX_BYTES = 16 * 1024 * 1024
 SEGMENT = r"[A-Za-z0-9_-]{1,256}"
 _BUILD_LOCK = Lock()
@@ -25,6 +25,13 @@ _LEGACY_VERSIONS = {"direct-4-cb909733773d": "direct-26-cb909733773d"}
 
 
 class CharacterCatalog:
+    def preview_characters(self, folder):
+        """Read only the local discovery hint. Never enumerate the installation during preview."""
+        if not folder:
+            return []
+        index = _read(_path(self, folder), self.spec)
+        return index["characters"] if index else []
+
     def indexed_characters(self, source, work, cancel):
         return ensure(self, source, work, cancel)["characters"]
 

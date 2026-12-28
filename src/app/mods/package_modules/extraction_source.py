@@ -7,7 +7,6 @@ the character itself. Zero or several links are kept visible and never guessed.
 A package whose container id proves a different replaced path is relabeled first.
 """
 
-import dataclasses
 import json
 import os
 
@@ -16,10 +15,8 @@ from app.assets import index as asset_index
 from app.assets import paths as asset_paths
 from app.assets.game_extract import backends
 from app.settings import game_folders
-from app.assets.game_extract.runtime import VIRTUAL_PREFIX
 from app.assets.loader.component_metadata import _metadata_paths, unreal_references
 from core.games.registry import game_profile
-from core.package_mods.package_id import package_id
 
 from . import register
 from .models import CharacterPlan, LinkedAsset, LinkPlan
@@ -50,6 +47,8 @@ def _source_of(file):
                     if refs:
                         dependencies.add(refs["material"].casefold())
                         dependencies.update(path.casefold() for path in refs["textures"].values())
+                        dependencies.update(path.casefold() for path in refs.get("parents", ()))
+                        dependencies.update(path.casefold() for path in refs.get("shader", {}).get("chain", ()))
                 source["dependencies"] = dependencies
         if len(_sources) > 8192:
             _sources.clear()
@@ -92,10 +91,10 @@ def _extracted_assets(folders, asset_type, extraction):
 def _listed_characters(backend, asset_type):
     """Use the shared game catalog when available, without launching discovery."""
     try:
-        source = game_folders.load_game_source(asset_type)
-        if not source["path"]:
+        folder = game_folders.load_game_folders().get(asset_type)
+        if not folder:
             return set()
-        rows = backend.cached_characters(source)
+        rows = backend.preview_characters(folder)
     except (ValueError, OSError):
         return set()
     return {row["id"].casefold() for row in rows}
@@ -116,55 +115,12 @@ def _characters(package_set, roots):
     return found
 
 
-def _name_id(package):
-    return package_id("/Game/" + package[len(VIRTUAL_PREFIX):])
-
-
-def _proven_paths(package_set, roots):
-    """Relabel packages whose id proves they replace a package below a player root.
-
-    A container's directory index only labels its packages; the game loads them by id. A mod packed
-    without some of the root's folders (``Characters/<id>/...`` or just ``<id>/...``) still replaces
-    ``Characters/Player/<id>/...``, and only a matching id says so.
-    """
-    # Try the nearest parent first, ending at the content root.
-    prefixes = []
-    for root in roots:
-        parent = root.rpartition("/")[0]
-        while (parent + "/").casefold().startswith(VIRTUAL_PREFIX.casefold()):
-            prefixes.append((root, parent + "/"))
-            parent = parent.rpartition("/")[0]
-        # Some indexes retain the end of the player root but omit its leading folders.
-        parts = root[len(VIRTUAL_PREFIX):].split("/")
-        for start in range(1, len(parts)):
-            prefixes.append((root, VIRTUAL_PREFIX + "/".join(parts[start:]) + "/"))
-    containers = []
-    for container in package_set.containers:
-        packages = list(container.packages)
-        relabels = []
-        for position, (package, identity) in enumerate(zip(container.packages, container.identities)):
-            if identity is None or identity == _name_id(package):
-                continue
-            folded = package.casefold()
-            for root, prefix in prefixes:
-                if not folded.startswith(prefix.casefold()) or folded.startswith(root.casefold() + "/"):
-                    continue
-                candidate = root + package[len(prefix) - 1:]
-                if _name_id(candidate) == identity:
-                    packages[position] = candidate
-                    relabels.append((package, candidate))
-                    break
-        containers.append(dataclasses.replace(container, packages=tuple(packages), relabels=tuple(relabels)))
-    return dataclasses.replace(package_set, containers=tuple(containers))
-
-
 @register("asset_link", "extraction_source")
 class ExtractionSourceLink:
     def link(self, package_set, game):
         profile = game_profile(game)
         asset_type = profile.asset_type
         backend = backends.require_backend(asset_type)
-        package_set = _proven_paths(package_set, backend.package_view.player_roots)
         replaced = _characters(package_set, backend.package_view.player_roots)
         folders = _asset_folders(asset_type)
         assets = list(_extracted_assets(folders, asset_type, profile.asset.extraction))

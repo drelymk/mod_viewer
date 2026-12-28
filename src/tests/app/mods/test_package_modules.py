@@ -1,5 +1,7 @@
 """Package-mod modules: registry contract and the IoStore package index."""
 
+import struct
+
 import pytest
 
 from app.mods import package_modules
@@ -7,6 +9,7 @@ from app.mods.package_modules import UnsupportedPackageMod
 from core.games import modules as game_modules
 from core.games.registry import game_profile, game_profiles
 from core.mod_source import DirectoryModSource
+from core.package_mods.package_id import package_id
 from tests.support.package_mods import write_container
 
 CONTENT = "HT/Content/"
@@ -37,6 +40,24 @@ def test_unsupported_games_resolve_to_none_modules_that_refuse():
         package_modules.resolve(None, "asset_link").link(None, None)
     with pytest.raises(UnsupportedPackageMod):
         package_modules.resolve("unknown", "model_build").build(None, None, cancel=None, progress=None)
+
+
+@pytest.mark.parametrize(("stem", "valid"), [
+    ("Characters/Player/Hero/Mesh", True),
+    ("Characters/Player/Hero/Mesh", False),
+    ("Other/Hero/Mesh", True),
+])
+def test_content_relative_index_requires_player_root_and_matching_id(tmp_path, stem, valid):
+    module = package_modules.resolve("nte", "package_index")
+    toc = write_container(tmp_path, "sample", [stem + ".uasset"], entry_count=1)
+    with toc.open("r+b") as stream:
+        stream.seek(144)
+        stream.write(struct.pack("<Q", package_id("/Game/" + stem) if valid else 0))
+    source = DirectoryModSource(str(tmp_path))
+    expected = ("Client/Content/" + stem,) if valid and stem.startswith("Characters/") else ()
+    assert module.detect(source, _spec()) == bool(expected)
+    item = module.index(source, _spec()).containers[0]
+    assert item.packages == item.resolved_packages == expected
 
 
 def test_iostore_index_lifecycle(tmp_path):

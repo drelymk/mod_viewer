@@ -36,6 +36,11 @@
   With the `compute_copy_skin` handler, a draw rendering such a `Y` without its own
   Blend is skinned by the dispatch's one file-backed 32-byte `cs-t2` Blend; several
   distinct Blends writing `Y` prove nothing.
+- Resolve `ref vb0` only for a unique saving IB component Position and
+  explicit draw binding, never group defaults. Reject conflicting saves.
+  Without vb2, prefer its proven Blend over the drawing component's weights.
+  Adjacent unique vb0/vb3 refs keep that Position and Blend when a draw
+  binds the pair in reverse. Never infer Position from vb3 alone.
 
 ## Shape keys and compute writes
 
