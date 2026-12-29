@@ -1,6 +1,7 @@
 """Lazy, conservative texture evidence for exact Asset component matches."""
 
 from dataclasses import dataclass, replace
+from functools import cache
 import json
 import os
 import re
@@ -578,35 +579,42 @@ def fill_replacement_draws(parts, root, texture_indexes, bindings=(),
             result[part.key] = draw
     return result
 
-def _filter_slot_bindings(draw, evidence):
-    """Resolve ``ps-t[Filter]`` bindings onto the exact component's Asset slots.
-
-    Replays the runtime's dHash match against the primary-pass Metadata rows
-    (proven slot, owned DDS file) and returns ``(slot bindings, diagnostics)``.
-    A Filter with no qualifying slot stays unresolved; ties bind every tied
-    slot, as the runtime does.
-    """
-    candidates = [item for item in evidence
+def _filter_resolver(evidence):
+    """Share selector results across draws for one exact component in this load."""
+    candidates = [(item, item.file_reference) for item in evidence
                   if item.slot is not None and item.texture_hash
                   and item.file_reference
                   and item.file_reference.lower().endswith(".dds")]
+
+    @cache
+    def resolve(selector):
+        format_name, reference, confidence = selector
+        match = match_filter(reference, candidates, format_name=format_name, confidence=confidence)
+        if match is None:
+            return ()
+        items, distance = match
+        return tuple(
+            (slot, tuple(dict.fromkeys(item.texture_hash for item in items if item.slot == slot)), distance)
+            for slot in sorted({item.slot for item in items}))
+
+    return resolve
+
+
+def _filter_slot_bindings(draw, resolve):
+    """Replay each authored write in order, including nulls and unresolved diagnostics."""
     resolved, diagnostics = [], []
     for binding in draw.slot_textures:
         if not binding.filter:
             continue
-        format_name, reference, confidence = binding.filter_match
-        match = match_filter(reference, [(item, item.file_reference) for item in candidates],
-                             format_name=format_name, confidence=confidence)
-        if match is None:
+        matches = resolve(binding.filter_match)
+        if not matches:
             diagnostics.append({"resource": binding.resource, "filter": binding.filter,
                                 "unresolved": True})
             continue
-        items, distance = match
-        for slot in sorted({item.slot for item in items}):
-            hashes = tuple(dict.fromkeys(item.texture_hash for item in items if item.slot == slot))
+        for slot, hashes, distance in matches:
             resolved.append(SlotTextureBinding(
                 slot=slot, resource=binding.resource, file=binding.file,
-                texture_hashes=hashes, conditions=binding.conditions))
+                texture_hashes=hashes, conditions=binding.conditions, order=binding.order))
             diagnostics.extend({
                 "resource": binding.resource, "filter": binding.filter, "slot": slot,
                 "texture_hash": texture_hash, "dhash_distance": distance,
@@ -896,6 +904,7 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
     # hash collapsed across components) cannot attribute a replacement alone.
     # Diffuse keeps plain hash behavior.
     evidence_by_binding = {}
+    filter_resolvers = {}
     slots_by_binding = {}
     hash_owners = {}
     for group_bindings in bindings:
@@ -904,6 +913,7 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
                 continue
             evidence_by_binding[binding] = _hash_evidence(binding, metadata_cache)
             if is_component_metadata(binding.asset_type):
+                filter_resolvers[binding] = _filter_resolver(evidence_by_binding[binding])
                 slots_by_binding[binding] = _component_slot_evidence(binding, metadata_cache)
             component = (binding.root, binding.asset, binding.metadata, binding.geometry_hash)
             for item in evidence_by_binding[binding]:
@@ -1024,10 +1034,11 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
                 evidence + role_hint_evidence)
             filter_slots = []
             if is_component_metadata(binding.asset_type):
-                filter_slots, filter_evidence = _filter_slot_bindings(draw, evidence)
+                filter_slots, filter_evidence = _filter_slot_bindings(draw, filter_resolvers[binding])
                 draw.asset_slot_evidence.extend(filter_evidence)
+            ordered_slots = sorted([*effective_slots, *filter_slots], key=lambda item: item.order)
             _apply_slot_hashes(draw, evidence + role_hint_evidence, declarations,
-                               binding.geometry_hash, [*effective_slots, *filter_slots])
+                               binding.geometry_hash, ordered_slots)
             _apply_hash_replacements(draw, all_evidence, index, allowed)
             _clear_null_texture_assignments(draw)
             # Use the existing Asset defaults only in states with no applicable

@@ -498,7 +498,7 @@ def test_extracted_packages_drive_offline_replacements(tmp_path, monkeypatch, di
     imports = [material_paths[1], material_paths[0], None]
 
     class Client(FakeClient):
-        def preview_mesh(self, package, *, materials):
+        def preview_mesh(self, package, *, limits, materials):
             assert package == MESH and set(material_paths) <= set(materials)
             return dict(_mesh(), material_imports=[name if name in materials else None for name in imports])
 

@@ -11,7 +11,8 @@ NTE uses the same protocol with a different launch form:
 on the command line. NTE packages appear under the virtual `Client/Content/` namespace, and
 texture exports read the `base` tier.
 
-NTE's `previewMesh` accepts only a virtual package path. It selects one top-level skeletal
+Unreal `previewMesh` takes a virtual package path, optional materials and the profile's
+`limits` object (vertices, indices, uv_values and buffer_mib). It selects one top-level skeletal
 mesh and writes one private `preview.bin` before returning the version 1 JSON descriptor.
 The client consumes the buffer before another command. All spans are consecutive and
 little-endian, with counts from the descriptor. Each vertex has position, unit normal and

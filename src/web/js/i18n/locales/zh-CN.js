@@ -405,6 +405,7 @@ export default {
   'toggle.deleteConfirm': '要删除切换“{name}”吗？\n\n此更改仅会暂存，直到点击“导出”才会写入 INI 文件。',
   'toggle.deleteError': '无法删除切换：\n\n{detail}',
   'toggle.deletedReview': '切换已删除，但请手动检查这些行：\n\n{detail}',
+  'toggle.shaderOnly': '此选项控制查看器无法预览的着色器纹理。以下为匹配的 INI 赋值。',
   'toggle.unwired':
     '尚未连接到任何网格——点击下方的 ⏺ 录制，并在每个位置勾选/取消勾选网格来指定显示内容。连接此切换（或删除它）之前无法导出。',
   'toggle.edit': '编辑切换',

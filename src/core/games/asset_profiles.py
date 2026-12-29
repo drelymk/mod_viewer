@@ -30,11 +30,33 @@ GAME_SETTINGS_FIELDS = frozenset({"default_animation", "aes_key", "mappings", "k
 OPTIONAL_FIELDS = frozenset({"mappings"})
 _ASSET_KEYS = frozenset({
     "type", "layout", "index_dialect", "texture_api", "clip_label_pattern",
-    "extraction", "extraction_paths", "extraction_materials", "unreal_archive", "surface_map",
+    "extraction", "extraction_paths", "extraction_materials", "unreal_archive", "surface_map", "portrait",
     "capture", "add_fields", "folder_fields", "settings_fields", "optional_fields", "package_mods", "notes",
     *ASSET_CAPABILITIES})
-_PACKAGE_MOD_KEYS = frozenset({"content_root", "engine", "notes"})
+_PACKAGE_MOD_KEYS = frozenset({"content_root", "engine", "notes", "preview_limits"})
 _CONTENT_ROOT_RE = re.compile(r"[A-Za-z0-9_]+/Content/")
+
+
+@dataclasses.dataclass(frozen=True)
+class PreviewLimits:
+    vertices: int = 500_000
+    indices: int = 3_000_000
+    uv_values: int = 1_000_000
+    buffer_mib: int = 64
+
+    @property
+    def buffer_bytes(self):
+        return self.buffer_mib * 1024 * 1024
+
+
+def _preview_limits(value, source):
+    path = "asset.package_mods.preview_limits"
+    ceilings = dict(vertices=2_000_000, indices=12_000_000, uv_values=8_000_000, buffer_mib=256)
+    fields = _object(value, source, path, ceilings)
+    for key, number in fields.items():
+        if type(number) is not int or not 1 <= number <= ceilings[key]:
+            _fail(source, f"{path}.{key}", f"expected an integer from 1 to {ceilings[key]}")
+    return PreviewLimits(**fields)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -44,6 +66,7 @@ class PackageModSpec:
     content_root: str  # container path prefix of the game's own packages, e.g. "XX/Content/"
     engine: str
     read_container_soft_references: bool = True
+    preview_limits: PreviewLimits = PreviewLimits()
     relative_roots: tuple = ()
 
 
@@ -64,6 +87,7 @@ class AssetSpec:
     extraction: str | None = None
     extraction_paths: Mapping[str, str | tuple[str, ...]] | None = None
     extraction_materials: Mapping[str, str] | None = None
+    portrait: tuple = ()
     surface_map: SurfaceMap | None = None
     unreal_archive: ArchiveSpec | None = None
     capture: str | None = None
@@ -95,10 +119,11 @@ def _parse_package_mods(value, source, layout, extraction, archive):
         root = _required(mods, source, "content_root")
     if not isinstance(root, str) or not _CONTENT_ROOT_RE.fullmatch(root):
         _fail(source, f"{path}.content_root", "must match ^[A-Za-z0-9_]+/Content/$")
+    limits = _preview_limits(mods.get("preview_limits", {}), source)
     if archive:
         roots = tuple(path.removeprefix(VIRTUAL_CONTENT + "/") for path in archive.character_roots)
-        return PackageModSpec(root, archive.engine, archive.read_container_soft_references, roots)
-    return PackageModSpec(root, parse_engine(mods.get("engine"), source, path))
+        return PackageModSpec(root, archive.engine, archive.read_container_soft_references, limits, roots)
+    return PackageModSpec(root, parse_engine(mods.get("engine"), source, path), preview_limits=limits)
 
 
 def parse_asset(value, source):
@@ -194,6 +219,7 @@ def parse_asset(value, source):
         extraction=asset.get("extraction"),
         extraction_paths=paths,
         extraction_materials=None if archive is not None else parse_extraction_materials(asset, source),
+        portrait=_portrait(asset, source),
         surface_map=parse_surface(asset, source),
         unreal_archive=archive,
         capture=asset.get("capture"),
@@ -201,3 +227,23 @@ def parse_asset(value, source):
         **fields,
         **values,
     )
+
+
+def _portrait(asset, source):
+    config = asset.get("portrait", {})
+    slots = {"skin", "skinEmissive", "skinMask", "face", "pupil", "ring", "lash", "cornea", "shadow", "specular", "expression",
+             "occlusion", "transition", "matcap", "glow", "highlight", "reflection", "reflectionShade",
+             "lip", "lipShade", "channels", "forward", "mirror", "iris", "glint", "glintPower",
+             "faceSwitch", "eyeSwitch", "glintSwitch", "atlas", "eyePalette", "lightTexture", "depthPass"}
+    if not isinstance(config, dict) or any(
+            key not in slots or not isinstance(value, str) or not value.strip()
+            for key, value in config.items()):
+        _fail(source, "asset.portrait", "expected named face and eye parameters")
+    if config.get("channels", "rg") not in ("r", "rg", "ra") or config.get("forward", "z") not in ("z", "-y", "y", "-z"):
+        _fail(source, "asset.portrait", "unsupported shadow channels or forward axis")
+    if config.get("mirror", "right") not in ("left", "right"):
+        _fail(source, "asset.portrait.mirror", "expected left or right")
+    if "atlas" in config and (not {"eyePalette", "faceSwitch", "lightTexture", "depthPass"} <= config.keys()
+                              or not asset.get("native_material_evidence")):
+        _fail(source, "asset.portrait", "atlas layers require native evidence and complete property names")
+    return tuple(config.items())

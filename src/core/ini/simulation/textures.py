@@ -10,6 +10,7 @@ from ..dnf import (DNF_FALSE, DNF_TRUE, dnf_and, next_branch, normalize_dnf,
 from ..path_values import PathValues
 from ..texture_roles import _freeze_dnf
 from ...textures.dhash import filter_format_name
+from ...textures.dds import dxgi_format_id
 from .program import SLOT_FORMAT, UNKNOWN, compile_node, f32, runtime_expression
 
 _SAVE = re.compile(r"^(resource[\w\\.]+)\s*=\s*(?:ref\s+)?ps-t(\d+)\b", re.I)
@@ -141,7 +142,7 @@ class _TextureValues(PathValues):
             values = {}
             for name in expr.reads:
                 if name.startswith("@dxgi_format_"):
-                    values[name] = filter_format_name(name[1:]) or name
+                    values[name] = dxgi_format_id(filter_format_name(name[1:])) or name
                 else:
                     key = name if name.startswith("@") else "$" + name
                     known = state.get(key)
@@ -203,8 +204,9 @@ class _TextureValues(PathValues):
         self.bind(f"@ps-t{slot}", hashes)
         self.values[f"write{slot}"] = frozenset([offset])
         key = f"@format_t{slot}"
-        if fmt:
-            self.values[key] = frozenset([fmt])
+        code = dxgi_format_id(fmt)
+        if code is not None:
+            self.values[key] = frozenset([code])
         else:
             self.values.pop(key, None)
 
@@ -246,6 +248,31 @@ class _SlotReplay:
             self.state.texture(slot, hashes, fmt, -1)
 
 
+def _single_layout(events, index, writes, textures):
+    """A captured JPEG keeps its slot and hash but loses the original DXGI format."""
+    if index >= min(writes):
+        return False
+    matched = False
+    for term in events[index][1].split("&&"):
+        if term.strip() == "1":
+            continue
+        test = re.fullmatch(r"format_t(\d+)\s*==\s*(\d+)", runtime_expression(term.strip()))
+        if not test or int(test[1]) not in textures:
+            return False
+        hashes, fmt = textures[int(test[1])]
+        if len(hashes) != 1 or (fmt and dxgi_format_id(fmt) != int(test[2])):
+            return False
+        matched |= bool(fmt)
+    # All writes must share this arm. Nested user toggles remain live.
+    depth = 0
+    for i in range(index + 1, max(writes) + 1):
+        kind, _ = events[i]
+        if not depth and kind in ("branch", "close"):
+            return False
+        depth += (kind == "open") - (kind == "close")
+    return matched
+
+
 def replay_slots(bindings, shaders, textures, exists, mod_format, *, cursors=None):
     """Return possible final writes at this draw, preserving their toggle DNFs."""
     writes = {item.replay[1]: item for item in bindings if item.replay}
@@ -265,6 +292,9 @@ def replay_slots(bindings, shaders, textures, exists, mod_format, *, cursors=Non
         kind, arg = trace.events[index]
         if kind == "open":
             branch, proven, unresolved = state.guard(arg, state.values)
+            if unresolved and SLOT_FORMAT.search(arg) and _single_layout(trace.events, index, writes, textures):
+                arg = "1"
+                branch, proven, unresolved = DNF_TRUE, DNF_TRUE, False
             frame = open_branch(branch, proven)
             frame["uncertain"] = unresolved
             state.open(frame, stack, arg)

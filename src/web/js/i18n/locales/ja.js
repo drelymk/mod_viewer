@@ -416,6 +416,8 @@ export default {
     '切り替え「{name}」を削除しますか？\n\nこれは変更を一時保存するだけで、ExportをクリックするまでINIには書き込まれません。',
   'toggle.deleteError': '切り替えを削除できませんでした：\n\n{detail}',
   'toggle.deletedReview': '切り替えを削除しましたが、次の行を手動で確認してください：\n\n{detail}',
+  'toggle.shaderOnly':
+    'この設定はビューアーでプレビューできないシェーダーテクスチャを選択します。該当する INI の割り当てを以下に示します。',
   'toggle.unwired':
     'まだメッシュに接続されていません。下の⏺ Recordをクリックし、各位置でメッシュを選択／解除してこの切り替えの表示対象を割り当ててください。Exportは接続するか削除するまで無効です。',
   'toggle.edit': '切り替えを編集',

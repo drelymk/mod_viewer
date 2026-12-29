@@ -18,6 +18,38 @@ from tests.support.package_mods import package_profile, write_container
 from .test_package_mod_preview import _Access
 
 
+def test_standalone_preview_reconstructs_bc5_normal_z():
+    from app.assets.game_extract.package_preview import _preview_profile
+
+    standalone = _preview_profile("unknown", "unreal", standalone=True).to_metadata()
+    assert standalone["id"] == "unreal:bc5-normal"
+    assert standalone["normal_source"] == "normal_map"
+    assert standalone["normal_xy"] == ["r", "g"]
+    assert _preview_profile("nte", "nte", standalone=False).to_metadata()["id"] != standalone["id"]
+
+
+@pytest.mark.parametrize("color, normal", [("Basecolor", "Baked NormalMap"), ("BASECOLOR", "BaseNormal"),
+                                           ("BaseColor", "NormalMap")])
+def test_standalone_material_uses_authored_paths_and_export_identity(tmp_path, monkeypatch, color, normal):
+    from unittest.mock import Mock
+
+    from app.mods.package_modules.standalone import Client, StandaloneAssets
+
+    client = Mock(spec=Client, work=tmp_path)
+    state = StandaloneAssets(client, "Shape", threading.Event())
+    params = {color: "Textures/One/Surface", normal: "Textures/Two/Surface",
+              "Layer_BaseColor": "Other/Surface", "DetailNormal": "Other/Detail"}
+    facts = dict(params=params, references={color: (2, "Tint"), normal: (3, "Relief")})
+    monkeypatch.setattr(state.reader, "facts", lambda _: facts)
+    base = state.diffuse("Material", facts)
+    assert state.texture_key("Material", base) == ("Textures/One/Surface", (2, "Tint"))
+    assert state.normal_key("Material") == ("Textures/Two/Surface", (3, "Relief"))
+    params[color.lower()] = "Other/Color"
+    params[normal.lower()] = "Other/Normal"
+    assert state.diffuse("Material", facts) is None
+    assert state.normal_key("Material") is None
+
+
 def test_dense_direct_preview_within_buffer_budget():
     vertices, indices = 250_002, 1_500_003
     descriptor = dict(version=1, package=MESH, name="Mesh", level=0, vertices=vertices, channels=1,
@@ -47,7 +79,7 @@ def package(tmp_path, monkeypatch):
     rows[MESH][0]["Properties"] = {"Skeleton": {"ObjectPath": CHARACTER + "/Skeleton.Skeleton"}}
 
     class Client(FakeClient):
-        def preview_mesh(self, package, *, materials=()):
+        def preview_mesh(self, package, *, limits, materials=()):
             if package == CHARACTER + "/Unreadable":
                 raise ValueError("Invalid preview")
             assert package == MESH
@@ -307,7 +339,7 @@ def test_standalone_preview_uses_only_discovered_mesh_choices(tmp_path, monkeypa
                 raise ValueError("Unsupported layout")
             return ["Client/Content/Items/Broken", *choices]
 
-        def preview_mesh(self, package):
+        def preview_mesh(self, package, *, limits):
             opened.append(package)
             if package.endswith("/Broken"):
                 raise ValueError("Invalid mesh")
@@ -403,8 +435,9 @@ def test_archive_profile_direct_overlay_uses_its_own_asset_source(tmp_path, monk
             assert options == dict(files=(str(toc),), engine=spec.engine, mappings=None,
                                    readContainerSoftReferences=spec.read_container_soft_references)
 
-        def preview_mesh(self, package, *, materials=()):
+        def preview_mesh(self, package, *, limits, materials=()):
             assert package == mesh
+            assert limits == profile.asset.package_mods.preview_limits
             return dict(_mesh(), bones=[dict(name=f"Bone{i}", parent=i - 1, translation=[0., 0., 0.],
                                               rotation=[0., 0., 0., 1.], scale=[1., 1., 1.]) for i in range(4)])
 
@@ -464,7 +497,7 @@ def test_package_texture_candidates_are_local_to_the_section_and_session(tmp_pat
         def discover(self, engine):
             return [root + "Shape"]
 
-        def preview_mesh(self, package):
+        def preview_mesh(self, package, *, limits):
             return dict(_mesh(), static=True)
 
         def export(self, *args):

@@ -251,9 +251,34 @@ def _simplify_group(group):
             if not (c["negate"] and redundant.get(c["var"], c["value"]) != c["value"])]
 
 
+def _absorbed_product(a, b):
+    """Try exact absorption (X or X Y = X) before losing a wide guard."""
+    # Repeated guards can reach the cap before matching arms meet, depending
+    # on their order. Detect containment before expanding the product.
+    left_keys = {frozenset(map(_clause_key, group)) for group in a}
+    right_keys = {frozenset(map(_clause_key, group)) for group in b}
+    if len(a) <= _MAX_DNF_GROUPS and left_keys <= right_keys:
+        return a
+    if len(b) <= _MAX_DNF_GROUPS and right_keys <= left_keys:
+        return b
+    terms = {}
+    for left in a:
+        for right in b:
+            group = _simplify_group(left + [c for c in right if c not in left])
+            key = frozenset(map(_clause_key, group))
+            if any(other <= key for other in terms):
+                continue
+            for other in [other for other in terms if key < other]:
+                del terms[other]
+            if len(terms) >= _MAX_DNF_GROUPS:
+                return DNF_TRUE
+            terms[key] = group
+    return list(terms.values())
+
+
 def dnf_and(a, b):
     if len(a) * len(b) > _MAX_DNF_GROUPS:
-        return DNF_TRUE
+        return _absorbed_product(a, b)
     # Hashable clause keys replace list membership on dicts; the merged
     # groups, their order and the simplification are unchanged.
     keys_b = [list(map(_clause_key, gb)) for gb in b]

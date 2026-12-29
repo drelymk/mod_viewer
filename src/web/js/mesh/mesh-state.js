@@ -9,7 +9,8 @@ import {
   resetModelOrientation,
 } from '../scene/scene.js';
 import { dnfSatisfied, getControlValue } from '../editing/control-state.js';
-import { disposeSharedMaterials, releaseMeshMaterial } from './material-sharing.js';
+import { updateFaceSeams } from './face-seam.js';
+import { claimMeshMaterial, disposeSharedMaterials, releaseMeshMaterial } from './material-sharing.js';
 import { detachTextureUser, refreshMeshTexture, setMeshTextureState, updateGeometryNormals } from './mesh-factory.js';
 import { replaceMeshMaterial, updateMeshMaterialMetadata } from './mesh-material-state.js';
 import {
@@ -41,6 +42,16 @@ import {
 } from '../weight-rig/weight-rig-feature.js';
 
 export const activeMeshes = [];
+
+export function refreshFaceSeams() {
+  updateFaceSeams(activeMeshes, (mesh) =>
+    withSkinningBaseMaterial(mesh, () => {
+      claimMeshMaterial(mesh).needsUpdate = true;
+      syncBlendLayers(mesh);
+    }),
+  );
+}
+
 const controlDependencies = new WeakMap();
 let isolation = null;
 let rigAnimationMeshes = null;
@@ -258,6 +269,7 @@ export function removeMeshes(meshes) {
   for (const mesh of activeMeshes) if (!targets.has(mesh)) activeMeshes[next++] = mesh;
   activeMeshes.length = next;
   forgetSceneModelMeshes(removed);
+  refreshFaceSeams();
   return removed;
 }
 
@@ -350,8 +362,10 @@ export function updateMeshSemantics(semantics, { materialProfiles = {} } = {}) {
         changed:
           mesh.userData.materialProfileId !== profileId ||
           (Object.hasOwn(semantic, 'material_features') &&
-            (JSON.stringify(semantic.material_features?.iris) !==
-              JSON.stringify(mesh.userData.materialEvidence?.iris) ||
+            (JSON.stringify(semantic.material_features?.portrait) !==
+              JSON.stringify(mesh.userData.materialEvidence?.portrait) ||
+              JSON.stringify(semantic.material_features?.iris) !==
+                JSON.stringify(mesh.userData.materialEvidence?.iris) ||
               !!semantic.material_features?.features?.includes('face_sdf') !==
                 !!mesh.userData.materialEvidence?.features?.includes('face_sdf'))),
       },
@@ -434,6 +448,7 @@ export function updateMeshSemantics(semantics, { materialProfiles = {} } = {}) {
   for (const mesh of rebind) {
     withSkinningBaseMaterial(mesh, () => refreshMeshTexture(mesh, { render: false }));
   }
+  refreshFaceSeams();
   return { success: true, materialChangedMeshes };
 }
 

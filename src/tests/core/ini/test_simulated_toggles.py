@@ -17,6 +17,57 @@ def _sections(text):
     return parse_sections("generated.ini", text=dedent(text))
 
 
+def test_draw_copy_then_override_follows_controls_and_conditional_command():
+    sections = _sections("""
+        [Constants]
+        global persist $mode = 1
+        global persist $hide = 0
+        global $part = 0
+        [KeyMode]
+        key = M
+        type = cycle
+        $mode = 0,1,2
+        [KeyHide]
+        key = H
+        type = cycle
+        $hide = 0,1
+        [KeyPair]
+        key = P
+        run = CommandListPair
+        [CommandListPair]
+        if $hide == 0
+            $hide = 1
+            if $mode > 0
+                $mode = 2
+            endif
+        else
+            $hide = 0
+            if $mode > 0
+                $mode = 1
+            endif
+        endif
+        [TextureOverrideBody]
+        hash = 0a1b2c3d
+        ib = ResourceBodyIB
+        $part = $mode
+        if $hide == 1
+            $part = 3
+        endif
+        if $part == 1
+            drawindexed = 3, 0, 0
+        endif
+    """)
+    toggles = discover_toggles(sections, var_prefix="a:")
+    pair = next(t for t in toggles.values() if t["section"] == "KeyPair")
+    assert set(pair["vars"]) == {"a:mode", "a:hide"}
+    assert [{"a:mode": "0", "a:hide": "0"}, {"a:mode": "0", "a:hide": "1"}] in pair["presses"]
+    parsed = analyze_ini(sections, var_prefix="a:", toggle_discovery=discover_toggles)
+    assert control_dependencies({"a:part"}, parsed.state_rules) == {"a:part", "a:mode", "a:hide"}
+    for rule in parsed.state_rules:
+        inputs = {c["var"]: c["value"] for c in rule["conditions"][0]}
+        assert rule["value"] == ("3" if inputs["a:hide"] == "1" else inputs["a:mode"])
+
+
 def _discover(text, **options):
     sections = _sections(text)
     return discover_toggles(sections, canonical_vars=canonical_var_names(sections),

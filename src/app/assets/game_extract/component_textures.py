@@ -14,6 +14,7 @@ moves them into the Asset with the other sidecars and rolls them back together.
 import hashlib
 import json
 import posixpath
+import struct
 from pathlib import Path
 
 from app.assets import paths
@@ -75,6 +76,82 @@ def with_role(asset, captured, role):
     return result
 
 
+def portrait_inputs(profile, facts, diffuse, fetch):
+    """Collect only explicit, switch-enabled bindings from a proven rig section."""
+    from app.assets.portrait import LAYERS, layer_for
+    from .materials import parameter_name
+    from .unity_dds import top_mip, wrap
+
+    native = facts.get("native") or {}
+    parent = native.get("parent")
+    layer = layer_for(profile, parent)
+    if layer not in ("face", "iris"):
+        return None
+    params = facts["params"]
+
+    def texture(parameter):
+        name = parameter_name(params, parameter)
+        return fetch(params[name]) if name and params[name] else None
+
+    maps = {}
+    for slot in LAYERS[layer]:
+        flag = "glintSwitch" if slot == "glint" else "eyeSwitch" if layer == "iris" else "faceSwitch"
+        switches = native["switches"]
+        if slot not in profile or switches.get(parameter_name(switches, profile.get(flag))) is not True:
+            continue
+        item = texture(profile[slot])
+        if not item:
+            continue
+        data = item[1]
+        if len(data) < 148 or data[84:88] != b"DX10" or not top_mip(data):
+            continue
+        fmt, = struct.unpack_from("<I", data, 128)
+        if fmt not in (71, 77, 87, 98, 28):
+            continue
+        if fmt == 87:
+            # Keep all four linear channels in a format supported by the preview decoder.
+            height, width = struct.unpack_from("<II", data, 12)
+            if len(data) != 148 + 4 * height * width:
+                continue
+            pixels = bytearray(data[148:])
+            pixels[0::4], pixels[2::4] = pixels[2::4], pixels[0::4]
+            data = wrap(width, height, 28, pixels)
+        maps[slot] = data
+    paint = texture(diffuse) if maps else None
+    if not paint:
+        return None
+    floats = native["floats"]
+    power = floats.get(parameter_name(floats, profile.get("glintPower")))
+    return dict(parent=parent, glintPower=power), paint[1], maps
+
+
+def _stage_portrait(asset, folder, rows, item, put, written):
+    from app.assets.portrait import map_filename
+    from .unity_dds import top_mip
+
+    descriptor, paint, maps = item
+    paints = [row for row in rows if row_role(row) == "diffuse"]
+    path = _row_file(asset, folder, paints[0]) if len(paints) == 1 else None
+    if not path or paint[84:88] != b"DX10":
+        return None
+    try:
+        with open(path, "rb") as stream:
+            source = stream.read(len(paint))
+    except OSError:
+        return None
+    if (source[12:20] != paint[12:20] or source[84:88] != b"DX10" or source[128:132] != paint[128:132]
+            or not top_mip(paint) or top_mip(source) != top_mip(paint)):
+        return None
+    files = {}
+    for slot, data in maps.items():
+        name = map_filename(data)
+        relative = posixpath.normpath(posixpath.join(folder, name))
+        if relative not in written:
+            put(relative, data)
+        files[slot] = name
+    return dict(descriptor, paint=Path(path).name, maps=files)
+
+
 def stage(asset, captured, fingerprints, roles, output):
     """Stage the files and ``Metadata.json`` rewrites that give components the game *roles*; returns their paths.
 
@@ -134,6 +211,14 @@ def stage(asset, captured, fingerprints, roles, output):
                 tagged = True
                 if extra is not None:
                     added.append(role)
+            if "portrait" in textures:
+                item = textures["portrait"]
+                portrait = item and _stage_portrait(asset, folder, rows, item, put, written)
+                if component.get("portrait") != portrait:
+                    component.pop("portrait", None)
+                    if portrait:
+                        component["portrait"] = portrait
+                    changed = True
             if not tagged:
                 continue
             ranges[_RANGE] = rows

@@ -64,7 +64,7 @@ class IniControls:
             "toggles": build_toggle_panel(
                 parsed.toggles, parsed.defaults, gating_vars,
                 context.mod_dir, pending_new_sections,
-                state_rules=parsed.state_rules),
+                state_rules=parsed.state_rules, groups=parsed.groups),
             "menu": build_menu_panel(
                 parsed.menu, parsed.defaults, context.mod_dir,
                 source=context.source, image_source=menu_image_source),

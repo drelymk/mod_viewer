@@ -3,11 +3,8 @@
 import math
 import struct
 
-from .native import MAX_INFLUENCES, MAX_MESH_BYTES, MAX_UV_VALUES
-
-# Match the direct preview writer independently of the UEFormat reader.
-MAX_VERTICES = 500_000
-MAX_INDICES = 3_000_000
+from core.games.asset_profiles import PreviewLimits
+from .native import MAX_INFLUENCES
 
 
 def _require(valid):
@@ -29,17 +26,17 @@ def _finite(row):
     _require(all(map(math.isfinite, row)))
 
 
-def decode(package, descriptor, data):
+def decode(package, descriptor, data, limits=PreviewLimits()):
     """Return the native mesh fields plus the selected source level of detail."""
-    _require(isinstance(descriptor, dict) and len(data) <= MAX_MESH_BYTES)
+    _require(isinstance(descriptor, dict) and len(data) <= limits.buffer_bytes)
     _count(descriptor.get("version"), 1)
     _require(_name(descriptor.get("package")).casefold() == package.casefold())
     name = _name(descriptor.get("name"))
     level = _count(descriptor.get("level"), 0xffffffff, 0)
-    vertices = _count(descriptor.get("vertices"), MAX_VERTICES)
+    vertices = _count(descriptor.get("vertices"), limits.vertices)
     channels = _count(descriptor.get("channels"), 16)
-    _require(vertices * channels <= MAX_UV_VALUES)
-    index_count = _count(descriptor.get("indices"), MAX_INDICES)
+    _require(vertices * channels <= limits.uv_values)
+    index_count = _count(descriptor.get("indices"), limits.indices)
     section_count = _count(descriptor.get("sections"), 4096)
     names = descriptor.get("bones")
     _require(isinstance(names, list) and 0 < len(names) <= 4096)
@@ -100,7 +97,7 @@ def decode(package, descriptor, data):
         label = _name(target.get("name"))
         count = _count(target.get("count"), vertices)
         total += count
-        _require(label not in morphs and total <= MAX_VERTICES * MAX_INFLUENCES)
+        _require(label not in morphs and total <= limits.vertices * MAX_INFLUENCES)
         rows = []
         seen = set()
         for row in span("6fI", count):

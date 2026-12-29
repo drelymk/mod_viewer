@@ -169,3 +169,78 @@ def test_discovery_spills_full_mips_without_losing_matches_or_cache_accounting(m
         assert cache.get("scene") is None
     finally:
         publication.discard()
+
+
+@pytest.mark.parametrize("slot, width, extra, expected, suggested", [
+    ("MI_Unit_Basepanel", .5, "", {"diffuse", "normal_map"}, False),
+    ("MI_Unit_BasePanel", .5, "", {"diffuse", "normal_map"}, False),
+    ("MI_Unit_Panel", .5, "", {"diffuse", "normal_map"}, False),
+    ("MI_Unit_Panel", 1, "", set(), True),
+    ("MI_Unit_Basepanel", .5, "Other/Unit_Panel_Q", {"normal_map"}, False),
+    ("MI_Unit_Basepanel", .5, "Unit_Basepanal_Q", {"normal_map"}, False),
+    ("MI_Unit_Panel", .5, "Unit_Panel_Decoration", {"diffuse", "normal_map"}, False),
+    ("MI_Unit_Pane", .5, "", set(), False),
+    ("MI_Unit_Basepanel_02", .5, "", set(), False),
+    ("MI_Other_Basepanel", .5, "", set(), False),
+    ("MI_Unit_Trim", .5, "", set(), False),
+])
+def test_adaptive_package_defaults(slot, width, extra, expected, suggested):
+    blob = struct.pack("<8f6I", 0, 1, width, 1, 0, 1 - width, width, 1 - width, 0, 1, 2, 2, 1, 3)
+    entry = dict(source="Shape", package_material=slot, uv=dict(offset=0, length=32), idx=dict(offset=32, length=24))
+    color = _candidate("Unit_Panel_Q", "diffuse")
+    items = [(*color[:3], "srgb"), _candidate("Unit_Panel_N", "normal_map"),
+             ("Unit_Panel_X", color[1], "diffuse", "linear"), ("Unit_Panel_Y", color[1], "diffuse", "mask")]
+    if extra:
+        items.append((extra, color[1], "diffuse", "srgb"))
+    suggestions = {}
+    result = match(blob, {"section": entry}, items, threading.Event(), suggestions)
+    assert set(result.get("section", {})) == expected
+    assert bool(suggestions) == suggested
+    if suggested:
+        assert suggestions["section"]["diffuse"] == ("diffuse::Unit_Panel_Q.dds", 80)
+
+
+def test_large_uv_requires_alignment_against_translations():
+    import numpy as np
+
+    from app.assets.game_extract.package_matching import _spatial_support
+
+    mask = np.zeros((128, 128), bool)
+    mask[12:116, 12:116] = True
+    detail = mask.copy()
+    detail[20:108, 20:108] = False
+    assert _spatial_support(detail, mask)
+    assert not _spatial_support(np.roll(detail, 8, 0), mask)
+    assert not _spatial_support(detail, np.ones_like(mask))
+
+
+@pytest.mark.parametrize("change", ["none", "marker", "folder", "identity", "mesh", "weak", "partial", "duplicate"])
+def test_full_coverage_learns_only_a_local_verified_color_marker(change):
+    blob = bytearray()
+    entries = {}
+    for key, width, part in [("target", 1, "Trim"), ("anchor", .5, "Panel")]:
+        offset = len(blob)
+        blob.extend(struct.pack("<8f6I", 0, 1, width, 1, 0, 1 - width, width, 1 - width, 0, 1, 2, 2, 1, 3))
+        entries[key] = dict(source="Shape", package_material="MI_Unit_" + part,
+                            uv=dict(offset=offset, length=32), idx=dict(offset=offset + 32, length=24))
+    stem = "Unit_Trim"
+    if change == "mesh":
+        entries["target"]["source"] = "Other"
+    elif change == "identity":
+        stem = "Other_Trim"
+        entries["target"]["package_material"] = "MI_" + stem
+    elif change == "partial":
+        entries["target"]["package_material"] = "MI_Unit_Basetrim"
+    path = ("Other/" if change == "folder" else "") + stem + ("_X" if change == "marker" else "_Q")
+    color = _candidate(path, "diffuse")[1]
+    candidates = [(path, color, "diffuse", "srgb"), ("Unit_Panel_Q", color, "diffuse", "srgb"),
+                  _candidate("Unit_Panel_N", "normal_map", flat=change == "weak")]
+    if change == "duplicate":
+        candidates.append(("Other/" + path, color, "diffuse", "srgb"))
+    suggestions = {}
+    result = match(blob, entries, candidates, threading.Event(), suggestions)
+    if change == "none":
+        assert result["target"] == {"diffuse": "diffuse::" + path + ".dds"}
+        assert "target" not in suggestions
+    else:
+        assert "target" not in result

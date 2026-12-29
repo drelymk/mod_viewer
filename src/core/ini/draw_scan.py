@@ -17,10 +17,11 @@ from ..games.formats import (
 from ..geometry.draw_call import AuthoredDrawCall, SlotTextureBinding
 from ..geometry.identity import (DrawOccurrence, GeometryMatch,
                                   normalize_geometry_hash)
-from .dnf import (DNF_TRUE, _clause_key, build_bool_alias_map, dnf_and, next_branch, open_branch,
+from .dnf import (DNF_TRUE, _MAX_DNF_GROUPS, _clause_key, build_bool_alias_map, dnf_and, next_branch, open_branch,
                   guard_fully_traceable, normalize_dnf, parse_branch_dnf)
 from .menu import extract_menu_var_names
 from .path_values import PathValues
+from .output_passes import output_pass
 from .simulation.shape_positions import APPLIER, ShapePositions
 from .simulation.textures import TextureTrace, texture_inputs
 from .state import extract_state_rules
@@ -191,24 +192,70 @@ def _condition_path(cond_stack):
     return tuple(tuple(frame["branches"]) for frame in cond_stack)
 
 
+def _binding_paths(group, alternatives, budget=None):
+    """Split a conjunction at the first failed clause of each ordered alternative.
+
+    A and not (B and C) becomes A !B or A B !C. Only the unmatched
+    paths visit the next alternative. Never send a guard product through
+    the general DNF overflow fallback, which would erase the draw guard.
+    """
+    pending = [(group, 0)]
+    if budget is None:
+        budget = [_MAX_DNF_GROUPS ** 2]
+    while pending:
+        # A sequence of independent two-clause writes can double the
+        # number of paths at each step. Never publish a partial partition.
+        budget[0] -= 1
+        if budget[0] < 0:
+            raise ValueError("Buffer binding alternatives exceed the draw work budget")
+        path, start = pending.pop()
+        for index in range(start, len(alternatives)):
+            candidate = alternatives[index]
+            if not _condition_group_is_consistent([*path, *candidate]):
+                continue
+            prefix = path
+            for clause in candidate:
+                inverse = {**clause, "negate": not clause["negate"]}
+                if _condition_group_is_consistent([*prefix, inverse]):
+                    pending.append((dnf_and([prefix], [[inverse]])[0], index + 1))
+                    prefix = dnf_and([prefix], [[clause]])[0]
+            yield True, prefix
+            break
+        else:
+            yield False, path
+
+
 def _binding_difference(conditions, excluded):
-    """Subtract one conjunction at a time so dead paths never fill the DNF budget."""
-    if not excluded:
-        return None
-    remaining = conditions
-    for group in excluded:
+    """Return a witness to non-coverage, or None for a proven binding."""
+    return next((path for group in conditions or DNF_TRUE
+                 if _condition_group_is_consistent(group)
+                 for matched, path in _binding_paths(group, excluded or DNF_TRUE)
+                 if not matched), None)
+
+
+def _has_uncovered_state(conditions, binding):
+    """Find a counterexample to coverage. Failure to find one proves nothing."""
+    if not binding:
+        return False
+    # In the equality/inequality model, give each unfixed variable a value
+    # distinct from every literal. This satisfies all its inequalities. A
+    # single counterexample avoids expanding the complement of a long DNF.
+    unset = object()
+    for group in conditions or DNF_TRUE:
         if not _condition_group_is_consistent(group):
             continue
-        remaining = _condition_difference(remaining, [group])
-        if remaining is None:
-            break
-    return remaining
+        fixed = {c["var"]: c["value"] for c in group if not c["negate"]}
+        if not any(all((fixed.get(c["var"], unset) == c["value"]) != c["negate"]
+                       for c in alternative) for alternative in binding):
+            return True
+    return False
 
 
 def _buffer_resource_at_draw(history, conditions, fallback):
     """Use the latest assignment implied by the draw, not an unknown write."""
     return next((item["resource"] for item in reversed(history)
-                 if _binding_difference(conditions, item["conditions"]) is None), fallback)
+                 if not _has_uncovered_state(conditions, item["conditions"])
+                 and _binding_difference(conditions, item["conditions"]) is None), fallback)
 
 
 def _branch_scope(cond_stack):
@@ -359,36 +406,54 @@ def _guarded_geometry_match(base, cond_stack, filter_hashes):
 
 def _partition_binding_guards(authored, histories, visibility_vars):
     """Split a draw only where ordered buffer assignments change its guard."""
+    if authored.binding_conditions and not any(
+            _condition_group_is_consistent(group) for group in authored.binding_conditions):
+        # Record deliberately emits a contradiction for an always-hidden draw.
+        # Keep its source addressable for later edits.
+        return [authored]
     draws = [authored]
+    budget = [_MAX_DNF_GROUPS ** 2]
     for assignments in histories:
         resolved = []
         for draw in draws:
-            remaining = draw.binding_conditions
+            remaining = []
+            prior = []
+            for group in draw.binding_conditions or DNF_TRUE:
+                if _condition_group_is_consistent(group):
+                    # Overlapping OR arms belong to the same execution. Assign
+                    # their intersection once, even across separate batches.
+                    remaining.extend(path for matched, path in _binding_paths(group, prior, budget)
+                                     if not matched)
+                    prior.append(group)
             branches = []
+
+            def emit(groups):
+                for start in range(0, len(groups), _MAX_DNF_GROUPS):
+                    batch = groups[start:start + _MAX_DNF_GROUPS]
+                    branches.append(replace(
+                        draw, binding_conditions=batch,
+                        conditions=normalize_dnf(batch, visibility_vars)))
+
             for item in reversed(assignments):
-                applicable = [group for group in dnf_and(
-                    remaining or DNF_TRUE, item["conditions"] or DNF_TRUE)
-                    if _condition_group_is_consistent(group)]
-                if not applicable:
-                    continue
                 unknown = normalize_dnf(item["conditions"], {
                     clause["var"] for group in item["conditions"] for clause in group
                     if clause["var"] not in visibility_vars})
-                if unknown and _condition_difference(draw.binding_conditions, unknown) is not None:
+                if unknown and (
+                    _has_uncovered_state(draw.binding_conditions, unknown)
+                    or _binding_difference(draw.binding_conditions, unknown) is not None
+                ):
                     # An unknown write cannot prove a replacement; retain earlier
                     # supported alternatives instead of the last scanned resource.
                     continue
-                branches.append(replace(
-                    draw, binding_conditions=applicable,
-                    conditions=normalize_dnf(applicable, visibility_vars)))
-                remaining = _binding_difference(remaining, item["conditions"])
-                if remaining is None:
+                applicable, unmatched = [], []
+                for group in remaining:
+                    for matched, path in _binding_paths(group, item["conditions"] or DNF_TRUE, budget):
+                        (applicable if matched else unmatched).append(path)
+                emit(applicable)
+                remaining = unmatched
+                if not remaining:
                     break
-            else:
-                if remaining is not None:
-                    branches.append(replace(
-                        draw, binding_conditions=remaining,
-                        conditions=normalize_dnf(remaining, visibility_vars)))
+            emit(remaining)
             resolved.extend(reversed(branches))
         draws = resolved
     return draws
@@ -544,11 +609,13 @@ def _slot_snapshot(info, structural_slot_roles, scope_legacy_resource_roles, res
                     "mod_slot_mapping" if structural_role
                     else "legacy_slot_mapping" if legacy_role else None),
                 conditions=_freeze_dnf(assignment["conditions"]),
+                order=assignment["order"],
                 replay=trace.snapshot(assignment["offset"]) if trace else (),
             ))
     for assignment in info["_filter_texture_history"]:
         result.append(SlotTextureBinding(
             slot=-1, resource=assignment["resource"],
+            order=assignment["order"],
             conditions=_freeze_dnf(assignment["conditions"]),
             filter=assignment["filter"],
             filter_match=assignment["selector"]))
@@ -789,6 +856,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 source.update(phase=phase, conditional=bool(cond_stack))
                 info["auto_sources"].append(source)
         authored = AuthoredDrawCall(
+            output_pass=next(((frame["seq"], frame["output_pass"]) for frame in reversed(cond_stack)
+                              if frame.get("output_pass")), None),
             count=arguments[0], start=arguments[1],
             base=arguments[2], conditions=conditions,
             binding_conditions=normalize_dnf(
@@ -855,6 +924,19 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                       execution_path, values):
         draw_ordinal = 0
         run_ordinal = 0
+        local_guards = {}
+
+        def branch_condition(expression, *, sibling=False):
+            # A local boolean captures its inputs at assignment time. Reuse
+            # only inside that branch and until any input can change.
+            local = local_guards.get(expression.casefold())
+            if local:
+                scope, captured = local
+                stack = cond_stack[:-1] if sibling else cond_stack
+                if _branch_scope(stack)[:len(scope)] == scope:
+                    expression = captured
+            return parse_branch_dnf(expression, alias_map)
+
         for command in commands[section_name]:
             raw, line = command.raw, command.text
             if not line:
@@ -880,24 +962,25 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 if cond_stack:
                     frame = cond_stack[-1]
                     frame.pop("refs", None)
-                    branch, proven = parse_branch_dnf(
-                        match_elif.group(1).strip(), alias_map)
+                    branch, proven = branch_condition(match_elif.group(1).strip(), sibling=True)
                     next_branch(frame, branch, proven)
                     frame["traceable"] = frame["traceable"] and guard_fully_traceable(
                         match_elif.group(1).strip(), alias_map)
                     frame["branches"].append(line)
                     frame["guard"] = match_elif.group(1)
+                    frame["output_pass"] = output_pass(frame["guard"])
                     _stream_out_branch(info, frame, False)
                     if shapes:
                         shapes.branch(frame)
                     values.next_branch(frame, match_elif.group(1).strip())
                 continue
             if low.startswith("if "):
-                branch, proven = parse_branch_dnf(line[3:].strip(), alias_map)
+                branch, proven = branch_condition(line[3:].strip())
                 seq_counter[0] += 1
                 frame = {**open_branch(branch, proven), "seq": seq_counter[0],
                          "traceable": guard_fully_traceable(line[3:].strip(), alias_map),
                          "branches": [line], "guard": line[3:],
+                         "output_pass": output_pass(line[3:]),
                          "ib_rebound": "_cur_ib" in info}
                 if trace:
                     trace.add("open", line[3:].strip())
@@ -914,6 +997,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     next_branch(frame)
                     frame["branches"].append(line)
                     frame["guard"] = ""
+                    frame["output_pass"] = None
                     _stream_out_branch(info, frame, True)
                     if shapes:
                         shapes.branch(frame)
@@ -935,6 +1019,15 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             if not values.active(cond_stack):
                 continue
             values.assign(line)
+            if low.startswith("run"):
+                local_guards.clear()
+            write = re.fullmatch(r"(local\s+)?(\$\w+)\s*=\s*(.+)", low)
+            if write:
+                for key, (_, expression) in list(local_guards.items()):
+                    if key == write[2] or write[2] in expression:
+                        del local_guards[key]
+                if write[1] and "->format" in write[3] and "$" in write[3]:
+                    local_guards[write[2]] = _branch_scope(cond_stack), write[3]
             if shapes and low.startswith(("cs-", "resource")):
                 shapes.command(low)
             if trace and low.startswith(("$", "local ", "global ")):
@@ -992,7 +1085,9 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 if (not conditions and not cond_stack and resource.lower() != "null"
                         and not (trace and trace.enabled)):
                     history.clear()
+                info["_slot_order"] += 1
                 history.append({"resource": None if resource.lower() == "null" else resource,
+                                "order": info["_slot_order"],
                                 "conditions": conditions, "offset": offset})
                 if resource.lower() != "null":
                     # Manual candidates retain every authored branch, independent
@@ -1027,7 +1122,9 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     # A later equal match replaces an earlier one at runtime.
                     history[:] = [item for item in history
                                   if item["filter"] != name]
+                info["_slot_order"] += 1
                 history.append({
+                    "order": info["_slot_order"],
                     "filter": name, "selector": selector,
                     "resource": None if null else resource,
                     "conditions": conditions})
@@ -1224,6 +1321,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             "_aux_maps": {}, "_texture_provenance": {},
             "_cur_vertex_resources": {},
             "_slot_texture_history": {},
+            "_slot_order": 0,
             "_filter_texture_history": [],
             "referenced_textures": {},
             "animation_vertex_bindings": [],

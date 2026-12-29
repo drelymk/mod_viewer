@@ -17,6 +17,61 @@ from tests.support_snapshot import snapshot_context
 from app.mods.controls import build_toggle_panel
 
 
+def test_resource_conditioned_copy_preserves_authored_order_and_preview_values():
+    from core.ini.analysis import analyze_ini
+    from core.ini.sections import parse_sections
+    from core.ini.simulation import discover_toggles
+
+    sections = parse_sections("generated.ini", text="""
+        [Constants]
+        global $source = 1
+        global $shown = 0
+        global $distance = 0
+        [FilterSample]
+        match_dhash = 12345678abcdef01
+        [KeyChange]
+        key = P
+        condition = $distance == 0
+        type = cycle
+        $source = 0,1,2
+        [Present]
+        run = CommandListCopy
+        [CommandListCopy]
+        if ps-t5->format == 42
+            $distance = ps-t5->HammingDistance(FilterSample)
+        else
+            $distance = -1
+        endif
+        $shown = 2 - $source
+        [TextureOverridePart]
+        hash = 12345678
+        if $shown == 2
+            drawindexed = 3,0,0
+        endif
+    """)
+    analysis = analyze_ini(sections, toggle_discovery=discover_toggles, var_prefix="a.")
+    entry = analysis.toggles["a.KeyChange"]
+    assert entry["vars"] == {"a.source": ["0", "1", "2"]}
+    assert "a.shown" in analysis.gating_vars
+    panel = build_toggle_panel(analysis.toggles, analysis.defaults, {"a.shown"})
+    item = panel["a.KeyChange"]
+    assert not item["readonly"]
+    assert [(v["var"], v["values"]) for v in item["cycle_vars"]] == [
+        ("a.source", ["0", "1", "2"]), ("a.shown", ["2", "1", "0"])]
+
+
+def test_shader_only_choices_preserve_guarded_assignments_across_draws():
+    from core.geometry.draw_call import SlotTextureBinding
+
+    key = {"name": "Tint", "key": "T", "key_display": "", "source": None,
+           "vars": {"tint": ["0", "1"]}}
+    slots = [SlotTextureBinding(4, f"Resource{i}", f"{i}.dds", replay=(1,),
+                                conditions=((("tint", str(i), False),),)) for i in range(2)]
+    groups = [{"draws": [{"slot_textures": slots}] * 2}]
+    panel = build_toggle_panel({"KeyTint": key}, {}, set(), groups=groups)
+    assert panel["KeyTint"]["shader_choices"] == [
+        {"slot": 4, "resource": item.resource, "conditions": item.dnf} for item in slots]
+
 
 def test_unwired_pending_sections_uses_full_staged_snapshot(tmp_path,
                                                           monkeypatch):

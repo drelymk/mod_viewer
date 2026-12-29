@@ -62,11 +62,15 @@ export function buildPackageChoices(section, mesh) {
     if (role === 'normal_map' && usesPackedNormal(mesh.material)) continue;
     const items = Object.keys(choices.items).filter((key) => key.startsWith(role + '::'));
     if (!items.length) continue;
-    const rank = (key) =>
-      choices.automatic[role] === key
-        ? -1
-        : (['color', 'resolved'].includes(choices.items[key]) ? 0 : choices.items[key] === 'srgb' ? 2 : 4) +
-          Number(!folder || !key.startsWith(role + '::' + folder + '/'));
+    const [suggested, score] = choices.suggestions?.[role] || [];
+    const rank = (key) => {
+      if (choices.automatic[role] === key) return -2;
+      if (key === suggested) return -1;
+      return (
+        (['color', 'resolved'].includes(choices.items[key]) ? 0 : choices.items[key] === 'srgb' ? 2 : 4) +
+        Number(!folder || !key.startsWith(role + '::' + folder + '/'))
+      );
+    };
     items.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
     const list = document.createElement('div');
     list.className = 'inspector-texture-list';
@@ -83,6 +87,7 @@ export function buildPackageChoices(section, mesh) {
         thumbnail(button, key);
         const label = document.createElement('span');
         label.textContent = choiceLabel(key, choices.items[key], choices.automatic[role] === key);
+        if (key === suggested) label.textContent = score + '% / ' + label.textContent;
         button.dataset.tip = textureFile(key);
         button.appendChild(label);
       } else button.textContent = t('inspector.none');

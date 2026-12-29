@@ -173,6 +173,9 @@ For adapter-specific proof, use the [extraction index](../context.md).
   semantics, clip identities and user files.
 - Clip filenames reserve case-folded IDs before adding source hashes so distinct
   native names cannot collide on Windows.
+- Request game index status for configured, index-capable rows when Settings
+  opens. Keep startup free of these scans and validate freshness independently
+  when consuming an index.
 - Game indexes are accelerators keyed by runtime/index version plus every archive's
   name, size and mtime; native reads still prove each object. Building never
   publishes partial data. Unity scans consume the validated inventory used for

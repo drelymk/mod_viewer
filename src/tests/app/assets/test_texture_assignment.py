@@ -279,11 +279,42 @@ def test_only_metadata_proves_the_diffuse_slot(asset_type, component_metadata, l
     assert draw.texture_default("diffuse") == expected
 
 
+def test_filter_replay_shares_only_selector_results(monkeypatch):
+    from app.assets import enrichment
+    from core.geometry.draw_call import SlotTextureBinding
+
+    calls = []
+
+    def match(reference, candidates, *, format_name, confidence):
+        calls.append((format_name, reference, confidence))
+        return ((candidates[0][0],), 0) if reference else None
+
+    monkeypatch.setattr(enrichment, "match_filter", match)
+    hit = ("rgba8_unorm", 1, 0.75)
+    miss = ("rgba8_unorm", 0, 0.75)
+    writes = [
+        SlotTextureBinding(-1, resource, filter=name, filter_match=selector,
+                           conditions=((("$state", state),),))
+        for state, (resource, name, selector) in enumerate([
+            ("First", "FilterA", hit), ("Missing", "FilterB", miss),
+            (None, "FilterA", hit), ("Last", "FilterC", hit)])]
+    for slot in (1, 4):
+        evidence = [TextureSemanticEvidence(None, "aaaaaaaa", file_reference="sample.dds", slot=slot)]
+        resolve = enrichment._filter_resolver(evidence)
+        for history in (writes[:2], writes):
+            bindings, diagnostics = enrichment._filter_slot_bindings(DrawCall(slot_textures=history), resolve)
+            assert [(b.slot, b.resource, b.conditions) for b in bindings] == [
+                (slot, w.resource, w.conditions) for w in history if w.filter_match == hit]
+            assert [d["filter"] for d in diagnostics] == [w.filter for w in history]
+            assert diagnostics[1]["unresolved"]
+    assert calls == [hit, miss, hit, miss]
+
+
 def test_filter_slots_resolve_onto_metadata_slots_by_runtime_dhash_replay(tmp_path):
     import numpy as np
     from core.geometry.draw_call import SlotTextureBinding
     from core.textures.dhash import dhash_pixels
-    from app.assets.enrichment import _apply_slot_hashes, _filter_slot_bindings
+    from app.assets.enrichment import _apply_slot_hashes, _filter_resolver, _filter_slot_bindings
     from tests.support.dds_data import uncompressed_dds
 
     def texture(name, columns):
@@ -312,7 +343,7 @@ def test_filter_slots_resolve_onto_metadata_slots_by_runtime_dhash_replay(tmp_pa
         bound("FilterFormat", color_hash, "ResourceWrong", "wrong.dds", format_name="bc7_unorm"),
         bound("FilterFar", ~color_hash & ((1 << 64) - 1), "ResourceFar", "far.dds"),
     ])
-    slots, diagnostics = _filter_slot_bindings(draw, evidence)
+    slots, diagnostics = _filter_slot_bindings(draw, _filter_resolver(evidence))
 
     # A tie (one hash at two proven slots) binds both slots, as the runtime does.
     assert [(item.slot, item.resource, item.texture_hashes) for item in slots] == [

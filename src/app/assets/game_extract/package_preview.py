@@ -4,6 +4,7 @@ from dataclasses import replace
 import hashlib
 import struct
 
+from core.games.asset_profiles import PreviewLimits
 from core.games.registry import asset_spec
 from core.geometry.conventions import geometry_convention_for
 from core.geometry.identity import DrawOccurrence, MeshIdentity
@@ -16,6 +17,15 @@ from . import archive_assets, native, pipeline
 from .package_original import Original, PreviewTexture, preview_texture
 from .runtime import ExtractionCancelled, check_cancelled
 from .wuwa_props import _dds
+
+
+def _preview_profile(game, texture_api, *, standalone):
+    profile = material_profile_for(game, texture_api)
+    if standalone:
+        # Standalone normal bindings are published only after linear BC5 and
+        # normal-compression verification. Reconstruct Z from the two channels.
+        return replace(profile, id="unreal:bc5-normal", texture_api="unreal", normal_xy=("r", "g"))
+    return profile
 
 
 def _characters(client, plan, selected, cancel, assets):
@@ -75,8 +85,10 @@ def _skeleton(rows):
 
 
 def _geometry(state, plan, packages, original, missing, *, standalone=False, failed=None):
+    spec = asset_spec(plan.asset_type)
+    limits = spec.package_mods.preview_limits if spec and spec.package_mods else PreviewLimits()
     reverse = standalone or geometry_convention_for(plan.game).reverse_winding
-    profile = material_profile_for(plan.game, plan.asset_type.lower())
+    profile = _preview_profile(plan.game, plan.asset_type.lower(), standalone=standalone)
     blob, entries, meshes, textures = GeometryBlob(), {}, [], {}
 
     def add_section(key, package, label, ordinal, first, count, refs, appearance, depth_write=False):
@@ -117,7 +129,8 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
         listed.add(package.casefold())
         candidates = original.materials(package)
         try:
-            mesh = state.client.preview_mesh(package, **({"materials": list(candidates)} if candidates else {}))
+            options = {"materials": list(candidates)} if candidates else {}
+            mesh = state.client.preview_mesh(package, limits=limits, **options)
         except ExtractionCancelled:
             raise
         except (ValueError, OSError):
@@ -279,11 +292,12 @@ def publish(state, plan, chosen, choices, packages, job, *, standalone=False):
         if not binding.gradient_material:
             published.add(package.casefold())
     state.textures.clear()
-    candidates, automatic = (), {}
     if any("package_material" in entry for entry in entries.values()):
         from .package_candidates import discover
-        candidates, automatic = discover(state, job, geometry, entries, published, original)
-    job.textures_complete(candidates, automatic)
+        suggestions = {}
+        items, automatic = discover(state, job, geometry, entries, published, original, suggestions)
+        job.candidates(items, automatic, suggestions)
+    job.textures_complete()
     from . import package_rig
     job.rig(package_rig.build(state.client, meshes, plan.original_roots(chosen), job.cancel, on_manual=job.rig,
                               extraction=state.game, original=original, missing=missing))

@@ -19,6 +19,7 @@ function offerCandidates(entry, key, status) {
   entry.packageChoices = {
     session: status.session,
     items: status.candidates,
+    suggestions: status.suggestions?.[key],
     persistent: status.persistent_choices !== false,
     automatic,
   };

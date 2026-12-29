@@ -18,6 +18,7 @@ function initGameFolders(root) {
   const indexDialog = initGameIndexDialog();
   const settingsDialog = initGameSettingsDialog();
   const indexStates = new Map();
+  const pendingIndexes = new Map();
   let support = {};
   let supportFailed = false;
   let current = {};
@@ -48,14 +49,30 @@ function initGameFolders(root) {
     }
   };
   const refreshIndex = async (kind) => {
-    if (!support[kind]?.index) return showIndex();
-    try {
-      const state = await (await bridgeReady()).get_game_index_status(kind);
-      indexStates.set(kind, state && ['ready', 'missing', 'stale'].includes(state.state) ? state : null);
-    } catch {
-      indexStates.delete(kind);
-    }
+    indexStates.delete(kind);
+    pendingIndexes.delete(kind);
     showIndex();
+    if (!support[kind]?.index || !current[kind]) return;
+    // A folder change or completed rebuild supersedes any earlier status request.
+    const request = Symbol();
+    pendingIndexes.set(kind, request);
+    let state;
+    try {
+      state = await (await bridgeReady()).get_game_index_status(kind);
+    } catch {
+      state = null;
+    }
+    if (pendingIndexes.get(kind) !== request) return;
+    pendingIndexes.delete(kind);
+    indexStates.set(kind, state && ['ready', 'missing', 'stale'].includes(state.state) ? state : null);
+    showIndex();
+  };
+  const refreshVisibleIndexes = () => {
+    if (!root.classList.contains('show')) return;
+    for (const row of rows) {
+      const kind = row.dataset.gameKind;
+      if (current[kind] && support[kind]?.index && !pendingIndexes.has(kind)) void refreshIndex(kind);
+    }
   };
   const offerIndex = async (kind) => {
     if (!support[kind]?.index) return;
@@ -96,7 +113,6 @@ function initGameFolders(root) {
       buttons.forEach((button) => (button.disabled = false));
       showIndex();
     }
-    if (method === 'clear_game_directory') indexStates.delete(kind);
     await refreshIndex(kind);
     const after = result?.value?.[kind];
     if (method === 'select_game_directory' && after && after !== before) await offerIndex(kind);
@@ -137,9 +153,10 @@ function initGameFolders(root) {
       renderRows();
       apply(folders.status === 'fulfilled' ? folders.value : { error: folders.reason.message });
       if (profiles.status === 'rejected') apply({ error: profiles.reason.message });
-      await Promise.all(rows.map((row) => refreshIndex(row.dataset.gameKind)));
+      refreshVisibleIndexes();
     })
     .catch((failure) => apply({ error: failure.message }));
+  return refreshVisibleIndexes;
 }
 let autoRestoreMissingAssetParts = false;
 const autoLoad = { weight: false, rig: false, animation: false };
@@ -194,7 +211,7 @@ export function initSettingsDialog() {
       persistence.change(name, autoLoad[section]);
     });
   }
-  initGameFolders(backdrop);
+  const refreshVisibleIndexes = initGameFolders(backdrop);
 
   const close = () => {
     backdrop.classList.remove('show');
@@ -205,6 +222,7 @@ export function initSettingsDialog() {
     backdrop.classList.add('show');
     button.setAttribute('aria-expanded', 'true');
     checkbox.focus();
+    refreshVisibleIndexes?.();
   });
   $('settings-close').addEventListener('click', close);
   $('settings-done').addEventListener('click', close);

@@ -916,7 +916,7 @@ MAX_GAME_TEXTURE_BYTES = 64 * 1024 * 1024
 
 
 def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, diffuse=None, read_texture=None, switch=None,
-                      mask_parameter=None, mask_range=(0.0, 1.0), has_diffuse=frozenset(), materials=None, ramp=None):
+                      mask_parameter=None, mask_range=(0.0, 1.0), has_diffuse=frozenset(), materials=None, ramp=None, portrait=None):
     """The blend mode and opacity of each proven captured component, read from its game section's material.
 
     *sources* maps a captured component index to ``(mesh package, native first index)`` and *mesh_rows* holds
@@ -967,6 +967,7 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
             return None
 
     pending_ramps = []
+    pending_portraits = []
     for index in sorted(sources):
         package, first = sources[index]
         component = captured[index]
@@ -1008,6 +1009,8 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
             material.rsplit("/", 1)[-1], light_map_mask=bool(mask), diffuse_alpha_mask=alpha_mask,
             mask_offset=mask_range[0] if remapped else None, mask_width=mask_range[1] if remapped else None)
         objects.setdefault(component["object"], []).append(row)
+        if portrait:
+            pending_portraits.append((index, component, facts))
         if ramp:
             pending_ramps.append((component, facts, row))
     # Give masks and missing base colors first use of the shared texture budget.
@@ -1015,6 +1018,12 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
         curve = ramp(facts, lambda package: stored_texture(component, package, "The shading ramp could not be read."))
         if curve:
             row["shading_ramp"] = curve
+    for index, component, facts in pending_portraits:
+        def fetch(package, component=component):
+            return stored_texture(component, package, "The portrait texture could not be read.")
+
+        item = component_textures.portrait_inputs(portrait, facts, diffuse, fetch)
+        roles.setdefault(index, {})["portrait"] = item
     return objects, unread, roles
 
 
@@ -1556,6 +1565,8 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     opacity_objects, opacity_unread, opacity_roles, opacity_error = {}, [], {}, None
     materials = MaterialExport()
     if layout.opacity_scalar:
+        from app.assets.portrait import extraction_settings
+
         # A failed material read never blocks clips: the viewer then draws every component as opaque.
         try:
             sources = {index: (companions[index][0] if index in companions else mesh_package,
@@ -1565,7 +1576,8 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                 diffuse=layout.diffuse_parameter, read_texture=_game_texture_reader(client, cancel),
                 switch=layout.translucent_switch, mask_parameter=layout.translucent_mask_parameter,
                 mask_range=layout.translucent_mask_range,
-                has_diffuse=component_textures.with_role(asset, captured, "diffuse"), materials=materials, ramp=layout.ramp)
+                has_diffuse=component_textures.with_role(asset, captured, "diffuse"), materials=materials, ramp=layout.ramp,
+                portrait=extraction_settings(layout.game))
         except ExtractionCancelled:
             raise
         except (ValueError, KeyError, TypeError, OSError) as error:

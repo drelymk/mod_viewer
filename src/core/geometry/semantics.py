@@ -86,7 +86,7 @@ def _merge_variant(draws):
             entry["draw"] = replace(entry["draw"], skinning_merged_layout=())
         for source in draw.sources:
             source_entry = dict(source)
-            source_entry["conditions"] = draw.conditions
+            source_entry.setdefault("conditions", draw.conditions)
             if source_entry not in entry["sources"]:
                 entry["sources"].append(source_entry)
         cond_groups = draw.conditions

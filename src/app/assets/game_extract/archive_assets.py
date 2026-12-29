@@ -14,6 +14,7 @@ import struct
 
 from core.games.archive_extraction import unique_parameters
 from core.games.registry import extraction_profile
+from app.assets.portrait import extraction_settings, map_filename
 from app.assets import opacity as opacity_sidecar, paths
 from app.assets.loader.component_metadata import _metadata_paths
 from .unreal_materials import MaterialExport
@@ -156,6 +157,45 @@ def _reference(facts, name):
     return None if reference == (None, None) else reference
 
 
+def _portrait(state, facts, out, paint):
+    from app.assets.portrait import COLOR, CONTROLS, LAYERS, layer_for
+
+    profile = state.portrait
+    parent = (facts.get("native") or {}).get("parent")
+    layer = layer_for(profile, parent)
+    expected = {"ring": "BLEND_Additive", "lash": "BLEND_Modulate", "cornea": "BLEND_Translucent"}
+    if not layer or (layer in expected and facts["blend"] != expected[layer]):
+        return None
+    maps = {}
+    result = dict(parent=parent, paint=paint, maps=maps)
+    values = unique_parameters(facts.get("effective", facts["native"])["floats"].items())
+    for key in CONTROLS:
+        if key in profile and (value := values.get(profile[key].casefold())) is not None:
+            result[key] = value
+    for slot in LAYERS[layer]:
+        if slot not in profile:
+            continue
+        name = parameter_name(facts["params"], profile[slot])
+        if not name:
+            continue
+        package = facts["params"][name]
+        try:
+            info = state.texture(package, _reference(facts, name))
+            if info["srgb"] != (slot in COLOR):
+                raise ValueError("Unexpected portrait texture color space.")
+            dds = _dds(info, info["srgb"])
+        except ExtractionCancelled:
+            raise
+        except (OSError, ValueError):
+            state.texture_warnings.append(dict(texture=package, reason="Unavailable portrait texture."))
+            continue
+        filename = map_filename(dds)
+        if not (out / filename).exists():
+            (out / filename).write_bytes(dds)
+        maps[slot] = filename
+    return result
+
+
 class AssetState:
     """Caches and report collections for one Asset build."""
 
@@ -166,6 +206,7 @@ class AssetState:
         self.textures = {}
         self.spec = spec
         self.normal_parameter = spec.normal_parameter if spec else normal_parameter
+        self.portrait = extraction_settings(game)
         self.surface = extraction_profile(game).asset.surface_map if self.normal_parameter else None
         self.selected = {}
         self.texture_metadata = {}
@@ -552,6 +593,10 @@ def _write_object(state, package, payload):
                                              resources=resources),
                          unreal={"material": part["material"],
                                  "textures": dict(sorted(facts["params"].items()))})
+        if state.portrait and mesh["uv"] and ("base", part["base"]) in textures:
+            portrait = _portrait(state, facts, out, textures["base", part["base"]][1])
+            if portrait:
+                component["portrait"] = portrait
         selected = state.selected.get(part["material"])
         if facts.get("ancestors"):
             component["unreal"]["parents"] = facts["ancestors"]

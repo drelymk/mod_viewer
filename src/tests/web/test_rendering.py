@@ -678,7 +678,7 @@ def test_native_binding_follows_live_semantics_visibility_and_replacement_rollba
       if (role === 'light_map') {
         if (a.userData.lightMapKey || a.userData.normalMapKey) throw Error('primary assignment changed');
         const flags = a.material.userData.gameMaterial.packed.flags.value;
-        if (flags.x!==1 || flags.y!==1 || flags.z!==1) throw Error('missing packed evidence');
+        if (flags.x!==1 || flags.y!==1) throw Error('missing packed evidence');
       }
       if (initial.colorSpace !== '' || a.material === b.material) throw Error('incorrect native material sharing');
       const update = meshes => updateMeshSemantics(meshes,{materialProfiles:profiles}).success;
@@ -797,6 +797,50 @@ def test_native_ramp_tints_only_the_key_and_normal_strength_tracks_the_verified_
     assert result["baseline"] == result["restored"]
     assert result["tinted"][0] > result["tinted"][1] + 20
     assert result["scales"] == [[0.5, -0.5], [1, -1]]
+
+
+@pytest.mark.parametrize("sdf", [False, True])
+def test_face_light_fades_to_ordinary_skin_at_sides_and_jaw(module_page, sdf):
+    ordinary, face = module_page.evaluate("""async ([profile, sdf]) => {
+      const T = await import('three/webgpu');
+      const M = await import('./js/mesh/material-profile.js');
+      const renderer = new T.WebGPURenderer();
+      await renderer.init();
+      const scene = new T.Scene();
+      const camera = new T.OrthographicCamera(-1,1,1,-1,0.1,10);
+      camera.position.z = 2;
+      const light = new T.DirectionalLight(0xffffff,2);
+      light.position.set(1,0,-0.25);
+      M.setFaceKeyLight(light);
+      const target = new T.RenderTarget(64,33);
+      renderer.setRenderTarget(target);
+      const geometry = new T.PlaneGeometry(2,2);
+      const material = M.createGameMaterial(profile,0xffffff,{faceSdf:sdf});
+      const mesh = new T.Mesh(geometry,material);
+      scene.add(mesh,light);
+      const paint = new T.DataTexture(new Uint8Array([200,160,140,255]),1,1);
+      paint.needsUpdate = true;
+      const sample = async enabled => {
+        if (sdf) {
+          mesh.userData.materialKind = 'face';
+          mesh.userData.materialEvidence = {features:['face_sdf']};
+        } else {
+          mesh.userData.materialKindOverride = enabled ? 'face' : null;
+        }
+        M.updateGameMaterialTextures(mesh,{diffuse:paint,face_sdf:sdf && enabled ? paint : null});
+        renderer.render(scene,camera);
+        const pixels = await renderer.readRenderTargetPixelsAsync(target,0,0,64,33);
+        return [[32,16],[40,16],[51,16],[63,16],[32,30],[32,2]].map(
+          ([x,y]) => pixels[4*(64*y+x)]);
+      };
+      const result = [await sample(false),await sample(true)];
+      M.disposeGameMaterial(material); material.dispose(); paint.dispose();
+      renderer.setRenderTarget(null); target.dispose(); geometry.dispose(); renderer.dispose();
+      return result;
+    }""", [material_profile_for('genshin', 'gimi').to_metadata(), sdf])
+    center, inner, cheek, side, jaw, forehead = [abs(a - b) for a, b in zip(face, ordinary, strict=True)]
+    assert center == inner and center > cheek > side, (face, ordinary)
+    assert side <= 1 and jaw == 0 and forehead > jaw, (face, ordinary)
 
 
 def test_face_sdf_mirrors_linear_map_and_restores_unbound_lighting(module_page):
@@ -1107,7 +1151,7 @@ def test_verified_packed_channels_modify_independent_lighting_terms(module_page)
     assert sum(samples["sheen"]) > sum(samples["ordinary"]) + 10
     assert samples["neutral"] == samples["ordinary"]
     assert samples["missing"] == samples["unbound"]
-    assert sum(samples["contact"]) < sum(samples["base"])
+    assert samples["contact"] == samples["base"] == samples["ordinary"]
     assert samples["direct"] == samples["directWithAO"] == samples["idOn"] == samples["idOff"]
     assert samples["low"] == samples["fallback"] == samples["noNormal"]
     assert samples["high"] != samples["low"]

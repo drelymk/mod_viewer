@@ -1,7 +1,12 @@
 // MESHES component registration, appearance callbacks and panel lifecycle.
 import { bridgeReady } from '../app/bridge.js';
 import { hasTexture } from '../mesh/mesh-factory.js';
-import { clearMeshIsolation, isMeshIsolationActive, setManualTexOverride } from '../mesh/mesh-state.js';
+import {
+  clearMeshIsolation,
+  isMeshIsolationActive,
+  refreshFaceSeams,
+  setManualTexOverride,
+} from '../mesh/mesh-state.js';
 import {
   clearTextureRunGroups,
   recomputeTextureRuns,
@@ -117,6 +122,7 @@ function createComponentDescriptor(groupName, names, meshes, src, modPath, optio
       itemObjs.forEach((mesh) => {
         mesh.userData.materialKindOverride = materialKind;
       });
+      refreshFaceSeams();
       notifyMeshStateChanged(itemObjs);
       window.dispatchEvent(
         new CustomEvent('mod-viewer-inspector-refresh', {

@@ -10,6 +10,7 @@ import { buildSourceSection, groupKeysBySource, usesSourceSections } from '../ui
 import { createIcon } from '../ui/ui-icons.js';
 import { showMeshContextMenu } from './mesh-panel-context-menu.js';
 import { cyclePositionCount, cycleValueAt } from '../editing/cycle-values.js';
+import { dnfSatisfied } from '../editing/control-state.js';
 import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
 
 /** Variable names carry a "source::" prefix in multi-ini folders. */
@@ -46,7 +47,11 @@ export function refreshToggleValues() {
 
 document.getElementById('toggle-add-btn').addEventListener('click', () => {
   if (!currentCtx.modPath) return;
-  openToggleModal({ mode: 'add', modPath: currentCtx.modPath, onSaved: currentCtx.onChange });
+  openToggleModal({
+    mode: 'add',
+    modPath: currentCtx.modPath,
+    onSaved: currentCtx.onChange,
+  });
 });
 
 /** Disable other controls while one toggle is being recorded. */
@@ -89,6 +94,15 @@ function buildToggleItem(info, ctx) {
 
   const positions = cyclePositionCount(cycleVars);
   let cyclePosition = findCyclePosition(cycleVars, positions);
+  const pressCommand = () => {
+    const row = info.presses?.find(([inputs]) =>
+      Object.entries(inputs).every(([key, value]) => getToggleValue(key) === value),
+    );
+    if (!row) return false;
+    for (const [key, value] of Object.entries(row[1])) setToggleValue(key, value);
+    refreshAll();
+    return true;
+  };
 
   const item = document.createElement('div');
   item.className = 'toggle-item';
@@ -105,6 +119,7 @@ function buildToggleItem(info, ctx) {
   prevBtn.dataset.tip = t('toggle.previous');
   prevBtn.setAttribute('aria-label', t('toggle.previous'));
   prevBtn.addEventListener('click', () => {
+    if (positions === 2 && pressCommand()) return;
     cyclePosition = findCyclePosition(cycleVars, positions, cyclePosition);
     const previous = cyclePosition < 0 ? positions - 1 : (cyclePosition - 1 + positions) % positions;
     for (const v of cycleVars) {
@@ -125,6 +140,7 @@ function buildToggleItem(info, ctx) {
   // swap this button's behaviour to "advance position" and restore it again
   // afterwards without both handlers firing at once.
   btn.onclick = () => {
+    if (pressCommand()) return;
     cyclePosition = findCyclePosition(cycleVars, positions, cyclePosition);
     const next = (cyclePosition + 1) % positions;
     for (const v of cycleVars) {
@@ -148,11 +164,10 @@ function buildToggleItem(info, ctx) {
     keyBadge.textContent = info.key;
     left.appendChild(keyBadge);
   }
-  if (info.wired === false) {
+  if (info.wired === false || info.shader_choices) {
     warnBadge = document.createElement('span');
     warnBadge.className = 'toggle-unwired-badge';
     warnBadge.appendChild(createIcon('diagnostics'));
-    warnBadge.dataset.tip = t('toggle.unwired');
     left.appendChild(warnBadge);
   }
   row.appendChild(left);
@@ -160,6 +175,16 @@ function buildToggleItem(info, ctx) {
   // A key can drive one or several vars; always name them so the value is
   // never ambiguous.
   const describe = () => info.vars.map((v) => `${displayName(v.var)}=${getToggleValue(v.var)}`).join(', ');
+  const syncWarning = () => {
+    if (!warnBadge) return;
+    const choices = info.shader_choices?.filter((entry) => dnfSatisfied(entry.conditions));
+    const tip = choices
+      ? [t('toggle.shaderOnly'), ...choices.map((entry) => `ps-t${entry.slot} = ${entry.resource}`)].join('\n')
+      : t('toggle.unwired');
+    warnBadge.dataset.tip = tip;
+    warnBadge.setAttribute('aria-label', tip);
+  };
+  syncWarning();
 
   const valSpan = document.createElement('span');
   valSpan.className = 'toggle-value';
@@ -168,6 +193,7 @@ function buildToggleItem(info, ctx) {
   row.appendChild(valSpan);
 
   valueSyncers.push(() => {
+    syncWarning();
     cyclePosition = findCyclePosition(cycleVars, positions, cyclePosition);
     valSpan.textContent = describe();
     valSpan.dataset.tip = valSpan.textContent;
@@ -230,7 +256,13 @@ function buildToggleItem(info, ctx) {
       {
         key: 'toggle.edit',
         className: 'toggle-context-action',
-        run: () => openToggleModal({ mode: 'edit', modPath: ctx.modPath, info, onSaved: ctx.onChange }),
+        run: () =>
+          openToggleModal({
+            mode: 'edit',
+            modPath: ctx.modPath,
+            info,
+            onSaved: ctx.onChange,
+          }),
       },
       {
         key: 'toggle.delete',
@@ -255,7 +287,7 @@ function buildToggleItem(info, ctx) {
       btn.dataset.tip = t('toggle.cycle');
       btn.setAttribute('aria-label', t('toggle.cycle'));
     }
-    if (warnBadge) warnBadge.dataset.tip = t('toggle.unwired');
+    syncWarning();
     saveBtn.textContent = t('common.save');
     cancelBtn.textContent = t('common.cancel');
   };

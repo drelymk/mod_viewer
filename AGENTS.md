@@ -14,6 +14,9 @@ size budget.
 - Use targeted reads and searches, batch independent operations when practical,
   and limit output. Use repository-relative or absolute paths. Review diff
   statistics before scoped diffs.
+- Before finishing, remove disposable scratch files and directories you created
+  for the task. Leave tool-managed cleanup to the tool and preserve pre-existing
+  files, shared caches, requested outputs and diagnostics for unresolved failures.
 
 ## Implementation
 

@@ -2,6 +2,9 @@
 
 import pytest
 
+from core.geometry.draw_call import AuthoredDrawCall
+from core.ini.draw_scan import _buffer_resource_at_draw, _partition_binding_guards
+
 from core.ini.draw_groups import (
     _BranchCompatibility, _resolved_texture_assignments, build_draw_groups)
 from core.ini.draw_scan import _run_target_name, _scan_sections_for_draws
@@ -12,6 +15,24 @@ from tests.support.provenance import visible
 
 def _toggle_group(var, value="1"):
     return [{"var": var, "value": value, "negate": False}]
+
+
+def test_wide_binding_partition_preserves_guard_and_last_write():
+    guards = [_toggle_group("show") + _toggle_group("mode", str(i)) for i in range(72)]
+    draw = AuthoredDrawCall(3, 0, 0, binding_conditions=guards + [guards[0]])
+    history = [{"resource": "base", "conditions": []},
+               {"resource": "alt", "conditions": [_toggle_group("a") + _toggle_group("b")]},
+               {"resource": None, "conditions": [_toggle_group("clear")]}]
+    parts = _partition_binding_guards(draw, [history], {"show", "mode", "a", "b", "clear"})
+    assert all(0 < len(part.conditions) <= 128 for part in parts)
+    for mode in ("0", "71", "72"):
+        for show in ("0", "1"):
+            for a, b, clear, resource in (("0", "1", "0", "base"), ("1", "0", "0", "base"),
+                                          ("1", "1", "0", "alt"), ("1", "1", "1", None)):
+                state = dict(mode=mode, show=show, a=a, b=b, clear=clear)
+                active = [_buffer_resource_at_draw(history, part.binding_conditions, "missing")
+                          for part in parts if visible(part.conditions, state)]
+                assert active == ([resource] if show == "1" and mode != "72" else [])
 
 
 def test_shared_branch_compatibility_matches_uncached_resolution():
@@ -191,6 +212,39 @@ format = R16_UINT
         for draw in active:
             line = text.splitlines()[draw.sources[0]["line_no"] - 1]
             assert line.endswith(f"drawindexed = 3, {draw.start}, 0")
+
+
+def test_buffer_lookup_skips_expansion_for_uncovered_draw_branch(monkeypatch):
+    from core.ini import draw_scan
+
+    def unexpected_expansion(*args):
+        pytest.fail("An uncovered draw alternative should rule out the write directly")
+
+    monkeypatch.setattr(draw_scan, "_binding_difference", unexpected_expansion)
+    modes = [_toggle_group("$mode", str(i)) for i in range(48)]
+    history = [{"resource": "replacement", "conditions": modes}]
+    draw = [modes[0], _toggle_group("$other")]
+    assert draw_scan._buffer_resource_at_draw(history, draw, "base") == "base"
+
+
+@pytest.mark.parametrize(("draw", "binding", "expected"), [
+    ([], [], "replacement"),
+    ([], ["!1"], "base"),
+    (["2"], ["!1"], "replacement"),
+    (["!2"], ["!1"], "base"),
+    (["!2"], ["1", "!1"], "replacement"),
+    (["1", "2"], ["1", "2"], "replacement"),
+    (["1", "2"], ["1"], "base"),
+])
+def test_buffer_lookup_requires_full_guard_coverage(draw, binding, expected):
+    from core.ini.draw_scan import _buffer_resource_at_draw
+
+    def guards(values):
+        return [[{"var": "$mode", "value": v.lstrip("!"), "negate": v.startswith("!")}]
+                for v in values]
+
+    history = [{"resource": "replacement", "conditions": guards(binding)}]
+    assert _buffer_resource_at_draw(history, guards(draw), "base") == expected
 
 
 def test_repeated_buffer_split_preserves_visibility_and_texture_order(monkeypatch):

@@ -34,6 +34,7 @@ class Scene:
     warnings: tuple = ()
     revision: int = 1
     done: bool = False
+    suggestions: dict | None = None
 
 
 def _size(value, seen):
@@ -136,8 +137,11 @@ class DirectJob:
     def rig(self, data):
         self._update(rig=data)
 
-    def textures_complete(self, candidates, automatic):
-        self._update(textures_complete=True, candidates=candidates, automatic=automatic)
+    def candidates(self, items, automatic, suggestions):
+        self._update(candidates=items, automatic=automatic, suggestions=suggestions)
+
+    def textures_complete(self):
+        self._update(textures_complete=True)
 
     def warning(self, code, message):
         self._update(warnings=(*self._scene.warnings, {"code": code, "message": message}))

@@ -2,18 +2,21 @@
 
 from dataclasses import replace
 
+import pytest
+
 from core.ini.draw_scan import _scan_sections_for_draws
 from core.ini.simulation.textures import replay_slots
 
 
-def test_shader_and_texture_guards_replay_at_each_draw():
+@pytest.mark.parametrize("format_value", ["DXGI_FORMAT_BC7_UNORM_SRGB", "99"])
+def test_shader_and_texture_guards_replay_at_each_draw(format_value):
     sections = {
         "ShaderOverrideMain": ["hash = 0123456789abcdef", "filter_index = 7"],
         "TextureOverrideColor": ["hash = abcdef01", "filter_index = 9"],
         "TextureOverrideMesh": [
             "hash = 11111111",
             "$saved = ps-t2",
-            "local $layout = ps-t2->Format == DXGI_FORMAT_BC7_UNORM_SRGB",
+            f"local $layout = ps-t2->Format == {format_value}",
             "if $layout && $saved == 9",
             "ps-t2 = ref ResourceBase",
             "endif",
@@ -60,6 +63,29 @@ def test_shader_and_texture_guards_replay_at_each_draw():
     assert copied == restored
     assert [item.resource for item in replay(draws[0], {"fedcba9876543210"})] == ["ResourceWrong"]
     assert not replay(draws[0], primary | {"fedcba9876543210"})
+
+
+@pytest.mark.parametrize("fmt, alternate, expected", [
+    ("bc7_srgb", False, ["ResourceA", "ResourceB"]),
+    ("bc7_unorm", False, []),
+    (None, False, []),
+    ("bc7_srgb", True, []),
+])
+def test_partial_layout_keeps_only_uncontested_writes(fmt, alternate, expected):
+    lines = [
+        "if ps-t0->format == 61 && ps-t1->format == 99 && 1",
+        "if $mode == 0", "ps-t1 = ResourceA", "else", "ps-t1 = ResourceB", "endif",
+    ]
+    if alternate:
+        lines.extend(["else", "ps-t1 = ResourceOther"])
+    lines.extend(["endif", "drawindexed = 3,0,0"])
+    section = "TextureOverrideMesh"
+    draw, = _scan_sections_for_draws({section: lines}, gating_vars={"mode"})[section]["draws"]
+    textures = {0: ({"11111111"}, None), 1: ({"22222222"}, fmt)}
+    result = replay_slots(draw.slot_textures, {}, textures, bool, str)
+    assert [item.resource for item in result] == expected
+    if expected:
+        assert [item.conditions for item in result] == [((("mode", "0", negate),),) for negate in (False, True)]
 
 
 def test_forward_replay_tracks_live_branches_restores_and_rewinds():

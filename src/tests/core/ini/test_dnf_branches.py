@@ -7,6 +7,12 @@ from core.ini.dnf import (DNF_TRUE, dnf_and, dnf_not, dnf_or, next_branch,
                           open_branch, parse_branch_dnf, parse_condition_dnf)
 
 
+@pytest.mark.parametrize("size, reverse", [(12, False), (128, True)])
+def test_wide_repeated_disjunction_keeps_its_guard(size, reverse):
+    guards = [[{"var": f"gate{i}", "value": "1", "negate": False}] for i in range(size)]
+    assert dnf_and(guards, guards[::-1] if reverse else guards) == guards
+
+
 def _reference_chain(branches):
     """The original per-branch formulation: re-negate all earlier branches."""
     cur = seen = branches[0]

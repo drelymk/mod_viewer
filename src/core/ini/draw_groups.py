@@ -21,6 +21,7 @@ from .draw_resources import (
 )
 from .animation_resources import _read_resource_bytes, _resource_size, _shader_path
 from .dnf import DNF_FALSE, DNF_TRUE, dnf_and, dnf_or
+from .output_passes import pair_output_passes
 from .draw_scan import (
     _buffer_resource_at_draw, _partition_binding_guards, _scan_sections_for_draws,
     gating_var_names,
@@ -640,6 +641,7 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
         auto_sources = (info.get("auto_sources") or
                         family_auto_sources.get(family, []))
         draws = []
+        passes = {}
         animation_bindings = []
         def resolve_geometry(authored):
             draw = DrawCall(
@@ -1000,7 +1002,12 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                         "ib_file": draw.ib_file}
                 if item not in animation_bindings:
                     animation_bindings.append(item)
+            if authored.output_pass:
+                passes[len(draws)] = authored.output_pass
             draws.append(draw)
+
+        if passes:
+            draws = pair_output_passes(draws, passes)
 
         pool_files = []
         seen_pool_files = set()

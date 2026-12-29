@@ -49,18 +49,44 @@ def _gating_vars_from_mesh_semantics(semantics, active_mesh_keys=None):
     return _gating_vars_from_entries(entries)
 
 
+def _shader_choices(groups, variables):
+    """Keep authored shader choices inspectable without guessing material roles."""
+    choices = {}
+    if variables:
+        for group in groups:
+            for draw in group.get("draws", ()):
+                for item in draw.get("slot_textures", ()):
+                    if item.slot < 0 or not item.file or not item.replay:
+                        continue
+                    for branch in item.conditions:
+                        for name, _, _ in branch:
+                            if name in variables:
+                                key = (item.slot, item.file, item.conditions)
+                                choices.setdefault(name, {})[key] = {
+                                    "slot": item.slot, "resource": item.resource,
+                                    "conditions": item.dnf,
+                                }
+    return {name: list(items.values()) for name, items in choices.items()
+            if len({key[1] for key in items}) > 1}
+
+
 def build_toggle_panel(toggle_keys, toggle_defaults, gating_vars, mod_dir=None,
-                       pending_new_sections=None, *, state_rules=()):
+                       pending_new_sections=None, *, state_rules=(), groups=()):
     """Build the Toggle panel projection from analyzed key sections."""
     pending_new_sections = pending_new_sections or {}
     gating_vars = control_dependencies(gating_vars, state_rules)
+    shader_choices = _shader_choices(groups, {
+        var for info in toggle_keys.values() for var in (*info["vars"], *info.get("preview_vars", {}))
+        if var not in gating_vars})
     panel = {}
     for section, info in toggle_keys.items():
-        gated = {v: vals for v, vals in info["vars"].items()
+        cycle_vars = {**info["vars"], **info.get("preview_vars", {})}
+        gated = {v: vals for v, vals in cycle_vars.items()
                  if v in gating_vars}
-        wired = bool(gated)
+        choices = [choice for var in cycle_vars for choice in shader_choices.get(var, ())]
+        wired = bool(gated or choices)
         if wired:
-            shown_vars = gated
+            shown_vars = gated or info["vars"]
         else:
             ini_name = (
                 _ini_rel(info["ini_path"], mod_dir) if mod_dir
@@ -88,6 +114,8 @@ def build_toggle_panel(toggle_keys, toggle_defaults, gating_vars, mod_dir=None,
             ),
             "section": info.get("section"),
             "wired": wired,
+            **({"presses": info["presses"]} if info.get("presses") else {}),
+            **({"shader_choices": choices} if choices and not gated else {}),
             # Command-list cycles are shown and previewed but never rewritten.
             "readonly": bool(info.get("readonly")),
             "vars": [
@@ -105,7 +133,7 @@ def build_toggle_panel(toggle_keys, toggle_defaults, gating_vars, mod_dir=None,
                     "values": values,
                     "default": toggle_defaults.get(var, values[0]),
                 }
-                for var, values in info["vars"].items()
+                for var, values in cycle_vars.items()
             ],
         }
     return panel
