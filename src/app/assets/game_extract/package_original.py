@@ -3,10 +3,10 @@
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from app.assets import index, paths
+from app.assets import index, opacity, paths, unreal_resources
 from app.assets.loader.component_metadata import _metadata_paths, load_component_metadata_asset, valid_unreal_package
 from app.assets.resolver import AssetComponentBinding
 from app.assets.rig import resolve_game_rig
@@ -89,6 +89,12 @@ def _masked_materials(folder, game):
     return result
 
 
+def _bindings(part):
+    if part.unreal and "shader" in part.unreal:
+        return {key: value for key, value in part.unreal.items() if key != "shader"}
+    return part.unreal
+
+
 class Original:
     def __init__(self, asset, game, cancel):
         self.asset = asset
@@ -96,6 +102,8 @@ class Original:
         self.parts = {}
         self.masked = {}
         self.textures = {}
+        self.resources = unreal_resources.TextureIndex(())
+        self.snapshot = None
         self.rig_meshes = set()
         self.skeleton = ""
         if not asset:
@@ -129,6 +137,10 @@ class Original:
                 package = sources.get(part.metadata_path)
                 if package:
                     self.parts.setdefault(package, []).append(part)
+            self.resources = unreal_resources.TextureIndex(part for group in self.parts.values() for part in group)
+            document = opacity.read_document(asset.root, asset.path)
+            if document and document.get("game") == game:
+                self.snapshot = document.get("unreal")
         except runtime.ExtractionCancelled:
             raise
         except (OSError, ValueError, KeyError, TypeError, index.AssetIndexError):
@@ -168,11 +180,14 @@ class Original:
             matching = candidates.get(material, ())
             if matching:
                 first_part = matching[0]
-                if all(p.unreal == first_part.unreal
+                if all(_bindings(p) == _bindings(first_part)
                        and all(p.textures.get(role) == first_part.textures.get(role)
                                for role in ("diffuse", "normal_map", "material_map", "emission_map"))
                        and (p.blend_mode, p.opacity, p.alpha_cutoff) ==
                        (first_part.blend_mode, first_part.opacity, first_part.alpha_cutoff) for p in matching):
+                    if any(p.unreal != first_part.unreal for p in matching):
+                        # Mixed Asset generations can disagree on hints but agree on every proven binding.
+                        return replace(first_part, unreal=_bindings(first_part))
                     return first_part
             return None
         exact = [p for p in self._of(self.parts, package, ())
@@ -184,18 +199,46 @@ class Original:
         params = (part.unreal or {}).get("textures", {})
         source = params.get(materials.parameter_name(params, parameter))
         if source and source.casefold() in replacements:
-            return PreviewTexture(replacements[source.casefold()], role=role)
+            row = part.unreal.get("resources", {}).get(role)
+            reference = None
+            if row and row["package"].casefold() == source.casefold():
+                reference = row["export_index"], row["export_name"]
+            return PreviewTexture(replacements[source.casefold()], None if reference == (None, None) else reference, role=role)
         if texture:
             binding = PreviewTexture(texture.key, role=role)
             self.textures[binding] = texture.path
             return binding
         return None
 
+    def resolve(self, binding, replacements):
+        """Resolve an exact export across the whole linked character, independent of mesh order."""
+        if binding.gradient_material or binding in self.textures:
+            return binding
+        replacement = replacements.get(binding.package.casefold())
+        if replacement:
+            return replace(binding, package=replacement)
+        texture = self.resources.find(binding.role, binding.package, binding.reference)
+        if texture:
+            resolved = PreviewTexture(texture.key, role=binding.role)
+            self.textures[resolved] = texture.path
+            return resolved
+        return binding
+
+    @staticmethod
+    def _override(part, replacements):
+        unreal = part.unreal or {}
+        material = unreal.get("material", "")
+        if material.casefold() in replacements:
+            return replacements[material.casefold()]
+        parents = unreal.get("parents", unreal.get("shader", {}).get("chain", ()))
+        if any(parent.casefold() in replacements for parent in parents):
+            return material
+        return None
+
     def surfaces(self, part, state, replacements):
         if not state.surface:
             return
-        unreal = part.unreal or {}
-        material = replacements.get(unreal.get("material", "").casefold())
+        material = self._override(part, replacements)
         if material:
             try:
                 for role, source in state.surface_keys(material).items():
@@ -213,23 +256,31 @@ class Original:
         if not state.normal_parameter:
             return None
         if part.unreal:
-            material = replacements.get(part.unreal["material"].casefold())
+            material = self._override(part, replacements)
             if material:
                 try:
                     key = state.normal_key(material)
+                    if not key and self._cleared(state.reader.facts(material), state.normal_parameter):
+                        return None
                 except runtime.ExtractionCancelled:
                     raise
                 except (ValueError, OSError):
                     key = None
-                if key and key[0].casefold() in replacements:
-                    return PreviewTexture(replacements[key[0].casefold()], key[1], role="normal_map")
+                if key:
+                    return self.resolve(PreviewTexture(*key, role="normal_map"), replacements)
         return self._linked_texture(part, replacements, "normal_map", state.normal_parameter)
+
+    @staticmethod
+    def _cleared(facts, parameter):
+        textures = facts.get("effective", {}).get("textures", {})
+        name = materials.parameter_name(textures, parameter)
+        return name is not None and textures.get(name) is None
 
     def appearance(self, part, state, replacements):
         """Prefer a mounted material override, then a replacement of its original diffuse, then the Asset."""
         blend, opacity, cutoff = part.blend_mode, part.opacity, part.alpha_cutoff
         if part.unreal:
-            material = replacements.get(part.unreal["material"].casefold())
+            material = self._override(part, replacements)
             if material:
                 try:
                     facts = state.reader.facts(material)
@@ -240,12 +291,14 @@ class Original:
                         gradient = preview_texture(state, material, None, blend)
                         if gradient and gradient.package.casefold() in replacements:
                             return gradient, blend, opacity, cutoff
+                        if self._cleared(facts, state.base_color):
+                            return None, blend, opacity, cutoff
                 except runtime.ExtractionCancelled:
                     raise
                 except (ValueError, OSError):
                     override = None
-                if override and override.casefold() in replacements:
-                    base = preview_texture(state, material, replacements[override.casefold()], blend)
+                if override:
+                    base = self.resolve(preview_texture(state, material, override, blend), replacements)
                     return base, blend, opacity, cutoff
         parameter = (part.unreal or {}).get("diffuse_parameter", state.base_color)
         return self._linked_texture(part, replacements, "diffuse", parameter), blend, opacity, cutoff

@@ -3,7 +3,6 @@
 import json
 import math
 import os
-import re
 import struct
 
 from core.games.registry import asset_spec, game_for_asset_type
@@ -17,6 +16,8 @@ from app.assets import opacity as asset_opacity
 from app.assets import paths as asset_paths
 from app.assets import portrait
 from app.assets import textures as asset_textures
+from app.assets import unreal_resources
+from app.assets.shader_evidence import read as read_shader, valid_unreal_package
 from app.assets.skinning import capture_skinning
 from ..package_format import FORMAT
 from ..metadata import authored_range, authored_role
@@ -46,11 +47,6 @@ def _format(value):
     return str(value or "").strip().upper().removeprefix("DXGI_FORMAT_")
 
 
-def valid_unreal_package(value):
-    return (isinstance(value, str) and len(value) <= 1024
-            and re.fullmatch(r"Client/Content/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+", value) is not None)
-
-
 def unreal_references(component):
     """Read optional extraction provenance. Only accept canonical virtual package identities."""
     raw = component.get("unreal") if isinstance(component, dict) else None
@@ -62,6 +58,13 @@ def unreal_references(component):
     if not valid_unreal_package(material) or not isinstance(textures, dict):
         return None
     result = {"material": material, "textures": {k: v for k, v in textures.items() if valid_unreal_package(v)}}
+    if resources := unreal_resources.resources(component):
+        result["resources"] = resources
+    parents = raw.get("parents")
+    if isinstance(parents, list) and len(parents) <= 16 and all(map(valid_unreal_package, parents)):
+        result["parents"] = parents
+    if shader := read_shader(raw.get("shader"), material):
+        result["shader"] = shader
     selected = raw.get("diffuse_parameter")
     if isinstance(selected, str) and selected in result["textures"]:
         result["diffuse_parameter"] = selected
@@ -415,6 +418,8 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                 portrait=component.get("portrait"), body_skin=skin, unreal=unreal, **authored_row.part_fields()))
     if not parts:
         raise AssetLoadError("Component-metadata Asset contains no renderable components.")
+    if any(part.unreal for part in parts):
+        unreal_resources.TextureIndex(parts).fill(parts)
     return AssetAdapterResult(tuple(parts), tuple(warnings))
 
 

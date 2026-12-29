@@ -190,10 +190,10 @@ class PackageClient(BaseArchiveClient):
         self.serial, self.process = 0, None
         self.files = files
 
-    def mount(self, engine, *, mappings=None, soft_references=True, relabels=None):
+    def mount(self, engine, *, mappings=None, soft_references=True, resolved=None):
         self.mappings = mappings
         self.call("standalone", files=self.files, engine=engine, mappings=mappings,
-                  readContainerSoftReferences=soft_references, **({"relabels": relabels} if relabels else {}))
+                  readContainerSoftReferences=soft_references, **({"resolvedPackages": resolved} if resolved else {}))
 
 
 class PackageView:
@@ -217,7 +217,7 @@ class PackageView:
         client = PackageClient(Path(source["path"]), validate_overlay(containers), work, cancel)
         try:
             client.mount(spec.engine, mappings=source.get("mappings"),
-                         soft_references=spec.read_container_soft_references, relabels=source.get("relabels"))
+                         soft_references=spec.read_container_soft_references, resolved=source.get("resolved_packages"))
             return client
         except BaseException:
             client.close()

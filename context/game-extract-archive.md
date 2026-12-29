@@ -45,6 +45,16 @@
 
 ## Material maps
 
+- Archive and NTE component metadata may retain compact shader evidence for package previews.
+  Join only equally sized cached texture parameter and value arrays (runtime group 3), by
+  global association and index -1. Reject ambiguous names, subobjects and mismatched exports.
+  An instance texture entry, including a null, shadows the corresponding default. Keep these
+  hints out of native overrides and the authored texture map. Never cache whole shader resources.
+- For supported cooked layouts the helper reads global 2D parameter names from the inline
+  material export only. Use the nearest static permutation, never its parent's shader if the
+  local maps are unreadable. Persist only unanimous configured-role presence or absence.
+  Empty, malformed and mixed evidence is unknown. Compiled names do not identify texture files.
+
 - Only the profile's `normal_parameter` may bind a primary tangent map. Require a unique matching
   Texture2D with `TC_Normalmap` compression and a linear BC5 top mip. Share identical exports
   across sections and keep the original bytes in a NormalMap extra row. Missing evidence leaves
@@ -92,6 +102,11 @@
   by type on the selective rig mount before conversion. Without an Asset plan, use the full rig session.
 
 ## Companions and container access
+
+- Extraction stores optional version 1 local material rows in `Materials.json.unreal.packages`.
+  Preserve null overrides and parent identities separately from resolved component parameters.
+  Store native section offsets, slots and role-specific export identities in `Metadata.json`
+  under `unreal_section`. Keep DDS files in the existing object folders.
 
 - Companions (`pipeline.Layout.companions`, `companion_rest`): leftover components are proven against the other
   eligible meshes from the same filtered character list. With `companion_rest: skinned` a companion's rest pose must equal the rig's only on

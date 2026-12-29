@@ -18,6 +18,33 @@ def _candidate(name, role, flat=False):
     return name, wrap(512, 512, 83 if normal else 72, blocks), role, "normal" if normal else "color"
 
 
+@pytest.mark.parametrize("mask, roles", [
+    (None, {"normal_map", "diffuse"}), (0, {"normal_map", "diffuse"}),
+    (1 << 5, {"diffuse"}), (1 << 10, {"normal_map"}), (1 << 40, set()),
+])
+def test_shader_filters_spatial_guesses_and_matches_exact_default(mask, roles):
+    blob = struct.pack("<8f6I", 0, 1, .5, 1, 0, .5, .5, .5, 0, 1, 2, 2, 1, 3)
+    entry = dict(source="Shape", package_material="MI_Item_01", shader_mask=mask,
+                 shader_defaults={"normal_map": "Client/Content/Common/Flat"},
+                 uv=dict(offset=0, length=32), idx=dict(offset=32, length=24))
+    candidates = [_candidate("T_Item_Body_01_D", "diffuse"), _candidate("Client/Content/Common/Flat", "normal_map", True),
+                  _candidate("Client/Content/Other/Flat", "normal_map", True)]
+    selected = match(blob, {"section": entry}, candidates, threading.Event()).get("section", {})
+    assert set(selected) == roles
+    if "normal_map" in roles:
+        assert selected["normal_map"] == "normal_map::Client/Content/Common/Flat.dds"
+
+
+def test_compiled_absence_vetoes_only_its_role_and_never_selects_a_file():
+    path = "Client/Content/Common/Texture"
+    candidate = _candidate(path, "diffuse", True)
+    entry = dict(source="Shape", shader_defaults={"diffuse": path}, shader_mask=32)
+    entries = {"inactive": dict(entry, shader_compiled={"diffuse": False}),
+               "other": dict(entry, shader_compiled={"normal_map": False}),
+               "unbound": dict(source="Shape", shader_compiled={"diffuse": True})}
+    assert match(b"", entries, [candidate], threading.Event()) == {"other": {"diffuse": f"diffuse::{path}.dds"}}
+
+
 @pytest.mark.parametrize("slot, origin, duplicate, flat, expected", [
     ("MI_Item_01", 0, False, False, {"diffuse", "normal_map"}),
     ("MI_Item_01_001", 0, False, False, {"diffuse", "normal_map"}),

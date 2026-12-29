@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from .sections import ResourceTable, canonical_var_names, extract_resources
 from .toggles import (extract_toggle_keys, extract_variable_defaults)
 from .menu import extract_menu_toggles
+from .simulation.program import global_initial_values
 from .state import extract_draw_derived_rules, extract_state_rules, helper_visibility_rules
 from .shapes import extract_shape_sliders
 from .draw_groups import build_draw_groups
@@ -74,7 +75,7 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
                 seen=None, extra_gating_vars=None, qualified_vars=None,
                 canonical_vars=None, resource_source=None, external_neutral=frozenset(),
                 handlers=HANDLER_IDS, unformatted_blend=None,
-                toggle_discovery=extract_toggle_keys):
+                toggle_discovery=extract_toggle_keys, control_scope=None):
     """Analyze ``sections`` once and return all derived semantic models.
 
     Extractors accept the shared canonical spelling map so a normal load does
@@ -96,6 +97,21 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
     menu = extract_menu_toggles(
         sections, var_prefix=var_prefix, source=source,
         canonical_vars=canonical_vars, resources=resources)
+    if control_scope:
+        prefix = var_prefix or ""
+        declared = global_initial_values(sections)
+        shared = extract_menu_toggles(control_scope, var_prefix=var_prefix, source=source,
+                                      canonical_vars=canonical_vars)
+        for key, item in shared.items():
+            columns = [item, *item.get("cycles", ()), *item.get("effects", ())]
+            if all(col["var"][len(prefix):].casefold() in declared for col in columns):
+                menu.setdefault(key, dict(item, readonly=True, shared=True))
+        keys = toggle_discovery(control_scope, var_prefix=var_prefix, source=source,
+                                canonical_vars=canonical_vars)
+        for key, item in keys.items():
+            if (item["section"].casefold() != "keymodviewerpresent"
+                    and all(v[len(prefix):].casefold() in declared for v in item["vars"])):
+                toggles.setdefault(key, dict(item, readonly=True, shared=True))
     condition_aliases = build_bool_alias_map(
         sections, toggle_keys=toggles, menu=menu, var_prefix=var_prefix)
     state_rules = extract_state_rules(

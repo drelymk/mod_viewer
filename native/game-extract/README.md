@@ -27,6 +27,13 @@ For NTE only, JSON export tolerates a sub-object the pinned parser cannot read (
 instanced-struct arrays): it is written as a row with `"Unreadable": true` and no properties, so one
 unsupported notify no longer fails the whole montage. The package's own asset must still read.
 
+For the supported UE5.4 and NTE cooked material layouts, JSON rows with inline shader
+resources expose `CompiledTextureParameters`, one list of global 2D texture names per
+shader map. An empty outer list means the local permutation could not be decoded.
+An instance with no local permutation omits the field. The helper reads at most 16 MiB
+within the material export, 16 maps and 512 texture records per map. It uses the frozen
+image name patches and resource offsets without exporting shader code or loading libraries.
+
 After mounting, every IoStore package id is pointed at the copy a path lookup returns (the archive
 read last). The parser indexes ids in mount order, so an import (a clip's Skeleton) could otherwise
 load a base-archive copy that a live patch replaced, and the clip would be decoded on the old bones.

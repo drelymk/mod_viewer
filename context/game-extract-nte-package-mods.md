@@ -9,13 +9,18 @@ write viewer metadata in the selected mod directory. Profile data is `asset.pack
 
 ## Detection and index
 
+- Preview may read the local character catalog as a hint without inspecting the installation.
+  Resolve unchanged material parents and textures from the linked Asset. Mounted replacements
+  take precedence, including parent-only changes without shader metadata.
+
 ### Containers and mount paths
 
 - For authorized ZIP, 7z and RAR sources, any INI takes precedence. Stage only bounded container members
   in private numbered sibling groups through ModSource. Keep staging alive through worker shutdown.
 - A directory source must have no `.ini` in its first four levels (symlinks skipped). A profile
   accepts it only when a container parses (unencrypted, version 2-12, `Indexed`, mount rooted at `../../../`, no unsafe or case-duplicate
-  path) and holds a package under its content root; two accepting profiles are an error.
+  path) and supplies a package under the profile content mount or a verified identity under its
+  character roots. Two accepting profiles are an error.
 - Validate nested mount segments like directory names and prepend them to every virtual path.
   Standalone IoStore probes UE4.26 and latest UE4 as well as UE5. Validate mesh decoding before publication. Auto-selection skips unreadable meshes, while an explicit choice never falls back to a different mesh.
 - For INI-free folders with only invalid or incomplete IoStore pairs, report the package failure before INI fallback.
@@ -28,12 +33,15 @@ write viewer metadata in the selected mod directory. Profile data is `asset.pack
 
 ### Directory index and overlays
 
-- A directory index only labels a package; the game loads it by package id (CityHash64 of the lowercase UTF-16
-  `/Game/...` name, `core.package_mods.package_id`), which `read_toc` reads from each chunk. Relabel a package below any
-  folder above a player root, nearest first down to the content root (`Characters/<id>/` or `<id>/` for
-  `Characters/Player/<id>/`), or below a retained suffix of the root (`Player/<id>/`), only when the relabeled name hashes to its id
-  (`extraction_source._proven_paths`). The standalone mount receives those pairs as `relabels`, and the helper re-verifies
-  every hash before serving the package under its proven path.
+- A directory label is a candidate. Resolve each package before linking or detecting duplicate
+  replacements. Verify /Game names against IoStore IDs (CityHash64 of lowercase UTF-16).
+  Try the direct label, bounded removal of wrapper folders and suffixes under profile character
+  roots. Only an explicit content mount may supply a label without an ID.
+- For unresolved IDs, a cancellable native probe reads only the selected pair, up to 4,096
+  requested UE5 headers per container and 1 MiB each. Verify the Zen name in both readers.
+  Cache results within the discovery snapshot. Never use a contradictory label as fallback.
+  The helper hashes resolved targets again and remaps each matching entry and its payloads
+  within its own container. Keep virtual identities separate from native output paths.
 
 - Package previews mount only discovered mod files, never game archives. Only profiles with
   `mappings` in `asset.folder_fields` use the configured .usmap (required for NTE, optional for Silver Palace) and include its digest in cache keys.
@@ -48,6 +56,15 @@ write viewer metadata in the selected mod directory. Profile data is `asset.pack
   may use a unique export or section range. Prefer a mounted material override, then a mod replacement
   of the original base color package, then the Asset DDS. Match packages by full path only.
   Keep replacements authoritative, leave missing dependencies absent and keep readable geometry visible.
+  Optional `unreal.shader` records a complete child-to-master package chain, the nearest nonzero
+  unsigned 64-bit property mask and unshadowed global texture defaults. Discard linked hints on
+  replacement of any chain member. Slot labels alone cannot transfer shader evidence.
+  Base Color (bit 5) and Normal (bit 10) can veto reversible suggestions only. A zero or missing
+  mask is unknown. Only suggest a master default for an exact compatible mounted candidate.
+  Never let shader hints override proven bindings or explicit choices.
+  A configured texture parameter absent across all decoded variants can veto its role's
+  suggestion. A mounted material may supply its own compiled hints when its parent is missing.
+  Do not persist incomplete chains or transfer stale permutations from replaced Assets.
   The extraction report's mesh and companion list can nominate a skeleton for named-joint library proof.
   Compare the mesh package with the Asset's recorded one case-insensitively. A mod section with no material
   import and an empty slot takes the one original material its `MaterialSlotName` names.

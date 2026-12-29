@@ -711,6 +711,9 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                     draw.position_stride = None
                     effective_position_resource = None
                 else:
+                    # A captured slot applies only while explicitly bound, never
+                    # as the section's default before the bind or after restore.
+                    position_resource = resolved_buffers["captured_position"](vertex_resources) or position_resource
                     position, stride = resolve_vertex_resource(position_resource)
                     if position:
                         draw.position_file = position
@@ -832,7 +835,13 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                 unformatted_blend=unformatted_blend)
             if skinning_source is not None:
                 skinning_resolution["resolution_source"] = "direct"
-            if skinning_source is None and skinning_error is None:
+            # A captured stream was already skinned. Let its proven Position/Blend
+            # pair below take precedence over the drawing component's fallback.
+            captured_blend = (
+                2 not in vertex_resources
+                and resolved_buffers["captured_position"](vertex_resources)
+                and len(history_position_blends.get(normalize_skinning_source_file(draw.position_file), ())) == 1)
+            if skinning_source is None and skinning_error is None and not captured_blend:
                 occupied_slots = set(vertex_resources)
                 blend_conditions = _paired_binding_conditions(
                     authored.binding_conditions,

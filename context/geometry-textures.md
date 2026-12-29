@@ -137,14 +137,15 @@
   the group-shared pool still filters by the draw's ordinal.
 - WWMI `ps-t[Filter]` bindings resolve only on an exact component binding, by
   replaying the XXMI runtime (`core.textures.dhash`): dHash of each primary-pass
-  Metadata row's DDS (box-reduced to the 256 mip, SRV sRGB decoded), `match_format`
+  Metadata row's DDS (smallest embedded mip with both sides at least 256,
+  otherwise mip 0, SRV sRGB decoded), `match_format`
   equal to the file format, Hamming <= `floor((1-confidence)*64)`, best distance
   wins and ties bind every tied slot. The winner becomes ordinary slot evidence
   carrying that row's hash; no qualifying row leaves the binding unresolved.
   Share selector results (including misses) only within one exact component
   per load. Replay every write in order with its own conditions and resource.
   Captured Assets keep only mip 0, so hashes are close, not exact; never widen
-  the runtime limit to accept a near miss.
+  the runtime limit to accept a near miss. Approximate the preferred mip by box reduction.
 
 ### Asset candidates and picker
 

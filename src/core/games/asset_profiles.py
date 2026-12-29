@@ -4,7 +4,7 @@ import dataclasses
 import re
 from typing import Mapping
 
-from .archive_extraction import SurfaceMap, parse_surface, ArchiveSpec, parse_archive, parse_engine
+from .archive_extraction import VIRTUAL_CONTENT, SurfaceMap, parse_surface, ArchiveSpec, parse_archive, parse_engine
 from .extraction import ASSET_EXTRACTION_BACKENDS, parse_extraction_materials, parse_extraction_paths
 from .formats import RESERVED_IDS, _ID_RE, _check_notes, _fail, _object, _required
 
@@ -67,6 +67,7 @@ class PackageModSpec:
     engine: str
     read_container_soft_references: bool = True
     preview_limits: PreviewLimits = PreviewLimits()
+    relative_roots: tuple = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -120,7 +121,8 @@ def _parse_package_mods(value, source, layout, extraction, archive):
         _fail(source, f"{path}.content_root", "must match ^[A-Za-z0-9_]+/Content/$")
     limits = _preview_limits(mods.get("preview_limits", {}), source)
     if archive:
-        return PackageModSpec(root, archive.engine, archive.read_container_soft_references, limits)
+        roots = tuple(path.removeprefix(VIRTUAL_CONTENT + "/") for path in archive.character_roots)
+        return PackageModSpec(root, archive.engine, archive.read_container_soft_references, limits, roots)
     return PackageModSpec(root, parse_engine(mods.get("engine"), source, path), preview_limits=limits)
 
 
@@ -204,6 +206,9 @@ def parse_asset(value, source):
         _fail(source, "asset.optional_fields", "must be listed in folder_fields")
 
     package_mods = _parse_package_mods(asset.get("package_mods"), source, layout, asset.get("extraction"), archive)
+    paths = None if archive is not None else parse_extraction_paths(asset, source)
+    if package_mods and paths:
+        package_mods = dataclasses.replace(package_mods, relative_roots=paths.get("player_roots", ()))
 
     return AssetSpec(
         type=asset_type,
@@ -212,7 +217,7 @@ def parse_asset(value, source):
         texture_api=texture_api,
         clip_label_pattern=label_pattern,
         extraction=asset.get("extraction"),
-        extraction_paths=None if archive is not None else parse_extraction_paths(asset, source),
+        extraction_paths=paths,
         extraction_materials=None if archive is not None else parse_extraction_materials(asset, source),
         portrait=_portrait(asset, source),
         surface_map=parse_surface(asset, source),

@@ -50,9 +50,9 @@ def _overlay_source(plan):
     if not containers:
         raise ValueError("No package containers to show.")
     source = {"path": os.path.commonpath([path.parent for path in containers])}
-    relabels = {old: new for item in plan.package_set.containers for old, new in item.relabels}
-    if relabels:
-        source["relabels"] = relabels
+    resolved = [path for item in plan.package_set.containers for path in item.resolved_packages]
+    if resolved:
+        source["resolved_packages"] = resolved
     spec = asset_spec(plan.asset_type)
     if spec and "mappings" in spec.folder_fields:
         mappings = game_folders.load_mappings(plan.asset_type)
@@ -81,7 +81,7 @@ def _inputs(plan, character, source, view, cancel):
         except OSError:
             roots.append([root])
     return {"game": plan.game, "character": character.id, "containers": containers, "original": original,
-            "roots": roots, "reader": view.signature(source, cancel),
+            "roots": roots, "reader": view.signature(source, cancel), "resolved": source.get("resolved_packages"),
             "mappings": _file_digest(source["mappings"]) if source.get("mappings") else None}
 
 

@@ -40,6 +40,11 @@
   With the `compute_copy_skin` handler, a draw rendering such a `Y` without its own
   Blend is skinned by the dispatch's one file-backed 32-byte `cs-t2` Blend; several
   distinct Blends writing `Y` prove nothing.
+- Resolve `ref vb0` only for a unique saving IB component Position and
+  explicit draw binding, never group defaults. Reject conflicting saves.
+  Without vb2, prefer its proven Blend over the drawing component's weights.
+  Adjacent unique vb0/vb3 refs keep that Position and Blend when a draw
+  binds the pair in reverse. Never infer Position from vb3 alone.
 
 ## Shape keys and compute writes
 
@@ -128,10 +133,11 @@
 
 ### Helpers and inherited bindings
 
-- Slot and mouse helpers use the key simulator's preview globals and inferred
-  variant guards. When static action resolution fails, simulate the isolated
-  click with the shared bounded loop detector. Require self-contained reads
-  and complete tuple writes in every branch, preserving reset columns.
+- Slot/mouse helpers use preview globals and variant guards. Simulate unresolved
+  clicks as bounded, self-contained loops with complete tuples including resets.
+  Derived XY regions need a held-button edge and draw cycles or distinct choices.
+- Explicit namespace peers may share control execution with one geometry owner.
+  Reject collisions. Keep shared controls read-only and resources per INI.
 
 - Inherited conditional vertex streams use ordered per-slot histories and the
   same guard partition as direct writes. Split shared draws only on visible,
@@ -185,12 +191,12 @@
 ### Hash probes and draw bindings
 
 - Unique hash-only variable probes run synchronously at pre checks against the
-  current binding. Defer pruning branches on probe outputs until slot replay.
+  current binding. Defer pruning probe branches until slot replay.
   Ambiguous hashes never select a probe.
 
 - Texture bindings are per-draw execution-order state: keep the latest applicable
   assignment, conditional alternatives and no-map fallbacks for every role. Never
-  collapse to a component-level texture.
+  collapse to component textures.
 - Texture checks stay separate from resource hashes and slot writes. Supported
   pixel-slot checks and the external SkinTexture adapter gate hash replacement in
   that INI's explicit draw scopes; unknown external execution and implicit-only
@@ -201,7 +207,7 @@
 ### Named slots and snapshots
 
 - A named slot `ps-t[FilterName]` binds by a declared `[Filter...]` section, not a slot
-  number. Only a declared section whose name ends in a role marker (`Diffuse`,
+  number. Only a declared section ending in a role marker (`Diffuse`,
   `NormalMap`, `LightMap`, `MaterialMap`) assigns that role, at legacy-slot
   precedence; it never creates numeric slot evidence. Undeclared or marker-less
   names stay unresolved. Every declared Filter binding also keeps its selector
@@ -214,14 +220,13 @@
 
 ### Effect slots and ordered writes
 
-- `ps-t69` is the documented effects-mask slot of an external post-pass library (`core.ini.effects_mask`).
-  A file-backed bind there becomes the draw's `opacity_map` only when an unparsed `CommandList`/`CustomShader`
-  call ran after the latest write to the slot on every path to the draw: from its own or an enclosing
-  branch, or from branches whose fully traceable guards (DNF, cycle domains) together cover the draw's
-  (sibling `else if` arms each binding and calling); a later write only voids the paths it runs on (a draw
-  issued by that call qualifies). Guards with untraceable atoms prove nothing; any other shape stays
-  unresolved and solid. Alternatives are exclusive and a later `null` removes its share. A component drawn by a shared `drawindexed = auto` uses its end state: a call
-  from the latest bind's own or an enclosing branch after it. The slot number alone proves nothing.
+- `ps-t69` is the effects-mask slot (`core.ini.effects_mask`). A file-backed bind
+  becomes `opacity_map` only if an unparsed CommandList/CustomShader call follows
+  the latest write on every path to the draw. Accept own/enclosing branches or
+  traceable DNF guards covering the draw across sibling arms. Later writes void
+  only their paths, including nulls. Untraceable guards prove nothing; otherwise
+  stay solid. A shared `drawindexed = auto` uses end state. Slot number alone
+  proves nothing.
 - Ordered, conditional slot writes are kept separately from material roles. Only
   semantic or unambiguous component hash evidence promotes them to role rules; an
   ambiguous numeric slot stays a manual choice. For exact Asset draws, replay
@@ -231,7 +236,6 @@
   prior bindings for missing unless_null writes and snapshot restores.
   Resume replay only within the same exact Asset, trace, captured inputs and
   ordered writes at matching offsets. Slot equality ignores replay offsets.
-  Keep role promotion per draw.
   Unresolved shader routes stay manual. Outside replay the exception is the
   metadata-proven diffuse slot with several unconditional files (untracked runtime
   routes): keep the route naming the labelled hash, else the first, never the Asset

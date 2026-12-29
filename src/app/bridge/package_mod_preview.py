@@ -98,15 +98,20 @@ class PackageModPreview:
             return None
         source.package_metadata_folder = metadata_folder
         source.package_snapshot = DiscoverySnapshot(source)
+        profile = self._profile(source)
+        if profile or standalone.detect(source):
+            return source, profile
+        return None
+
+    @staticmethod
+    def _profile(source):
         accepting = [profile for profile in package_mod_profiles()
                      if package_modules.resolve(profile.id, "package_index").detect(
                          source, profile.asset.package_mods)]
         if len(accepting) > 1:
             raise ValueError("These package mod containers match more than one game: "
                              + ", ".join(profile.label for profile in accepting) + ".")
-        if accepting:
-            return source, accepting[0]
-        return (source, None) if standalone.detect(source) else None
+        return accepting[0] if accepting else None
 
     def load_if_package(self, folder_path, disabled_ini=False, character=None, *, progressive=False):
         """The viewer payload for a package mod folder, or None when it is an ordinary mod folder."""
@@ -128,6 +133,10 @@ class PackageModPreview:
             check_cancelled(cancel)
 
         try:
+            source.package_snapshot.cancel = cancel
+            if source.package_snapshot.needs_headers:
+                # Recheck profile ambiguity once optional header reads can be cancelled.
+                profile = self._profile(source)
             if profile is None:
                 plan = replace(standalone.plan_for(source), staging=source)
                 del source.package_snapshot

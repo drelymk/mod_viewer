@@ -29,8 +29,8 @@ class PackageContainer:
     packages: tuple
     # Package id of each package as its container recorded it (None when unknown), aligned with ``packages``.
     identities: tuple = ()
-    # (label in the container's directory index, proven path) of each package that was relabeled.
-    relabels: tuple = ()
+    # Verified targets for packages whose physical labels differ from their game paths.
+    resolved_packages: tuple = ()
     snapshot: tuple = ()
 
 

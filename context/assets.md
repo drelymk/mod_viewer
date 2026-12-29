@@ -7,6 +7,10 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
 
 ### Registration and resolution
 
+- Share Unreal DDS bindings within one Asset only for matching roles, virtual packages and
+  export identities with unambiguous recorded content. Use already loaded texture records,
+  never open a path from resource metadata, and preserve explicit assignments and clears.
+
 - Older archive Assets can repair diffuse cutoffs in memory only through the profile's
   complete native parameter signature, a matching material digest and a unique object/range
   binding. Never override `coverage_resolved` exports, soft masks or translucent layers.

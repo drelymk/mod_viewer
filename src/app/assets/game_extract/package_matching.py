@@ -6,6 +6,7 @@ import struct
 import numpy as np
 from PIL import Image, ImageDraw
 
+from app.assets.shader_evidence import connected
 from .package_similarity import _GENERIC, is_pair, rank, tokens as _tokens
 from .runtime import check_cancelled
 
@@ -215,7 +216,7 @@ def _apply_local_conventions(entries, families, defaults, proposed):
                 del proposed[key]
 
 
-def match(blob, entries, candidates, cancel, suggestions=None):
+def _spatial(blob, entries, candidates, cancel, suggestions=None):
     """Prefer exact slot matches. A shared atlas needs independent color and normal evidence."""
     defaults, details, groups = {}, {}, {}
     eligible, atlases = [], {}
@@ -300,3 +301,35 @@ def match(blob, entries, candidates, cancel, suggestions=None):
     if suggestions is not None:
         suggestions.update(proposed)
     return defaults
+
+
+
+def match(blob, entries, candidates, cancel, suggestions=None):
+    """Apply verified shader evidence to automatic bindings and reversible suggestions."""
+    proposed = {}
+    guesses = _spatial(blob, entries, candidates, cancel, proposed)
+    available = {}
+    for path, _, role, hint in candidates:
+        if (role, hint) in {("diffuse", "color"), ("diffuse", "srgb"), ("normal_map", "normal")}:
+            identity = role, path.casefold()
+            available[identity] = None if identity in available else path
+    result = {}
+    for key, entry in entries.items():
+        check_cancelled(cancel)
+        selected = dict(guesses.get(key, {}))
+        for role, package in entry.get("shader_defaults", {}).items():
+            path = available.get((role, package.casefold()))
+            if path and not (role == "diffuse" and entry.get("texture_pending")):
+                selected[role] = role + "::" + path + ".dds"
+        def allowed(role):
+            return (connected(entry.get("shader_mask"), role) is not False
+                    and entry.get("shader_compiled", {}).get(role) is not False)
+        selected = {role: value for role, value in selected.items() if allowed(role)}
+        if selected:
+            result[key] = selected
+        if suggestions is not None:
+            offered = {role: value for role, value in proposed.get(key, {}).items()
+                       if role not in selected and allowed(role)}
+            if offered:
+                suggestions[key] = offered
+    return result

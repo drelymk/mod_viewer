@@ -420,6 +420,8 @@ def test_package_texture_write_uses_private_temp_and_preserves_other_roles(tmp_p
 
     existing = tmp_path / (metadata.METADATA_NAME + ".tmp")
     existing.write_bytes(b"untouched")
+    assert metadata_storage.save_package_texture(tmp_path, "part", "diffuse", None, reset=True)["saved"]
+    assert not (tmp_path / metadata.METADATA_NAME).exists()
     metadata_storage.save_package_texture(tmp_path, "part", "normal_map", None, reset=False)
     metadata_storage.save_package_texture(tmp_path, "part", "diffuse", "diffuse::Color.dds", reset=False)
     metadata_storage.save_package_texture(tmp_path, "part", "diffuse", None, reset=True)
