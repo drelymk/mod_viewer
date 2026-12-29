@@ -4,8 +4,13 @@ The default command runs one isolated worker and prints JSON suitable for
 comparing PRs. Use ``--repeats 3`` for a three-sample summary:
 
     python tools/benchmark_texture_pipeline.py "<mod-folder>"
+    python tools/benchmark_texture_pipeline.py "<mod-folder>" --native --repeats 3
 
-Each worker starts the real localhost server, loads the mod through the
+Native mode opens a WebView2 window and uses the application's pywebview
+bridge. It waits for a model render with the loading overlay dismissed and
+for requested model textures to settle. Leave the window unminimized.
+
+Each default worker starts the real localhost server, loads the mod through the
 ``pywebview.api.load_mod``-shaped browser bridge backed by ``ModViewerAPI``,
 and runs the frontend load path in Edge. It reports backend stages, bridge
 transport, geometry transfer, CPU-side Three.js construction, and texture
@@ -85,6 +90,12 @@ _SUMMARY_TIMING_FIELDS = (
     ("browser.refresh_all_seconds", ("browser", "refresh_all_seconds")),
     ("browser.fit_to_seconds", ("browser", "fit_to_seconds")),
     ("browser.first_model_frame_seconds", ("browser", "first_model_frame_seconds")),
+    (
+        "browser.native_bridge_overhead_seconds",
+        ("browser", "native_bridge_overhead_seconds"),
+    ),
+    ("browser.warm_shaders_seconds", ("browser", "warm_shaders_seconds")),
+    ("browser.textures_settled_seconds", ("browser", "textures_settled_seconds")),
 )
 
 _SUMMARY_COUNTER_FIELDS = (
@@ -805,7 +816,90 @@ def _run_browser(
     return browser_result, payload_holder.get("payload")
 
 
-def _run_once(mod_path, browser_channel):
+def _native_metrics(frontend, backend_seconds):
+    stages = frontend["stages"]
+    visible = frontend["first_model_frame_seconds"]
+    if not frontend.get("success") or not frontend.get("active_meshes") or not visible:
+        raise RuntimeError("No visible model frame")
+    return {
+        "frontend": frontend,
+        "renderer_available": True,
+        "browser_display_seconds": visible,
+        "first_model_frame_seconds": visible,
+        "textures_settled_seconds": frontend["textures_settled_seconds"],
+        "bridge_callback_seconds": backend_seconds,
+        "native_bridge_overhead_seconds": stages["bridge_load_mod"] - backend_seconds,
+        **{f"{name}_seconds": value for name, value in stages.items()},
+    }
+
+
+def _run_native(base_url, api, mod_path, sampler):
+    import webview
+
+    result = {}
+    original = api.load_mod
+
+    def load_mod(folder_path, disabled_ini=False, progressive=False):
+        started = time.perf_counter()
+        payload = original(folder_path, disabled_ini, progressive)
+        result["backend"] = time.perf_counter() - started
+        result["payload"] = payload
+        return payload
+
+    api.load_mod = load_mod
+    api.check_for_update = lambda: None
+    window = webview.create_window(
+        "Mod Viewer benchmark",
+        url=base_url,
+        js_api=api,
+        width=1400,
+        height=900,
+        min_size=(900, 600),
+    )
+    api._window = window
+
+    def measure():
+        try:
+            deadline = time.monotonic() + 60
+            while not window.evaluate_js("Boolean(window.modViewer?.switchMod)"):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("WebView2 viewer did not initialize")
+                time.sleep(0.1)
+            script = (
+                Path(__file__)
+                .with_name("native_load_probe.js")
+                .read_text(encoding="utf-8")
+            )
+            started = time.perf_counter()
+            window.run_js(f"({script})({json.dumps(mod_path)})")
+            while not (data := window.evaluate_js("window.__nativeResult || null")):
+                if time.perf_counter() - started >= 480:
+                    raise TimeoutError(
+                        "Timed out waiting for visible model and textures"
+                    )
+                time.sleep(0.1)
+            if "error" in data:
+                raise RuntimeError(data["error"])
+            metrics = _native_metrics(data, result["backend"])
+            metrics.update(sampler.window(started, time.perf_counter()))
+            result["browser"] = metrics
+        except Exception as error:
+            result["error"] = error
+        finally:
+            window.destroy()
+
+    try:
+        webview.start(measure, gui="edgechromium")
+    finally:
+        api._shutdown()
+    if "error" in result:
+        raise result["error"]
+    if "browser" not in result:
+        raise RuntimeError("Native window closed before measurement finished")
+    return result["browser"], result["payload"]
+
+
+def _run_once(mod_path, browser_channel, *, native=False):
     from app.runtime import server
     from app.bridge.api import ModViewerAPI
 
@@ -818,13 +912,12 @@ def _run_once(mod_path, browser_channel):
     try:
         with _install_load_instrumentation(timings, counters):
             base_url = server.start()
-            browser, payload = _run_browser(
-                base_url,
-                api,
-                mod_path,
-                sampler,
-                browser_channel,
-            )
+            if native:
+                browser, payload = _run_native(base_url, api, mod_path, sampler)
+            else:
+                browser, payload = _run_browser(
+                    base_url, api, mod_path, sampler, browser_channel
+                )
     finally:
         sampler.stop()
 
@@ -962,7 +1055,13 @@ def _parse_args():
         default=1,
         help="isolated samples (default: 1)",
     )
-    parser.add_argument("--browser-channel", default="msedge")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--browser-channel", default="msedge")
+    mode.add_argument(
+        "--native",
+        action="store_true",
+        help="Open a pywebview/WebView2 window and measure the first visible model frame",
+    )
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--pretty", action="store_true")
     return parser.parse_args()
@@ -978,7 +1077,7 @@ def main():
 
     if args.worker:
         with contextlib.redirect_stdout(sys.stderr):
-            result = _run_once(mod_path, args.browser_channel)
+            result = _run_once(mod_path, args.browser_channel, native=args.native)
         print(json.dumps(result, indent=2 if args.pretty else None))
         return
 
@@ -989,9 +1088,10 @@ def main():
             str(Path(__file__).resolve()),
             mod_path,
             "--worker",
-            "--browser-channel",
-            args.browser_channel,
         ]
+        command.extend(
+            ["--native"] if args.native else ["--browser-channel", args.browser_channel]
+        )
         completed = subprocess.run(
             command, cwd=str(REPO_ROOT), text=True, capture_output=True, timeout=600
         )
@@ -1006,13 +1106,19 @@ def main():
         runs.append(result)
     output = {
         "mod_path": mod_path,
-        "browser_channel": args.browser_channel,
+        "browser_channel": "pywebview-webview2"
+        if args.native
+        else args.browser_channel,
         "repeats": args.repeats,
         "os_filesystem_cache_flushed": False,
         "notes": [
             "Process isolation does not flush the operating system filesystem cache.",
-            "Playwright bridge timings are harness estimates, not native "
-            "pywebview/WebView2 measurements.",
+            (
+                "Native bridge overhead includes serialization, transport and scheduling."
+                if args.native
+                else "Playwright bridge timings are harness estimates, not native "
+                "pywebview/WebView2 measurements."
+            ),
         ],
         "runs": runs,
         "summary": _summarize_runs(runs),

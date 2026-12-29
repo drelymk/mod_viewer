@@ -28,8 +28,9 @@ import {
   tintRgbFromHex,
 } from './color-adjustment.js';
 import { lighting, studioRoughness } from './character-lighting.js';
+import { bindPortrait, portraitOutput, portraitShade, updatePortrait } from './portrait.js';
 import { bindIris, irisLighting } from './iris.js';
-import { headLightDirection } from './face-frame.js';
+import { headLightDirection, prepareFaceCoordinates } from './face-frame.js';
 import { SOLID_ALPHA, blendPlan, normalizeBlend } from './blend-state.js';
 import {
   abs,
@@ -103,6 +104,13 @@ const NORMAL_PLACEHOLDER = createPlaceholder('normal', [128, 128, 255, 255], NoC
 const PACKED_PLACEHOLDER = createPlaceholder('packed', [0, 0, 0, 255], NoColorSpace);
 
 const PLACEHOLDERS = Object.freeze({
+  glint: PACKED_PLACEHOLDER,
+  specular: PACKED_PLACEHOLDER,
+  transition: PACKED_PLACEHOLDER,
+  expression: PACKED_PLACEHOLDER,
+  occlusion: PACKED_PLACEHOLDER,
+  glow: DIFFUSE_PLACEHOLDER,
+  matcap: DIFFUSE_PLACEHOLDER,
   _EyeMaskWithMatcap: createPlaceholder('iris-mask', [0, 0, 0, 0], NoColorSpace),
   ...Object.fromEntries(
     ['_BaseMatcapTex', '_ParallaxLayer1Tex', '_ParallaxLayer2Tex', '_ParallaxLayer3Tex'].map((slot) => [
@@ -504,12 +512,11 @@ function setStableMaterialNodes(material, state, fallbackColor) {
       fallbackNormal,
       state.packed,
     );
-    if (state.packed) {
-      // Mid-gray is neutral. Restrict the authored contact term to indirect
-      // light so the direct band and cast shadows aren't attenuated again.
-      const visibility = smoothstep(0, 0.5, state.packed.visibility);
-      const strength = lighting.studioShading.mul(0.32).add(0.16);
-      material.aoNode = mix(float(1), visibility, state.packed.ao.mul(strength));
+    if (bindings.occlusion) {
+      const active = bindings.face_sdf.enabledNode
+        .and(bindings.diffuse.enabledNode)
+        .and(bindings.occlusion.enabledNode);
+      material.aoNode = active.select(bindings.occlusion.textureNode.r.mul(0.22).mul(faceFalloff).oneMinus(), float(1));
     }
   } else {
     baseColor = color(fallbackColor);
@@ -609,13 +616,25 @@ export function setFaceKeyLight(light) {
   faceKeyLight = light;
 }
 
-function faceIrradiance(state, lightData, factor) {
+const faceFalloff = Fn((builder) => {
+  if (builder.geometry.hasAttribute('faceDistance')) {
+    return smoothstep(0, 1, TSL.attribute('faceDistance', 'float'));
+  }
+  if (!builder.geometry.hasAttribute('faceCoord')) return float(1);
+  const coord = TSL.attribute('faceCoord', 'vec2');
+  // Shorten the lower radius so the lift ends above the neck seam.
+  const height = coord.y.max(coord.y.mul(-1.25));
+  return smoothstep(0.35, 1, vec2(coord.x, height).length()).oneMinus();
+}, 'float').once()();
+
+function faceIrradiance(state, lightData, factor, falloff) {
   const { lightNode, lightColor } = lightData;
   const binding = state.bindings.face_sdf;
   const light = state.faceLight;
-  // Red rises first, then alpha. The fully front/back limits agree across
+  // Combine the two threshold bands. The front/back limits agree across
   // both mirrors, including at the vertical pole where azimuth is undefined.
-  const field = binding.textureNode.r.add(binding.textureNode.a).mul(0.5);
+  const second = state.portrait?.channels === 'rg' ? binding.textureNode.g : binding.textureNode.a;
+  const field = state.portrait?.channels === 'r' ? binding.textureNode.r : binding.textureNode.r.add(second).mul(0.5);
   const angle = TSL.atan(abs(light.x).max(0.0001), light.z).div(Math.PI);
   const threshold = smoothstep(0.23, 0.77, angle);
   const shadow = lightBand(field.mul(0.8).add(0.1), threshold, float(0.1));
@@ -629,13 +648,17 @@ function faceIrradiance(state, lightData, factor) {
   const authored = key.mul(mix(diffuseShade(0.25, vec3(0.28, 0.23, 0.25)), vec3(1.0), band));
   const active = binding.enabledNode.and(state.bindings.diffuse.enabledNode);
   const ordinary = characterLight(lightData).mul(factor);
-  return active.select(mix(ordinary, authored, 0.84), ordinary);
+  const shaded =
+    state.portrait?.layer === 'face'
+      ? portraitShade(state, authored, band, key, lightData.reflectedLight.directSpecular, active, falloff)
+      : authored;
+  return active.select(mix(ordinary, shaded, falloff.mul(0.84)), ordinary);
 }
 
 function applyViewerOutput(state, result) {
   // Rim and debug paths reuse RGB and alpha. Cache the lit result so those
   // reads cannot redeclare the physical lighting model's shader constants.
-  return applyDebugOverride(state, applyViewerRim(state, irisLighting(state, result.toVar())));
+  return applyDebugOverride(state, applyViewerRim(state, irisLighting(state, portraitOutput(state, result.toVar()))));
 }
 
 function createEmissionNode(profile, bindings, hasUv) {
@@ -710,7 +733,8 @@ function wrappedDiffuse(direction) {
     lightBand(facing, float(0.48), float(0.3)),
     lighting.studioShading,
   );
-  return mix(diffuseShade(0.08, vec3(0.06, 0.08, 0.13)), vec3(1), response);
+  const shade = diffuseShade(0.08, vec3(0.06, 0.08, 0.13));
+  return mix(shade, vec3(1), response);
 }
 
 function characterLight({ lightNode, lightColor }) {
@@ -767,6 +791,7 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
       // Keep the frontal softbox, but let forms turn away from it. Use the
       // smooth surface normal so texture detail doesn't break up the bands.
       const shade = smoothstep(-0.45, 0.65, orientedGeometryNormal.dot(key.direction)).oneMinus();
+      // Retain some bounced light under the jaw without lifting front-lit highlights.
       const falloff = shade.mul(0.62).add(0.18);
       fill = fill.mul(lighting.studioShading.mul(key.power).mul(falloff).oneMinus());
     }
@@ -809,8 +834,11 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
     const factor =
       packed && state.profile.hair_shadow_threshold != null ? hairDiffuse(state, lightDirection, wrapped) : wrapped;
     const isKey = lightData.lightNode.light === faceKeyLight;
+    const falloff = isKey && state.portrait?.layer !== 'iris' ? faceFalloff : float(1);
     let direct =
-      bindings.face_sdf && isKey ? faceIrradiance(state, lightData, factor) : characterLight(lightData).mul(factor);
+      bindings.face_sdf && isKey
+        ? faceIrradiance(state, lightData, factor, falloff)
+        : characterLight(lightData).mul(factor);
     if (isKey) {
       if (state.ramp) {
         const { map, enabled, strength } = state.ramp;
@@ -818,6 +846,14 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
         const tint = texture(map, vec2(facing, 0.5)).rgb;
         direct = direct.mul(mix(vec3(1), tint, enabled.select(float(strength), float(0))));
       }
+      // For verified kinds without native maps, soften facial terminators and
+      // reflect the key in the eye using geometry alone.
+      const studio = state.studioPortrait.mul(lighting.studioShading);
+      const facing = orientedGeometryNormal.dot(lightDirection);
+      const soft = smoothstep(-0.55, 0.85, facing).mul(0.75).add(0.25);
+      direct = mix(direct, characterLight(lightData).mul(soft), studio.x.mul(0.45).mul(falloff));
+      const alignment = normalView.dot(lightDirection.add(positionViewDirection).normalize()).clamp(0, 1);
+      reflectedLight.directSpecular.addAssign(lightColor.mul(alignment.pow(96)).mul(studio.y).mul(0.35));
       const source = lightData.lightNode.baseColorNode || lightColor;
       const power = source.dot(vec3(1 / 3)).clamp(0, 1);
       const blocked = source
@@ -970,11 +1006,13 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
         specularIntensity: 1.0,
       })
     : new GameStandardNodeMaterial(materialOptions);
+  const portrait = hasUv && options.portrait?.layer !== 'skin' ? options.portrait || null : null;
   const iris = hasUv ? options.iris || null : null;
   const faceSdf = hasUv && options.faceSdf === true;
   const ramp = hasUv && options.ramp ? options.ramp : null;
   configureGameMaterial(material, profile, {
     iris,
+    portrait,
     ramp,
     faceSdf,
     packedResponse,
@@ -984,7 +1022,16 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
   });
   // The construction inputs: equal inputs build the same node graph, so they let
   // meshes share one material and let a sharer split off an equivalent copy.
-  material.userData.gameMaterialSource = { profile: profile || null, fallbackColor, hasUv, blend, faceSdf, iris, ramp };
+  material.userData.gameMaterialSource = {
+    profile: profile || null,
+    fallbackColor,
+    hasUv,
+    blend,
+    faceSdf,
+    iris,
+    portrait,
+    ramp,
+  };
   return material;
 }
 
@@ -997,6 +1044,7 @@ export function cloneGameMaterial(material) {
     hasUv: source.hasUv,
     blend: source.blend,
     faceSdf: source.faceSdf,
+    portrait: source.portrait,
     iris: source.iris,
     ramp: source.ramp,
   });
@@ -1029,8 +1077,10 @@ export function copyGameMaterialTextures(source, target) {
       binding.textureNode.value === binding.placeholder ? next.placeholder : binding.textureNode.value;
     next.enabledNode.value = binding.enabledNode.value;
   }
+  if (to.portrait && from.portrait) updatePortrait(target, to, { portraitEnabled: from.portraitEnabled.value });
   if (to.ramp && from.ramp) to.ramp.enabled.value = from.ramp.enabled.value;
   to.normalScaleNode.value.copy(from.normalScaleNode.value);
+  to.studioPortrait.value.copy(from.studioPortrait.value);
   to.studioRoughness.value = from.studioRoughness.value;
   if (to.packed && from.packed) to.packed.flags.value.copy(from.packed.flags.value);
 }
@@ -1064,6 +1114,7 @@ export function configureGameMaterial(material, profile, options = {}) {
     blend: normalizeBlend(options.blend, hasUv),
     bindings: createBindings(hasUv),
     normalScaleNode: uniform(new Vector2(1, -1)),
+    studioPortrait: uniform(new Vector3()),
     studioRoughness: uniform(studioRoughness({})),
     bodySpecularPowerNode: uniform(numericOr(profile?.body_specular_power, 1.0)),
     bodyToonSpecularCutoffNode: uniform(numericOr(profile?.body_toon_specular_cutoff, 0.1)),
@@ -1101,15 +1152,14 @@ export function configureGameMaterial(material, profile, options = {}) {
   // deliberately keep these as scalar fallbacks, so no packed texture node
   // can become reachable in that path.
   if (hasUv && resolvedProfile.texture_api === 'gimi') {
-    const flags = uniform(new Vector3());
+    const flags = uniform(new Vector2());
     const light = state.bindings.light_map.enabledNode;
     const hair = light.select(flags.x, float(0));
     state.packed = {
       flags,
       hair,
       visibility: strandVisibility(state.bindings.light_map, hair),
-      ao: light.select(flags.y, float(0)),
-      normalId: state.bindings.normal_map.enabledNode.and(flags.z.greaterThan(0)),
+      normalId: state.bindings.normal_map.enabledNode.and(flags.y.greaterThan(0)),
     };
   }
   state.materialIdNode = hasMaterialId ? createMaterialIdNode(resolvedProfile, state.bindings, state.packed) : float(0);
@@ -1140,21 +1190,31 @@ export function configureGameMaterial(material, profile, options = {}) {
   };
   if (options.ramp) state.ramp = shadingRamp(options.ramp);
   if (options.iris) bindIris(state, options.iris, createBinding);
-  if (options.faceSdf) {
+  if (options.portrait) bindPortrait(state, options.portrait, createBinding);
+  if (options.faceSdf || options.portrait) {
     const direction = uniform(new Vector3()).onObjectUpdate(({ object }) => {
       if (faceKeyLight) faceKey.subVectors(faceKeyLight.position, faceKeyLight.target.position).normalize();
-      return headLightDirection(object, faceKey);
+      const local = headLightDirection(object, faceKey);
+      const axis = options.portrait?.forward;
+      if (axis?.endsWith('y')) local.set(-local.x, local.z, local.y);
+      if (axis?.startsWith('-')) local.set(-local.x, local.y, -local.z);
+      return local;
     });
-    const lookup = vec2(mix(uv().x, uv().x.oneMinus(), step(0, direction.x)), uv().y);
-    state.bindings.face_sdf = createBinding('face_sdf', lookup);
+    const side = options.portrait?.mirror === 'left' ? direction.x.negate() : direction.x;
+    const lookup = vec2(mix(uv().x, uv().x.oneMinus(), step(0, side)), uv().y);
+    if (options.faceSdf) state.bindings.face_sdf = createBinding('face_sdf', lookup);
     state.faceLight = direction;
   }
   material.userData.gameMaterial = state;
   setStableMaterialNodes(material, state, options.fallbackColor ?? material.color);
   // Keep the user's Glossy setting when it is already smoother.
-  const surface = material.metalnessNode
-    ? mix(state.studioRoughness, float(0.26), material.metalnessNode)
-    : state.studioRoughness;
+  // The third studio component includes faces with a dedicated shadow map.
+  const baseRoughness = mix(
+    state.studioRoughness,
+    float(studioRoughness({})),
+    state.studioPortrait.z.mul(faceFalloff.oneMinus()),
+  );
+  const surface = material.metalnessNode ? mix(baseRoughness, float(0.26), material.metalnessNode) : baseRoughness;
   const roughness = TSL.materialRoughness;
   const fallback = mix(roughness, min(roughness, surface), lighting.studioShading);
   const mask = resolvedProfile.roughness;
@@ -1181,9 +1241,19 @@ function updateBinding(binding, value, enabled = !!value) {
 export function updateGameMaterialTextures(mesh, maps = {}, options = {}) {
   const state = mesh.material?.userData?.gameMaterial;
   if (!state) return false;
+  prepareFaceCoordinates(mesh);
   const roughness = studioRoughness(mesh.userData);
   let changed = state.studioRoughness.value !== roughness;
+  if (state.portrait) changed = updatePortrait(mesh.material, state, maps) || changed;
   state.studioRoughness.value = roughness;
+  const data = mesh.userData;
+  const kind = data.materialKindOverride || (data.materialKindReliable && data.materialKind);
+  const weights = state.studioPortrait.value;
+  const face = kind === 'face' && !state.bindings.face_sdf ? 1 : 0;
+  const eye = kind === 'eye' && !state.iris && !state.portrait ? 1 : 0;
+  const faceSurface = kind === 'face' ? 1 : 0;
+  changed ||= weights.x !== face || weights.y !== eye || weights.z !== faceSurface;
+  weights.set(face, eye, faceSurface);
   for (const [role, binding] of Object.entries(state.bindings)) {
     if (!Object.hasOwn(maps, role)) continue;
     const value = maps[role];
@@ -1198,10 +1268,9 @@ export function updateGameMaterialTextures(mesh, maps = {}, options = {}) {
   if (state.packed && Object.hasOwn(maps, 'packed')) {
     const flags = state.packed.flags.value;
     const hair = maps.packed?.hair ? 1 : 0;
-    const ao = maps.packed?.ao ? 1 : 0;
     const id = maps.packed?.normalKey ? 1 : 0;
-    if (flags.x !== hair || flags.y !== ao || flags.z !== id) {
-      flags.set(hair, ao, id);
+    if (flags.x !== hair || flags.y !== id) {
+      flags.set(hair, id);
       changed = true;
     }
   }

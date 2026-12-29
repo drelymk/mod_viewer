@@ -140,7 +140,9 @@ def test_embedded_texture_choice_updates_uv_and_clears(viewer):
     page.locator(".draw-item").click()
     page.wait_for_function("!!window.finish")
     status.update(revision=2, textures_complete=True, done=True, candidates={key: "color"}, textures={key: "/sample.dds"})
+    status["suggestions"] = {"mesh-00": {"diffuse": [key, 70]}}
     page.evaluate("status => window.finish(status)", status)
+    assert "70%" in page.locator('.package-choices [data-texture-value]:has(canvas)').inner_text()
     page.locator('.package-choices canvas[data-preview-ready="true"]').wait_for()
     assert not page.evaluate("!!window.modViewer.activeMeshes[0].userData.texKey")
     page.locator(".package-choices canvas").click()

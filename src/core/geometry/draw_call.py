@@ -73,6 +73,7 @@ class AuthoredDrawCall:
     texture_checks: list | None = None
     # Constant opacity the enclosing CustomShader's blend state applies (core.ini.blend_state).
     mod_opacity: float | None = None
+    output_pass: tuple[int, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +93,8 @@ class SlotTextureBinding:
     filter_match: tuple = ()
     # Shared execution trace, write offset and draw boundary. Never render identity.
     replay: tuple = field(default=(), compare=False, repr=False)
+    # Numeric and named writes share a single command execution order.
+    order: int = field(default=0, compare=False, repr=False)
 
     def __post_init__(self):
         hashes = self.texture_hashes

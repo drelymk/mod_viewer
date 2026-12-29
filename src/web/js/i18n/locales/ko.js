@@ -415,6 +415,8 @@ export default {
     '토글 “{name}”을(를) 삭제할까요?\n\n이는 변경 사항을 대기시키기만 하며 Export를 클릭할 때까지 INI에 기록되지 않습니다.',
   'toggle.deleteError': '토글을 삭제하지 못했습니다:\n\n{detail}',
   'toggle.deletedReview': '토글을 삭제했지만 다음 줄을 직접 확인하세요:\n\n{detail}',
+  'toggle.shaderOnly':
+    '이 설정은 뷰어에서 미리 볼 수 없는 셰이더 텍스처를 선택합니다. 일치하는 INI 할당은 아래에 표시됩니다.',
   'toggle.unwired':
     '아직 메시와 연결되지 않았습니다. 아래의 ⏺ Record를 클릭하고 각 위치에서 메시를 선택하거나 해제하여 이 토글이 표시할 항목을 지정하세요. 연결하거나 삭제할 때까지 Export가 비활성화됩니다.',
   'toggle.edit': '토글 편집',

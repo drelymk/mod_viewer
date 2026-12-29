@@ -10,6 +10,18 @@
     "settings_fields": ["default_animation"],
     "layout": "component_metadata",
     "extraction": "wuwa",
+    "portrait": {
+      "face": "Client/Content/Aki/Character/MaterialInstance/Material/MI_Char_Face",
+      "iris": "Client/Content/Aki/Character/MaterialInstance/Material/MI_Char_Eye",
+      "forward": "y",
+      "channels": "r",
+      "shadow": "MaskTex",
+      "faceSwitch": "UseSDFShadow",
+      "eyeSwitch": "UseEyeSDF",
+      "glint": "HeightLightMap",
+      "glintSwitch": "UseHeightLightShape",
+      "glintPower": "HeightLightMax"
+    },
     "extraction_materials": {
       "opacity_scalar": "OpacityIntensity",
       "diffuse_parameter": "MainTex",

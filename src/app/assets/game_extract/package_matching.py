@@ -6,17 +6,12 @@ import struct
 import numpy as np
 from PIL import Image, ImageDraw
 
+from .package_similarity import _GENERIC, is_pair, rank, tokens as _tokens
 from .runtime import check_cancelled
 
 _GRID = 128
-_GENERIC = {"mi", "m", "mat", "material", "instance", "t", "tex", "texture", "player", "default"}
 # DXGI format -> bytes per block, Pillow mode, BC decoder.
 _FORMATS = {72: (8, "RGBA", 1), 78: (16, "RGBA", 3), 99: (16, "RGBA", 7), 83: (16, "RGB", 5)}
-
-
-def _tokens(path):
-    stem = path.rsplit("/", 1)[-1]
-    return re.findall("[a-z]+|[0-9]+", re.sub("([a-z])([A-Z])", r"\1_\2", stem).casefold())
 
 
 def _compatible(slot, texture):
@@ -51,7 +46,7 @@ def _coverage(blob, entry):
     for triangle in (triangles[area > 0] * _GRID).reshape(-1, 6):
         draw.polygon(triangle.tolist(), fill=1)
     mask = np.asarray(image).astype(bool)
-    return mask if 0.01 <= mask.mean() <= 0.55 else None
+    return mask if mask.mean() >= .01 else None
 
 
 def _detail(data, role):
@@ -147,22 +142,98 @@ def _matches(entry, eligible, atlases):
     if len(possible) != 1:
         return None, []
     family, items = possible[0]
-    if (len(items) != 2 or items[0][2] == items[1][2]
-            or items[0][1][12:20] != items[1][1][12:20]):  # DDS height and width
+    if not is_pair(items):
         return None, []
     return family, items
 
 
-def match(blob, entries, candidates, cancel):
+def _spatial_support(detail, mask):
+    area = mask.mean()
+    if area <= .55:
+        return _concentrated(detail, mask)
+    if area > .85:
+        return False
+    inside = detail[mask].sum()
+    return (inside >= 1.1 * area * detail.sum()
+            and all(inside > 1.10 * detail[np.roll(mask, shift, axis)].sum()
+                    for axis in (0, 1) for shift in (-_GRID // 16, _GRID // 16)))
+
+
+def _fallback(leaders, mask, details, selected, suggestions):
+    if len({option[3] for option in leaders.values()}) > 1:
+        return
+    for role, (score, path, data, _) in leaders.items():
+        if path not in details:
+            details[path] = _detail_map(data, role)
+        detail = details[path]
+        if detail is None:
+            continue
+        supported = _spatial_support(detail, mask)
+        score += 15 if supported else 0
+        texture = role + "::" + path + ".dds"
+        if supported and score >= 80:
+            selected[role] = texture
+        elif score >= 65 and (supported or mask.mean() > .85):
+            suggestions[role] = (texture, score)
+
+
+def _apply_local_conventions(entries, families, defaults, proposed):
+    """Learn a color marker from independently aligned pairs, never from other suggestions."""
+    colors = {}
+    for (folder, stem), items in families.items():
+        if len(stem) < 2 or not stem[-1].isalpha() or len(stem[-1]) < 2:
+            continue
+        normal = next((p for p, _, role, _ in items if role == "normal_map"), None) if is_pair(items) else None
+        pair = "normal_map::" + normal + ".dds" if normal else None
+        for path, _, _, hint in items:
+            words = _tokens(path)
+            if hint != "srgb" or not words or not words[-1].isalpha() or words[-1] in _GENERIC:
+                continue
+            colors["diffuse::" + path + ".dds"] = (folder, stem, words[-1], pair)
+
+    def convention(key, info):
+        folder, stem, marker, _ = info
+        return entries[key]["source"], folder, stem[:-1], marker
+
+    verified = set()
+    for key, selected in defaults.items():
+        info = colors.get(selected.get("diffuse"))
+        if info and info[3] and selected.get("normal_map") == info[3]:
+            verified.add(convention(key, info))
+    for key, offered in list(proposed.items()):
+        texture, _ = offered.get("diffuse", (None, None))
+        info = colors.get(texture)
+        if not info or convention(key, info) not in verified:
+            continue
+        words = _tokens(entries[key]["package_material"])
+        while words and words[0] in _GENERIC:
+            words.pop(0)
+        if tuple(words) == info[1] and len(families[info[:2]]) == 1:
+            defaults.setdefault(key, {})["diffuse"] = texture
+            del offered["diffuse"]
+            if not offered:
+                del proposed[key]
+
+
+def match(blob, entries, candidates, cancel, suggestions=None):
     """Prefer exact slot matches. A shared atlas needs independent color and normal evidence."""
     defaults, details, groups = {}, {}, {}
-    eligible = [(path, data, role, _tokens(path)) for path, data, role, hint in candidates
-                if (hint, role) in {("color", "diffuse"), ("normal", "normal_map")}]
-    if not eligible:
+    eligible, atlases = [], {}
+    families, rankings, proposed = {}, {}, {}
+    for path, data, role, hint in candidates:
+        if (hint, role) not in {("color", "diffuse"), ("srgb", "diffuse"), ("normal", "normal_map")}:
+            continue
+        # Never strip an arbitrary descriptive word as though it were a role marker.
+        words = _tokens(path)
+        if hint == "srgb" and len(next((w for w in reversed(words) if w.isalpha()), "")) > 2:
+            continue
+        identity = _atlas_identity(path)
+        families.setdefault(identity, []).append((path, data, role, hint))
+        if hint != "srgb":
+            eligible.append((path, data, role, words))
+            atlases.setdefault(identity, []).append((path, data, role))
+    if not families:
         return {}
-    atlases = {}
-    for path, data, role, _ in eligible:
-        atlases.setdefault(_atlas_identity(path), []).append((path, data, role))
     remaining = 250_000
     for key, entry in entries.items():
         slot = entry.get("package_material")
@@ -170,7 +241,9 @@ def match(blob, entries, candidates, cancel):
             continue
         check_cancelled(cancel)
         family, matches = _matches(entry, eligible, atlases)
-        if not matches:
+        if family is None and slot not in rankings:
+            rankings[slot] = rank(slot, families)
+        if not matches and not rankings[slot]:
             continue
         # Charge tiny sections too, bounding retained coverage masks as well as triangle work.
         remaining -= max(256, entry["idx"]["length"] // 12)
@@ -178,6 +251,19 @@ def match(blob, entries, candidates, cancel):
             return {}
         mask = _coverage(blob, entry)
         if mask is None:
+            continue
+        if family is None:
+            exact = {_atlas_identity(path) for path, _, _ in matches}
+            roles = {role for _, _, role in matches}
+            leaders = {role: item for role, item in rankings[slot].items()
+                       if not matches or (exact == {item[3]} and (role not in roles or mask.mean() > .85))}
+            chosen, offered = {}, {}
+            _fallback(leaders, mask, details, chosen, offered)
+            if chosen:
+                defaults[key] = chosen
+            if offered:
+                proposed[key] = offered
+        if family is not None and mask.mean() > .55:
             continue
         selected = {}
         for path, data, role in matches:
@@ -189,7 +275,7 @@ def match(blob, entries, candidates, cancel):
             if detail is None:
                 continue
             selected[role] = role + "::" + path + ".dds"
-            if family is None and _concentrated(detail, mask):
+            if family is None and _spatial_support(detail, mask):
                 defaults.setdefault(key, {})[role] = selected[role]
         if family is not None and len(selected) == 2:
             maps = {role: details[path] for path, _, role in matches}
@@ -209,4 +295,8 @@ def match(blob, entries, candidates, cancel):
             check_cancelled(cancel)
             if key not in defaults and _smooth_sibling(mask, anchor, maps["diffuse"], maps["normal_map"]):
                 defaults[key] = selected
+    if proposed:
+        _apply_local_conventions(entries, families, defaults, proposed)
+    if suggestions is not None:
+        suggestions.update(proposed)
     return defaults

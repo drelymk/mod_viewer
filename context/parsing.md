@@ -2,6 +2,10 @@
 
 ## Variables, provenance and guards
 
+- Partition buffer writes into disjoint guarded paths before batching. Keep
+  derived draw flags out of key tuples. Replay ordered writes from current
+  controls, including conditional command columns left unchanged by a press.
+
 - `canonical_var_names()` governs case-insensitive spelling in toggles, defaults,
   menu state and DNF; partial normalization can make gates fail open.
 - Preserve `SrcLine` provenance through `line_source()` and every merged draw's
@@ -144,6 +148,8 @@
   namespaced variant value when the recognized guards agree.
   Missing namespaced globals read in preview conditions default to enabled;
   retain resolved values and keep unknown runtime operands unknown.
+  Probe declared dHashes per slot for HammingDistance. Keep conflicting cycles
+  unresolved and copied preview values separate from editable tuples.
   An external WWMIv1 RegisterMod call publishes its result at execution time.
   Assume a compatible preview host for missing version inputs, respecting
   supplied version, compatibility and registration values and local definitions.

@@ -167,6 +167,33 @@ def _preview():
     return descriptor, data
 
 
+@pytest.mark.parametrize("field,limit", [("vertices", 2), ("indices", 2), ("uv_values", 5)])
+def test_preview_respects_profile_counts(field, limit):
+    descriptor, data = _preview()
+    limits = preview_mesh.PreviewLimits(**{field: limit})
+    with pytest.raises(ValueError, match="Invalid native preview mesh"):
+        preview_mesh.decode(descriptor["package"], descriptor, data, limits)
+
+
+def test_preview_buffer_limit_reaches_helper_and_file_reader(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch, [])
+    client.work.mkdir()
+    output = client.work / "preview.bin"
+    descriptor, _ = _preview()
+    limits = preview_mesh.PreviewLimits(buffer_mib=1)
+
+    def reply(operation, **args):
+        assert args["limits"]["buffer_mib"] == 1
+        with output.open("wb") as stream:
+            stream.truncate(1024 * 1024 + 1)
+        return descriptor
+
+    monkeypatch.setattr(client, "call", reply)
+    with pytest.raises(ValueError, match="exceeds its size limit"):
+        client.preview_mesh(descriptor["package"], limits=limits)
+    assert not output.exists()
+
+
 def test_preview_mesh_reads_one_owned_buffer_and_releases_it_on_error(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch, [])
     client.work.mkdir()
@@ -174,7 +201,10 @@ def test_preview_mesh_reads_one_owned_buffer_and_releases_it_on_error(tmp_path, 
     descriptor, data = _preview()
 
     def reply(operation, **args):
-        assert operation == "previewMesh" and args == {"path": descriptor["package"]}
+        assert operation == "previewMesh" and args == {
+            "path": descriptor["package"],
+            "limits": dict(vertices=500000, indices=3000000, uv_values=1000000, buffer_mib=64),
+        }
         output.write_bytes(data)
         return descriptor
 

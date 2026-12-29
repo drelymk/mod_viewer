@@ -5,12 +5,14 @@ root the helper maps to the virtual ``Client/Content/`` namespace. The helper re
 then the user-supplied AES key, in its first protocol requests: never on the command line.
 """
 
+from dataclasses import asdict
 import hashlib
 import json
 from pathlib import Path
 from uuid import UUID
 
 from app.settings.game_folders import AES_KEY_PATTERN
+from core.games.asset_profiles import PreviewLimits
 from core.games.registry import extraction_profile
 from . import runtime
 
@@ -158,15 +160,16 @@ class BaseArchiveClient(runtime.Client):
     def texture(self, package, destination, *, reference=None):
         return self._export_texture(package, destination, "base", reference)
 
-    def preview_mesh(self, package, *, materials=()):
+    def preview_mesh(self, package, *, limits=PreviewLimits(), materials=()):
         """Consume the helper's single-use buffer before the next command."""
         from . import native, preview_mesh
 
         output = self.work / "preview.bin"
-        result = self.call("previewMesh", path=package, **({"materials": materials} if materials else {}))
         try:
-            data = native.read_limited(output, native.MAX_MESH_BYTES, "Preview mesh")
-            mesh = preview_mesh.decode(package, result, data)
+            result = self.call("previewMesh", path=package, limits=asdict(limits),
+                               **({"materials": materials} if materials else {}))
+            data = native.read_limited(output, limits.buffer_bytes, "Preview mesh")
+            mesh = preview_mesh.decode(package, result, data, limits)
             imports = result.get("materialImports", [])
             if not isinstance(imports, list) or len(imports) > 4096 or any(
                     name is not None and name not in materials for name in imports):
@@ -207,7 +210,7 @@ class PackageView:
 
     def signature(self, source, cancel):
         manifest = runtime.ensure_runtime(cancel).parent / "runtime.json"
-        return {"layout": repr(self.spec.unreal_archive or self.spec.package_mods), "helper": hashlib.sha256(manifest.read_bytes()).hexdigest()}
+        return {"layout": repr((self.spec.unreal_archive, self.spec.package_mods)), "helper": hashlib.sha256(manifest.read_bytes()).hexdigest()}
 
     def open_client(self, source, containers, work, cancel):
         spec = self.spec.package_mods

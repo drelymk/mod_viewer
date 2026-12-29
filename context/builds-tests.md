@@ -48,6 +48,8 @@
   Tracing is opt-in, per test even on reused module contexts. Save failures
   locally before pages close and discard successful traces.
 - Benchmark texture concurrency, lazy loading or transport changes with
-  `tools/benchmark_texture_pipeline.py`.
+  `tools/benchmark_texture_pipeline.py`. Its `--native` mode uses the real
+  pywebview bridge. Require a rendered model with the overlay dismissed,
+  report requested texture settlement separately and never use a CPU fallback.
 - The context files have a size budget enforced by `tools/quality_audit.py`. When a
   file nears it, tighten or split it rather than raising the limit.

@@ -405,6 +405,8 @@ export default {
     'Delete toggle "{name}"?\n\nThis only stages the change — nothing is written to the ini file until you click Export.',
   'toggle.deleteError': 'Could not delete toggle:\n\n{detail}',
   'toggle.deletedReview': 'Toggle deleted, but review these lines by hand:\n\n{detail}',
+  'toggle.shaderOnly':
+    'This control selects shader textures that the viewer cannot preview. Matching INI assignments are shown below.',
   'toggle.unwired':
     'Not wired to any mesh yet — click ⏺ Record below and check/uncheck meshes at each position to assign what this toggle shows. Export is disabled until this toggle is wired (or deleted).',
   'toggle.edit': 'Edit toggle',

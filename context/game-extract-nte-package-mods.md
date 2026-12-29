@@ -83,7 +83,10 @@ write viewer metadata in the selected mod directory. Profile data is `asset.pack
   One cancellable worker mounts the provider, verifies meshes under the profileâ€™s character roots and calls
   `previewMesh` for a bounded descriptor and binary buffer. Never run UEFormat export, Asset
   conversion, indexing of a generated Asset, or captured-geometry matching for this path.
-- Direct preview allows 500,000 vertices and 3,000,000 indices per mesh within 64 MiB.
+- Direct skeletal preview uses asset.package_mods.preview_limits per mesh in both writer and reader.
+  Omitted vertices, indices, uv_values (all channels) and buffer_mib (including morphs) default to
+  500,000, 3,000,000, 1,000,000 and 64. Protocol ceilings are 2,000,000, 12,000,000, 8,000,000 and 256.
+  UEFormat extraction has separate limits.
   Report unreadable meshes in partial previews so these scenes cannot be cached as complete. A replaced
   mesh package the linked Asset records but the reader's search omits counts as unreadable, not absent.
 - Resolve section visibility (including masked mip evidence) before publication. Apply winding
@@ -102,9 +105,24 @@ write viewer metadata in the selected mod directory. Profile data is `asset.pack
   Asset keys and distinct export and bake identities.
   Material and emission maps stay separate. Proven bindings are the defaults. Later rig updates must
   leave manual selections and clears intact.
+  Standalone previews resolve unique case-insensitive BaseColor and a single BaseNormal,
+  NormalMap or Baked NormalMap parameter by full package and export identity. Require linear
+  BC5 and normal compression before publishing normals. Ignore layer-specific inputs.
+  Reconstruct normal Z from RG for standalone previews, including when the normal
+  arrives after geometry. BC5 does not contain an RGB normal's blue channel.
   Keep bounded, unambiguous DDS candidates separate from bindings. Compression settings, texture group,
   format, sRGB and filenames suggest roles only. For complete inventories, offer reversible automatic
   defaults using compatible slot names and absolute or relative detail concentration in non-tiled UVs.
+  For missing roles, compare part names separately from shared identity tokens and require matching
+  numeric IDs. Score part (40), identity (20), role (15), same-size companion (10) and UV support (15).
+  Require a 12-point lead within the role before sampling. Unknown sRGB suffixes are weak color
+  evidence only. Require spatial support and 80 points for adaptive defaults. Within 55-85% coverage,
+  compare detail against four translated footprints. Above 85%, keep suggestions manual except
+  for a unique sRGB texture with an exact ordered slot stem when another part on the same mesh,
+  in the same folder and with the same identity prefix, independently verifies the same color
+  suffix through spatially supported diffuse and normal defaults of equal dimensions. Never
+  propagate this evidence from one suggestion to another. Picker scores
+  (65 or higher) rank alternatives without changing bindings or saved choices.
   A character-level match requires part evidence and a unique same-size diffuse/normal atlas pair.
   Share with smooth sibling sections only for distinct footprints with local contrast on both maps.
   Sample bounded blocks on the worker. Explicit choices including None override these defaults.

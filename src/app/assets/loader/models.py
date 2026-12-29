@@ -8,7 +8,7 @@ from core.materials.profiles import material_profile_for
 from core.geometry.identity import (
     DrawOccurrence, MeshIdentity, make_geometry_match, normalize_identity_source,
 )
-from app.assets import material_evidence
+from app.assets import material_evidence, portrait
 from app.assets.textures import asset_root_id, asset_texture_key
 
 
@@ -57,6 +57,8 @@ class AssetMeshPart:
     # The game's see-through mask of a masked part: a texture ({"uri", "offset", "width"}; not a texture role)
     # or the diffuse alpha ({"source": "diffuse_alpha", "offset", "width"}).
     translucent_mask: dict | None = None
+    portrait: dict | None = None
+    body_skin: bool = False
     unreal: dict | None = None
     alpha_cutoff: float | None = None
     shading_ramp: dict | None = None
@@ -226,6 +228,11 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
                 pools[pool_id].append(item.as_candidate())
                 seen.add(key)
             entry["texture_pool_id"] = pool_id
+        if part.body_skin and part.uvs and entry["tex_key"] and part.blend_mode in ("opaque", "masked"):
+            entry.update(material_kind="body", material_kind_reliable=True,
+                         material_kind_reason="Verified native skin section.")
+        elif spec.portrait and isinstance(part.portrait, dict):
+            portrait.register(spec, part, entry, root, textures, texture_source)
         if resolver:
             resolver.asset(root, part, entry, geometry, textures, texture_source)
             if entry["material_kind_reliable"]:

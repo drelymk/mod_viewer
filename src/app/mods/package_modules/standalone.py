@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from app.assets.game_extract import archive_assets, archive_runtime, native, package_preview, runtime
+from app.assets.game_extract import archive_assets, archive_runtime, materials, native, package_preview, runtime
 from core.package_mods.discovery import MAX_CONTAINERS
 
 from .direct_overlay import DirectJob
@@ -59,11 +59,34 @@ class Client(archive_runtime.PackageClient):
         self.static = set(self.search("", "StaticMesh", root))
         return sorted(set(skeletal) | self.static)
 
-    def preview_mesh(self, package, *, materials=()):
+    def preview_mesh(self, package, *, limits, materials=()):
         if package not in self.static:
-            return super().preview_mesh(package, materials=materials)
+            return super().preview_mesh(package, limits=limits, materials=materials)
         file = self.export("mesh", package, self.work / "static")[0]
         return dict(native.read_mesh(file, normals=True, static=True), static=True)
+
+
+class StandaloneAssets(archive_assets.AssetState):
+    """Resolve explicit material inputs with their full package and export identities."""
+
+    def __init__(self, client, character, cancel):
+        super().__init__(client, character, cancel, None, "BaseColor", None)
+        self.normal_parameter = {"basenormal", "normalmap", "baked normalmap"}
+
+    def diffuse(self, material, facts):
+        name = materials.parameter_name(facts["params"], self.base_color)
+        self.selected[material] = name
+        return facts["params"].get(name)
+
+    def normal_key(self, material):
+        if not material:
+            return None
+        facts = self.reader.facts(material)
+        names = [key for key in facts["params"] if key.casefold() in self.normal_parameter]
+        if len(names) != 1:
+            return None
+        name = names[0]
+        return facts["params"][name], archive_assets._reference(facts, name)
 
 
 class Preview:
@@ -117,7 +140,7 @@ class Preview:
                 if character is not None and chosen.id != character:
                     continue
                 runtime.check_cancelled(job.cancel)
-                state = archive_assets.AssetState(client, chosen.id, job.cancel, None, "BaseColor", None)
+                state = StandaloneAssets(client, chosen.id, job.cancel)
                 try:
                     package_preview.publish(state, plan, chosen, choices, [chosen.id], job, standalone=True)
                     return

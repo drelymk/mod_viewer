@@ -193,31 +193,72 @@ def test_settings_shows_index_controls_and_counts_by_capability(module_page):
     result = module_page.evaluate('''async () => {
       const html = await (await fetch('./index.html')).text();
       document.body.innerHTML = new DOMParser().parseFromString(html,'text/html').body.innerHTML;
+      const checks=[];
       window.pywebview={api:{
         get_game_profiles:async()=>({games:[{id:'catalog',label:'Catalog Game',assetType:'CAT'},{id:'direct',label:'Direct Game',assetType:'XMI'},{id:'zzz',label:'Zenless Zone Zero',assetType:'ZZMI'}]}),
         get_game_extraction_support:async()=>({CAT:{extraction:true,index:true},XMI:{extraction:true,index:false},ZZMI:{extraction:false,index:false}}),
         get_viewer_preferences:async()=>({value:{}}),
         get_game_folders:async()=>({value:{CAT:'catalog-game',XMI:'direct-game',ZZMI:'other-game'}}),
-        get_game_index_status:async()=>({state:'ready',characters:3,meshes:8}),
+        get_game_index_status:async kind=>{checks.push(kind);return {state:'ready',characters:checks.length+2,meshes:8};},
       }};
       const {initSettingsDialog}=await import('./js/ui/settings.js');
       initSettingsDialog();
-      await new Promise(r=>setTimeout(r,30));
       const row=kind=>document.querySelector(`.settings-game-row[data-game-kind="${kind}"]`);
       const status=kind=>document.querySelector(`.settings-game-index-status[data-game-kind="${kind}"]`).textContent;
+      const frame=()=>new Promise(requestAnimationFrame);
+      for(let n=0;n<100&&!row('CAT');n++) await frame();
+      const startup=checks.length;
+      document.getElementById('settings-btn').click();
+      await frame();
+      const first=status('CAT');
+      document.getElementById('settings-close').click();
+      document.getElementById('settings-btn').click();
+      await frame();
       const {setLocale,t}=await import('./js/i18n/index.js');
       setLocale('ja');
       const translated=status('XMI')===t('gameExtract.noIndexNeeded');
       setLocale('en');
       const button=row('CAT').querySelector('.settings-game-index');
-      return {catalog:status('CAT'),enabled:!button.hidden&&!button.disabled,translated,direct:status('XMI'),directButtonHidden:row('XMI').querySelector('.settings-game-index').hidden,
+      return {startup,checks,first,catalog:status('CAT'),enabled:!button.hidden&&!button.disabled,translated,direct:status('XMI'),directButtonHidden:row('XMI').querySelector('.settings-game-index').hidden,
         unsupported:status('ZZMI'),unsupportedButtonShown:!row('ZZMI').querySelector('.settings-game-index').hidden};
     }''')
     assert result == {
-        'catalog': '3 characters', 'enabled': True, 'translated': True, 'direct': 'No index',
+        'startup': 0, 'checks': ['CAT', 'CAT'], 'first': '3 characters',
+        'catalog': '4 characters', 'enabled': True, 'translated': True, 'direct': 'No index',
         'directButtonHidden': True,
         'unsupported': 'Rig/animation extraction is not available for this game yet.',
         'unsupportedButtonShown': True}
+
+
+def test_settings_open_during_startup_and_clear_during_index_check(module_page):
+    result = module_page.evaluate("""async () => {
+      const html = await (await fetch('./index.html')).text();
+      document.body.innerHTML = new DOMParser().parseFromString(html,'text/html').body.innerHTML;
+      const checks=[];
+      let finish;
+      window.pywebview={api:{
+        get_game_profiles:async()=>({games:[{id:'catalog',label:'Catalog',assetType:'CAT'}]}),
+        get_game_extraction_support:async()=>({CAT:{extraction:true,index:true}}),
+        get_viewer_preferences:async()=>({value:{}}),
+        get_game_folders:async()=>({value:{CAT:'catalog-game'}}),
+        clear_game_directory:async()=>({value:{}}),
+        get_game_index_status:kind=>new Promise(resolve=>{checks.push(kind);finish=resolve;}),
+      }};
+      const {initSettingsDialog}=await import('./js/ui/settings.js');
+      initSettingsDialog();
+      const open=()=>document.getElementById('settings-btn').click();
+      const frame=()=>new Promise(requestAnimationFrame);
+      open();
+      for(let n=0;n<100&&!finish;n++) await frame();
+      document.getElementById('settings-close').click();
+      open();
+      document.querySelector('.settings-game-clear').click();
+      await frame();
+      finish({state:'ready',characters:3});
+      await frame();
+      return {checks,hidden:document.querySelector('.settings-game-index').hidden};
+    }""")
+    assert result == {'checks': ['CAT'], 'hidden': True}
 
 
 def test_settings_game_default_animation_dialog_saves_and_cancels(module_page):

@@ -88,6 +88,11 @@ _COMPRESSED_FORMATS = frozenset(
     name for name in _DXGI_FORMATS.values() if name.startswith("bc"))
 
 
+def dxgi_format_id(name):
+    """Return the numeric DXGI value for a supported DDS format."""
+    return next((code for code, label in _DXGI_FORMATS.items() if label == name), None)
+
+
 def _u32(data, offset):
     return struct.unpack_from("<I", data, offset)[0]
 

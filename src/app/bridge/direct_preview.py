@@ -85,6 +85,7 @@ class DirectPreview:
                     rig_session=self._rig_token, skinned=self._skinned,
                     persistent_choices=self.path is not None,
                     candidates=self.choices.items if self.choices else {},
+                    suggestions=scene.suggestions or {},
                     automatic=self.choices.automatic if self.choices else {},
                     selections=deepcopy(self.choices.saved) if self.choices else {},
                     bindings=dict(self._bindings), textures=dict(self._textures),

@@ -20,6 +20,8 @@ import re
 from ..sections import canonical_var_names, line_source
 from ..toggles import _toggle_entry, extract_toggle_keys
 from .machine import Abort, Machine, preview_globals
+from .draw_flags import draw_flags
+from .distances import preview_inputs
 from .program import (
     MISSING, UNKNOWN, f32, format_value, global_initial_values, parse_key, sscanf_float)
 
@@ -234,6 +236,7 @@ class _SimulatedToggles(dict):
         super().__init__()
         self.helper_gates = {}
         self.frame_flags = set()
+        self.draw_rules = []
 
 
 def _helper_gates(machine, helpers, draw_vars, base):
@@ -254,7 +257,37 @@ def _helper_gates(machine, helpers, draw_vars, base):
             yield helper, (gates, wrapper)
 
 
-def simulate_keys(sections, mod_globals=None, *, helper_gates=None, frame_flags=None):
+def simulate_keys(sections, mod_globals=None, *, helper_gates=None, frame_flags=None,
+                  derived=None, actions=None, recovered=None):
+    """Retry unresolved keys with consistent resource inputs, sharing the INI budget."""
+    assume = _assumptions(sections, mod_globals)
+    work = [0]
+    outcomes = _simulate(sections, assume, work, helper_gates, frame_flags, derived, actions)
+    pending = {key for key, result in outcomes.items() if result[0] in ("inert", "undecided")}
+    if not pending:
+        return outcomes
+    found = {}
+    for inputs in preview_inputs(sections):
+        trial = _simulate(sections, inputs | assume, work)
+        if work[0] > INI_WORK_BUDGET:
+            return outcomes
+        for key in pending:
+            result = trial[key]
+            if result[0] != "cycle":
+                continue
+            prior = found.setdefault(key, result)
+            if prior and (prior[1] != result[1] or not _rotations_equal(prior[2], result[2])):
+                found[key] = None
+    for key, result in found.items():
+        if result:
+            outcomes[key] = result
+            if recovered is not None:
+                recovered.add(key)
+    return outcomes
+
+
+def _simulate(sections, assume, work, helper_gates=None, frame_flags=None,
+              derived=None, actions=None):
     """Return ``{key section: outcome}``.
 
     Outcomes: ``("cycle", vars, tuples)``, ``("fixed",)`` for a key that only
@@ -267,23 +300,21 @@ def simulate_keys(sections, mod_globals=None, *, helper_gates=None, frame_flags=
         return {}
     machine = Machine(sections, draw_sections=_firing_overrides(sections),
                       draw_types=_draw_types(sections),
-                      assume=_assumptions(sections, mod_globals),
+                      assume=assume,
                       work_budget=KEY_WORK_BUDGET)
     draw_vars = set()
     for section in machine.draw_sections:
         for phase in ("pre", "post"):
             draw_vars |= machine.effect_gates(section, phase)[1]
     draw_vars = {var for var in draw_vars if not var.startswith(("\\", "@", "#"))}
-    total_work = 0
 
     def cycle_of(name, start):
-        nonlocal total_work
-        if total_work > INI_WORK_BUDGET:
+        if work[0] > INI_WORK_BUDGET:
             raise Abort("simulation budget for this INI exhausted")
         try:
             return _key_cycle(machine, name, start, draw_vars)
         finally:
-            total_work += machine.work
+            work[0] += machine.work
 
     try:
         machine.slice(draw_vars)
@@ -299,12 +330,21 @@ def simulate_keys(sections, mod_globals=None, *, helper_gates=None, frame_flags=
                 base[var] = UNKNOWN
             base, _still = machine.settle(base)
     except Abort as error:
+        work[0] += machine.work
         return {name: ("undecided", str(error)) for name in keys}
 
+    work[0] += machine.work
     if frame_flags is not None:
         frame_flags.update(name for name in machine.frame_flags if base.get(name) == 1)
     if helper_gates is not None:
         helper_gates.update(_helper_gates(machine, helpers, draw_vars, base))
+    if derived is not None:
+        try:
+            for target, inputs, rows in draw_flags(machine, base, draw_vars, actions if actions is not None else {}):
+                derived[target] = (inputs, rows)
+                draw_vars.update(inputs)
+        except Abort:
+            pass
 
     outcomes = {}
     for name in keys:
@@ -335,16 +375,15 @@ def simulate_keys(sections, mod_globals=None, *, helper_gates=None, frame_flags=
     pressed = {}
 
     def after(other):
-        nonlocal total_work
         if other not in pressed:
-            if total_work > INI_WORK_BUDGET:
+            if work[0] > INI_WORK_BUDGET:
                 raise Abort("simulation budget for this INI exhausted")
             machine.work = 0
             try:
                 st, _volatile = machine.settle(dict(base), press=other)
                 pressed[other] = (st, _moved(base, st))
             finally:
-                total_work += machine.work
+                work[0] += machine.work
         return pressed[other]
 
     for name, outcome in outcomes.items():
@@ -414,23 +453,24 @@ def _static_tuples(entry, var_prefix):
     return order, tuples
 
 
-def _confirms(static_entry, var_prefix, changing, tuples):
-    """True when the simulated loop, seen through the static entry's own
-    variables, is the static loop (derived variables the app already models
-    through aliases and state rules may come along)."""
+def _aligned_cycle(static_entry, var_prefix, changing, tuples):
+    """Rotate the full simulated loop into authored order when its projection agrees."""
     known = _static_tuples(static_entry, var_prefix) if static_entry else None
     if known is None:
-        return False
+        return None
     order, static_rows = known
     # Command-driven cycles can omit bookkeeping that never changes.
     moving = [i for i, var in enumerate(order)
               if len({row[i] for row in static_rows}) > 1 or var in changing]
     if not all(order[i] in changing for i in moving):
-        return False
+        return None
     positions = [changing.index(order[i]) for i in moving]
     projected = [tuple(row[p] for p in positions) for row in tuples]
     static_moving = [tuple(row[i] for i in moving) for row in static_rows]
-    return _rotations_equal(static_moving, projected)
+    for i in range(len(projected)):
+        if projected[i:] + projected[:i] == static_moving:
+            return tuples[i:] + tuples[:i]
+    return None
 
 
 def _simulated_entry(sections, name, changing, tuples, canon, var_prefix, source):
@@ -458,10 +498,13 @@ def discover_toggles(sections, var_prefix=None, source=None, canonical_vars=None
         canonical_vars = canonical_var_names(sections)
     static = extract_toggle_keys(sections, var_prefix=var_prefix, source=source,
                                  canonical_vars=canonical_vars)
+    derived, actions = {}, {}
     try:
         result = _SimulatedToggles()
+        recovered = set()
         outcomes = simulate_keys(sections, mod_globals, helper_gates=result.helper_gates,
-                                 frame_flags=result.frame_flags)
+                                 frame_flags=result.frame_flags, derived=derived, actions=actions,
+                                 recovered=recovered)
         result.outcomes = outcomes
     except (RecursionError, ArithmeticError):
         # Excessive nesting or an unrepresentable expression proves no cycle.
@@ -469,6 +512,17 @@ def discover_toggles(sections, var_prefix=None, source=None, canonical_vars=None
     if not outcomes:
         return static
     canon = {str(key).casefold(): value for key, value in (canonical_vars or {}).items()}
+
+    def public(key):
+        return (var_prefix or "") + canon.get(key, key)
+
+    for target, (inputs, rows) in derived.items():
+        for values, value in rows:
+            result.draw_rules.append({
+                "var": public(target), "value": value,
+                "conditions": [[{"var": public(key), "value": actual, "negate": False}
+                                for key, actual in zip(inputs, values)]],
+            })
     for name in sections:
         if not name.casefold().startswith("key"):
             continue
@@ -477,11 +531,26 @@ def discover_toggles(sections, var_prefix=None, source=None, canonical_vars=None
         outcome = outcomes.get(name, ("undecided", "reserved"))
         if outcome[0] == "cycle":
             _kind, changing, tuples = outcome
-            if _confirms(static_entry, var_prefix, changing, tuples):
+            if derived.keys() & set(changing):
+                keep = [i for i, key in enumerate(changing) if key not in derived]
+                if not keep:
+                    continue
+                changing = [changing[i] for i in keep]
+                tuples = [tuple(row[i] for i in keep) for row in tuples]
+            aligned = _aligned_cycle(static_entry, var_prefix, changing, tuples)
+            if aligned:
+                if name in recovered:
+                    static_entry["preview_vars"] = {
+                        public(var): [format_value(row[i]) for row in aligned]
+                        for i, var in enumerate(changing) if public(var) not in static_entry["vars"]}
                 result[entry_key] = static_entry
             else:
                 result[entry_key] = _simulated_entry(
                     sections, name, changing, tuples, canon, var_prefix, source)
+                if name in actions and set(changing) == actions[name][0][1].keys():
+                    result[entry_key]["presses"] = [
+                        [{public(key): value for key, value in state.items()} for state in row]
+                        for row in actions[name]]
         elif outcome[0] == "fixed":
             continue
         elif static_entry is not None:

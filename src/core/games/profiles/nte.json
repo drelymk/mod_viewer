@@ -11,6 +11,14 @@
     "settings_fields": ["default_animation", "aes_key", "mappings"],
     "layout": "component_metadata",
     "extraction": "nte",
+    "portrait": {
+      "face": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToonFace_XL",
+      "iris": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Eye_XL",
+      "forward": "y",
+      "channels": "r",
+      "mirror": "left",
+      "shadow": "FaceLightMask"
+    },
     "surface_map": {
       "parameter": "LightMap",
       "encoding": "bc7",
@@ -46,6 +54,12 @@
     "rig_rest_positions": true,
     "clip_label_pattern": "char_[^_]+_(.+)",
     "package_mods": {
+      "preview_limits": {
+        "vertices": 500000,
+        "indices": 3000000,
+        "uv_values": 1000000,
+        "buffer_mib": 64
+      },
       "content_root": "HT/Content/",
       "engine": "GAME_NevernessToEverness",
       "notes": "IoStore mount root of the game's own packages; the helper maps it to the shared virtual Client/Content/ namespace."

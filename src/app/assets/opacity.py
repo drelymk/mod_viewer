@@ -248,7 +248,10 @@ def _resolve_archive_masks(value, result):
 
 def read(root, asset_path):
     """Version 1 Materials files held only native evidence and used a separate opacity file."""
-    value = read_document(root, asset_path)
+    return read_blends(root, asset_path, read_document(root, asset_path))
+
+
+def read_blends(root, asset_path, value):
     if value is None or value["version"] == 1:
         value = read_document(root, asset_path, legacy=True)
     if value is None:

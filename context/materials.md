@@ -142,7 +142,45 @@ blend settings or missing inputs preserve ordinary shading. The resolver project
 only validated settings. Include these graph inputs and all live keys in sharing.
 
 GIMI hair uses verified LightMap G for strand visibility and B for highlight width.
-Filter G over the pixel footprint only on hair. Apply verified color AO to indirect light only. A proven Normal B ID replaces
-LightMap A in the material-ID view independently of hair and AO. Normal reconstruction
+Filter G over the pixel footprint only on hair. Keep the native color AO switch as
+metadata only. Do not darken indirect lighting or request an extra map for it.
+A proven Normal B ID replaces LightMap A in the material-ID view independently of hair. Normal reconstruction
 still uses RG. Linear aliases of verified candidates never change primary choices.
 Include live switches and auxiliary keys in sharing and rebind after semantic success.
+
+## Face and eye previews
+
+SVP neck and body skin use ordinary lighting. Skin evidence identifies the body only.
+Require a unique native section, matching material digest, configured skin parent,
+mask package, geometry and buffer hashes. Keep ordinary lighting on changed bindings
+or disabled material maps. The mask identifies the material only, its channels are unknown.
+
+Studio shading softens key light on reliable or explicitly selected faces and adds a
+key reflection to eyes across games. Weak hints never enable either effect. Dedicated
+face SDF and eye graphs take precedence. Keep studio weights in sync with sharing and clones.
+Fade all face lighting (Studio softening and roughness, SDF diffuse, highlights and
+occlusion) to ordinary lighting at neck seams. Link face sections sharing a rest
+edge and measure their combined height. Prefer open face edges matching verified
+body triangles within 0.5% of that height. Otherwise require a continuous match
+to one unclassified open boundary (at least four samples spanning 8% of height,
+touching the lower half, with the mesh extending 10% below the face). Never infer
+a material kind from this contact. Join coincident UV splits only in the distance graph.
+Smoothly restore full strength over 15% of face height along the mesh. Use the indexed
+rest ellipse when no edge matches. Keep eye lighting independent and the seam attribute
+in the material sharing key.
+
+Archive profiles can declare `asset.portrait` material parents, texture and scalar names,
+forward axis and SDF channel pair. Match exact parents and native eye blend modes.
+Keep auxiliary DDS files separate from selectable paint. Register within the Asset root
+as linear light maps or sRGB diffuse maps, bound only with the original component paint.
+The preview approximates the authored response. Apply AO to indirect light and specular
+to key highlights. Restore ordinary blending when evidence or material maps are disabled.
+
+NTE face and eye sections use the red FaceLightMask threshold with the opposite
+mirror direction to the WuWa red MaskTex field. For WuWa, stage auxiliary maps
+with rig extraction only for the declared native switches and matching captured
+diffuse DDS. HeightLightMap supplies a linear eye highlight. Keep missing or
+ambiguous switches inactive. Both games use local +Y forward.
+ZZZ uses the verified shared atlas, face shadow switch and renderer properties
+to distinguish eye and face layers for studio shading. Its eye palette identifies
+a layer only. Never sample the palette as a UV-aligned image or infer an SDF.

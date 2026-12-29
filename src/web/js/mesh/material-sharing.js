@@ -11,6 +11,7 @@
 // back reuses already-built shaders.
 
 import { studioRoughness } from './character-lighting.js';
+import { prepareFaceCoordinates } from './face-frame.js';
 import { normalizeColorAdjustment, isNeutralColorAdjustment } from './color-adjustment.js';
 import {
   cloneGameMaterial,
@@ -53,6 +54,16 @@ function profileId(profile) {
 
 export function faceSdfKey(mesh) {
   const { materialFeatures: proof, materialKind, materialKindOverride } = mesh.userData;
+  const kind = proof?.portrait?.layer === 'iris' ? 'eye' : 'face';
+  if (
+    proof?.portrait &&
+    proof.features?.includes('face_sdf') &&
+    materialKind === kind &&
+    (!materialKindOverride || materialKindOverride === kind)
+  ) {
+    const shadow = proof.textures.face_sdf;
+    return shadow?.startsWith('light_map::') ? shadow : null;
+  }
   const key = proof?.textures?._FaceSdfMap;
   return mesh.userData.materialProfile?.texture_api === 'gimi' &&
     materialKind === 'face' &&
@@ -80,10 +91,10 @@ export function packedFeatures(mesh) {
     return null;
   const light = proof.textures?._LightMapTex;
   const normal = proof.textures?._BumpMap;
-  const lightKey = (hair || has('light_map_ao')) && light?.startsWith('light_map::') ? light : null;
+  const lightKey = hair && light?.startsWith('light_map::') ? light : null;
   const normalKey = has('normal_b_id') && normal?.startsWith('normal_map::') ? normal : null;
   if (!lightKey && !normalKey) return null;
-  return { lightKey, normalKey, hair: hair && !!lightKey, ao: has('light_map_ao') && !!lightKey };
+  return { lightKey, normalKey, hair: !!lightKey };
 }
 
 export function normalStrength(mesh) {
@@ -109,7 +120,11 @@ function sharingKey(mesh, material) {
     source.fallbackColor ?? null,
     source.hasUv,
     studioRoughness(data),
+    !!mesh.geometry?.attributes.faceCoord,
+    !!mesh.geometry?.attributes.faceDistance,
     packedFeatures(mesh),
+    source.portrait,
+    source.portrait && [data.materialFeatures?.textures, data.materialKind, data.materialKindOverride],
     source.iris,
     irisKeys(mesh),
     source.faceSdf,
@@ -187,6 +202,7 @@ function displayMaterial(mesh, material) {
 export function claimMeshMaterial(mesh) {
   const material = mesh?.material;
   if (!mesh || !shareable(mesh, material)) return material;
+  prepareFaceCoordinates(mesh);
   const key = sharingKey(mesh, material);
   const joined = memberships.get(mesh);
   if (joined === material && members.get(material)?.key === key) return material;

@@ -504,7 +504,10 @@ def test_payload_meshes_consume_identity_for_mod_and_asset_choices(module_page):
             export const buildMesh = () => {window.built++; return {userData: {}};};
             export const detachTextureUser = mesh => {window.detached = mesh.userData.semanticKey;};
         """,
-        'mesh-state.js': 'export const addMesh = () => {if (window.failAdd) throw Error("registration failed");};',
+        'mesh-state.js': """
+            export const addMesh = () => {if (window.failAdd) throw Error("registration failed");};
+            export const refreshFaceSeams = () => {};
+        """,
         'color-adjustment.js': 'export const normalizeColorAdjustment = value => value || null;',
         'mesh-color-session.js': 'export const syncMeshColorAdjustment = () => {};',
         'animation-runtime.js': 'export const registerAnimatedMesh = () => {};',
@@ -603,6 +606,8 @@ def test_face_frame_tracks_palette_and_resets_without_reading_geometry(module_pa
       mesh.userData.materialKindOverride=null;
       const packed = {features:['hair_map','normal_b_id','light_map_ao'],
         textures:{_LightMapTex:'light_map::06.dds',_BumpMap:'normal_map::07.dds'}};
+      mesh.userData.materialFeatures={...packed,features:['light_map_ao']};
+      if (packedFeatures(mesh)) throw Error('color AO requested an auxiliary map');
       Object.assign(mesh.userData,{materialKind:'hair',materialFeatures:packed});
       if (!packedFeatures(mesh)?.hair) throw Error('missing hair lighting');
       mesh.userData.materialKindOverride='face';
@@ -610,7 +615,7 @@ def test_face_frame_tracks_palette_and_resets_without_reading_geometry(module_pa
       mesh.userData.materialKindOverride=null;
       delete packed.textures._LightMapTex;
       const remaining = packedFeatures(mesh);
-      if (remaining.ao || remaining.hair || !remaining.normalKey) throw Error('dependent ID');
+      if (remaining.hair || !remaining.normalKey) throw Error('dependent ID');
       mesh.userData.materialProfile={texture_api:'zzmi'};
       if (packedFeatures(mesh)) throw Error('wrong texture API');
     }""")
@@ -1136,7 +1141,9 @@ def test_camera_clipping_tracks_zoom_pan_and_model_lifecycle(module_page):
     assert result['translated']['near'] == pytest.approx(result['panned']['near'])
     assert result['adopted']['near'] < result['translated']['near'] / 10
     assert result['hidden']['near'] == pytest.approx(result['removed']['near'])
-    assert result['restored'] == pytest.approx(result['fitted'])
+    assert result['restored'].keys() == result['fitted'].keys()
+    for key, value in result['fitted'].items():
+        assert result['restored'][key] == pytest.approx(value)
     assert 0 < result['close']['near'] < 0.01
     assert result['inside']['near'] == pytest.approx(result['minimumNear'])
     assert result['empty']['near'] == pytest.approx(result['minimumNear'])

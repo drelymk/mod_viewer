@@ -15,7 +15,37 @@
     "rig_rest_positions": true,
     "clip_label_pattern": "AN_[^_]+_(.+)",
     "package_mods": {
+      "preview_limits": {
+        "vertices": 1000000,
+        "indices": 6000000,
+        "uv_values": 4000000,
+        "buffer_mib": 128
+      },
       "notes": "Mod containers use the same project root and reader settings as the game archives."
+    },
+    "portrait": {
+      "skin": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_Skin",
+      "skinEmissive": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_Skin_EmissiveFire",
+      "skinMask": "Skin Mask",
+      "face": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_Face",
+      "pupil": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_Eye",
+      "ring": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_EyeTrans",
+      "lash": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_Eye_FakeShadow",
+      "cornea": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_EyeLenses",
+      "forward": "y",
+      "channels": "rg",
+      "shadow": "SDF Shadow Map",
+      "specular": "SDF Specular Map",
+      "expression": "ExpressionMask",
+      "occlusion": "DynamicallyAO",
+      "transition": "Lighting Blend Mask",
+      "matcap": "MatcapMap",
+      "glow": "EmissiveMap",
+      "highlight": "SDF Specular Light Strength",
+      "lip": "Lip Specular Light Strength",
+      "lipShade": "Lip Specular Shade Strength",
+      "reflection": "Matcap Intensity Light",
+      "reflectionShade": "Matcap Intensity Shade"
     },
     "surface_map": {
       "parameter": "MRA Map",

@@ -514,6 +514,24 @@ export function refreshMeshTexture(mesh, { render = true } = {}) {
   const faceKey = requestTextures && showMaterialMaps && map && faceSdfKey(mesh);
   const iris = mesh.material?.userData?.gameMaterial?.iris;
   const auxiliary = {};
+  const portrait = mesh.material?.userData?.gameMaterial?.portrait;
+  if (portrait) {
+    const proof = mesh.userData.materialFeatures;
+    const kind = portrait.layer === 'face' ? 'face' : 'eye';
+    const allowed =
+      requestTextures &&
+      showMaterialMaps &&
+      map &&
+      proof?.portrait &&
+      mesh.userData.materialKind === kind &&
+      (!mesh.userData.materialKindOverride || mesh.userData.materialKindOverride === kind);
+    auxiliary.portraitEnabled = !!allowed;
+    for (const slot of Object.keys(mesh.material.userData.gameMaterial.bindings)) {
+      if (!['glint', 'specular', 'expression', 'occlusion', 'transition', 'glow', 'matcap'].includes(slot)) continue;
+      const key = allowed && proof.textures[slot];
+      auxiliary[slot] = key && hasTexture(key) ? getTexture(mesh, key, { prime: false }) : null;
+    }
+  }
   if (iris) {
     const keys = requestTextures && showMaterialMaps && map && irisKeys(mesh);
     const ready = keys && Object.values(keys).every(hasTexture);
@@ -658,6 +676,7 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
     hasUv: !!data.uv,
     blend,
     ramp: data.shading_ramp,
+    portrait: data.material_features?.portrait,
     iris: data.material_features?.iris,
     faceSdf: data.material_features?.features?.includes('face_sdf'),
   });

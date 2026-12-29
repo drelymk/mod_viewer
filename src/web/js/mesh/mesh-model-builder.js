@@ -2,7 +2,7 @@
 // their rows to the returned meshes but do not own this model construction.
 
 import { buildMesh, detachTextureUser } from './mesh-factory.js';
-import { addMesh } from './mesh-state.js';
+import { addMesh, refreshFaceSeams } from './mesh-state.js';
 import { normalizeColorAdjustment } from './color-adjustment.js';
 import { syncMeshColorAdjustment } from './mesh-color-session.js';
 import { registerAnimatedMesh } from './animation-runtime.js';
@@ -56,5 +56,6 @@ export function buildPayloadMeshes(entries = {}, modPath = null, meshNames = {},
     }
     liveMeshes.set(name, mesh);
   }
+  refreshFaceSeams();
   return liveMeshes;
 }

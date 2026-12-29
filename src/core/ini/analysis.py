@@ -104,6 +104,8 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
     gating_vars = {
         var for info in toggles.values() for var in info.get("vars", {})
     }
+    for info in toggles.values():
+        gating_vars.update(info.get("preview_vars", {}))
     gating_vars.update(info["var"] for info in menu.values())
     gating_vars.update(cycle["var"] for info in menu.values()
                        for cycle in info.get("cycles", ()))
@@ -137,6 +139,7 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
         sections, [item["name"] for item in shapes if item.get("derived")],
         scan_gating_vars, var_prefix=var_prefix,
         canonical_vars=canonical_vars, condition_aliases=condition_aliases)
+    draw_rules += getattr(toggles, "draw_rules", ())
     state_rules += draw_rules
     gating_vars.update(rule["var"] for rule in draw_rules)
     scan_gating_vars.update(rule["var"][len(scan_prefix):] for rule in draw_rules)

@@ -385,7 +385,9 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         if (operation == "previewMesh" && layout.UserKey)
         {
             await Mount();
-            return PreviewMesh(Contract.Package((string?)request["path"]), request["materials"]?.ToObject<string[]>() ?? []);
+            return PreviewMesh(Contract.Package((string?)request["path"]),
+                request["materials"]?.ToObject<string[]>() ?? [],
+                request["limits"] as JObject ?? throw new InvalidDataException());
         }
         if (operation == "archiveUsage" && layout.TraceArchives && provider is ArchiveProvider traced)
             return new { archives = traced.UsedArchives(layout.Root, (bool?)request["reset"] ?? false), mounted = traced.MountedVfs.Count };
@@ -561,8 +563,18 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
     }
 
     // Single-owner session. The client consumes this buffer before issuing another request.
-    private object PreviewMesh(string path, string[] materials)
+    private object PreviewMesh(string path, string[] materials, JObject limits)
     {
+        int Limit(string key, int ceiling)
+        {
+            if (limits[key] is not { Type: JTokenType.Integer } token ||
+                (long)token < 1 || (long)token > ceiling) throw new InvalidDataException();
+            return (int)token;
+        }
+        var maxVertices = Limit("vertices", 2000000);
+        var maxIndices = Limit("indices", 12000000);
+        var maxUvs = Limit("uv_values", 8000000);
+        var maxBytes = Limit("buffer_mib", 256) * 1024 * 1024;
         var package = Load(path);
         var mesh = Enumerable.Range(0, package.ExportsLazy.Length).Where(i => TopLevel(Resolve(package, i)))
             .Select(i => package.ExportsLazy[i].Value).OfType<USkeletalMesh>().Single();
@@ -595,10 +607,14 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         var options = new ExportOptions(exportMaterials: false, exportMorphTargets: true);
         using var dto = new SkeletalMeshDto(mesh, options.MeshQuality, options.NaniteMeshFormat, true);
         var level = dto.LODs.First();
-        if (level.Vertices.Length is < 1 or > 500000 || level.Indices.Length is < 3 or > 3000000 ||
+        if (level.Vertices.Length < 1 || level.Vertices.Length > maxVertices ||
+            level.Indices.Length < 3 || level.Indices.Length > maxIndices ||
             dto.Bones.Length is < 1 or > 4096 || level.Sections.Length is < 1 or > 4096 ||
-            level.ExtraUvs.Length > 15 || level.Vertices.Length * (level.ExtraUvs.Length + 1) > 1000000)
+            level.ExtraUvs.Length > 15 || level.Vertices.Length * (level.ExtraUvs.Length + 1) > maxUvs)
             throw new InvalidDataException();
+        long size = level.Vertices.Length * (32L + 8L * level.ExtraUvs.Length) +
+            4L * level.Indices.Length + 8L * level.Sections.Length + 44L * dto.Bones.Length;
+        if (size > maxBytes) throw new InvalidDataException();
         using var writer = new BinaryWriter(File.Create(Path.Combine(work, "preview.bin")));
         void Vector(FVector value)
         {
@@ -650,7 +666,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
         for (int i = 0; i < level.Vertices.Length; i++)
         {
             var weights = level.Vertices[i].Influences;
-            if (weights.Length > 8) throw new InvalidDataException();
+            if (weights.Length > 8 || (size += 10L * weights.Length) > maxBytes) throw new InvalidDataException();
             foreach (var weight in weights)
             {
                 writer.Write(weight.Bone);
@@ -659,7 +675,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
                 influences++;
             }
         }
-        if (writer.BaseStream.Position > 64 * 1024 * 1024) throw new InvalidDataException();
+        if (writer.BaseStream.Position > maxBytes) throw new InvalidDataException();
         var morphs = new List<object>();
         foreach (var reference in dto.MorphTargets ?? [])
         {
@@ -668,7 +684,7 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
             var deltas = morph.MorphLODModels[level.SourceLodIndex].Vertices;
             if (deltas.Length == 0) continue;
             if (morphs.Count >= 256 || deltas.Length > level.Vertices.Length ||
-                writer.BaseStream.Position + 28L * deltas.Length > 64 * 1024 * 1024) throw new InvalidDataException();
+                writer.BaseStream.Position + 28L * deltas.Length > maxBytes) throw new InvalidDataException();
             morphs.Add(new { name = morph.Name, count = deltas.Length });
             foreach (var delta in deltas)
             {

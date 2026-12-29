@@ -9,7 +9,7 @@ import os
 import re
 import struct
 
-from core.games.registry import asset_capability
+from core.games.registry import asset_capability, asset_spec
 
 from . import opacity, paths
 from .textures import asset_texture_key
@@ -68,11 +68,11 @@ def _valid_sources(sources):
         for source in sources)
 
 
-def read(root, asset):
+def read(root, asset, runtime=gi_runtime):
     """An absent, incompatible, malformed or ambiguous optional sidecar supplies no proof."""
     try:
         value = opacity.read_document(root, asset)
-        if (not value or value["game"] != gi_runtime.EXTRACTION or value["extractor"] != gi_runtime.INDEX_VERSION
+        if (not value or value["game"] != runtime.EXTRACTION or value["extractor"] != runtime.INDEX_VERSION
                 or (value["game_fingerprint"] is not None and not _DIGEST.fullmatch(value["game_fingerprint"]))
                 or not _DIGEST.fullmatch(value["avatar"])):
             return {}
@@ -200,10 +200,17 @@ class Resolver:
         self.metadata = {}
         self.images = {}
 
-    def lookup(self, root, asset, metadata, geometry_hash, first, count):
+    def lookup(self, root, asset, metadata, geometry_hash, first, count, *, asset_type=None):
         if not root or not asset or not metadata:
             return None
-        place = root, asset
+        runtime = gi_runtime
+        spec = asset_spec(asset_type) if asset_type else None
+        if spec and "atlas" in dict(spec.portrait):
+            from .game_extract import zzz_runtime
+            if spec.extraction != zzz_runtime.EXTRACTION:
+                return None
+            runtime = zzz_runtime
+        place = root, asset, runtime
         if place not in self.tables:
             self.tables[place] = read(*place)
         key = opacity.object_key(asset, metadata), geometry_hash, first, count
@@ -228,7 +235,7 @@ class Resolver:
             self.images[path] = _fingerprint(path, source)
         return self.images.get(path)
 
-    def resolve(self, entry, match, blob, files, *, source=None, auxiliary=None):
+    def resolve(self, entry, match, blob, files, *, source=None, auxiliary=None, asset_type=None):
         replacement = auxiliary is not None
         if not match or not entry.get("uv") or entry.get("animation_geometry"):
             return
@@ -251,6 +258,11 @@ class Resolver:
         # Reject changed primaries before reading any optional candidates.
         expected = {name: (image["width"], image["height"], image["format"], image["sha256"])
                     for name, image in facts["textures"].items() if image}
+        spec = asset_spec(asset_type) if asset_type else None
+        portrait = dict(spec.portrait) if spec else {}
+        if "atlas" in portrait:
+            self._atlas(entry, portrait, files, source, row, facts, expected, replacement)
+            return
         bindings, maps = {}, {}
         for field, name in _ROLES:
             active = entry.get(field)
@@ -290,6 +302,28 @@ class Resolver:
         if kind:
             entry["material_kind_evidence"] = dict(kind=kind, reliable=True, reason="verified native material features")
 
+    def _atlas(self, entry, profile, files, source, row, facts, expected, replacement):
+        # The same atlas paints skin, brows and eyes. Only the verified
+        # renderer section and its property set distinguish the layers.
+        paint = entry.get("tex_key")
+        atlas = profile["atlas"]
+        floats = facts["floats"]
+        if (not paint or not expected.get(atlas) or self._image(files.get(paint), source) != expected[atlas]
+                or entry.get("normal_map_key") or entry.get("light_map_key")
+                or floats.get(profile["faceSwitch"]) != 1 or profile["lightTexture"] not in facts["textures"]):
+            return
+        if profile["eyePalette"] in expected and facts["textures"].get(profile["eyePalette"]):
+            kind = "eye"
+        elif profile["eyePalette"] not in facts["textures"] and floats.get(profile["depthPass"]) == 1:
+            kind = "face"
+        else:
+            return
+        entry["material_features"] = dict(id=row["material"], features=["atlas_" + kind],
+                                          textures={atlas: paint}, bindings={"tex_key": paint},
+                                          unavailable=sorted(set(expected) - {atlas}),
+                                          origin="replacement" if replacement else "asset")
+        entry["material_kind_evidence"] = dict(kind=kind, reliable=True, reason="Verified atlas layer.")
+
     def rebind_fill(self, entry, part, registry):
         """Keep proven Asset inputs when a mod publishes identical DDS data under a new key."""
         proof = entry.get("material_features")
@@ -314,15 +348,15 @@ class Resolver:
 
     def asset(self, root, part, entry, blob, textures, texture_source):
         match = self.lookup(root, part.asset_path, part.metadata_path, part.geometry_hash,
-                            part.first_index, part.index_count)
+                            part.first_index, part.index_count, asset_type=part.asset_type)
         if match:
             files = {t.key: t.path for t in (*part.texture_candidates, *part.textures.values())}
-            self.resolve(entry, match, blob, files)
+            self.resolve(entry, match, blob, files, asset_type=part.asset_type)
             proof = entry.get("material_features")
             if proof:
                 features = proof["features"]
                 _register_face_maps(proof, root, files, textures, texture_source)
-                if "hair_map" in features or "light_map_ao" in features:
+                if "hair_map" in features:
                     _register_linear_map(proof, root, files, textures, texture_source, "_LightMapTex")
                 if "normal_b_id" in features:
                     _register_linear_map(proof, root, files, textures, texture_source, "_BumpMap", "normal_map")
@@ -389,14 +423,15 @@ def replacements(built, context, texture_source=None):
             continue
         entry = built.meshes[label]
         match = resolver.lookup(binding.root, binding.asset, binding.metadata, binding.geometry_hash,
-                                binding.first_index, binding.index_count)
+                                binding.first_index, binding.index_count, asset_type=binding.asset_type)
         if not match:
             continue
         files = {entry[field]: built.material_files.get(entry[field]) for field, _ in _ROLES
                  if entry.get(field)}
         floats = match[1]["floats"]
         auxiliary = _face_candidates(built, binding) if floats.get("_UseFaceSDF") == 1 or _iris_layers(floats) else {}
-        resolver.resolve(entry, match, built.geometry, files, source=context.source, auxiliary=auxiliary)
+        resolver.resolve(entry, match, built.geometry, files, source=context.source, auxiliary=auxiliary,
+                         asset_type=binding.asset_type)
         proof = entry.get("material_features")
         if proof:
             if auxiliary:

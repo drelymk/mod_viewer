@@ -172,11 +172,18 @@ class Expression:
 
 _INVALID = Expression(False, None, frozenset())
 SLOT_FORMAT = re.compile(r"\bps-t(\d+)\s*->\s*format\b", re.I)
+DISTANCE = re.compile(
+    r"(?<![\w$])([vphdgc]s)-t(\d+)\s*->\s*hammingdistance\(\s*(filter\w+)\s*\)", re.I)
+
+
+def distance_operand(match):
+    stage, slot, target = match.groups()
+    return f"distance_{stage}_{slot}_{target}".casefold()
 
 
 def runtime_expression(text):
-    """Keep format reads as runtime operands even in frames without GPU evidence."""
-    return SLOT_FORMAT.sub(r"format_t\1", text.lower())
+    """Keep resource reads unknown in frames without GPU evidence."""
+    return DISTANCE.sub(distance_operand, SLOT_FORMAT.sub(r"format_t\1", text.lower()))
 
 
 def compile_expression(text, declared):

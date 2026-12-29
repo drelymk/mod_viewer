@@ -419,6 +419,8 @@ export default {
     '¿Eliminar el toggle «{name}»?\n\nEsto solo deja el cambio pendiente: no se escribirá en el INI hasta pulsar Exportar.',
   'toggle.deleteError': 'No se pudo eliminar el toggle:\n\n{detail}',
   'toggle.deletedReview': 'Toggle eliminado, pero revisa estas líneas manualmente:\n\n{detail}',
+  'toggle.shaderOnly':
+    'Este control selecciona texturas de sombreado que el visor no puede mostrar. Estas son las asignaciones del INI que coinciden.',
   'toggle.unwired':
     'Aún no está conectado a ninguna malla: haz clic en ⏺ Record y marca o desmarca mallas en cada posición para asignar lo que muestra este toggle. La exportación seguirá desactivada hasta conectarlo o eliminarlo.',
   'toggle.edit': 'Editar toggle',

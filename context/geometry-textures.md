@@ -36,6 +36,10 @@
   field explicitly as render identity, visibility or provenance, never
   reflectively. Keep numeric VB slots and the untouched-vs-explicit-null
   distinction; VB changes need no IB change.
+  Pair a depth-target draw (o0 null, od bound) only with a unique sibling
+  color pass covering its visibility and matching its indexed position stream
+  and skinning. Keep color bindings and both ordered sources with their own
+  conditions. Preserve unmatched, ambiguous and animated draws.
   Keep mutually exclusive skinning variants of one render identity separate.
   Overlapping conflicting sources stay ambiguous. Reuse packed geometry across
   variants and apply the same split during semantic refresh.
@@ -137,6 +141,8 @@
   equal to the file format, Hamming <= `floor((1-confidence)*64)`, best distance
   wins and ties bind every tied slot. The winner becomes ordinary slot evidence
   carrying that row's hash; no qualifying row leaves the binding unresolved.
+  Share selector results (including misses) only within one exact component
+  per load. Replay every write in order with its own conditions and resource.
   Captured Assets keep only mip 0, so hashes are close, not exact; never widen
   the runtime limit to accept a near miss.
 
@@ -151,6 +157,11 @@
   follow its unique labelled hash across separately replayed, shader-matched
   passes only when they agree on the replacement. An unchanged numeric write
   cannot establish a role. Read DDS headers only when a format guard needs them.
+- Compare numeric and symbolic DXGI guards by format ID. For one numeric layout
+  guarding all slot writes, tolerate missing formats on uniquely captured slots
+  only when at least one format matches and none conflict. Interleave resolved
+  filters and numeric slots in execution order. Shader-only controls may show
+  matching assignments without inferring a material role.
 - Filename associations give choices, never roles. Selection (semantic, slot,
   conditional) runs once per draw in authored order, keeping no-mod-diffuse Asset
   eligibility and game-specific normal transport. Asset defaults pick unique files

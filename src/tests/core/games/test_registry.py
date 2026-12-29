@@ -406,6 +406,11 @@ def _extraction_fields(backend):
     pytest.param(lambda d: d.update(asset={"type": "XMI", "layout": "component_metadata",
                                            "folder_fields": ["game_folder"], "optional_fields": ["game_folder"]}),
                  "asset.optional_fields", id="optional-field-not-optional"),
+    *[pytest.param(lambda d, value=value: d.update(asset=dict(
+        _archive_asset({}), package_mods={"preview_limits": value})),
+        "asset.package_mods.preview_limits", id=f"invalid-preview-{key}")
+      for key, value in [("type", None), ("bool", {"indices": True}), ("zero", {"vertices": 0}),
+                         ("ceiling", {"buffer_mib": 257}), ("unknown", {"uv": 1})]],
     pytest.param(lambda d: d.update(asset=dict(_archive_asset({}), package_mods={"content_root": "AB/Content/"})),
                  "asset.package_mods", id="archive-duplicate-package-root"),
     *[pytest.param(lambda d, change=change: d.update(asset=_archive_asset(change)), fragment, id=name)
@@ -719,6 +724,10 @@ def test_package_mod_pipeline_defaults_to_none_and_archive_games_declare_their_m
         "package_index": "unreal_iostore", "asset_link": "extraction_source",
         "model_build": "direct_overlay"}
     assert nte.asset.package_mods.content_root == "HT/Content/"
+    assert nte.asset.package_mods.preview_limits.buffer_mib == 64
+    limits = game_profile("silver_palace").asset.package_mods.preview_limits
+    assert (limits.vertices, limits.indices, limits.uv_values, limits.buffer_mib) == (
+        1_000_000, 6_000_000, 4_000_000, 128)
     assert "mappings" in nte.asset.folder_fields
     for profile in game_profiles():
         if profile.asset and profile.asset.unreal_archive and profile.asset.package_mods:
