@@ -33,7 +33,11 @@ filename = light.dds
     assert draw.texture_default("light_map") == "light.dds"
 
 
-@pytest.mark.parametrize("replacement, expected", [("ResourceOther", "other.dds"), ("null", None)])
+@pytest.mark.parametrize("replacement, expected", [
+    ("ResourceOther", "other.dds"),
+    ("null", None),
+    (r"Resource\GIMI\Diffuse unless_null", "color.dds"),
+])
 def test_explicit_slot_rebind_overrides_semantic_snapshot(tmp_path, replacement, expected):
     sections = parse_sections(str(tmp_path / "mod.ini"), text=rf"""
 [TextureOverridePart]
@@ -52,6 +56,34 @@ filename = other.dds
 """ + standard_component_resources())
     draw = build_draw_groups(sections, extract_resources(sections))[0]["draws"][0]
     assert draw.texture_default("diffuse") == expected
+
+
+def test_slot_rebind_uses_only_roles_visible_in_its_branch(tmp_path):
+    sections = parse_sections(str(tmp_path / "mod.ini"), text=r"""
+[TextureOverridePart]
+ib = ResourceComponent01IB
+vb0 = ResourceComponent01Position
+vb1 = ResourceComponent01Texcoord
+Resource\GIMI\Diffuse = ref ResourceFirst
+Resource\GIMI\LightMap = ref ResourceSecond
+if $mode == 1
+ps-t0 = ref Resource\GIMI\Diffuse
+else
+ps-t0 = ref Resource\GIMI\LightMap
+ps-t0 = ref ResourceOther
+endif
+drawindexed = 3,0,0
+[ResourceFirst]
+filename = first.dds
+[ResourceSecond]
+filename = second.dds
+[ResourceOther]
+filename = other.dds
+""" + standard_component_resources())
+    draw = build_draw_groups(sections, extract_resources(sections), gating_vars={"mode"})[0]["draws"][0]
+    files = [rule["file"] for rule in draw.texture_rules("light_map")
+             if visible(rule["conditions"], {"mode": "0"})]
+    assert files[-1] == "other.dds"
 
 
 def test_semantic_alias_preserves_conditional_sources(tmp_path):

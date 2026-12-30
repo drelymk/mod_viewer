@@ -10,6 +10,13 @@ RESOURCE_ASSIGNMENT = re.compile(
     r"(?:\s+(unless_null))?\s*$", re.I)
 
 
+def guard_overlap(left, right):
+    """Return None for disjoint guards and [] for unconditional execution."""
+    groups = [g for g in dnf_and(left or [[]], right or [[]])
+              if _condition_group_is_consistent(g)]
+    return [] if [] in groups else groups or None
+
+
 class ResourceAliases:
     """Track values at assignment time, independently of shader slot bindings."""
 
@@ -22,10 +29,9 @@ class ResourceAliases:
         remaining = guard or []
         result = []
         for value, condition in reversed(self.values.get(name.casefold(), ())):
-            overlap = [group for group in dnf_and(remaining or [[]], condition or [[]])
-                       if _condition_group_is_consistent(group)]
-            if overlap:
-                result.append((value, [] if any(not group for group in overlap) else overlap))
+            overlap = guard_overlap(remaining, condition)
+            if overlap is not None:
+                result.append((value, overlap))
             remaining = _condition_difference(remaining, condition)
             if remaining is None:
                 break
@@ -57,13 +63,17 @@ class ResourceAliases:
             bindings.append((role, guard))
 
     def role_at_slot(self, slot, guard):
-        roles = {role for role, _ in self.slot_roles.get(slot, ())}
-        if len(roles) != 1:
-            return None
-        paths = [group for _, bound in self.slot_roles[slot]
-                 for group in dnf_and(guard or [[]], bound or [[]])
-                 if _condition_group_is_consistent(group)]
-        return (next(iter(roles)), [] if any(not path for path in paths) else paths) if paths else None
+        active = None
+        paths = []
+        for role, bound in self.slot_roles.get(slot, ()):
+            overlap = guard_overlap(guard, bound)
+            if overlap is None:
+                continue
+            if active is not None and active != role:
+                return None
+            active = role
+            paths.extend(overlap or [[]])
+        return (active, [] if [] in paths else paths) if active else None
 
     def unbound(self, name, guard):
         for bound in self.bound.get(name.casefold(), ()):

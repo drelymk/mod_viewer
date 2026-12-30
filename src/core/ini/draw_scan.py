@@ -22,7 +22,7 @@ from .dnf import (DNF_TRUE, _MAX_DNF_GROUPS, _clause_key, build_bool_alias_map, 
                   guard_fully_traceable, normalize_dnf, parse_branch_dnf)
 from .menu import extract_menu_var_names
 from .path_values import PathValues
-from .resource_aliases import RESOURCE_ASSIGNMENT, ResourceAliases
+from .resource_aliases import RESOURCE_ASSIGNMENT, ResourceAliases, guard_overlap
 from .output_passes import output_pass
 from .simulation.shape_positions import APPLIER, ShapePositions
 from .simulation.textures import TextureTrace, texture_inputs
@@ -1073,12 +1073,11 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                         allowed = info["_resource_aliases"].unbound(alias_write[1], guard)
                         if allowed is not None:
                             for value, path in resolved:
-                                overlap = [g for g in dnf_and(allowed or DNF_TRUE, path or DNF_TRUE)
-                                           if _condition_group_is_consistent(g)]
-                                if overlap:
+                                overlap = guard_overlap(allowed, path)
+                                if overlap is not None:
                                     record_texture_assignment(
                                         info, role, value, cond_stack, source="semantic",
-                                        condition=[] if any(not g for g in overlap) else overlap)
+                                        condition=overlap)
             ref = low.startswith("commandlist") and _COMMAND_LIST_REF.fullmatch(line)
             if ref:
                 slot = section_lookup.get(ref[1].lower())
@@ -1120,16 +1119,17 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 conditions = normalize_dnf(
                     combined, tracked_vars, var_prefix, qualified_vars)
                 history = info["_slot_texture_history"].setdefault(slot, [])
+                unless_null = "unless_null" in low.split()
                 if aliases_used:
                     guard = normalize_dnf(combined, toggle_vars, var_prefix, qualified_vars)
                     aliases = info["_resource_aliases"]
                     role = _semantic_texture_role(resource)
-                    if role:
-                        aliases.mark_slot(slot, role, guard)
-                        aliases.mark_bound(resource, guard)
-                    prior = aliases.role_at_slot(slot, guard) if not role else None
                     for value, path in aliases.read(resource, guard):
+                        if unless_null and value.casefold() == "null":
+                            continue
                         if role:
+                            aliases.mark_slot(slot, role, path)
+                            aliases.mark_bound(resource, path)
                             if value == resource:
                                 continue
                             record_texture_assignment(
@@ -1141,14 +1141,11 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                             record_texture_assignment(
                                 info, evidence[0], value, cond_stack,
                                 source="legacy_slot", condition=path)
-                        elif prior:
+                        elif prior := aliases.role_at_slot(slot, path):
                             prior_role, prior_guard = prior
-                            overlap = [g for g in dnf_and(path or DNF_TRUE, prior_guard or DNF_TRUE)
-                                       if _condition_group_is_consistent(g)]
-                            if overlap:
-                                record_texture_assignment(
-                                    info, prior_role, value, cond_stack, source="semantic",
-                                    condition=[] if any(not g for g in overlap) else overlap)
+                            record_texture_assignment(
+                                info, prior_role, value, cond_stack, source="semantic",
+                                condition=prior_guard)
                 if slot == EFFECTS_MASK_SLOT:
                     # A new mask binding must meet its own consumer call; earlier calls
                     # survive only on the paths this write does not run on.
@@ -1157,7 +1154,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     info["_mask_write"] = (phase, _branch_scope(cond_stack))
                 if trace and resource.casefold() in alias_names:
                     trace.enabled = True
-                offset = trace.add("write", "unless_null" in low.split()) if trace else None
+                offset = trace.add("write", unless_null) if trace else None
                 null = resource.lower() == "null"
                 # Null writes need only the distinct hints in this slot's live history.
                 roles = slot_roles.setdefault(slot, set())
