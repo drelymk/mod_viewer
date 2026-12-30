@@ -39,6 +39,17 @@ def _add_buffer(output, path, data):
     output[path] = data
 
 
+def _remap_indices(raw, size, mapping):
+    """Expand validated little-endian triangle indices without per-index buffers."""
+    _require(raw and len(raw) % (3 * size) == 0,
+             "A component index buffer does not contain complete triangles.")
+    output = bytearray(len(raw) // size * 4)
+    for i, (index,) in enumerate(struct.iter_unpack("<H" if size == 2 else "<I", raw)):
+        _require(index < len(mapping), "An index references a missing vertex.")
+        struct.pack_into("<I", output, 4 * i, mapping[index])
+    return bytes(output)
+
+
 def _require(condition, detail):
     if not condition:
         raise ModImportError(detail)
@@ -353,14 +364,8 @@ def _plan_record(record, buffers):
             _require(size is not None, "Import requires explicit R16_UINT or R32_UINT indices.")
             path = _path(record, info)
             raw = buffers.raw(path)
-            _require(raw and len(raw) % (3 * size) == 0,
-                     "A component index buffer does not contain complete triangles.")
             input_paths.add(path)
-            mapping = mappings[variant]
-            indices = [item[0] for item in struct.iter_unpack("<H" if size == 2 else "<I", raw)]
-            _require(max(indices) < len(mapping), "An index references a missing vertex.")
-            remapped = b"".join(struct.pack("<I", mapping[index]) for index in indices)
-            remapped_variants.append(remapped)
+            remapped_variants.append(_remap_indices(raw, size, mappings[variant]))
             filenames[name] = first_info["filename"]
             _rewrite_property(doc, name, "format", "DXGI_FORMAT_R32_UINT")
         can_split = _authored_normals_available(shared[0], strides[0], remapped_variants)

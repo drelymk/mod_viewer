@@ -8,6 +8,7 @@ import pytest
 
 from app.assets import index as asset_index, shared_animations
 from app.assets.game_extract import game_index, gi_index, gi_runtime, pipeline, runtime, wuwa_layout, zzz_index, zzz_runtime
+from app.assets.game_extract import shared_library
 from app.assets.game_extract.runtime import SearchTruncated
 from app.bridge.rig_extraction import RigExtraction
 from app.settings import game_folders, paths
@@ -318,3 +319,95 @@ def test_unity_block_directories_match_native_contract(backend, field):
         raw["extraction_paths"]["unsupported_data"] = "Sample"
     with pytest.raises(ValueError, match="native block"):
         parse_extraction_paths(raw, "sample")
+
+
+@pytest.fixture
+def library_install(tmp_path):
+    shared = tmp_path / shared_animations.DIRECTORY
+    target, new = shared / "library", tmp_path / "converted"
+    target.mkdir(parents=True)
+    new.mkdir()
+    (target / "clip").write_bytes(b"old")
+    (new / "clip").write_bytes(b"new")
+    return target, new
+
+
+@pytest.mark.parametrize("restore_fails", [False, True])
+def test_library_promotion_failure_preserves_original(library_install, tmp_path, monkeypatch, restore_fails):
+    target, new = library_install
+    rename = Path.rename
+
+    def fail_promotion(path, destination):
+        if destination == target and (restore_fails or path.name.startswith(".staging-")):
+            raise OSError("injected rename failure")
+        return rename(path, destination)
+
+    monkeypatch.setattr(Path, "rename", fail_promotion)
+    with pytest.raises(ValueError if restore_fails else OSError) as error:
+        shared_library._install(target.parent, target.name, new)
+    assert not list(target.parent.glob(".staging-*"))
+    if restore_fails:
+        assert not target.exists()
+        recovery, = target.parent.glob(".recovery-*")
+        assert str(recovery) in str(error.value)
+        monkeypatch.setattr(shared_library, "_sets", lambda *_: [])
+        shared_library.build(SimpleNamespace(work=tmp_path), [tmp_path], lambda *_: None, None)
+        assert (recovery / "clip").read_bytes() == b"old"
+    else:
+        assert (target / "clip").read_bytes() == b"old"
+
+
+def test_library_cleanup_failure_leaves_new_library_installed(library_install, monkeypatch):
+    target, new = library_install
+    rmtree = shared_library.shutil.rmtree
+
+    def locked_recovery(path, **kwargs):
+        if path.name.startswith(".recovery-"):
+            assert kwargs["ignore_errors"]
+            return
+        rmtree(path, **kwargs)
+
+    monkeypatch.setattr(shared_library.shutil, "rmtree", locked_recovery)
+    shared_library._install(target.parent, target.name, new)
+    assert (target / "clip").read_bytes() == b"new"
+    recovery, = target.parent.glob(".recovery-*")
+    assert (recovery / "clip").read_bytes() == b"old"
+
+
+@pytest.mark.parametrize("action", ["cancel", "change"])
+def test_final_library_step_invalidates_game_index(tmp_path, monkeypatch, action):
+    game, _ = game_folder(tmp_path)
+    index = tmp_path / "index.json"
+    index.write_bytes(b"previous")
+    cancel = threading.Event()
+    version = [1]
+    monkeypatch.setattr(game_index, "index_path", lambda _: index)
+    monkeypatch.setattr(game_index, "fingerprint", lambda _: version[0])
+    monkeypatch.setattr(game_index, "list_packages", lambda *_: [])
+
+    def finish(*_):
+        if action == "cancel":
+            cancel.set()
+        else:
+            version[0] += 1
+
+    monkeypatch.setattr(game_index.shared_library, "build", finish)
+    with pytest.raises(ValueError, match="cancelled|changed"):
+        game_index.build(None, game, lambda *_: None, cancel)
+    assert index.read_bytes() == b"previous"
+    cancel.clear()
+    monkeypatch.setattr(game_index.shared_library, "build", lambda *_: None)
+    game_index.build(None, game, lambda *_: None, cancel)
+    assert json.loads(index.read_bytes())["fingerprint"] == version[0]
+
+
+@pytest.mark.parametrize("index", [gi_index, zzz_index])
+@pytest.mark.parametrize("change", [
+    {"file_ordinal": 4096}, {"offset": -1}, {"path_id": True},
+    {"shape": [[1, -1]]}, {"cab": "x" * 257},
+])
+def test_unity_row_bounds(index, change):
+    row = dict(type="Mesh", name="Mesh", block="block", offset=0, file_ordinal=0,
+               path_id=1, cab="file", shape=[[1, 3]])
+    assert index.valid_rows([row])
+    assert not index.valid_rows([{**row, **change}])

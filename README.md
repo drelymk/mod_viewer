@@ -320,10 +320,12 @@ Filled missing parts, manual visibility, camera and live physics are session-onl
 
 ```console
 pip install -r src/requirements.txt
+python src/build.py --prepare-web
 python src/viewer_app.py
 ```
 
-Source runs show every feature. Launch with `--reuse-window` to open the mod in
+The preparation step downloads missing pinned browser assets and verifies the local UI.
+It skips native helper builds and packaging. Source runs show every feature. Launch with `--reuse-window` to open the mod in
 an already running viewer instead of a new window. To build the portable app into
 `dist/`:
 
@@ -340,9 +342,10 @@ disabled-mod loading.
 ### Optional MCP companion
 
 `python src/mcp_server.py` starts an MCP server that lets an MCP client inspect
-mods in your Mod Library and add, edit or delete Key Toggles. It uses the same
-staged session as the app: nothing is written until `export_mod_changes` is
-called.
+mods in your Mod Library and add, edit or delete Key Toggles. The companion
+keeps a separate in-memory session from the desktop app. Inspecting another mod
+preserves pending edits. Use `export_mod_changes` to save them or
+`discard_mod_changes` to drop them before editing a different mod.
 
 ## License
 

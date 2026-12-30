@@ -340,6 +340,30 @@ def _effective_remap(shared, authored, direct, resources, dispatched):
     return result
 
 
+def _assemble_group(info, draws, passes, resolve_texture_file, family_references, **fields):
+    """Preserve pass order and the first occurrence of each texture file."""
+    if passes:
+        draws = pair_output_passes(draws, passes)
+
+    pool_files = []
+    seen_pool_files = set()
+    for resource_name in info["diffuse_pool"]:
+        file = resolve_texture_file(resource_name)
+        if file and file not in seen_pool_files:
+            seen_pool_files.add(file)
+            pool_files.append({"res": resource_name, "file": file})
+    match = info.get("geometry_match_at_end")
+    family = (((info.get("src") or {}).get("ini_path"), match.hash)
+              if match else None)
+    references = dict(family_references.get(family, {}))
+    references.update(info["referenced_textures"])
+    referenced_files = list(dict.fromkeys(
+        file for resource_name in references.values()
+        if (file := resolve_texture_file(resource_name))))
+    return dict(fields, draws=draws, texture_candidates=pool_files,
+                referenced_texture_files=referenced_files)
+
+
 def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=None,
                       gating_vars=None, animation_vars=None,
                       qualified_vars=None, *, section_info=None, resource_source=None,
@@ -526,14 +550,9 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
 
     groups = []
     compatibility = _BranchCompatibility()
-    for section_name, info in draw_sections:
-        if info.get("unresolved_draws") and not info["draws"]:
-            continue
-        display_name = section_name[len("TextureOverride"):] or section_name
-        seen[display_name] = seen.get(display_name, 0) + 1
-        label = (display_name if seen[display_name] == 1
-                 else f"{display_name}_{seen[display_name]}")
 
+    def section_defaults(section_name, info):
+        """Resolve fallbacks once, preserving the separately proven stream variants."""
         ib_resource = info["ib"] or global_ib
         if unbacked_ib(ib_resource):
             # A runtime-built first IB cannot render; the group defaults to the
@@ -573,6 +592,17 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
         # falls back to the stream set its own index data proves.
         stream_set = None if buffers else stream_set_for(section_name, info)
         buffers = buffers or stream_set
+        return ib_resource, component, group_vertex_resources, buffers, stream_set
+
+    for section_name, info in draw_sections:
+        if info.get("unresolved_draws") and not info["draws"]:
+            continue
+        display_name = section_name[len("TextureOverride"):] or section_name
+        seen[display_name] = seen.get(display_name, 0) + 1
+        label = (display_name if seen[display_name] == 1
+                 else f"{display_name}_{seen[display_name]}")
+
+        ib_resource, component, group_vertex_resources, buffers, stream_set = section_defaults(section_name, info)
         if not buffers:
             continue
 
@@ -1006,46 +1036,26 @@ def build_draw_groups(sections, resources, var_prefix=None, source=None, seen=No
                 passes[len(draws)] = authored.output_pass
             draws.append(draw)
 
-        if passes:
-            draws = pair_output_passes(draws, passes)
-
-        pool_files = []
-        seen_pool_files = set()
-        for resource_name in info["diffuse_pool"]:
-            file = resolve_texture_file(resource_name)
-            if file and file not in seen_pool_files:
-                seen_pool_files.add(file)
-                pool_files.append({"res": resource_name, "file": file})
-        match = info.get("geometry_match_at_end")
-        family = (((info.get("src") or {}).get("ini_path"), match.hash)
-                  if match else None)
-        references = dict(family_references.get(family, {}))
-        references.update(info["referenced_textures"])
-        referenced_files = list(dict.fromkeys(
-            file for resource_name in references.values()
-            if (file := resolve_texture_file(resource_name))))
-        groups.append({
-            "name": label,
-            "display_name": display_name,
-            "source": source,
-            "position_resource": buffers["position"],
-            "position_file": position_file,
-            "texcoord_file": texcoord_file,
-            "position_stride": position_stride,
-            "texcoord_stride": texcoord_stride,
-            "texcoord_uv_off": DEFAULT_UV_OFFSET,
-            "normal_source": group_normal_source,
-            "ib_file": ib_file,
-            "diffuse_file": diffuse_info.get("filename"),
-            "texture_candidates": pool_files,
-            "referenced_texture_files": referenced_files,
-            "index_size": index_size,
-            "geometry_match": info.get("geometry_match_at_end"),
-            "draws": draws,
-            "animation_vertex_bindings": animation_bindings,
-            "_texture_override_index": texture_override_index,
-            "_texture_resources": resources,
-        })
+        groups.append(_assemble_group(
+            info, draws, passes, resolve_texture_file, family_references,
+            name=label,
+            display_name=display_name,
+            source=source,
+            position_resource=buffers["position"],
+            position_file=position_file,
+            texcoord_file=texcoord_file,
+            position_stride=position_stride,
+            texcoord_stride=texcoord_stride,
+            texcoord_uv_off=DEFAULT_UV_OFFSET,
+            normal_source=group_normal_source,
+            ib_file=ib_file,
+            diffuse_file=diffuse_info.get("filename"),
+            index_size=index_size,
+            geometry_match=info.get("geometry_match_at_end"),
+            animation_vertex_bindings=animation_bindings,
+            _texture_override_index=texture_override_index,
+            _texture_resources=resources,
+        ))
     return groups
 
 

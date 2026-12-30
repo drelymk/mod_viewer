@@ -1,8 +1,8 @@
 """Optional MCP companion for Mod Viewer.
 
 Run with ``python src/mcp_server.py`` from an MCP client.  The server reuses
-the same staged edit session as the desktop UI; INI files are not changed
-until ``export_mod_changes`` is explicitly called.
+the desktop edit implementation with its own process-local session. INIs
+are unchanged until ``export_mod_changes`` is explicitly called.
 """
 
 from mcp.server.fastmcp import FastMCP
@@ -14,7 +14,8 @@ from app.mods import loader as mod_loader
 from app.session import edit as edit_session
 from app.settings import mod_folders
 from app.runtime import server
-from core.mod_source import ModSourceError
+from core.mod_discovery import discover_ini_paths
+from core.mod_source import ModSourceError, mod_source_for_path
 
 mcp = FastMCP("Mod Viewer")
 _inspection_lock = threading.Lock()
@@ -108,14 +109,30 @@ def get_toggle_details(folder_path: str, ini_rel: str, section_name: str) -> dic
     return toggle_api.get_toggle_details(folder_path, ini_rel, section_name)
 
 
+def _stage(folder, operation, *args):
+    """The companion has no implicit confirmation to abandon pending work."""
+    with edit_session.serialized():
+        if edit_session.pending_elsewhere(folder):
+            return {"error": "Export or discard pending changes in the current mod first."}
+        if edit_session.source_for(folder) is None:
+            try:
+                source = mod_source_for_path(folder)
+                documents = {}
+                paths = discover_ini_paths(folder, source=source, documents=documents)
+                edit_session.load_documents(folder, paths, source=source, documents=documents)
+            except (OSError, ValueError) as error:
+                return {"error": str(error)}
+        return operation(folder, *args)
+
+
 @mcp.tool()
 def add_mod_toggle(folder_path: str, ini_rel: str, name: str, key_combo: str,
                    var: str, values: list[str], default: str | None = None,
                    back_combo: str | None = None) -> dict:
     """Stage a new toggle; use export_mod_changes to write it."""
     folder_path = _authorized_mod_folder(folder_path)
-    return toggle_api.add_toggle(
-        folder_path, ini_rel, name, key_combo, var, values,
+    return _stage(
+        folder_path, toggle_api.add_toggle, ini_rel, name, key_combo, var, values,
         {"default": default, "back_combo": back_combo},
     )
 
@@ -125,14 +142,14 @@ def edit_mod_toggle(folder_path: str, ini_rel: str, section_name: str,
                     changes: dict) -> dict:
     """Stage edits to a toggle, including its display name."""
     folder_path = _authorized_mod_folder(folder_path)
-    return toggle_api.edit_toggle(folder_path, ini_rel, section_name, changes)
+    return _stage(folder_path, toggle_api.edit_toggle, ini_rel, section_name, changes)
 
 
 @mcp.tool()
 def delete_mod_toggle(folder_path: str, ini_rel: str, section_name: str) -> dict:
     """Stage deletion of a toggle."""
     folder_path = _authorized_mod_folder(folder_path)
-    return toggle_api.delete_toggle(folder_path, ini_rel, section_name)
+    return _stage(folder_path, toggle_api.delete_toggle, ini_rel, section_name)
 
 
 @mcp.tool()

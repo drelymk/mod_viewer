@@ -413,3 +413,16 @@ def test_whole_part_import_merges_export_rounding_but_preserves_protected_attrib
     assert baseline == {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     assert edit_session.peek(str(tmp_path), str(ini)).has_bom
     edit_session.discard(str(tmp_path))
+
+
+@pytest.mark.parametrize("code", ["H", "I"])
+def test_index_remap_validates_before_publication(code):
+    from app.mods.importer import _remap_indices
+
+    size = struct.calcsize("<" + code)
+    raw = struct.pack("<3" + code, 1, 0, 1)
+    assert _remap_indices(raw, size, [7, 65536]) == struct.pack("<3I", 65536, 7, 65536)
+    with pytest.raises(ModImportError, match="missing vertex"):
+        _remap_indices(raw, size, [7])
+    with pytest.raises(ModImportError, match="complete triangles"):
+        _remap_indices(raw[:-1], size, [7, 8])

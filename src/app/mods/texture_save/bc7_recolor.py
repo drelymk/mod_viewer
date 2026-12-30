@@ -710,34 +710,7 @@ def _iter_bc7_job_chunks(original, mip, affected, state, adjustments,
 
 
 def _recolor_bc7_single_intent(job):
-    """Decode, target, and recolor one compact single-intent job."""
-    try:
-        source_pixels = _bc7_codec.decode_block(job.source_block)
-    except _bc7_codec.BC7Error:
-        return _BC7BlockResult(
-            start=job.start, block=b"", source_error=0,
-            candidate_error=0,
-            error="The texture contains invalid BC7 data.",
-            error_code="invalid_bc7")
-    target_pixels = _bc7_single_adjustment_target_pixels(
-        source_pixels, job.adjustment, job.valid_width, job.valid_height)
-    try:
-        result = _bc7_codec.recolor_block(
-            job.source_block, target_pixels,
-            job.valid_width, job.valid_height, source_pixels)
-    except _bc7_codec.BC7Error as error:
-        return _BC7BlockResult(
-            start=job.start, block=b"", source_error=0,
-            candidate_error=0,
-            error=str(error))
-    return _BC7BlockResult(
-        start=job.start, block=result.block,
-        source_error=result.source_error,
-        candidate_error=result.candidate_error)
-
-
-def _recolor_bc7_weighted_single_intent(job):
-    """Decode, target, and recolor one weighted lower-mip job."""
+    """Share decoding and fitting across direct and weighted mip targets."""
     try:
         source_pixels = _bc7_codec.decode_block(job.source_block)
     except _bc7_codec.BC7Error:
@@ -747,9 +720,13 @@ def _recolor_bc7_weighted_single_intent(job):
             error="The texture contains invalid BC7 data.",
             error_code="invalid_bc7")
     try:
-        target_pixels = _bc7_weighted_single_target_pixels(
-            source_pixels, job.adjustment, job.changed_counts,
-            job.total_counts, job.valid_width, job.valid_height)
+        if isinstance(job, _BC7SingleIntentJob):
+            target_pixels = _bc7_single_adjustment_target_pixels(
+                source_pixels, job.adjustment, job.valid_width, job.valid_height)
+        else:
+            target_pixels = _bc7_weighted_single_target_pixels(
+                source_pixels, job.adjustment, job.changed_counts,
+                job.total_counts, job.valid_width, job.valid_height)
     except TextureSaveError as error:
         return _BC7BlockResult(
             start=job.start, block=b"", source_error=0,
@@ -774,14 +751,8 @@ def _recolor_bc7_chunk(jobs):
     """Fit one compact chunk in a spawned worker process."""
     results = []
     for job in jobs:
-        if isinstance(job, _BC7SingleIntentJob):
+        if isinstance(job, (_BC7SingleIntentJob, _BC7WeightedSingleIntentJob)):
             result = _recolor_bc7_single_intent(job)
-            results.append(result)
-            if result.error is not None:
-                break
-            continue
-        if isinstance(job, _BC7WeightedSingleIntentJob):
-            result = _recolor_bc7_weighted_single_intent(job)
             results.append(result)
             if result.error is not None:
                 break

@@ -454,7 +454,7 @@ _FEATURE_DEFAULTS = {
 def resolve_features(ini_path):
     """Parse feature flags, defaulting missing or invalid values to enabled."""
     flags = dict(_FEATURE_DEFAULTS)
-    parser = configparser.ConfigParser()
+    parser = configparser.ConfigParser(interpolation=None)
     read_ok = parser.read(ini_path, encoding="utf-8")
     if not read_ok or not parser.has_section("features"):
         return flags
@@ -594,9 +594,9 @@ def prepare_packaged_assets(destination):
 
 
 def build(onedir=False, console=False, python=None, *, distpath=None, workpath=None):
-    write_baked_features(resolve_features(FEATURES_FILE))
     packaged = None
     try:
+        write_baked_features(resolve_features(FEATURES_FILE))
         packaged = tempfile.TemporaryDirectory(prefix="mod-viewer-build-assets-")
         prepare_packaged_assets(packaged.name)
         cmd = [
@@ -664,6 +664,8 @@ def report(onedir):
 
 def main():
     ap = argparse.ArgumentParser(description="Build the portable Mod Viewer.")
+    ap.add_argument("--prepare-web", action="store_true",
+                    help="fetch and verify pinned web assets only")
     ap.add_argument("--onedir", action="store_true",
                     help="build a folder instead of one file (starts much faster)")
     ap.add_argument("--console", action="store_true",
@@ -688,6 +690,11 @@ def main():
         sys.exit("Python 3.10.1+ required.")
 
     os.chdir(HERE)
+    if args.prepare_web:
+        fetch_assets(refresh=args.refresh_assets)
+        verify_assets()
+        verify_web()
+        return
     helpers = [os.path.join(HERE, "..", "tools", name)
                for name in ("build_game_extract.py", "build_zzz_extract.py")]
     for helper in helpers:

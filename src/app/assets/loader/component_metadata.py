@@ -4,6 +4,7 @@ import json
 import math
 import os
 import struct
+from types import MappingProxyType
 
 from core.games.registry import asset_spec, game_for_asset_type
 from core.geometry.conventions import geometry_convention_for
@@ -424,3 +425,35 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
 
 
 __all__ = ["load_component_metadata_asset"]
+
+
+def read_component_source(file, cache):
+    """Share recorded package evidence only within one bounded discovery pass."""
+    if file in cache:
+        return cache[file]
+    try:
+        info = os.stat(file)
+        source = None
+        if info.st_size <= 8 * 1024 * 1024:
+            with open(file, "r", encoding="utf-8-sig") as stream:
+                data = json.load(stream)
+            raw = data.get("source") if isinstance(data, dict) else None
+            if isinstance(raw, dict):
+                source = {name: raw.get(name) if isinstance(raw.get(name), str) else None
+                          for name in ("game", "character", "mesh")}
+                components = data.get("components")
+                dependencies = set()
+                for component in components if isinstance(components, list) else ():
+                    refs = unreal_references(component)
+                    if refs:
+                        dependencies.add(refs["material"].casefold())
+                        dependencies.update(path.casefold() for path in refs["textures"].values())
+                        dependencies.update(path.casefold() for path in refs.get("parents", ()))
+                        dependencies.update(path.casefold() for path in refs.get("shader", {}).get("chain", ()))
+                source["dependencies"] = frozenset(dependencies)
+                source = MappingProxyType(source)
+    except (OSError, ValueError, UnicodeError):
+        source = None
+    if len(cache) < 4096:
+        cache[file] = source
+    return source

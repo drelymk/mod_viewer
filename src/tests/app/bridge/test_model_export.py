@@ -21,6 +21,18 @@ def glb_data(document=None):
     return data, base64.b64encode(data).decode()
 
 
+@pytest.mark.parametrize("length", [1, 2, 3, 4])
+def test_embedded_buffer_accepts_only_alignment_padding(length):
+    from io import BytesIO
+
+    data, _ = glb_data({"meshes": [{}], "buffers": [{"byteLength": length}]})
+    chunk = struct.pack("<I4s", 4, b"BIN\0") + b"x" * length + bytes(4 - length)
+    size = len(data) + len(chunk)
+    stream = BytesIO(data[:8] + struct.pack("<I", size) + data[12:] + chunk)
+    model_export._validate(stream, size)
+    assert stream.tell() == size
+
+
 def test_export_rejects_untrusted_sources_and_malformed_requests_before_dialog(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, 'config_path', lambda: str(tmp_path / 'config.json'))
     api = ModViewerAPI()
@@ -109,7 +121,7 @@ def test_chunked_export_cancel_failure_retry_and_staged_state(tmp_path, monkeypa
         edit_session.discard(folder)
 
 
-@pytest.mark.parametrize('failure', ['bad-base64', 'too-large', 'overflow', 'bad-header', 'external-uri'])
+@pytest.mark.parametrize('failure', ['bad-base64', 'too-large', 'overflow', 'bad-header', 'external-uri', 'missing', 'short', 'type', 'size', 'padding'])
 def test_chunked_export_rejects_invalid_data_and_cleans_pending_file(tmp_path, monkeypatch, failure):
     monkeypatch.setattr(paths, 'config_path', lambda: str(tmp_path / 'config.json'))
     mod = tmp_path / 'mod-01'
@@ -119,6 +131,13 @@ def test_chunked_export_rejects_invalid_data_and_cleans_pending_file(tmp_path, m
     destination.write_bytes(b'original')
     api._window = SimpleNamespace(create_file_dialog=lambda *args, **kwargs: [str(destination)])
     data, _ = glb_data()
+    if failure in ('missing', 'short', 'type', 'size', 'padding'):
+        data, _ = glb_data({'meshes': [{}], 'buffers': [{'byteLength': 3}]})
+        payload = {'missing': b'', 'short': b'abc', 'padding': b'abcX'}.get(failure, b'abc\0')
+        if payload:
+            data += struct.pack('<I4s', 8 if failure == 'size' else 4,
+                                b'BAD!' if failure == 'type' else b'BIN\0') + payload
+        data = data[:8] + struct.pack('<I', len(data)) + data[12:]
     if failure == 'external-uri':
         data, _ = glb_data({'meshes': [{}], 'images': [{'uri': 'image.png'}]})
     token = api.export_model_glb(str(mod), {'action': 'begin', 'size': len(data), 'path': str(tmp_path / 'ignored.glb')})['token']
@@ -126,8 +145,8 @@ def test_chunked_export_rejects_invalid_data_and_cleans_pending_file(tmp_path, m
               'overflow': base64.b64encode(data + b'extra').decode(),
               'bad-header': base64.b64encode(b'NOPE' + data[4:]).decode(),
               'external-uri': base64.b64encode(data).decode()}
-    appended = api.export_model_glb(str(mod), {'action': 'append', 'token': token, 'chunk': chunks[failure]})
-    if failure in ('bad-header', 'external-uri'):
+    appended = api.export_model_glb(str(mod), {'action': 'append', 'token': token, 'chunk': chunks.get(failure, base64.b64encode(data).decode())})
+    if failure in ('bad-header', 'external-uri', 'missing', 'short', 'type', 'size', 'padding'):
         assert appended == {'ok': True}
         assert api.export_model_glb(str(mod), {'action': 'finish', 'token': token})['error']
     else:

@@ -59,7 +59,7 @@ def main(argv=None):
         return 0
 
     api = ModViewerAPI(
-        startup_mod=args.mod_folder,
+        startup_mod=mod_folder,
         startup_disabled_ini=args.disabled_ini,
     )
     stop_hosting = instance.serve(api._receive_launch_request)

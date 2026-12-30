@@ -32,11 +32,19 @@ from tools.audit_mod_library import (  # noqa: E402
 
 
 def probe_signature(config):
-    return hashlib.sha256(
+    hasher = hashlib.sha256(
         pipeline_signature(config).encode()
         + Path(__file__).read_bytes()
         + (ROOT / "tools/benchmark_texture_pipeline.py").read_bytes()
-    ).hexdigest()
+    )
+    files = list((ROOT / "src/web").rglob("*"))
+    files.extend((ROOT / "src/assets").glob("*.js"))
+    files.extend((ROOT / "src/assets/addons").rglob("*"))
+    for path in sorted(files):
+        if path.is_file():
+            hasher.update(path.relative_to(ROOT).as_posix().encode())
+            hasher.update(path.read_bytes())
+    return hasher.hexdigest()
 
 
 def menu_position_count(menu):

@@ -74,7 +74,10 @@
   every archive's relative path, size and mtime, and the selected key and mappings inputs. The
   `game-{type}-{path hash}.json` cache feeds the picker and extraction.
   Registration ensures it, Settings forces a character scan, and Asset rebuilds never touch it.
-  Publish a new catalog atomically only after a complete, stable scan. Upgrade a helper-version catalog only
+  Publish a new catalog atomically only after a complete, stable scan.
+  Take the build lock before the cross-process config transaction. Serialize
+  removal and final reread, comparison, merge and publication across processes.
+  Keep native scans outside the config transaction. Upgrade a helper-version catalog only
   for a known compatible version pair with a matching full fingerprint. Per-input stamps explain rebuilds
   (`changed_inputs`); they never authorize reuse. Nested mod changes under flat roots must leave the cache intact.
 - Profiles with `selective_mount_base_folders` scan only character meshes. A null plan means untraced.

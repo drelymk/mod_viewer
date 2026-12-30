@@ -154,7 +154,9 @@ def main():
     )
     gpu = "--webgpu" in sys.argv
     browser = gpu or "--browser" in sys.argv
-    check("Three.js", has_vendored_three, "restore src/web/lib assets", browser)
+    check(
+        "Three.js", has_vendored_three, "run python src/build.py --prepare-web", browser
+    )
     if browser:
         check(
             "WebGPU" if gpu else "Browser",

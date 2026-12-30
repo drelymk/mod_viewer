@@ -126,3 +126,20 @@ def test_runtime_feature_resolution(frozen, baked, expected, monkeypatch):
         monkeypatch.setitem(sys.modules, module_name, module)
 
     assert features.get_features() == expected
+
+
+def test_malformed_flag_and_failed_bake(tmp_path, monkeypatch):
+    config = _fixture(tmp_path, "[features]\nExport = %\nEdit_Mesh = no\n")
+    flags = build.resolve_features(config)
+    assert flags["export"] and not flags["edit_mesh"]
+    target = tmp_path / "_baked_features.py"
+
+    def fail(_flags):
+        target.write_bytes(b"partial")
+        raise OSError("write failed")
+
+    monkeypatch.setattr(build, "write_baked_features", fail)
+    monkeypatch.setattr(build, "clean_baked_features", target.unlink)
+    with pytest.raises(OSError, match="write failed"):
+        build.build()
+    assert not target.exists()

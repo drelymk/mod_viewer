@@ -614,7 +614,7 @@ def test_visibility_eyes_keyboard_and_reset_synchronize_without_staging(viewer):
         assert page.evaluate('window.modViewer.activeMeshes.every(mesh => mesh.visible)')
         assert page.evaluate('window.__view()') == view
     assert page.locator('.draw-item.selected').count() == 1
-    page.locator('.group-name').first.click()
+    page.locator('.group-hdr .group-name').first.click()
     assert eye.count() == 0
     page.keyboard.press('h')
     assert page.evaluate('window.modViewer.activeMeshes.every(mesh => mesh.visible)')
@@ -1474,7 +1474,7 @@ def test_library_folder_context_menus_open_native_folders_without_loading(viewer
             row = page.locator(f'.{prefix}-row[data-{prefix}-path="{child}"]')
             row.click(button='right')
             menu = page.locator(f'.{prefix}-action-menu:not([hidden])')
-            expected = (['Update asset', 'Open Folder']
+            expected = (['Update asset', 'Extract Rig/Animation', 'Open Folder']
                         if prefix == 'asset-folder' and child == 'root-02/asset'
                         else ['Open Folder'])
             assert menu.locator('button').all_text_contents() == expected
@@ -1551,12 +1551,14 @@ def test_environment_and_tools_restore_and_save_without_orientation_or_source_ed
     page.locator('#light-btn').click()
     page.locator('#lighting-btn').click()
     lighting = page.get_by_role('dialog', name='Character lighting', exact=True)
-    assert lighting.locator('input').evaluate_all('els => els.map(e => e.valueAsNumber)') == [40, 100, 0, 100, 0, 100, 0, 62]
+    sliders = lighting.locator('input')
+    values = 'els => els.map(e => e.valueAsNumber)'
+    assert sliders.evaluate_all(values) == [40, 100, 0, 100, 0, 100, 0, 62, 100, 100, 100, 100]
     lighting.get_by_label('Shadow tint', exact=True).fill('150')
     assert lighting.locator('output').nth(3).inner_text() == '150%'
     lighting.get_by_label('Warmth', exact=True).fill('100')
     lighting.get_by_role('button', name='Reset').click()
-    assert lighting.locator('input').evaluate_all('els => els.map(e => e.valueAsNumber)') == [100, 100, 0, 100, 28, 100, 65, 62]
+    assert sliders.evaluate_all(values) == [100, 100, 0, 100, 28, 100, 65, 62, 100, 100, 100, 100]
     assert lighting.get_by_role('button', name='Reset').is_disabled()
     lighting.get_by_label('Ambient fill', exact=True).fill('0')
     lighting.get_by_label('Warmth', exact=True).fill('65')
@@ -2619,6 +2621,22 @@ def test_component_history_icons_and_shortcuts_respect_editing_context(viewer):
     assert undo.locator('use').get_attribute('href') == '#icon-undo'
     assert redo.locator('use').get_attribute('href') == '#icon-redo'
     assert page.locator('.group-hdr').nth(1).locator('.mesh-history-actions').is_hidden()
+    assert header.locator('.mesh-edit-badge').evaluate("""badge => {
+      const reference = document.createElement('span');
+      badge.append(reference);
+      const matches = token => {
+        reference.style.color = 'var(--' + token + ')';
+        return getComputedStyle(badge).color === getComputedStyle(reference).color;
+      };
+      const initial = badge.dataset.state;
+      badge.dataset.state = 'pending';
+      const pending = matches('text-muted') && getComputedStyle(badge).borderTopWidth === '1px';
+      badge.dataset.state = 'applied';
+      const applied = matches('accent-soft') && getComputedStyle(badge).borderTopStyle === 'solid';
+      badge.dataset.state = initial;
+      reference.remove();
+      return pending && applied;
+    }""")
     for width in (1280, 960):
         page.set_viewport_size({'width': width, 'height': 900})
         bounds = [item.bounding_box() for item in (header.locator('.mesh-edit-badge'), apply, cancel, undo, redo)]

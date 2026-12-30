@@ -85,9 +85,7 @@ def layer_for(profile, parent):
     return matches[0] if len(matches) == 1 else None
 
 
-def register(spec, part, entry, root, textures, texture_source):
-    from .loader.models import make_texture
-
+def register(spec, part, entry, root, textures, texture_source, make_texture):
     data = part.portrait
     profile = dict(spec.portrait)
     layer = layer_for(profile, data.get("parent"))

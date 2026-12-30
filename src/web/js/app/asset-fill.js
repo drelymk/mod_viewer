@@ -3,7 +3,7 @@
 import { viewerState, samePath } from './state.js';
 import { adoptModelMeshes, fitTo, invalidateCharacterShadowVisibility, prepareToDraw } from '../scene/scene.js';
 import { requestRender } from '../scene/render-scheduler.js';
-import { addTexture, hasTexture, removeTextures } from '../mesh/mesh-factory.js';
+import { addTexture, getTexturePreviewIdentity, hasTexture, removeTextures } from '../mesh/mesh-factory.js';
 import { buildPayloadMeshes } from '../mesh/mesh-model-builder.js';
 import { activeMeshes, removeMeshes } from '../mesh/visibility.js';
 import { appendMeshPanel, removeAssetFillMeshPanel } from '../panels/mesh-panel.js';
@@ -23,7 +23,7 @@ const $ = (id) => document.getElementById(id);
 // requests key off it.
 let heldFill = null;
 
-function holdFillMeshes(meshes, operation, path) {
+function holdFillMeshes(meshes, operation, path, owner) {
   const masks = new Map();
   meshes.forEach((mesh) =>
     mesh.traverse((object) => {
@@ -31,7 +31,7 @@ function holdFillMeshes(meshes, operation, path) {
       object.layers.mask = 0;
     }),
   );
-  heldFill = { operation, path, masks, prepared: null };
+  heldFill = { operation, path, owner, masks, prepared: null };
 }
 
 function heldFillIsCurrent(held) {
@@ -47,9 +47,9 @@ function prepareHeldFill(held) {
 }
 
 /** Show restored parts held back by loadMissingAssetParts once they are ready to draw. */
-export async function revealMissingAssetParts() {
+export async function revealMissingAssetParts(owner = null) {
   const held = heldFill;
-  if (!held) return false;
+  if (!held || held.owner !== owner) return false;
   await prepareHeldFill(held);
   if (!heldFillIsCurrent(held)) return false;
   heldFill = null;
@@ -112,9 +112,8 @@ function rollbackAssetFillFrontend(addedMeshes, textureKeys) {
   const removed = [...new Set([...removedFromPanel, ...remaining])];
   if (removed.length) requestRender();
 
-  const keys = new Set(textureKeys || []);
-  removeTextures(keys);
-  keys.forEach((key) => viewerState.assetFill.textureKeys.delete(key));
+  removeTextures(textureKeys);
+  textureKeys.forEach((key) => viewerState.assetFill.textureKeys.delete(key));
   viewerState.assetFill.loaded = false;
   viewerState.assetFill.fillId = null;
 }
@@ -130,21 +129,22 @@ async function releaseBackendAssetFill(path, fillId = null) {
   }
 }
 
-async function rollbackAssetFill(path, operation, fillId, addedMeshes, textureKeys) {
+async function rollbackAssetFill(path, operation, fillId, addedMeshes, textures) {
+  // A newer model can register the same key and URL while we await its predecessor.
+  const keys = new Set();
+  for (const [key, identity] of textures) {
+    if (getTexturePreviewIdentity(key) === identity) keys.add(key);
+  }
   if (assetFillOperationIsCurrent(operation, path)) {
-    rollbackAssetFillFrontend(addedMeshes, textureKeys);
+    rollbackAssetFillFrontend(addedMeshes, keys);
   } else {
-    // A stale operation must not touch the scene or global fill state. Texture
-    // entries are still owned by this transaction, so release only those.
-    const keys = new Set(textureKeys || []);
     removeTextures(keys);
-    keys.forEach((key) => viewerState.assetFill.textureKeys.delete(key));
   }
   await releaseBackendAssetFill(path, fillId);
 }
 
-// With deferReveal the restored parts stay held until revealMissingAssetParts().
-export async function loadMissingAssetParts({ automatic = false, deferReveal = false } = {}) {
+// With deferReveal the restored parts stay held until their owner calls revealMissingAssetParts().
+export async function loadMissingAssetParts({ automatic = false, deferReveal = null } = {}) {
   const state = viewerState;
   if (
     !state.currentModPath ||
@@ -160,12 +160,12 @@ export async function loadMissingAssetParts({ automatic = false, deferReveal = f
   let rolledBack = false;
   let transactionFillId = null;
   let addedMeshes = [];
-  const transactionTextureKeys = new Set();
+  const transactionTextures = new Map();
   const rollback = async () => {
     if (rolledBack) return;
     rolledBack = true;
     if (backendLoaded) {
-      await rollbackAssetFill(path, operation, transactionFillId, addedMeshes, transactionTextureKeys);
+      await rollbackAssetFill(path, operation, transactionFillId, addedMeshes, transactionTextures);
     }
   };
   state.assetFill.loading = true;
@@ -219,7 +219,7 @@ export async function loadMissingAssetParts({ automatic = false, deferReveal = f
       if (hasTexture(key)) continue;
       if (addTexture(key, uri)) {
         state.assetFill.textureKeys.add(key);
-        transactionTextureKeys.add(key);
+        transactionTextures.set(key, getTexturePreviewIdentity(key));
       }
     }
     if (!assetFillOperationIsCurrent(operation, path)) {
@@ -241,7 +241,7 @@ export async function loadMissingAssetParts({ automatic = false, deferReveal = f
       });
     } finally {
       addedMeshes = activeMeshes.filter((mesh) => !before.has(mesh));
-      holdFillMeshes(addedMeshes, operation, path);
+      holdFillMeshes(addedMeshes, operation, path, deferReveal);
     }
     adoptModelMeshes(addedMeshes);
     if (!assetFillOperationIsCurrent(operation, path)) {

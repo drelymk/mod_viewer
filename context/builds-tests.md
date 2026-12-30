@@ -2,6 +2,14 @@
 
 ## Portable builds and features
 
+- Source installs use `python src/build.py --prepare-web` to fetch and verify pinned
+  local web dependencies independently of packaging and native helper builds.
+- Backend corpus signatures exclude tests and browser assets. Browser signatures
+  include the UI, vendor modules and addons alongside the backend signature.
+
+- Runtime checksum verification must work on Python 3.10.1. Use the streaming
+  `app.assets.verified_files.file_sha256` for uncached whole-file hashes.
+
 - Portable builds store native helpers in one content-addressed compressed
   `assets/extractors.zip` (all runtime dependencies and licenses, no debug symbols,
   identical files stored once). Materialize only the requested helper into a

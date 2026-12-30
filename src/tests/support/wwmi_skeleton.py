@@ -3,6 +3,29 @@
 import re
 
 
+VERTEX_RESOURCES = """[ResourceIndices]
+format = DXGI_FORMAT_R32_UINT
+stride = 12
+filename = mesh.idx
+[ResourcePoints]
+format = DXGI_FORMAT_R32G32B32_FLOAT
+stride = 12
+filename = mesh.pos
+[ResourceVectors]
+format = DXGI_FORMAT_R8G8B8A8_SNORM
+stride = 8
+filename = mesh.vec
+[ResourceUv]
+format = DXGI_FORMAT_R16G16_FLOAT
+stride = 16
+filename = mesh.uv
+[ResourceColors]
+format = DXGI_FORMAT_R8G8B8A8_UNORM
+stride = 4
+filename = mesh.color
+"""
+
+
 def stock_merged_skeleton_ini():
     return r"""[Constants]
 global $epoch = 0
@@ -106,27 +129,7 @@ type = Buffer
 format = DXGI_FORMAT_R8_UINT
 stride = 8
 filename = mesh.blend
-[ResourceIndices]
-format = DXGI_FORMAT_R32_UINT
-stride = 12
-filename = mesh.idx
-[ResourcePoints]
-format = DXGI_FORMAT_R32G32B32_FLOAT
-stride = 12
-filename = mesh.pos
-[ResourceVectors]
-format = DXGI_FORMAT_R8G8B8A8_SNORM
-stride = 8
-filename = mesh.vec
-[ResourceUv]
-format = DXGI_FORMAT_R16G16_FLOAT
-stride = 16
-filename = mesh.uv
-[ResourceColors]
-format = DXGI_FORMAT_R8G8B8A8_UNORM
-stride = 4
-filename = mesh.color
-[ResourceEffect]
+""" + VERTEX_RESOURCES + r"""[ResourceEffect]
 filename = effect.dds
 """
 

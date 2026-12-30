@@ -9,11 +9,15 @@
   guessing rewrites. Single-section accessors pick the first duplicate; anything
   needing all duplicates iterates the document.
 - Reload, diagnostics, Toggle CRUD and Record consume staged documents; reopening
-  the current mod never overwrites them from disk. `peek()` exposes live staged
-  state; edits use begin/commit/rollback, atomic across INIs.
+  the current mod never overwrites them from disk. Treat published documents as
+  read-only. Edit private drafts and commit INIs and new-toggle tracking together.
+  Hold the session lock from the unwired-toggle check through Export.
+- The MCP companion owns a separate process-local session. Reading another mod
+  leaves pending edits intact. Export or discard before staging in another mod.
 - INI and index-buffer edits share the staged session and reload through its text
   and byte overrides. INIs are written only at Export: each dirty document once,
-  with a timestamped `.BAK` excluded from discovery; failures stay pending. A
+  with an exclusively created timestamped `.BAK` excluded from discovery and
+  a unique sibling temporary file. Failed documents stay pending. A
   confirmed mod switch, confirmed Clear, or restart discards the session.
   Viewer metadata and confirmed texture saves are separate writes.
 - Stage dependent INI and IB changes atomically. Export revalidates the IB source
@@ -40,7 +44,8 @@
   exporter without whole-file Blob reads; base64 uses bounded byte arrays.
 - Transfer in bounded chunks tied to one opaque native-picked save session.
   Cancel/errors remove the temporary file; Finish validates full length and the
-  GLB document before atomic replacement. Browser paths are ignored.
+  GLB document before atomic replacement. Verify the BIN header, embedded length
+  and zero padding without reading the full body. Browser paths are ignored.
 
 ## Toggles, menus and Record
 

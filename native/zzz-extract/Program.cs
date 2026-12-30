@@ -94,14 +94,26 @@ internal static class Program
                 items = blocks.Select(block => new
                 {
                     block,
-                    rows = JObject.FromObject(
-                Execute(root, work, game, new JObject { ["op"] = "scan", ["block"] = block, ["files"] = request["files"] }, blendShapeClamp))["rows"]
+                    rows = ScanBlock(block)
                 }).ToArray()
             };
         }
         if (operation is not ("scan" or "read")) throw new InvalidDataException();
+        string name = (string?)request["block"] ?? "";
+        if (operation == "scan") return new { rows = ScanBlock(name) };
+        return ProcessBlock(root, work, game, request, blendShapeClamp, name, "read").Exported
+            ?? throw new InvalidDataException();
+
+        List<object> ScanBlock(string path) =>
+            ProcessBlock(root, work, game, request, blendShapeClamp, path, "scan").Rows;
+    }
+
+    private static (List<object> Rows, object? Exported) ProcessBlock(
+        string root, string work, Game game, JObject request, Lazy<bool?> blendShapeClamp,
+        string name, string operation)
+    {
         bool gi = game.Type == GameType.GI;
-        var block = Block(root, (string?)request["block"] ?? "", gi);
+        var block = Block(root, name, gi);
         var manager = new AssetsManager { Game = game, Silent = true, SkipProcess = true, ResolveDependencies = false };
         var rows = new List<object>();
         object? exported = null;
@@ -249,8 +261,7 @@ internal static class Program
         finally { manager.Clear(); }
         if (failure is not null) throw failure;
         if (groups == 0) throw new InvalidDataException();
-        if (operation == "scan") return new { rows };
-        return exported ?? throw new InvalidDataException();
+        return (rows, exported);
     }
 
     private static void StaticMeshSelfTest()

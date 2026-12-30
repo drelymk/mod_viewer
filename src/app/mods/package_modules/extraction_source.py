@@ -7,55 +7,18 @@ the character itself. Zero or several links are kept visible and never guessed.
 A package whose container id proves a different replaced path is relabeled first.
 """
 
-import json
-import os
-
 from app.assets import folders as asset_folders
 from app.assets import index as asset_index
 from app.assets import paths as asset_paths
 from app.assets.game_extract import backends
 from app.settings import game_folders
-from app.assets.loader.component_metadata import _metadata_paths, unreal_references
+from app.assets.loader.component_metadata import _metadata_paths, read_component_source
 from core.games.registry import game_profile
 
 from . import register
 from .models import CharacterPlan, LinkedAsset, LinkPlan
 
 MAX_METADATA_FILES = 4096
-MAX_METADATA_BYTES = 8 * 1024 * 1024
-_sources = {}  # (file, mtime_ns, size) -> {"game", "character", "mesh"} or None
-
-
-def _source_of(file):
-    """The recorded ``source`` object of one Metadata.json, memoized by file identity."""
-    try:
-        info = os.stat(file)
-        key = (file, info.st_mtime_ns, info.st_size)
-        if key in _sources:
-            return _sources[key]
-        source = None
-        if info.st_size <= MAX_METADATA_BYTES:
-            with open(file, "r", encoding="utf-8-sig") as stream:
-                data = json.load(stream)
-            raw = data.get("source") if isinstance(data, dict) else None
-            if isinstance(raw, dict):
-                source = {name: raw.get(name) for name in ("game", "character", "mesh")}
-                components = data.get("components")
-                dependencies = set()
-                for component in components if isinstance(components, list) else ():
-                    refs = unreal_references(component)
-                    if refs:
-                        dependencies.add(refs["material"].casefold())
-                        dependencies.update(path.casefold() for path in refs["textures"].values())
-                        dependencies.update(path.casefold() for path in refs.get("parents", ()))
-                        dependencies.update(path.casefold() for path in refs.get("shader", {}).get("chain", ()))
-                source["dependencies"] = dependencies
-        if len(_sources) > 8192:
-            _sources.clear()
-        _sources[key] = source
-        return source
-    except (OSError, ValueError, UnicodeError):
-        return None
 
 
 def _asset_folders(asset_type):
@@ -72,6 +35,7 @@ def _asset_folders(asset_type):
 
 def _extracted_assets(folders, asset_type, extraction):
     """``(LinkedAsset, sources)`` for every Asset of *folders* with a recorded source, bounded."""
+    cache = {}
     budget = MAX_METADATA_FILES
     for root, index in folders:
         for record in index.get("assets", ()):
@@ -81,7 +45,7 @@ def _extracted_assets(folders, asset_type, extraction):
                     break
                 budget -= 1
                 file = asset_paths.safe_asset_path(root, relative)
-                source = _source_of(file) if file else None
+                source = read_component_source(file, cache) if file else None
                 if source and source["game"] == extraction:
                     sources.append(source)
             if sources:

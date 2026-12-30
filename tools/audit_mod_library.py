@@ -213,12 +213,13 @@ def inventory(config, excluded, *, disabled_ini=False):
 
 
 def pipeline_signature(config):
-    files = sorted((ROOT / "src").rglob("*.py"))
+    files = sorted(
+        path
+        for path in (ROOT / "src").rglob("*.py")
+        if "tests" not in path.relative_to(ROOT).parts
+    )
     for directory in ("profiles", "format_profiles"):
         files += sorted((ROOT / "src/core/games" / directory).rglob("*.json"))
-    files += sorted((ROOT / "src/web/js").rglob("*.js"))
-    files += sorted((ROOT / "src/web").rglob("*.html"))
-    files += sorted((ROOT / "src/web").rglob("*.css"))
     files += [Path(__file__)]
     hasher = hashlib.sha256(json.dumps(config, sort_keys=True).encode())
     for path in files:

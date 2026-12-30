@@ -14,13 +14,15 @@ available. It does not reconstruct the game's physics simulation.
 
 All indexed Assets expose the same `Extract Rig/Animation` dialog, and each
 registered game has the same folder and index controls in Settings. Availability
-comes from the backend registry: WWMI, ZZMI and GIMI extraction and indexing are
-available. A game without a registered adapter shows a translated availability
-message with execution disabled, while its folder can still be selected and saved.
+comes from the [backend capability table](../src/app/assets/game_extract/backends.py)
+returned by `capabilities()`. A game without an adapter keeps folder selection
+and shows a translated availability message with execution disabled.
 
-`game_extract/backends.py` is the adapter registry; `wwmi.py` implements the
-Wuthering Waves adapter using the existing pipeline, native proof, runtime and
-index modules. A new adapter supplies folder validation, a client session, index
+For a compatible Unreal layout, define the profile's `asset.unreal_archive`
+block using the [archive adapter guide](../context/game-extract-archive.md).
+The registry selects the shared adapter from this profile. Add code only when
+the format or proof rules need behavior the profile cannot express.
+A new adapter supplies folder validation, a client session, index
 operations, capture fingerprints and package building. Register it under its
 existing game kind to enable the shared controls. The bridge retains folder
 grants, cancellation, revision checks and atomic installation for every adapter.

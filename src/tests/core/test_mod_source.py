@@ -165,3 +165,26 @@ def test_bad_zip_is_reported_as_a_source_error(tmp_path):
 
     with pytest.raises(ModSourceError, match="Could not read ZIP"):
         ZipModSource(path)
+
+
+def test_zip_read_scope_reuses_reader_then_closes_on_error(tmp_path, monkeypatch):
+    path = _write_zip(tmp_path / "sample.zip", {"a.ini": b"abc", "b.ini": b"def"})
+    source = ZipModSource(path)
+    readers = []
+    factory = zipfile.ZipFile
+
+    def opened(*args, **kwargs):
+        readers.append(factory(*args, **kwargs))
+        return readers[-1]
+
+    monkeypatch.setattr(zipfile, "ZipFile", opened)
+    with pytest.raises(RuntimeError, match="stop"):
+        with source.read_scope():
+            assert source.read_bytes("a.ini") == b"abc"
+            with source.read_scope():
+                assert source.read_prefix("b.ini", 2) == b"de"
+            assert len(readers) == 1 and readers[0].fp
+            raise RuntimeError("stop")
+    assert readers[0].fp is None
+    assert source.read_bytes("b.ini") == b"def"
+    assert len(readers) == 2 and readers[1].fp is None

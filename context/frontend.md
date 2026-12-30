@@ -90,6 +90,9 @@ See [Viewer environment](environment.md).
 
 ### Tabs and persistence
 
+- A failed preference write retains its pending values without overwriting newer
+  choices. Drain again only on another change or an explicit retry.
+
 - Tabs and library expansion live only in localStorage; the left dock, right dock,
   viewport toolbar and top environment tabs (one text tab per preset; the selected tab
   is `aria-busy` until shown) are docked open by default. The "Hide panels" toggle (left

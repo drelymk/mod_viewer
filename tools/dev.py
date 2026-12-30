@@ -75,6 +75,19 @@ RELATED = {
     "core/geometry": "integration/test_load_pipeline.py integration/test_skinning_preview.py",
     "core/textures": "integration/test_slotfix_roles.py test_benchmark_texture_pipeline.py",
 }
+DIRECT = {
+    "src/core/mod_source.py": "core/test_mod_source.py app/bridge/test_zip_mod.py app/runtime/test_server.py integration",
+    "src/core/mod_discovery.py": "core/test_mod_discovery.py app/bridge/test_zip_mod.py integration",
+    "src/core/sevenzip.py": "core/test_sevenzip.py integration",
+    "src/core/realpath_cache.py": "core/test_realpath_cache.py",
+    "src/mcp_server.py": "app/test_mcp_server.py",
+    "src/features.ini": "app/settings/test_features.py build",
+    "src/build.ps1": "build app/settings/test_features.py",
+    "src/build.py": "build app/settings/test_features.py",
+    "src/extract_asset.py": "app/assets/test_memory_capture.py app/assets/test_extraction.py app/assets/test_extraction_permissions.py",
+    "tools/convert_asset_animations.py": "app/assets/test_animations.py",
+    "tools/audit_mod_browser.py": "test_audit_mod_library.py",
+}
 WEB = {
     "i18n": "i18n",
     "textures": "asset_texture_export rendering",
@@ -89,6 +102,13 @@ WEB = {
 def recommend(path):
     """Return repository-relative targets and a reason. Never execute tests."""
     file = Path(path)
+    if path in DIRECT:
+        reason = (
+            "also verify affected native helper builds"
+            if path.startswith("src/build.")
+            else "related contracts"
+        )
+        return ["src/tests/" + item for item in DIRECT[path].split()], reason
     if path.startswith("src/tests/"):
         if file.name.startswith("test_") and (ROOT / file).is_file():
             if path.startswith("src/tests/web/"):
@@ -101,7 +121,8 @@ def recommend(path):
         area = path.split("/")[3] if path.startswith("src/web/js/") else ""
         names = WEB.get(area, "app_flow ui rendering")
         return [
-            f"src/tests/web/test_{name}.py" for name in ["modules", *names.split()]
+            f"src/tests/web/test_{name}.py"
+            for name in ["modules", "async_lifecycle", *names.split()]
         ], "browser (explicit only)"
     if path.startswith(
         (
@@ -109,7 +130,6 @@ def recommend(path):
             "tools/build_game_extract",
             "tools/build_zzz_extract",
             "tools/pack_game_extract",
-            "src/build.py",
         )
     ):
         return ["src/tests/build"], "also verify affected native helper builds"

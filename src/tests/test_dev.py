@@ -39,6 +39,15 @@ def test_changed_paths(tmp_path, monkeypatch):
     ("src/tests/web/test_modules.py", "web/test_modules.py"),
     ("native/example/source.cpp", "build"),
     ("tools/dev.py", "test_dev.py"),
+    ("src/core/mod_source.py", "core/test_mod_source.py"),
+    ("src/core/mod_discovery.py", "core/test_mod_discovery.py"),
+    ("src/mcp_server.py", "app/test_mcp_server.py"),
+    ("src/features.ini", "app/settings/test_features.py"),
+    ("src/build.ps1", "app/settings/test_features.py"),
+    ("src/build.py", "build"),
+    ("tools/convert_asset_animations.py", "app/assets/test_animations.py"),
+    ("src/web/js/ui/preference-persistence.js", "web/test_async_lifecycle.py"),
+    ("src/extract_asset.py", "app/assets/test_memory_capture.py"),
     ("src/tests/test_dev.py", "test_dev.py"),
 ])
 def test_recommendations(path, expected):

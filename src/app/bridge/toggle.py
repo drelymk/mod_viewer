@@ -9,6 +9,7 @@ import traceback
 
 from core.mod_discovery import discover_ini_paths
 from core.mod_source import mod_source_for_path
+from core.ini.document import load_ini_document
 from core.ini.health import _normalized_key_chord as _binding_identity
 from core.editing import record as record_editor
 from core.editing import toggle as te
@@ -135,11 +136,14 @@ def _require_editable(mod_dir, doc, section_name):
             raise te.ToggleEditError("This toggle is read-only")
 
 
+@edit_session.serialized()
 def get_toggle_details(mod_dir, ini_rel, section_name):
     """Read toggle details from staged state when available; otherwise read from disk."""
     try:
         path = _ini_path(mod_dir, ini_rel)
-        doc = edit_session.peek(mod_dir, path)
+        doc = edit_session.documents_for(mod_dir).get(path)
+        if doc is None:
+            doc = load_ini_document(path, getattr(path, "source", None))
         sec = te.find_cycle_section(doc, section_name)
         label = section_name[3:] if section_name[:3].lower() == "key" else section_name
         return {"ok": True, "name": label,
@@ -151,10 +155,10 @@ def get_toggle_details(mod_dir, ini_rel, section_name):
         return _unexpected_error()
 
 
-def _run(mod_dir, ini_rel, fn, on_commit=None, section_name=None):
+def _run(mod_dir, ini_rel, fn, update_tracking=None, section_name=None):
     """Run one mutation in a session transaction.
 
-    Roll back on errors and update new-toggle tracking only after commit.
+    Stage tracking alongside the text so both commit or roll back together.
     """
     try:
         path = _ini_path(mod_dir, ini_rel)
@@ -163,8 +167,8 @@ def _run(mod_dir, ini_rel, fn, on_commit=None, section_name=None):
             if section_name:
                 _require_editable(mod_dir, doc, section_name)
             result = fn(doc)
-        if on_commit is not None:
-            on_commit(path, result)
+            if update_tracking is not None:
+                update_tracking(path, result)
         return {"ok": True, "result": result, "pending": True}
     except _RecordVerificationFailure as e:
         return _record_error(e)
@@ -196,7 +200,7 @@ def add_toggle(mod_dir, ini_rel, name, key_combo, var, values, options=None):
         return section
 
     return _run(mod_dir, ini_rel, add,
-        on_commit=lambda path, result: edit_session.mark_added(mod_dir, path, result))
+        update_tracking=lambda path, result: edit_session.mark_added(mod_dir, path, result))
 
 
 def edit_toggle(mod_dir, ini_rel, section_name, changes=None):
@@ -209,15 +213,15 @@ def edit_toggle(mod_dir, ini_rel, section_name, changes=None):
         var_values=changes.get("var_values"),
         allow_value_conflicts=bool(changes.get("allow_value_conflicts"))),
         section_name=section_name,
-        on_commit=lambda path, result: edit_session.rename_added(mod_dir, path, section_name, result))
+        update_tracking=lambda path, result: edit_session.rename_added(mod_dir, path, section_name, result))
 
 
 def delete_toggle(mod_dir, ini_rel, section_name):
-    def on_commit(path, result):
+    def update_tracking(path, result):
         for removed in result["sections_removed"]:
             edit_session.mark_removed(mod_dir, path, removed)
     return _run(mod_dir, ini_rel, lambda doc: te.delete_toggle(doc, section_name),
-                on_commit=on_commit, section_name=section_name)
+                update_tracking=update_tracking, section_name=section_name)
 
 
 def delete_menu_toggles(mod_dir):
@@ -244,9 +248,8 @@ def delete_menu_toggles(mod_dir):
                 report = menu_editor.delete_menu(doc, controllers=controllers[path], variables=targets[path])
                 report["changed"] = doc.to_string() != before
                 reports.append((path, report))
-        for path, report in reports:
-            for section in report["sections_removed"]:
-                edit_session.mark_removed(mod_dir, path, section)
+                for section in report["sections_removed"]:
+                    edit_session.mark_removed(mod_dir, path, section)
         return {"ok": True, "pending": True, "result": {
             "controls_removed": sum(report["controls_removed"] for _, report in reports),
             "files": sum(report["changed"] for _, report in reports),
@@ -264,6 +267,7 @@ def has_pending_changes(mod_dir):
     return edit_session.has_pending(mod_dir)
 
 
+@edit_session.serialized()
 def export_changes(mod_dir):
     """Export pending edits, refusing while a newly added toggle is unwired."""
     source = edit_session.source_for(mod_dir) or mod_source_for_path(mod_dir)

@@ -107,7 +107,7 @@ export function createHumanoidRigEditSession({
   let savedOverrides = null;
   let generation = 0;
   let writeQueue = Promise.resolve();
-  let state = {
+  const freshState = () => ({
     editing: false,
     saving: false,
     error: null,
@@ -119,7 +119,9 @@ export function createHumanoidRigEditSession({
     mappedJointIdByControl: new Map(),
     baseMappedJointIdByControl: new Map(),
     carryBefore: null,
-  };
+  });
+
+  let state = freshState();
 
   function notify() {
     notifyChanged?.();
@@ -165,6 +167,7 @@ export function createHumanoidRigEditSession({
     generation += 1;
     savedOverrides = normalizeOverrides(metadata);
     if (state.editing) cancel();
+    else if (state.saving) state = freshState();
     return editSnapshot();
   }
 
@@ -356,14 +359,17 @@ export function createHumanoidRigEditSession({
     };
   }
 
-  function queueWrite(operation) {
-    const queued = writeQueue.then(operation, operation);
+  function queueWrite(requestGeneration, operation) {
+    const queued = writeQueue.then(() =>
+      requestGeneration === generation ? operation() : { saved: false, stale: true },
+    );
     writeQueue = queued.catch(() => {});
     return queued;
   }
 
   async function save() {
     if (!state.editing || state.saving) return { saved: false, error: 'The Humanoid Rig is already being saved.' };
+    const requestGeneration = generation;
     const dirtyBeforeSave = state.dirty;
     state.saving = true;
     state.error = null;
@@ -372,42 +378,32 @@ export function createHumanoidRigEditSession({
     state.candidateJointId = null;
     updateDirty();
     notify();
-    const requestGeneration = generation;
     try {
       const value = serializeDraft();
       const path = currentModPath(getKnownMeshes);
       if (!path) throw new Error('Humanoid Rig persistence is unavailable.');
-      const result = await queueWrite(async () => {
+      const result = await queueWrite(requestGeneration, async () => {
         if (Object.keys(value.controls).length) {
           return persist(path, value);
         }
         if (savedOverrides) return clearPersist(path);
         return { saved: true };
       });
+      if (result?.stale) return result;
       if (!result?.saved) throw new Error(result?.error || 'The Humanoid Rig was not saved.');
       if (requestGeneration !== generation) return { saved: true, stale: true };
       savedOverrides = Object.keys(value.controls).length ? value : null;
       if (dirtyBeforeSave) {
         await refreshHumanoidRig?.(savedOverrides);
+        if (requestGeneration !== generation) return { saved: true, stale: true };
       }
-      state = {
-        editing: false,
-        saving: false,
-        error: null,
-        dirty: false,
-        selectedControlKey: null,
-        carryingControlKey: null,
-        draftRig: null,
-        baseRig: null,
-        mappedJointIdByControl: new Map(),
-        baseMappedJointIdByControl: new Map(),
-        carryBefore: null,
-      };
+      state = freshState();
       setPhysicsSuspended?.(false);
       notify();
       requestRender?.();
       return { saved: true, humanoid_control_rig: value };
     } catch (error) {
+      if (requestGeneration !== generation) return { saved: false, stale: true };
       state.saving = false;
       state.error = error instanceof Error ? error.message : String(error);
       notify();
@@ -425,17 +421,20 @@ export function createHumanoidRigEditSession({
     state.error = null;
     notify();
     try {
-      const result = await queueWrite(() => clearPersist(path));
+      const result = await queueWrite(requestGeneration, () => clearPersist(path));
+      if (result?.stale) return result;
       if (!result?.saved) throw new Error(result?.error || 'The Humanoid Rig was not reset.');
       if (requestGeneration !== generation) return { saved: true, stale: true };
       savedOverrides = null;
       await refreshHumanoidRig?.(null);
+      if (requestGeneration !== generation) return { saved: true, stale: true };
       state.saving = false;
       state.error = null;
       notify();
       requestRender?.();
       return { saved: true };
     } catch (error) {
+      if (requestGeneration !== generation) return { saved: false, stale: true };
       const message = error instanceof Error ? error.message : String(error);
       state.saving = false;
       state.error = message;
@@ -446,19 +445,7 @@ export function createHumanoidRigEditSession({
 
   function cancel() {
     if (!state.editing) return false;
-    state = {
-      editing: false,
-      saving: false,
-      error: null,
-      dirty: false,
-      selectedControlKey: null,
-      carryingControlKey: null,
-      draftRig: null,
-      baseRig: null,
-      mappedJointIdByControl: new Map(),
-      baseMappedJointIdByControl: new Map(),
-      carryBefore: null,
-    };
+    state = freshState();
     setPhysicsSuspended?.(false);
     notify();
     requestRender?.();
@@ -469,19 +456,7 @@ export function createHumanoidRigEditSession({
     generation += 1;
     writeQueue = Promise.resolve();
     savedOverrides = null;
-    state = {
-      editing: false,
-      saving: false,
-      error: null,
-      dirty: false,
-      selectedControlKey: null,
-      carryingControlKey: null,
-      draftRig: null,
-      baseRig: null,
-      mappedJointIdByControl: new Map(),
-      baseMappedJointIdByControl: new Map(),
-      carryBefore: null,
-    };
+    state = freshState();
     setPhysicsSuspended?.(false);
   }
 

@@ -95,6 +95,108 @@ def morph_trace(position, writers, histories, inv):
     return {"dispatches": list(reversed(dispatches)), "copy_chain": [x.id for x in chain]}
 
 
+def _draw_streams(inv, draw, ib, vbs, producer, chain):
+    """Return validated evidence or raise Unsupported for this draw."""
+    direct = producer is None and not chain
+    attribute_skinning = False
+    if direct:
+        p = inv.find(draw.id, "vb0", vbs[0])
+        if 1 not in vbs:
+            raise Unsupported("Missing UV stream")
+        uvcall, uvslot, uv = draw, 1, vbs[1]
+        sources = {"position": dict(file=p, slot=0, hash=vbs[0].hash, resource=asdict(vbs[0]))}
+        _, elements = inv.header(p.replace(".buf", ".txt"))
+        attribute_skinning = {1, 2, 4} <= vbs.keys() and any(
+            e.get("SemanticName") == "ATTRIBUTE" and e.get("SemanticIndex") == "0"
+            and e.get("InputSlot") == "0" for e in elements)
+        if attribute_skinning:
+            uvslot, uv = 2, vbs[2]
+            for role, slot in (("normal", 1), ("blend", 4)):
+                r = vbs[slot]
+                sources[role] = dict(file=inv.find(draw.id, f"vb{slot}", r), slot=slot,
+                                     hash=r.hash, resource=asdict(r))
+    else:
+        if not producer or producer.kind != "Draw" or not producer.outputs:
+            raise Unsupported("No supported stream-output skinning producer")
+        pvb = producer.bindings["vb"]
+        p = inv.find(producer.id, "vb0", pvb[0])
+        # Identify blend streams by validated byte ratio across posing paths.
+        psize = inv.path(p).stat().st_size
+        position_stride, _, _, _ = stream_layout(inv, p, 0, "position")
+        options, declared_options = [], []
+        for slot, r in pvb.items():
+            if slot == 0:
+                continue
+            f = inv.find(producer.id, "vb" + str(slot), r)
+            h, fields = inv.header(f.replace(".buf", ".txt"))
+            stride = int(h.get("stride", 0))
+            if stride in (4, 16, 32) and inv.path(f).stat().st_size * position_stride == psize * stride:
+                options.append((slot, r, f))
+                if any(e.get("SemanticName") == "BLENDINDICES"
+                       and e.get("InputSlot") == str(slot) for e in fields):
+                    declared_options.append((slot, r, f))
+        options = declared_options or options
+        if len(options) != 1:
+            raise Unsupported("Ambiguous or missing pre-skinning blend stream")
+        blend_slot, blend, b = options[0]
+        if len(pvb) == 3 and blend_slot == 2:
+            uvcall, uvslot, uv = producer, 1, pvb[1]
+        elif 1 in vbs:
+            uvcall, uvslot, uv = draw, 1, vbs[1]
+        else:
+            raise Unsupported("Missing UV stream")
+        sources = {"position": dict(file=p, slot=0, hash=pvb[0].hash, resource=asdict(pvb[0])),
+                   "blend": dict(file=b, slot=blend_slot, hash=blend.hash, resource=asdict(blend))}
+    t = inv.find(uvcall.id, f"vb{uvslot}", uv)
+    sources["texcoord"] = dict(file=t, slot=uvslot, hash=uv.hash, resource=asdict(uv))
+    ibfile = inv.find(draw.id, "ib", ib, ".txt")
+    header, _ = inv.header(ibfile)
+    if "first index" not in header:
+        raise Unsupported("Index snapshot lacks draw-range metadata")
+    first = int(draw.args.get("StartIndexLocation", header["first index"]))
+    count = int(draw.args.get("IndexCount", draw.args.get("IndexCountPerInstance", header.get("index count", 0))))
+    if first != int(header["first index"]) or count != int(header.get("index count", -1)):
+        raise Unsupported("Index header and draw range disagree")
+    if int(draw.args.get("InstanceCount", 1)) != 1:
+        raise Unsupported("Instanced character grouping is ambiguous")
+    if direct:
+        # Passes rebinding the same position bytes merge when POSITION/NORMAL decode identically;
+        # auxiliary declarations such as TANGENT do not split them, and the first draw's layout is decoded.
+        identity = []
+        for role, source in sources.items():
+            path = inv.path(source["file"])
+            source["sha256"] = digest(path)
+            stride, elements, declared, first_vertex = stream_layout(
+                inv, source["file"], source["slot"],
+                "wwmi_" + role if attribute_skinning else "direct_position" if role == "position" else role)
+            # Valid subset counts describe the draw, not a different layout.
+            if (role == "texcoord" or attribute_skinning) and first_vertex == 0 and 0 <= declared <= path.stat().st_size // stride:
+                declared = 0
+            if role == "position" and not attribute_skinning:
+                elements = [e for e in elements if (e.semantic, e.index) in {("POSITION", 0), ("NORMAL", 0)}]
+            identity.append((source["resource"]["address"], source["resource"]["version"],
+                             source["sha256"], repr((stride, elements, declared, first_vertex))))
+        source_key = (ib.key, "attribute_skinning" if attribute_skinning else "direct", tuple(identity))
+    else:
+        source_key = (ib.key, producer.sequence, uv.key)
+    return source_key, sources, direct, attribute_skinning, ibfile, first, count
+
+
+def _required_files(components):
+    needed_files = set()
+    for c in components:
+        for stream in c.streams.values():
+            needed_files.update((stream["file"], stream["file"].replace(".buf", ".txt")))
+        for part in c.parts:
+            needed_files.update((part.ib_file, part.ib_file.replace(".txt", ".buf")))
+            needed_files.update(t["file"] for t in part.textures)
+        for d in c.morph.get("dispatches", []):
+            needed_files.update((d["delta"], d["constant"]))
+        needed_files.update(source["file"] for source in
+                            c.provenance.get("gimi_face_placement", {}).get("sources", []))
+    return needed_files
+
+
 def analyze(dump, context=None, *, capture_family=None):
     ctx = context or Context()
     started = time.perf_counter()
@@ -117,88 +219,8 @@ def analyze(dump, context=None, *, capture_family=None):
             continue
         producer, chain = trace(vbs[0], writers)
         try:
-            direct = producer is None and not chain
-            attribute_skinning = False
-            if direct:
-                p = inv.find(draw.id, "vb0", vbs[0])
-                if 1 not in vbs:
-                    raise Unsupported("Missing UV stream")
-                uvcall, uvslot, uv = draw, 1, vbs[1]
-                sources = {"position": dict(file=p, slot=0, hash=vbs[0].hash, resource=asdict(vbs[0]))}
-                _, elements = inv.header(p.replace(".buf", ".txt"))
-                attribute_skinning = {1, 2, 4} <= vbs.keys() and any(
-                    e.get("SemanticName") == "ATTRIBUTE" and e.get("SemanticIndex") == "0"
-                    and e.get("InputSlot") == "0" for e in elements)
-                if attribute_skinning:
-                    uvslot, uv = 2, vbs[2]
-                    for role, slot in (("normal", 1), ("blend", 4)):
-                        r = vbs[slot]
-                        sources[role] = dict(file=inv.find(draw.id, f"vb{slot}", r), slot=slot,
-                                             hash=r.hash, resource=asdict(r))
-            else:
-                if not producer or producer.kind != "Draw" or not producer.outputs:
-                    raise Unsupported("No supported stream-output skinning producer")
-                pvb = producer.bindings["vb"]
-                p = inv.find(producer.id, "vb0", pvb[0])
-                # Identify blend streams by validated byte ratio across posing paths.
-                psize = inv.path(p).stat().st_size
-                position_stride, _, _, _ = stream_layout(inv, p, 0, "position")
-                options, declared_options = [], []
-                for slot, r in pvb.items():
-                    if slot == 0:
-                        continue
-                    f = inv.find(producer.id, "vb" + str(slot), r)
-                    h, fields = inv.header(f.replace(".buf", ".txt"))
-                    stride = int(h.get("stride", 0))
-                    if stride in (4, 16, 32) and inv.path(f).stat().st_size * position_stride == psize * stride:
-                        options.append((slot, r, f))
-                        if any(e.get("SemanticName") == "BLENDINDICES"
-                               and e.get("InputSlot") == str(slot) for e in fields):
-                            declared_options.append((slot, r, f))
-                options = declared_options or options
-                if len(options) != 1:
-                    raise Unsupported("Ambiguous or missing pre-skinning blend stream")
-                blend_slot, blend, b = options[0]
-                if len(pvb) == 3 and blend_slot == 2:
-                    uvcall, uvslot, uv = producer, 1, pvb[1]
-                elif 1 in vbs:
-                    uvcall, uvslot, uv = draw, 1, vbs[1]
-                else:
-                    raise Unsupported("Missing UV stream")
-                sources = {"position": dict(file=p, slot=0, hash=pvb[0].hash, resource=asdict(pvb[0])),
-                           "blend": dict(file=b, slot=blend_slot, hash=blend.hash, resource=asdict(blend))}
-            t = inv.find(uvcall.id, f"vb{uvslot}", uv)
-            sources["texcoord"] = dict(file=t, slot=uvslot, hash=uv.hash, resource=asdict(uv))
-            ibfile = inv.find(draw.id, "ib", ib, ".txt")
-            header, _ = inv.header(ibfile)
-            if "first index" not in header:
-                raise Unsupported("Index snapshot lacks draw-range metadata")
-            first = int(draw.args.get("StartIndexLocation", header["first index"]))
-            count = int(draw.args.get("IndexCount", draw.args.get("IndexCountPerInstance", header.get("index count", 0))))
-            if first != int(header["first index"]) or count != int(header.get("index count", -1)):
-                raise Unsupported("Index header and draw range disagree")
-            if int(draw.args.get("InstanceCount", 1)) != 1:
-                raise Unsupported("Instanced character grouping is ambiguous")
-            if direct:
-                # Passes rebinding the same position bytes merge when POSITION/NORMAL decode identically;
-                # auxiliary declarations such as TANGENT do not split them, and the first draw's layout is decoded.
-                identity = []
-                for role, source in sources.items():
-                    path = inv.path(source["file"])
-                    source["sha256"] = digest(path)
-                    stride, elements, declared, first_vertex = stream_layout(
-                        inv, source["file"], source["slot"],
-                        "wwmi_" + role if attribute_skinning else "direct_position" if role == "position" else role)
-                    # Valid subset counts describe the draw, not a different layout.
-                    if (role == "texcoord" or attribute_skinning) and first_vertex == 0 and 0 <= declared <= path.stat().st_size // stride:
-                        declared = 0
-                    if role == "position" and not attribute_skinning:
-                        elements = [e for e in elements if (e.semantic, e.index) in {("POSITION", 0), ("NORMAL", 0)}]
-                    identity.append((source["resource"]["address"], source["resource"]["version"],
-                                     source["sha256"], repr((stride, elements, declared, first_vertex))))
-                source_key = (ib.key, "attribute_skinning" if attribute_skinning else "direct", tuple(identity))
-            else:
-                source_key = (ib.key, producer.sequence, uv.key)
+            source_key, sources, direct, attribute_skinning, ibfile, first, count = _draw_streams(
+                inv, draw, ib, vbs, producer, chain)
             # Resource version + layout + content define components; never IB hash alone.
             if source_key not in grouped:
                 for source in sources.values():
@@ -216,7 +238,7 @@ def analyze(dump, context=None, *, capture_family=None):
                 if direct:
                     component.provenance["geometry_kind"] = "attribute_skinning" if attribute_skinning else "direct"
                 else:
-                    component.morph = morph_trace(pvb[0], writers, histories, inv)
+                    component.morph = morph_trace(producer.bindings["vb"][0], writers, histories, inv)
                 grouped[source_key] = (component, {})
             component, parts = grouped[source_key]
             base = int(draw.args.get("BaseVertexLocation", 0))
@@ -284,17 +306,7 @@ def analyze(dump, context=None, *, capture_family=None):
                    "Captured material signatures take priority over extraction-only pixel fallback. Ambiguous pixel evidence remains in the report; unclassified roles retain deterministic slot names. Auxiliary resources are separated."]
     if not any(c.status == "included" for c in components):
         diagnostics.append("No supported character geometry found. Export is unavailable.")
-    needed_files = set()
-    for c in components:
-        for stream in c.streams.values():
-            needed_files.update((stream["file"], stream["file"].replace(".buf", ".txt")))
-        for part in c.parts:
-            needed_files.update((part.ib_file, part.ib_file.replace(".txt", ".buf")))
-            needed_files.update(t["file"] for t in part.textures)
-        for d in c.morph.get("dispatches", []):
-            needed_files.update((d["delta"], d["constant"]))
-        needed_files.update(source["file"] for source in
-                            c.provenance.get("gimi_face_placement", {}).get("sources", []))
+    needed_files = _required_files(components)
     analysis = Analysis(str(inv.root), "stream-output", components, diagnostics,
                     dict(scan_seconds=time.perf_counter() - started, file_count=len(inv.files), logical_bytes=inv.logical_bytes,
                          event_count=len(calls), supported_components=sum(c.status == "included" for c in components),

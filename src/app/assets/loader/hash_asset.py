@@ -1,11 +1,11 @@
 """Shared GIMI/ZZMI hash.json and 3DMigoto text-dump loader."""
 
 import json
-import hashlib
 import os
 import re
 from dataclasses import dataclass
 
+from app.assets.verified_files import file_sha256
 from core.geometry.identity import normalize_geometry_hash
 from core.geometry.migoto_dump import MigotoDumpError
 
@@ -141,8 +141,7 @@ def _find_dump(files, kind, hash_value=None, label=None, directory=None):
     identities = set()
     try:
         for path in matches:
-            with open(path, "rb") as stream:
-                identities.add(hashlib.file_digest(stream, "sha256").digest())
+            identities.add(file_sha256(path).digest())
     except OSError:
         return None
     return matches[0] if matches and len(identities) == 1 else None

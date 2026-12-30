@@ -1,6 +1,5 @@
 """Native game-folder grants, extraction jobs and atomic Asset sidecar installs."""
 
-import hashlib
 from pathlib import Path
 import shutil
 import tempfile
@@ -9,6 +8,7 @@ import uuid
 
 import webview
 
+from app.assets.verified_files import file_sha256
 from app.assets import opacity as asset_opacity
 from app.assets import paths as asset_paths
 from app.assets.game_extract import archive_runtime, backends
@@ -37,8 +37,7 @@ def sidecar_revision(asset):
             if file.is_symlink():
                 raise ValueError("Rig extraction cannot replace linked sidecars.")
             if file.is_file():
-                with file.open("rb") as stream:
-                    result[str(file.relative_to(asset))] = hashlib.file_digest(stream, "sha256").hexdigest()
+                result[str(file.relative_to(asset))] = file_sha256(file).hexdigest()
     return result
 
 
@@ -410,9 +409,8 @@ class RigExtraction:
                         or sidecar_revision(asset) != original or fingerprints != geometry):
                     raise ValueError("The Asset changed during extraction. Reload it and retry.")
                 for file, digest in geometry.items():
-                    with open(file, "rb") as stream:
-                        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-                            raise ValueError("The captured Asset geometry changed during extraction.")
+                    if file_sha256(file).hexdigest() != digest:
+                        raise ValueError("The captured Asset geometry changed during extraction.")
                 progress("install")
                 install_package(asset, output, stage)
                 committed = True

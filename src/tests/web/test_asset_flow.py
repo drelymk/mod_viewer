@@ -381,3 +381,52 @@ def test_failed_asset_fill_rolls_back_frontend_and_backend_transaction(viewer, a
         page.locator('#dialog-ok').click()
     page.wait_for_function('!document.querySelector("#asset-fill-btn").disabled')
     assert page.locator('#asset-fill-btn').get_attribute('data-state') == 'load'
+
+
+@pytest.mark.parametrize("destination", ["fixture-01", "fixture-02"])
+def test_slow_fill_cannot_remove_a_new_fill_using_the_same_texture(viewer, destination):
+    base = model_payload()
+    base["asset_resolution"] = {"configured_roots": 1}
+    fill = textured_payload()
+    fill["meshes"] = {"fill-00": fill["meshes"].pop("mesh-00")}
+    fill["meshes"]["fill-00"].update(component="component-01", asset_fill=True)
+    key = next(iter(fill["textures"]))
+    page = viewer({"fixture-01": base, "fixture-02": base, "fixture-fill": fill})
+    open_model(page, "fixture-01")
+    wait_loaded(page)
+    page.evaluate("""async () => {
+      const {loadWeightRigFeature} = await import('./js/weight-rig/weight-rig-feature.js');
+      const rig = await loadWeightRigFeature();
+      const previous = {...rig};
+      rig.getModelWeightState = () => ({loaded: true});
+      rig.loadRigAnimationLibrary = () => new Promise(resolve => {
+        Object.assign(rig, previous);
+        window.finishOldFill = resolve;
+      });
+      const {loadMissingAssetParts} = await import('./js/app/asset-fill.js');
+      window.oldFill = loadMissingAssetParts();
+    }""")
+    page.wait_for_function('!!window.finishOldFill')
+    if destination == "fixture-01":
+        assert page.evaluate('window.modViewer.reloadCurrentMod()')
+    else:
+        open_model(page, destination)
+    wait_loaded(page)
+    assert page.evaluate("""async () => {
+      const fill = await import('./js/app/asset-fill.js');
+      const owner = Symbol();
+      if (!await fill.loadMissingAssetParts({automatic:true, deferReveal:owner})) return false;
+      if (await fill.revealMissingAssetParts(Symbol())) return false;
+      return fill.revealMissingAssetParts(owner);
+    }""")
+    assert page.evaluate("""async key => {
+      const factory = await import('./js/mesh/mesh-factory.js');
+      const {viewerState} = await import('./js/app/state.js');
+      const identity = factory.getTexturePreviewIdentity(key);
+      window.finishOldFill();
+      const oldResult = await window.oldFill;
+      return !oldResult && !!identity && identity === factory.getTexturePreviewIdentity(key)
+        && viewerState.assetFill.textureKeys.has(key) && !!factory.getReadyTextureForPreview(key)
+        && (await factory.reloadTextures([key])).users > 0;
+    }""", key)
+    assert bridge_calls(page, "fillRemove") == [["fixture-01", "fill-01"]]

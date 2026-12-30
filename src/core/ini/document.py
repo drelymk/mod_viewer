@@ -7,7 +7,8 @@ preserve untouched text, BOM, mixed line endings, and final-newline state.
 import os
 import re
 import shutil
-from datetime import datetime
+import tempfile
+from datetime import datetime, timedelta
 
 BOM = "\ufeff"
 
@@ -454,26 +455,44 @@ class IniDocument:
         stamp = (when or datetime.now()).strftime("%Y-%m-%d %H-%M-%S")
         return f"{self.path}_{stamp}.BAK"
 
+    def _backup(self):
+        moment = datetime.now()
+        for offset in range(10000):
+            name = self.backup_path(moment + timedelta(seconds=offset))
+            try:
+                output = open(name, "xb")
+            except FileExistsError:
+                continue
+            try:
+                with output, open(self.path, "rb") as original:
+                    shutil.copyfileobj(original, output)
+                    output.flush()
+                    os.fsync(output.fileno())
+                shutil.copystat(self.path, name)
+            except BaseException:
+                os.unlink(name)
+                raise
+            return name
+        raise OSError("Could not create a unique INI backup name.")
+
     def save(self, backup=True):
         """Write atomically after backing up, using a same-directory temporary file.
 
         Return the backup path, or None when no backup was taken.
         """
-        made = None
-        if backup and os.path.exists(self.path):
-            made = self.backup_path()
-            shutil.copy2(self.path, made)
-
-        tmp = f"{self.path}.tmp"
+        made = self._backup() if backup and os.path.exists(self.path) else None
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.path) or ".", suffix=".tmp")
         try:
-            with open(tmp, "wb") as fh:
+            with os.fdopen(fd, "wb") as fh:
                 fh.write(self.to_bytes())
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp, self.path)
         except BaseException:
-            if os.path.exists(tmp):
-                os.remove(tmp)
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
             raise
         return made
 

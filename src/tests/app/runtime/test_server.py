@@ -66,7 +66,7 @@ def test_server_marks_disabled_mesh_edit_feature_as_hidden(tmp_path, monkeypatch
     assert "feature-edit-mesh-off" in body
 
 
-def test_zip_texture_publication_keeps_member_bytes_private(tmp_path):
+def test_zip_texture_publication_keeps_member_bytes_private(tmp_path, monkeypatch):
     archive_path = tmp_path / "mod.zip"
     with zipfile.ZipFile(archive_path, "w") as archive:
         archive.writestr("Mod/body.png", b"png-bytes")
@@ -96,7 +96,21 @@ def test_zip_texture_publication_keeps_member_bytes_private(tmp_path):
         assert entry.source_ref is member
         assert reads == []
 
-        assert server._texture_source_data(entry) == b"png-bytes"
-        assert reads == [member]
+        factory = zipfile.ZipFile
+        opened = []
+
+        def reader(*args):
+            opened.append(factory(*args))
+            return opened[-1]
+
+        monkeypatch.setattr(zipfile, "ZipFile", reader)
+        assert publication.commit(replace=False)
+        assert not opened
+        for _ in range(2):
+            assert server._texture_source_data(entry) == b"png-bytes"
+        assert reads == [member, member]
+        assert len(opened) == 1
     finally:
-        publication.discard()
+        publication.release()
+    assert opened[0].fp is None
+    archive_path.rename(tmp_path / "released.zip")

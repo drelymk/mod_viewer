@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from functools import cache
+import heapq
 import json
 import os
 import re
@@ -749,7 +750,42 @@ def _texture_declarations(resources, inventory):
     return result
 
 
-def _associate_textures(group, records, inventory, filename_matches,
+def _candidate_indexes(inventory, names, component_metadata):
+    """Index both directions for mod filenames and bucket Asset files in inventory order."""
+    directories = {}
+    filename_matches, named_files = {}, {}
+    for ordinal, (identity, candidate) in enumerate(inventory.items()):
+        if candidate["source"] == "mod":
+            matches = asset_textures.component_texture_matches(
+                candidate["file"], names, component_metadata=component_metadata)
+            filename_matches[identity] = matches
+            for group_id in matches:
+                named_files.setdefault(group_id, []).append(identity)
+        if candidate["source"] != "asset":
+            continue
+        parts = identity.replace("\\", "/").split("/", 2)
+        if len(parts) != 3 or parts[0] != "asset":
+            continue
+        parent = os.path.normcase(os.path.dirname(candidate["path"]))
+        directories.setdefault(parts[1], {}).setdefault(parent, []).append((ordinal, identity, candidate))
+    return filename_matches, named_files, directories
+
+
+def _directory_candidates(index, binding, component_metadata):
+    folders = index.get(asset_textures.asset_root_id(binding.root), {})
+    selected = {}
+    for directory in asset_textures.texture_asset_directories(binding):
+        key = os.path.normcase(directory)
+        if component_metadata:
+            selected[key] = folders.get(key, ())
+        else:
+            for parent, items in folders.items():
+                if os.path.commonpath((key, parent)) == key:
+                    selected[parent] = items
+    return heapq.merge(*selected.values())
+
+
+def _associate_textures(group, records, inventory, named_files, assets_by_root,
                         asset_names, texture_indexes):
     """Put discovery, slot, hash and filename evidence into one component pool."""
     candidates = {}
@@ -799,9 +835,8 @@ def _associate_textures(group, records, inventory, filename_matches,
         hashes.update(item.texture_hash for item in evidence)
         hashes.update(usage["texture_hash"]
                       for usages in slots.values() for usage in usages)
-    for identity, matches in filename_matches.items():
-        if id(group) in matches:
-            candidates.setdefault(identity, dict(inventory[identity]))
+    for identity in named_files:
+        candidates.setdefault(identity, dict(inventory[identity]))
     for index in texture_indexes:
         if not isinstance(index, TextureOverrideIndex):
             continue
@@ -814,20 +849,13 @@ def _associate_textures(group, records, inventory, filename_matches,
         if binding in associated_assets:
             continue
         associated_assets.add(binding)
-        directories = asset_textures.texture_asset_directories(binding)
         names = ({id(group): binding.component_ordinal} if component_metadata else
                  asset_names.get((binding.root, binding.asset), {}))
-        for identity, candidate in inventory.items():
-            if candidate["source"] != "asset":
-                continue
+        for _, identity, candidate in _directory_candidates(assets_by_root, binding, component_metadata):
             path = candidate["path"]
             relative = asset_paths.relative_asset_path(binding.root, path)
             if relative is None or identity != os.path.normcase(
                     asset_textures.asset_logical_key(binding.root, path)):
-                continue
-            if not any((os.path.normcase(os.path.dirname(path)) == os.path.normcase(directory)
-                        if component_metadata else os.path.commonpath((directory, path)) == directory)
-                       for directory in directories):
                 continue
             filename = os.path.basename(path)
             matches = asset_textures.component_texture_matches(
@@ -887,11 +915,7 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
     names = {id(group): asset_textures.component_texture_name(
         group, component_metadata=component_metadata)
              for group in groups}
-    filename_matches = {
-        identity: asset_textures.component_texture_matches(
-            candidate["file"], names, component_metadata=component_metadata)
-        for identity, candidate in inventory.items()
-        if candidate["source"] == "mod"}
+    filename_matches, named_files, assets_by_root = _candidate_indexes(inventory, names, component_metadata)
     asset_names = {}
     declarations_by_ini = {}
     for group, group_bindings in zip(groups, bindings):
@@ -946,7 +970,7 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
             slots = slots_by_binding.get(binding, {})
             records.append((draw, binding, evidence, slots))
         _associate_textures(
-            group, records, inventory, filename_matches, asset_names,
+            group, records, inventory, named_files.get(id(group), ()), assets_by_root, asset_names,
             [index, *texture_indexes])
         located = {}
         replays = {}

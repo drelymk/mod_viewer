@@ -508,19 +508,20 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false, ch
     return true;
   }
   void shouldAutoRestoreMissingAssetParts().then(async (enabled) => {
+    const revealOwner = Symbol();
     if (
       enabled &&
       viewerState.assetFill.epoch === assetFillEpoch &&
       samePath(viewerState.currentModPath, path) &&
       viewerState.assetFill.available
     ) {
-      await loadMissingAssetParts({ automatic: true, deferReveal: true });
+      await loadMissingAssetParts({ automatic: true, deferReveal: revealOwner });
     }
     // Restored parts appear with the first animated pose rather than in bind pose.
     try {
       await autoLoadWeightRig(source);
     } finally {
-      void revealMissingAssetParts();
+      void revealMissingAssetParts(revealOwner);
     }
   });
   return true;

@@ -9,6 +9,7 @@ import struct
 
 import numpy as np
 
+from app.assets.verified_files import file_sha256
 from core.geometry.migoto_format import MigotoBinaryLayout, MigotoElement, parse_fmt
 from core.geometry.migoto_dump import pack_indices
 from core.geometry.skinning import wwmi_component_domain
@@ -448,8 +449,7 @@ def _file_matches(path, fingerprint, cache, max_bytes):
     if key not in cache:
         if os.path.getsize(path) > max_bytes:
             return False
-        with open(path, "rb") as stream:
-            cache[key] = hashlib.file_digest(stream, "sha256").hexdigest() == fingerprint
+        cache[key] = file_sha256(path).hexdigest() == fingerprint
     return cache[key]
 
 

@@ -14,9 +14,11 @@ def _unexpected_error():
     return {"error": "Unexpected backend error. See the application log for details."}
 
 
+@edit_session.serialized()
 def list_inis(mod_dir):
+    dirty = edit_session.dirty_documents(mod_dir)
     return [{"value": name, "label": name,
-             "dirty": name in edit_session.dirty_documents(mod_dir)}
+             "dirty": name in dirty}
             for name in edit_session.list_documents(mod_dir)]
 
 

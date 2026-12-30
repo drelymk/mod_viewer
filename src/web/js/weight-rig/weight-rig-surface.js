@@ -441,27 +441,7 @@ function createSurfaceGraphAccumulator(
       const nodeB = nodeById.get(relationship.boneB);
       const supportA = Number(nodeA?.totalWeight) || 0;
       const supportB = Number(nodeB?.totalWeight) || 0;
-      const denominator = Math.min(supportA, supportB);
-      const jaccardDenominator = supportA + supportB - relationship.minOverlap;
-      const distance = centerDistance(nodeA?.weightedCenter, nodeB?.weightedCenter);
-      const normalizedDistance = distance !== null && Number.isFinite(radius) && radius > 0 ? distance / radius : null;
-      const distancePenalty = Number.isFinite(normalizedDistance) ? 1 / (1 + Math.max(0, normalizedDistance)) : 1;
-      return {
-        ...relationship,
-        jointCenter:
-          relationship.jointWeightTotal > 0
-            ? [
-                relationship.jointX / relationship.jointWeightTotal,
-                relationship.jointY / relationship.jointWeightTotal,
-                relationship.jointZ / relationship.jointWeightTotal,
-              ]
-            : null,
-        containment: denominator > 0 ? relationship.minOverlap / denominator : 0,
-        jaccard: jaccardDenominator > 0 ? relationship.minOverlap / jaccardDenominator : 0,
-        centerDistance: distance,
-        normalizedDistance,
-        treeEdgeScore: (denominator > 0 ? relationship.minOverlap / denominator : 0) * distancePenalty,
-      };
+      return scoreRelationship(relationship, nodeA, nodeB, supportA, supportB, radius);
     });
     return {
       nodes,
@@ -540,6 +520,30 @@ export async function buildSurfaceInfluenceGraphCooperative(
 
 export function pairKey(boneA, boneB) {
   return boneA < boneB ? `${boneA}:${boneB}` : `${boneB}:${boneA}`;
+}
+
+function scoreRelationship(relationship, nodeA, nodeB, supportA, supportB, radius) {
+  const denominator = Math.min(supportA, supportB);
+  const jaccardDenominator = supportA + supportB - relationship.minOverlap;
+  const distance = centerDistance(nodeA?.weightedCenter, nodeB?.weightedCenter);
+  const normalizedDistance = distance !== null && Number.isFinite(radius) && radius > 0 ? distance / radius : null;
+  const distancePenalty = Number.isFinite(normalizedDistance) ? 1 / (1 + Math.max(0, normalizedDistance)) : 1;
+  return {
+    ...relationship,
+    jointCenter:
+      relationship.jointWeightTotal > 0
+        ? [
+            relationship.jointX / relationship.jointWeightTotal,
+            relationship.jointY / relationship.jointWeightTotal,
+            relationship.jointZ / relationship.jointWeightTotal,
+          ]
+        : null,
+    containment: denominator > 0 ? relationship.minOverlap / denominator : 0,
+    jaccard: jaccardDenominator > 0 ? relationship.minOverlap / jaccardDenominator : 0,
+    centerDistance: distance,
+    normalizedDistance,
+    treeEdgeScore: (denominator > 0 ? relationship.minOverlap / denominator : 0) * distancePenalty,
+  };
 }
 
 export function centerDistance(centerA, centerB) {
@@ -685,28 +689,7 @@ export function aggregateInfluenceGraphs(graphs) {
     const nodeB = nodeById.get(relationship.boneB);
     const supportA = Number(nodeA?.totalWeight) || 0;
     const supportB = Number(nodeB?.totalWeight) || 0;
-    const denominator = Math.min(supportA, supportB);
-    const jaccardDenominator = supportA + supportB - relationship.minOverlap;
-    const distance = centerDistance(nodeA?.weightedCenter, nodeB?.weightedCenter);
-    const normalizedDistance = distance !== null && radius > 0 ? distance / radius : null;
-    const distancePenalty = Number.isFinite(normalizedDistance) ? 1 / (1 + Math.max(0, normalizedDistance)) : 1;
-    return {
-      ...relationship,
-      sharedMeasure: relationship.sharedMeasure,
-      jointCenter:
-        relationship.jointWeightTotal > 0
-          ? [
-              relationship.jointX / relationship.jointWeightTotal,
-              relationship.jointY / relationship.jointWeightTotal,
-              relationship.jointZ / relationship.jointWeightTotal,
-            ]
-          : null,
-      containment: denominator > 0 ? relationship.minOverlap / denominator : 0,
-      jaccard: jaccardDenominator > 0 ? relationship.minOverlap / jaccardDenominator : 0,
-      centerDistance: distance,
-      normalizedDistance,
-      treeEdgeScore: (denominator > 0 ? relationship.minOverlap / denominator : 0) * distancePenalty,
-    };
+    return scoreRelationship(relationship, nodeA, nodeB, supportA, supportB, radius);
   });
   return {
     nodes,

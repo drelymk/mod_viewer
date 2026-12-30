@@ -9,7 +9,7 @@ from functools import partial
 from core.geometry.semantics import deduplicate_draws
 from core.editing.present import SECTION_NAME as PRESENT_SECTION
 from core.ini.analysis import analyze_ini
-from core.ini.document import IniDocument
+from core.ini.document import IniDocument, load_ini_document
 from core.ini.snapshot import IniRecord, ModIniSnapshot
 from core.ini.draw_scan import gating_var_names
 from core.ini.menu import extract_controller_toggles
@@ -25,7 +25,7 @@ from core.ini.animations import (
 from core.games.formats import enabled_handlers, enabled_unformatted_blend
 from core.materials.game_profile import (
     GameDetection, collect_game_evidence, resolve_game_detection)
-from core.mod_source import DirectoryModSource
+from core.mod_source import DirectoryModSource, read_scope
 
 from app.mods import load_modules
 
@@ -300,26 +300,24 @@ def build_mod_ini_snapshot(ini_paths, folder_path, documents=None,
     if source is None and paths:
         source = getattr(paths[0], "source", None)
     records = []
-    for path in paths:
-        text = _mapped_value(overrides, path)
-        document = (IniDocument.from_string(text, path=path)
-                    if text is not None else _mapped_value(documents, path))
-        if document is None:
-            if require_documents:
-                raise ValueError(f"Missing authoritative INI document: {path}")
-            if source is not None and getattr(source, "virtual", False):
-                document = IniDocument.from_string(source.read_text(path), path=path)
-            else:
-                document = IniDocument.load(path)
-        sections = sections_from_document(document)
-        var_prefix, source_name = _ini_scope(
-            path, folder_path, len(paths) > 1, source=source)
-        records.append(IniRecord(
-            path=path, relative_path=_ini_rel(path, folder_path, source),
-            document=document, sections=sections,
-            namespace=extract_ini_namespace(document=document),
-            var_prefix=var_prefix, source_name=source_name,
-            canonical_vars=canonical_var_names(sections)))
+    with read_scope(source):
+        for path in paths:
+            text = _mapped_value(overrides, path)
+            document = (IniDocument.from_string(text, path=path)
+                        if text is not None else _mapped_value(documents, path))
+            if document is None:
+                if require_documents:
+                    raise ValueError(f"Missing authoritative INI document: {path}")
+                document = load_ini_document(path, source)
+            sections = sections_from_document(document)
+            var_prefix, source_name = _ini_scope(
+                path, folder_path, len(paths) > 1, source=source)
+            records.append(IniRecord(
+                path=path, relative_path=_ini_rel(path, folder_path, source),
+                document=document, sections=sections,
+                namespace=extract_ini_namespace(document=document),
+                var_prefix=var_prefix, source_name=source_name,
+                canonical_vars=canonical_var_names(sections)))
     return ModIniSnapshot(folder_path, source, tuple(records))
 
 

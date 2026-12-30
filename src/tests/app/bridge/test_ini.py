@@ -4,7 +4,9 @@ import glob
 import os
 import tempfile
 from contextlib import nullcontext
+from datetime import datetime
 
+import pytest
 
 from app.session import edit as edit_session
 from app.bridge import ini as ini_api
@@ -86,6 +88,7 @@ def exercise_nested_duplicate_names(folder=None):
             folder, "two/mod.ini", INI.replace("key = 1", "key = 8"))
         assert (changed.get("ok") and "key = 3" in ini_api.get_text(
             folder, "one/mod.ini").get("text", "")), ("editing one nested duplicate does not target the other")
+        assert [row["dirty"] for row in ini_api.list_inis(folder)] == [False, True]
         exported = edit_session.export(folder)
         assert (exported == {"saved": ["two/mod.ini"], "failed": []}), ("nested export reports and saves the relative INI identity")
         edit_session.discard(folder)
@@ -97,6 +100,18 @@ def test_ini_api_session(api_root):
 
 def test_ini_api_nested_duplicate_names(api_root):
     exercise_nested_duplicate_names(api_root)
+
+
+def test_failed_batch_load_preserves_selection_and_revision(api_root, tmp_path):
+    first, second, missing = (tmp_path / name for name in ("first.ini", "second.ini", "missing.ini"))
+    first.write_bytes(b"; first")
+    second.write_bytes(b"; second")
+    edit_session.load_documents(api_root, [str(first)])
+    token = edit_session.snapshot_token(api_root)
+    with pytest.raises(FileNotFoundError):
+        edit_session.load_documents(api_root, [str(second), str(missing)])
+    assert edit_session.document_paths(api_root) == [str(first)]
+    assert edit_session.snapshot_token(api_root) == token
 
 
 def test_failed_transaction_restores_dirty_and_new_section_state(api_root):
@@ -120,3 +135,49 @@ def test_failed_transaction_restores_dirty_and_new_section_state(api_root):
     assert edit_session.peek(api_root, path).to_string() == before_text
     assert edit_session.dirty_documents(api_root) == before_dirty
     assert edit_session.new_sections_for(api_root) == before_new
+
+
+def test_rapid_exports_keep_each_original_and_leave_existing_temp(api_root, tmp_path, monkeypatch):
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls):
+            return cls(2025, 1, 1)
+
+    monkeypatch.setattr("core.ini.document.datetime", FixedClock)
+    path = tmp_path / "a.ini"
+    occupied = tmp_path / "a.ini.tmp"
+    occupied.write_bytes(b"unrelated")
+    path.write_bytes(INI.encode())
+    edit_session.load_documents(api_root, [str(path)])
+    for key in ("2", "3"):
+        edit_session.update_text(api_root, path.name, INI.replace("key = 1", "key = " + key))
+        assert edit_session.export(api_root) == {"saved": [path.name], "failed": []}
+    assert [p.read_bytes() for p in sorted(tmp_path.glob("a.ini_*.BAK"))] == [
+        INI.encode(), INI.replace("key = 1", "key = 2").encode()]
+    assert occupied.read_bytes() == b"unrelated"
+
+
+def test_failed_ini_replace_keeps_only_failed_document_pending(api_root, tmp_path, monkeypatch):
+    first, second = tmp_path / "a.ini", tmp_path / "b.ini"
+    for path in (first, second):
+        path.write_bytes(INI.encode())
+    edit_session.load_documents(api_root, [str(first), str(second)])
+    edited = INI.replace("key = 1", "key = 2")
+    for path in (first, second):
+        edit_session.update_text(api_root, path.name, edited)
+    replace = os.replace
+
+    def fail_first(source, target):
+        if target == str(first):
+            raise OSError("injected failure")
+        replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail_first)
+        result = edit_session.export(api_root)
+    assert result["saved"] == ["b.ini"]
+    assert [entry["ini"] for entry in result["failed"]] == ["a.ini"]
+    assert first.read_bytes() == INI.encode() and second.read_bytes() == edited.encode()
+    assert not list(tmp_path.glob("*.tmp"))
+    assert edit_session.export(api_root) == {"saved": ["a.ini"], "failed": []}
+    assert first.read_bytes() == edited.encode()

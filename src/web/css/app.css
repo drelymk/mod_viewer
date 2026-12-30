@@ -1019,9 +1019,9 @@ body:has(#right-dock.ui-visible) #view-gizmo {
 .mesh-edit-badge {
   margin-left: auto;
   padding: 1px 5px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
   border-radius: 3px;
-  color: var(--text-secondary);
+  color: var(--text-muted);
   font-size: 10px;
   white-space: nowrap;
 }

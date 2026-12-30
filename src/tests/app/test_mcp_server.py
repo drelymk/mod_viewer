@@ -228,3 +228,29 @@ def test_mcp_malformed_registry_is_a_permission_error(tmp_path, monkeypatch):
 
     with pytest.raises(PermissionError, match="Could not read"):
         mcp_server._authorized_mod_folder(str(tmp_path))
+
+
+def test_companion_inspection_and_rejected_switch_preserve_pending_work(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod_folders, "load_registry", lambda: _entry(tmp_path))
+    first, second = tmp_path / "first", tmp_path / "second"
+    text = "[Constants]\nglobal $a = 0\n[KeyA]\nkey = A\ntype = cycle\n$a = 0,1\n"
+    for folder in (first, second):
+        folder.mkdir()
+        (folder / "mod.ini").write_text(text)
+    (second / "part.ini").write_text(text.replace("KeyA", "KeyB").replace("$a", "$b"))
+    a, b = map(str, (first, second))
+    try:
+        assert mcp_server.edit_mod_toggle(a, "mod.ini", "KeyA", {"key_combo": "C"})["ok"]
+        assert mcp_server.get_toggle_details(b, "mod.ini", "KeyA")["key"] == "A"
+        (second / "mod.ini").write_text("[KeyA]\ntype = hold\n")
+        assert "error" in mcp_server.get_toggle_details(b, "mod.ini", "KeyA")
+        assert "error" in mcp_server.delete_mod_toggle(b, "part.ini", "KeyB")
+        assert mcp_server.get_toggle_details(a, "mod.ini", "KeyA")["key"] == "C"
+        assert mcp_server.export_mod_changes(a)["saved"] == ["mod.ini"]
+        assert "key = C" in (first / "mod.ini").read_text()
+        (second / "mod.ini").write_text(text)
+        assert mcp_server.edit_mod_toggle(b, "mod.ini", "KeyA", {"key_combo": "D"})["ok"]
+        assert mcp_server.edit_mod_toggle(b, "part.ini", "KeyB", {"key_combo": "E"})["ok"]
+    finally:
+        for folder in (a, b):
+            mcp_server.discard_mod_changes(folder)

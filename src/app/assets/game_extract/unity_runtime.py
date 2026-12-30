@@ -4,10 +4,10 @@ ZZZ and Genshin run the same bundled reader; each game's runtime module supplies
 archive validation and the command flag that selects its game layout.
 """
 
-import hashlib
 import json
 from pathlib import Path
 
+from app.assets.verified_files import file_sha256
 from . import runtime
 from .bundle import runtime_directory
 
@@ -48,9 +48,8 @@ def ensure_runtime(cancel, bundle=None):
             file = (root / relative).resolve()
             if not file.is_relative_to(root.resolve()) or not file.is_file():
                 raise ValueError("Unsafe or missing extraction runtime file.")
-            with file.open("rb") as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-                    raise ValueError("Extraction runtime checksum verification failed.")
+            if file_sha256(file).hexdigest() != digest:
+                raise ValueError("Extraction runtime checksum verification failed.")
     except (OSError, TypeError, json.JSONDecodeError) as error:
         raise ValueError("The bundled game reader is unavailable. Build it with tools/build_zzz_extract.py or reinstall the viewer.") from error
     return root / "ModViewer.ZzzExtract.exe"

@@ -1512,3 +1512,21 @@ def test_extracted_wwmi_rows_start_with_the_captured_slot():
         "TextureSlot02", ".dds", "aaaaaaaa", "x.dds"]
     assert captured_row({**base, "role": "TextureSlot02Variant001"}, ".dds", "x.dds") == [
         "TextureSlot02Variant001", ".dds", "aaaaaaaa", "x.dds"]
+
+
+def test_directory_candidates_keep_inventory_order_and_root_scope(tmp_path, monkeypatch):
+    from app.assets import enrichment, textures
+
+    first, second = tmp_path / "first", tmp_path / "second"
+    inventory = {}
+    for root, relative in [(first, "a/0.dds"), (second, "a/1.dds"), (first, "b/2.dds"),
+                           (first, "a/sub/3.dds"), (first, "a/4.dds")]:
+        path = str(root / relative)
+        key = textures.asset_logical_key(str(root), path)
+        inventory[key] = dict(source="asset", path=path)
+    binding = SimpleNamespace(root=str(first))
+    monkeypatch.setattr(textures, "texture_asset_directories",
+                        lambda _: (str(first / "b"), str(first / "a")))
+    _, _, index = enrichment._candidate_indexes(inventory, {}, False)
+    assert [n for n, *_ in enrichment._directory_candidates(index, binding, True)] == [0, 2, 4]
+    assert [n for n, *_ in enrichment._directory_candidates(index, binding, False)] == [0, 2, 3, 4]

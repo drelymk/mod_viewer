@@ -26,7 +26,7 @@ jobs:
           python-version: '3.12'
       - uses: actions/setup-dotnet@v5
         with:
-          global-json-file: native/game-extract/global.json
+          global-json-file: native/zzz-extract/global.json
       - uses: msys2/setup-msys2@v2
         id: msys2
         with:

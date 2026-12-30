@@ -43,7 +43,6 @@ def registry(tmp_path, monkeypatch):
     indexes = {}
     monkeypatch.setattr(extraction_source.asset_folders, "load_registry", lambda: list(folders.values()))
     monkeypatch.setattr(extraction_source.asset_index, "load_index", lambda _type, root: indexes[root])
-    extraction_source._sources.clear()
     return register
 
 

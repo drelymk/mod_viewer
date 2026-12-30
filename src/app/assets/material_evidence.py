@@ -9,6 +9,7 @@ import os
 import re
 import struct
 
+from app.assets.verified_files import file_sha256
 from core.games.registry import asset_capability, asset_spec
 
 from . import opacity, paths
@@ -223,8 +224,7 @@ class Resolver:
             digest = None
             if path:
                 try:
-                    with open(path, "rb") as stream:
-                        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                    digest = file_sha256(path).hexdigest()
                 except OSError:
                     pass
             self.metadata[file_key] = digest

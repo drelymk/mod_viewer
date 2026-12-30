@@ -6,6 +6,10 @@ See `game-extract-*.md` for clip production.
 
 ## Catalog and clip format
 
+- The offline converter stages at most 1,024 clips with case-insensitively unique
+  filenames. Validate the catalog before publishing the manifest last. Preserve
+  unrelated files and retain recovery copies if restoring a replacement fails.
+
 - Optional Asset `Animation/manifest.json` is version 1; clips support v1 TQ and
   v2 TQS sidecars bound to the normalized skeleton fingerprint. Binary clips are
   bounded, checksummed, frame-major local float32 tracks in Asset coordinates.
