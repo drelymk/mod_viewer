@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import replace
+from functools import cache
 
 from .draw_arguments import immutable_draw_constants, resolve_drawindexed
 from .helper_draws import helper_draw_arguments, note_helper_assignment
@@ -21,6 +22,7 @@ from .dnf import (DNF_TRUE, _MAX_DNF_GROUPS, _clause_key, build_bool_alias_map, 
                   guard_fully_traceable, normalize_dnf, parse_branch_dnf)
 from .menu import extract_menu_var_names
 from .path_values import PathValues
+from .resource_aliases import RESOURCE_ASSIGNMENT, ResourceAliases, guard_overlap
 from .output_passes import output_pass
 from .simulation.shape_positions import APPLIER, ShapePositions
 from .simulation.textures import TextureTrace, texture_inputs
@@ -643,6 +645,12 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
     commands = {name: tuple(command for raw in lines
                             if (command := parse_command_line(raw)).text)
                 for name, lines in sections.items()}
+    alias_names = {match[1].casefold() for block in commands.values() for cmd in block
+                   if (match := RESOURCE_ASSIGNMENT.fullmatch(cmd.text))}
+    aliases_used = any(
+        (slot := re.match(r"ps-t\d+\s*=\s*(?:ref\s+)?(\S+)", cmd.text, re.I))
+        and slot[1].casefold() in alias_names
+        for block in commands.values() for cmd in block)
     has_applier = any(command.text.lower().replace("/", "\\").endswith(APPLIER)
                       for block in commands.values() for command in block
                       if command.text[:3].lower() == "run")
@@ -650,13 +658,15 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                  else build_bool_alias_map(sections))
     draw_constants = immutable_draw_constants(sections)
     filter_hashes, filters = _filter_indices(commands)
-    inputs = texture_inputs(commands, filters, tracked_vars, alias_map, var_prefix, qualified_vars)
     texture_override_index = _collect_texture_override_index(
         sections, toggle_vars, alias_map, var_prefix, qualified_vars)
     if resources is not None:
         texture_override_index = texture_override_index.with_resource_files(
             resources)
     resource_texture_hashes = texture_override_index.hashes_by_resource
+    inputs = texture_inputs(commands, filters, tracked_vars, alias_map, var_prefix, qualified_vars,
+                            resources=resources, resource_hashes=resource_texture_hashes,
+                            aliases_used=aliases_used)
     structural_slot_roles = _collect_structural_slot_role_hints(commands, parsed=True)
     seq_counter = [0]
     condition_cache = {}
@@ -727,10 +737,10 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
     def slot_snapshot(info):
         return _slot_snapshot(info, structural_slot_roles, scope_legacy_resource_roles, resource_texture_hashes, trace)
 
-    def record_texture_assignment(info, role, res, cond_stack, *, source):
+    def record_texture_assignment(info, role, res, cond_stack, *, source, condition=None):
         combined = stack_condition(cond_stack)
-        cond = normalize_dnf(
-            combined, toggle_vars, var_prefix, qualified_vars)
+        cond = (normalize_dnf(combined, toggle_vars, var_prefix, qualified_vars)
+                if condition is None else condition)
         if role == "diffuse":
             if not info["diffuse"]:
                 info["diffuse"] = res
@@ -920,25 +930,21 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             target = bindings[target]
         return None
 
-    def scan_commands(info, cond_stack, visiting, section_name, phase,
-                      execution_path, values):
+    @cache
+    def parsed_branch(expression):
+        return parse_branch_dnf(expression, alias_map)
+
+    @cache
+    def traceable(expression):
+        return guard_fully_traceable(expression, alias_map)
+
+    @cache
+    def phase_commands(section_name, phase):
+        selected = []
         draw_ordinal = 0
         run_ordinal = 0
-        local_guards = {}
-
-        def branch_condition(expression, *, sibling=False):
-            # A local boolean captures its inputs at assignment time. Reuse
-            # only inside that branch and until any input can change.
-            local = local_guards.get(expression.casefold())
-            if local:
-                scope, captured = local
-                stack = cond_stack[:-1] if sibling else cond_stack
-                if _branch_scope(stack)[:len(scope)] == scope:
-                    expression = captured
-            return parse_branch_dnf(expression, alias_map)
-
         for command in commands[section_name]:
-            raw, line = command.raw, command.text
+            line = command.text
             if not line:
                 continue
             # Ordinals describe authored commands, independent of execution
@@ -951,10 +957,30 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 run_ordinal += 1
             if not command.runs_in(phase):
                 continue
-            if info["src"] is None:
-                info["src"] = line_source(raw)
             low = line.lower()
             match_elif = re.match(r"(?:else\s+if|elif)\s+(.*)$", line, re.I)
+            selected.append((command, low, match_elif, current_draw, current_run))
+        return selected
+
+    def scan_commands(info, cond_stack, visiting, section_name, phase,
+                      execution_path, values):
+        local_guards = {}
+
+        def branch_condition(expression, *, sibling=False):
+            # A local boolean captures its inputs at assignment time. Reuse
+            # only inside that branch and until any input can change.
+            local = local_guards.get(expression.casefold())
+            if local:
+                scope, captured = local
+                stack = cond_stack[:-1] if sibling else cond_stack
+                if _branch_scope(stack)[:len(scope)] == scope:
+                    expression = captured
+            return parsed_branch(expression)
+
+        for command, low, match_elif, current_draw, current_run in phase_commands(section_name, phase):
+            raw, line = command.raw, command.text
+            if info["src"] is None:
+                info["src"] = line_source(raw)
             if trace and cond_stack and (match_elif or low in ("else", "endif")):
                 trace.add("close" if low == "endif" else "branch",
                           match_elif[1].strip() if match_elif else None)
@@ -964,8 +990,8 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     frame.pop("refs", None)
                     branch, proven = branch_condition(match_elif.group(1).strip(), sibling=True)
                     next_branch(frame, branch, proven)
-                    frame["traceable"] = frame["traceable"] and guard_fully_traceable(
-                        match_elif.group(1).strip(), alias_map)
+                    frame["traceable"] = frame["traceable"] and traceable(
+                        match_elif.group(1).strip())
                     frame["branches"].append(line)
                     frame["guard"] = match_elif.group(1)
                     frame["output_pass"] = output_pass(frame["guard"])
@@ -978,7 +1004,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 branch, proven = branch_condition(line[3:].strip())
                 seq_counter[0] += 1
                 frame = {**open_branch(branch, proven), "seq": seq_counter[0],
-                         "traceable": guard_fully_traceable(line[3:].strip(), alias_map),
+                         "traceable": traceable(line[3:].strip()),
                          "branches": [line], "guard": line[3:],
                          "output_pass": output_pass(line[3:]),
                          "ib_rebound": "_cur_ib" in info}
@@ -1034,6 +1060,24 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 trace.add("assign", line)
             elif trace and low.startswith("resource"):
                 trace.save_reference(line)
+            alias_write = RESOURCE_ASSIGNMENT.fullmatch(line) if aliases_used else None
+            if alias_write:
+                guard = normalize_dnf(stack_condition(cond_stack), toggle_vars,
+                                      var_prefix, qualified_vars)
+                source = alias_write[2]
+                resolved = info["_resource_aliases"].assign(
+                    alias_write[1], source, guard, unless_null=bool(alias_write[3]))
+                if resolved:
+                    role = _semantic_texture_role(alias_write[1])
+                    if role:
+                        allowed = info["_resource_aliases"].unbound(alias_write[1], guard)
+                        if allowed is not None:
+                            for value, path in resolved:
+                                overlap = guard_overlap(allowed, path)
+                                if overlap is not None:
+                                    record_texture_assignment(
+                                        info, role, value, cond_stack, source="semantic",
+                                        condition=overlap)
             ref = low.startswith("commandlist") and _COMMAND_LIST_REF.fullmatch(line)
             if ref:
                 slot = section_lookup.get(ref[1].lower())
@@ -1075,41 +1119,72 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                 conditions = normalize_dnf(
                     combined, tracked_vars, var_prefix, qualified_vars)
                 history = info["_slot_texture_history"].setdefault(slot, [])
+                unless_null = "unless_null" in low.split()
+                if aliases_used:
+                    guard = normalize_dnf(combined, toggle_vars, var_prefix, qualified_vars)
+                    aliases = info["_resource_aliases"]
+                    role = _semantic_texture_role(resource)
+                    for value, path in aliases.read(resource, guard):
+                        if unless_null and value.casefold() == "null":
+                            continue
+                        if role:
+                            aliases.mark_slot(slot, role, path)
+                            aliases.mark_bound(resource, path)
+                            if value == resource:
+                                continue
+                            record_texture_assignment(
+                                info, role, value, cond_stack, source="semantic", condition=path)
+                            continue
+                        evidence = (_legacy_texture_evidence(value, sections, section_lookup)
+                                    if value.casefold() != resource.casefold() else None)
+                        if evidence:
+                            record_texture_assignment(
+                                info, evidence[0], value, cond_stack,
+                                source="legacy_slot", condition=path)
+                        elif prior := aliases.role_at_slot(slot, path):
+                            prior_role, prior_guard = prior
+                            record_texture_assignment(
+                                info, prior_role, value, cond_stack, source="semantic",
+                                condition=prior_guard)
                 if slot == EFFECTS_MASK_SLOT:
                     # A new mask binding must meet its own consumer call; earlier calls
                     # survive only on the paths this write does not run on.
                     info["_mask_calls"][:] = calls_after_write(
                         info["_mask_calls"], path_conditions(combined))
                     info["_mask_write"] = (phase, _branch_scope(cond_stack))
-                offset = trace.add("write", "unless_null" in low.split()) if trace else None
-                if (not conditions and not cond_stack and resource.lower() != "null"
+                if trace and resource.casefold() in alias_names:
+                    trace.enabled = True
+                offset = trace.add("write", unless_null) if trace else None
+                null = resource.lower() == "null"
+                # Null writes need only the distinct hints in this slot's live history.
+                roles = slot_roles.setdefault(slot, set())
+                if (not conditions and not cond_stack and not null
                         and not (trace and trace.enabled)):
                     history.clear()
+                    roles.clear()
                 info["_slot_order"] += 1
-                history.append({"resource": None if resource.lower() == "null" else resource,
+                history.append({"resource": None if null else resource,
                                 "order": info["_slot_order"],
                                 "conditions": conditions, "offset": offset})
-                if resource.lower() != "null":
+                structural_role = structural_slot_roles.get(slot)
+                role = structural_role or scope_legacy_resource_roles.get(
+                    "" if null else resource.casefold())
+                if role:
+                    roles.add(role)
+                if not null:
                     # Manual candidates retain every authored branch, independent
                     # of the effective slot snapshot and semantic role bindings.
                     info["referenced_textures"].setdefault(
                         resource.casefold(), resource)
-                    structural_role = structural_slot_roles.get(slot)
-                    legacy_role = scope_legacy_resource_roles.get(
-                        resource.casefold())
-                    role = structural_role or legacy_role
                     if role and _semantic_texture_role(resource) is None:
                         record_texture_assignment(
                             info, role, resource, cond_stack,
                             source=("slot" if structural_role
                                     else "legacy_slot"))
-                else:
-                    roles = {item.role_hint for item in slot_snapshot(info)
-                             if item.slot == slot and item.role_hint}
-                    if len(roles) == 1:
-                        record_texture_assignment(
-                            info, next(iter(roles)), "null", cond_stack,
-                            source="slot" if structural_slot_roles.get(slot) else "legacy_slot")
+                elif len(roles) == 1:
+                    record_texture_assignment(
+                        info, next(iter(roles)), "null", cond_stack,
+                        source="slot" if structural_role else "legacy_slot")
             target = _filter_slot_target(line, sections, section_lookup)
             if target:
                 name, resource, selector, role = target
@@ -1226,7 +1301,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
                     automatic, raw, cond_stack, phase,
                     DrawOccurrence(section_name, current_draw, execution_path))
             semantic = semantic_texture_assignment_re().match(line)
-            if semantic:
+            if semantic and not alias_write:
                 role = _semantic_texture_role(semantic.group(1))
                 if role:
                     record_texture_assignment(
@@ -1310,6 +1385,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             continue
         scope_legacy_resource_roles = _collect_legacy_scope_roles(
             sections, name, section_lookup)
+        slot_roles = {}
         info = {
             "vb0": None, "vb1": None, "vb2": None, "ib": None,
             "draws": [], "diffuse": None, "diffuse_pool": [], "src": None,
@@ -1319,6 +1395,7 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
             "_mask_write": None,
             "_diffuse_chain_key": None, "_diffuse_history": [],
             "_aux_maps": {}, "_texture_provenance": {},
+            "_resource_aliases": ResourceAliases() if aliases_used else None,
             "_cur_vertex_resources": {},
             "_slot_texture_history": {},
             "_slot_order": 0,

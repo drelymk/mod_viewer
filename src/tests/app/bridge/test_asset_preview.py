@@ -83,7 +83,7 @@ def fill(api_root, tmp_path, monkeypatch):
         def to_dict(self):
             return {"status": self.status, "coverage": {}}
 
-    def plan(context):
+    def plan(context, *, component_overrides):
         plans.append([doc.to_string() for doc in context.docs.values()])
         return Plan()
 
@@ -109,7 +109,8 @@ def fill(api_root, tmp_path, monkeypatch):
     monkeypatch.setattr(
         "app.bridge.asset_preview.analyze_mod_inis",
         lambda _ini: SimpleNamespace(
-            texture_override_indexes=[], component_texture_bindings=[]))
+            texture_override_indexes=[], component_texture_bindings=[], component_overrides=(),
+            draw_diagnostics=[]))
 
     monkeypatch.setattr("app.bridge.asset_preview.server.release_geometry",
                         lambda url: events.append(("geometry", url)))

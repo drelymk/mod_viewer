@@ -10,6 +10,27 @@ from tests.support.wwmi_skeleton import VERTEX_RESOURCES, stock_merged_skeleton_
 from tests.support.wwmi_skeleton import hybrid_merged_skeleton_ini, modern_merged_skeleton_ini
 
 
+@pytest.mark.parametrize("check, accepted", [
+    ("pre CheckTextureOverride = ps-t0", True),
+    ("POST CheckTextureOverride=ps-t[0:8]", True),
+    ("CheckTextureOverride = vs-cb[3:4]", True),
+    ("pre CheckTextureOverride = vs-cb[4]", True),
+    ("pre CheckTextureOverride = vs-cb[2:4]", False),
+    ("post CheckTextureOverride = ps-t[8:0]", False),
+    ("pre CheckTextureOverride = ps-t[0:128]", False),
+    ("pre CheckTextureOverride = ps-t[$slot]", False),
+    ("pre CheckTextureOverride = vb0", False),
+    ("pre CheckTextureOverride = ps-t0\npost vb0 = ResourceOther", False),
+])
+def test_merged_check_helper_targets(check, accepted):
+    text = stock_merged_skeleton_ini()
+    expected = merged_skeleton_layouts(parse_sections("source.ini", text=text))
+    assert expected
+    changed = text.replace("CheckTextureOverride = ps-t0", check)
+    assert merged_skeleton_layouts(parse_sections("source.ini", text=changed)) == (
+        expected if accepted else {})
+
+
 def test_stock_layout_follows_direct_draws_and_survives_weight_changes(tmp_path):
     import struct
 

@@ -4,6 +4,7 @@ import pytest
 
 from app.assets import composition as asset_composition
 from app.assets import index as asset_index
+from app.mods.analysis import analyze_mod_inis
 from core.geometry.component_coverage import collect_component_overrides
 from core.ini.document import IniDocument
 from tests.support_snapshot import snapshot_context
@@ -133,6 +134,30 @@ def test_collect_component_overrides_follows_nested_command_lists():
     assert result[0].geometry_hash == "aaaaaaaa"
     assert result[0].first_index == 300
     assert result[0].asset_identity_evidence is True
+
+
+def test_fill_reuses_analysis_coverage_without_scanning_again(tmp_path, monkeypatch):
+    context = _context(tmp_path, {
+        "mod.ini": _zzmi("bbbbbbbb") + (
+            "[TextureOverrideSurface]\n"
+            "hash = aaaaaaaa\n"
+            "match_first_index = 12\n"
+            "handling = skip\n"),
+    })
+    record = context.ini.records[0]
+    expected = collect_component_overrides(record.sections, record.path)
+
+    def unexpected_scan(*_args, **_kwargs):
+        pytest.fail("Coverage should use the existing analysis scan")
+
+    monkeypatch.setattr("core.geometry.component_coverage._scan_sections_for_draws",
+                        unexpected_scan)
+    parsed = analyze_mod_inis(context.ini)
+    assert parsed.component_overrides == expected
+    monkeypatch.setattr(asset_composition, "collect_component_overrides", unexpected_scan)
+    plan = asset_composition.plan_missing_asset_parts(
+        context, component_overrides=parsed.component_overrides)
+    assert plan.evidence == expected
 
 
 def test_texture_only_geometry_replacement_and_skip_coverage_lifecycle(

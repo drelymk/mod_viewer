@@ -35,6 +35,9 @@
   families, discard the provisional ranges before rebuilding; keep earlier blob data.
 - Diagnostics are lazy, read-only, detached reports cached by edit-session
   identity, revision and metadata epoch. Drop late results even after same-path reopen.
+  Reuse draw findings from the matching load analysis when available. Automatic
+  health refresh waits for fill, rig branches, the first pose and reveal to settle.
+  An explicit diagnostics request may still run immediately.
   Diagnostics discovery must never replace another mod's staged session.
 
 ## Config and viewer preferences

@@ -52,7 +52,7 @@ def _resolve_vertex_streams(draw, group, *, mod_dir, default_streams, buffers,
             or texcoord_stride != default_streams.texcoord_stride):
         streams = buffers.vertex_streams(
             draw_pos_path, position_stride, draw_tc_path, texcoord_stride,
-            packed_half_uvs=default_streams.packed_half_uvs)
+            packed_half_uvs=default_streams.packed_half_uvs, uv_layouts=default_streams.uv_layouts)
     else:
         streams = default_streams
     return streams, draw_pos_path, draw_tc_path

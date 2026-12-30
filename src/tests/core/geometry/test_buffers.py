@@ -267,3 +267,35 @@ def test_stride_48_texcoords_read_uvs_after_the_leading_vec4(tmp_path):
 def test_stride_48_without_credible_uvs_uses_generic_detection():
     flat = _shape_key_texcoords([(.5, .5)] * 289)
     assert buffers._detect_uv_best(None, 48, data=flat) != (16, "<ff")
+
+
+def test_zzmi_profile_selects_half_uvs_after_other_vertex_data(tmp_path):
+    from core.geometry.conventions import geometry_convention_for
+    from core.geometry.mesh_builder import build_mesh_result
+
+    pairs = [(.55, .1), (.75, .4), (.95, .8)]
+    data = bytearray()
+    for index, pair in enumerate(pairs):
+        record = bytearray(36)
+        struct.pack_into("<ff", record, 4, .50196, index * .3)
+        struct.pack_into("<ee", record, 16, *pair)
+        data.extend(record)
+    convention = geometry_convention_for("zzz")
+    assert convention.uv_layouts == ((36, 16, "<ee"),)
+    assert not geometry_convention_for("wuwa").uv_layouts
+    assert buffers._detect_uv_best(None, 36, data=data) != (16, "<ee")
+    assert buffers._detect_uv_best(None, 36, data=data, uv_layouts=convention.uv_layouts) == (16, "<ee")
+    for filename, payload in triangle_geometry().items():
+        (tmp_path / filename).write_bytes(payload)
+    (tmp_path / "t.buf").write_bytes(data)
+    built = build_mesh_result([{
+        "name": "Component01", "position_file": "p.buf", "position_stride": 12,
+        "texcoord_file": "t.buf", "texcoord_stride": 36,
+        "ib_file": "i.buf", "index_size": 4,
+        "draws": [{"label": "Component01-1", "count": 3, "start": 0, "base": 0}],
+    }], str(tmp_path), game_profile="zzz")
+    uv = built.meshes["Component01-1"]["uv"]
+    expected = [value for pair in pairs for value in
+                (struct.unpack("<e", struct.pack("<e", pair[0]))[0],
+                 1 - struct.unpack("<e", struct.pack("<e", pair[1]))[0])]
+    assert struct.unpack_from("<6f", built.geometry.data, uv["offset"]) == pytest.approx(expected)

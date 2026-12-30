@@ -103,7 +103,8 @@
 
 - Archive masked sections publish `alpha_cutoff` separately from soft coverage. Test diffuse alpha
   in the depth-writing pass, keep holes out of the global hull, and drop the cutoff for a constant
-  mod blend. Missing textures and UVs stay solid.
+  mod blend. Missing textures and UVs stay solid. NTE hair with proven dissolve-mask
+  ancestry previews solid without a diffuse cutoff (game-extract-nte.md).
 - A proven primary GIMI normal map uses its bounded `_BumpScale` on both axes while retaining the
   Y sign. Include strength in material sharing and reset it on a binding change.
 - WuWa fixed curves use a single sRGB row from the selected uniform band of a 512Ã—25 BGRA ramp.

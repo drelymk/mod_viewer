@@ -53,6 +53,9 @@ class ModLoadContext:
     # rules its analysis produced, so Asset Fill need not analyse again.
     snapshot_token: tuple | None = None
     texture_rules: tuple | None = None
+    component_overrides: tuple | None = None
+    coverage_epoch: int | None = None
+    draw_diagnostics: list | None = None
     material_proofs: dict = field(default_factory=dict)
 
     def __post_init__(self):
@@ -250,6 +253,8 @@ def _load_snapshot(context, pending_new_sections, geometry, texture_source, menu
     try:
         parsed = analyze_mod_inis(context.ini)
         context.texture_rules = texture_rules(parsed)
+        context.component_overrides = parsed.component_overrides
+        context.draw_diagnostics = parsed.draw_diagnostics
         if not parsed.groups:
             if has_removed_inis:
                 return _structured_payload(

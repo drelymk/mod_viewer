@@ -365,6 +365,13 @@ class ModViewerAPI:
 
     # -- Asset preview and fill --------------------------------------------
 
+    def clear_model_preview(self):
+        """Release the displayed preview without discarding staged documents."""
+        self._asset_preview.clear_preview()
+        self._asset_preview.clear_fill()
+        self._package_mods.clear_loaded_model()
+        self._mod_preview.clear_loaded_model()
+
     def load_asset(self, folder_path):
         self._mod_preview.clear_loaded_model()
         self._package_mods.clear_loaded_model()

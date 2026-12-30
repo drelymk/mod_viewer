@@ -563,6 +563,13 @@ def _resolve_component_buffers(section_info, resources, resource_copy_sources,
                 if candidate_file and (not missing_file
                                        or file_available(candidate_file)):
                     resolved = dict(candidate_info)
+                    if not filename:
+                        # Decode the file using the destination's vertex view,
+                        # rather than the source's compute-view stride/format.
+                        if ("stride" in resource_info
+                                and resolved.get("stride") != resource_info["stride"]):
+                            resolved.pop("format", None)
+                        resolved.update(resource_info)
                     break
         if resolved.get("filename"):
             for descriptor_source in descriptor_sources.get(cache_key.lower(), ()):

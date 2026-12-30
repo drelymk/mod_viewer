@@ -1,5 +1,7 @@
 """Role recovery from explicit and legacy texture slot mappings."""
 
+import json
+
 import pytest
 
 from core.ini.parser import (build_draw_groups, extract_resources, merge_sections,
@@ -242,6 +244,43 @@ endif""",
     assert [[item["file"] for item in draw.texture_rules("diffuse")
              if visible(item["conditions"], {"style": value})]
             for value in ("0", "1")] == [["explicit.dds"], list(resources.values())]
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_explicit_texture_survives_asset_replay(tmp_path, monkeypatch, shared):
+    from app.assets import enrichment
+    from app.assets.resolver import AssetComponentBinding
+
+    draw = _draw(
+        tmp_path,
+        r"""run = SnapshotInitialTextures
+if $style == 0
+ps-t0 = ResourceComponent01Diffuse.0
+ps-t0 = ResourceComponent01Diffuse.1
+else
+Resource\RabbitFX\Diffuse = ref ResourceExplicit
+run = CommandList\RabbitFX\SetTextures
+""" + ("endif" if shared else "drawindexed = 3, 0, 0\nendif"),
+        {"ResourceComponent01Diffuse.0": "first.dds",
+         "ResourceComponent01Diffuse.1": "second.dds", "ResourceExplicit": "explicit.dds"},
+        prefix="[KeyStyle]\ntype = cycle\n$style = 0,1\n",
+    )
+    usage = {"Component 0": {"ps-t0": ["aaaaaaaa-vs=11111111-ps=22222222"]}}
+    (tmp_path / "TextureUsage.json").write_text(json.dumps(usage), encoding="utf-8")
+    binding = AssetComponentBinding(status="exact", component_status="exact", range_status="exact",
+                                    asset_type="WWMI", root=str(tmp_path), asset="Asset", component_ordinal=0,
+                                    detail_metadata="TextureUsage.json")
+    monkeypatch.setattr(enrichment, "_hash_evidence", lambda b, cache: [
+        enrichment.TextureSemanticEvidence("diffuse", "aaaaaaaa", slot=0)])
+    assert any(item.replay and item.role_hint == "diffuse" for item in draw.slot_textures)
+    enrichment.apply([{"draws": [draw]}], [[binding]], inventory={})
+    if shared:
+        assert [[rule["file"] for rule in draw.texture_rules("diffuse")
+                 if visible(rule["conditions"], {"style": value})][-1]
+                for value in ("0", "1")] == ["second.dds", "explicit.dds"]
+    else:
+        assert draw.texture_default("diffuse") == "explicit.dds"
+    assert draw.texture_provenance["diffuse"] == "mod_semantic"
 
 
 def test_proven_slotfix_assignment_keeps_conditional_variants(tmp_path):

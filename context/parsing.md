@@ -25,11 +25,11 @@
 
 ## Draw discovery and resource copies
 
-- Draw discovery selects generic `pre`/`post` phases before handling bindings or
-  draws. Plain CommandList calls follow the caller's phase; explicit phase calls
-  and CustomShader calls run both phases. Keep authored draw/call ordinals.
-  Resolve complete trimmed `run` targets (internal spaces and Unicode included);
-  never fall back to a shorter first-token section.
+- Without TextureOverrides, skip draw scanning but keep control analysis.
+  Select pre/post phases before bindings or draws. Plain CommandList calls
+  follow the caller's phase. Explicit phase and CustomShader calls run both.
+  Keep authored draw/call ordinals. Resolve full trimmed `run` targets including
+  internal spaces and Unicode. Never fall back to a first-token section.
   Local command-list references redirect subsequent calls within their branch,
   including nested calls. Respect resets, call order and recursion.
 - Follow explicit `Resource = copy ...` and compute UAV copy/ref chains for
@@ -230,13 +230,13 @@
 - Ordered, conditional slot writes are kept separately from material roles. Only
   semantic or unambiguous component hash evidence promotes them to role rules; an
   ambiguous numeric slot stays a manual choice. For exact Asset draws, replay
-  runtime-guarded slot histories at their draw boundaries with the simulator's
-  expressions and path-local branch joins. Resolve shader and texture filter
-  indices per INI, fold GPU guards before deriving toggle DNFs, and preserve
-  prior bindings for missing unless_null writes and snapshot restores.
-  Resume replay only within the same exact Asset, trace, captured inputs and
-  ordered writes at matching offsets. Slot equality ignores replay offsets.
-  Unresolved shader routes stay manual. Outside replay the exception is the
+  guarded writes at draws. Join all live write offsets, including saved slots,
+  outside numeric limits. Resolve filters per INI and fold known guards before
+  deriving toggle DNFs. Assume the first reachable arm of any unresolved guard
+  is true; traceable controls stay symbolic. Preserve prior bindings for missing
+  unless_null writes and snapshot restores. Resume only for identical inputs,
+  slots and unchanged write prefixes. Slot equality
+  ignores replay offsets. Outside replay the exception is the
   metadata-proven diffuse slot with several unconditional files (untracked runtime
   routes): keep the route naming the labelled hash, else the first, never the Asset
   fallback. Exported slot declarations need

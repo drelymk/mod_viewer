@@ -183,7 +183,8 @@ def build_mesh_result(groups, mod_dir, max_draws=0, geometry=None,
             continue
 
         default_streams = buffers.vertex_streams(
-            pos_path, pos_stride, tc_path, tc_stride, packed_half_uvs=geometry_convention.packed_half_uvs)
+            pos_path, pos_stride, tc_path, tc_stride, packed_half_uvs=geometry_convention.packed_half_uvs,
+            uv_layouts=geometry_convention.uv_layouts)
         # Preserve the original eager group-IB load and its build-scoped cache.
         buffers.raw(ib_path)
         group_entries = []

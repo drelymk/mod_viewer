@@ -124,6 +124,8 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   never the gating; literal flag writes to plain variables are ignored in the binder
   and cleanup lists. A component may split its draws into consecutive guarded
   blocks (only pixel state between), each verified alone with the same proxy triple.
+  Check-only helpers may use explicit pre/post CheckTextureOverride on literal
+  ps-t0..127 or vs-cb3/4, including bracketed slots and inclusive in-domain ranges.
   Layouts may exceed 256 bones (each component at most 256, total at most 1024);
   out-of-range writes drop. Verified shared R8 streams keep raw palette IDs without
   adding `vg_offset` (which stays provenance); namespace/domain keys separate them
@@ -167,7 +169,11 @@ Clip playback is in [animation-playback.md](animation-playback.md).
   same-INI file-backed vb2 binding whose captured position/Blend hashes all name one
   captured stream. Any raw-ID Blend layout
   qualifies (32-byte, packed 8/16-byte, rigid 4-byte); only 32-byte is inferred from
-  Position files. A stream's mapping is the union of all its captured components
+  Position files. For raw 32-byte ZZMI mods on their own verified component,
+  check stream order against matched rest vertices. Require unambiguous weight
+  votes, a bijection and improved held-out whole rows. Only close missing links
+  with unique nearby influence centers. Preserve explicit fingerprints, merged
+  layouts and authored weights. A stream's mapping is the union of all its captured components
   (conflicting joints reject), applying even when another override draws it (that one
   gets no morph binding). Use canonical binding history; names and statement order
   are not evidence. Reject conflicting Blend writers/aliases, custom matrix/vertex programs

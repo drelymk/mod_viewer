@@ -488,11 +488,6 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false, ch
     showPackageMod(data, (selected) => {
       void runModTransition(() => loadModAt(path, disabledIni, handlers, false, selected));
     });
-  } else {
-    // Diagnostics are independent of geometry rendering. Start them after the
-    // mod is visible so the toolbar badge is populated without requiring a
-    // click on the Diagnostics button.
-    void refreshHealthReport();
   }
   finishLoadBenchmark({
     success: true,
@@ -507,23 +502,34 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false, ch
     void displayPackageUpdates(data.metadata.package_mod, source, autoLoadWeightRig);
     return true;
   }
-  void shouldAutoRestoreMissingAssetParts().then(async (enabled) => {
+  void (async () => {
     const revealOwner = Symbol();
-    if (
-      enabled &&
-      viewerState.assetFill.epoch === assetFillEpoch &&
-      samePath(viewerState.currentModPath, path) &&
-      viewerState.assetFill.available
-    ) {
-      await loadMissingAssetParts({ automatic: true, deferReveal: revealOwner });
-    }
-    // Restored parts appear with the first animated pose rather than in bind pose.
     try {
-      await autoLoadWeightRig(source);
+      const enabled = await shouldAutoRestoreMissingAssetParts();
+      if (
+        enabled &&
+        viewerState.assetFill.epoch === assetFillEpoch &&
+        samePath(viewerState.currentModPath, path) &&
+        viewerState.assetFill.available
+      ) {
+        await loadMissingAssetParts({ automatic: true, deferReveal: revealOwner });
+      }
+      // Reveal as soon as the first pose is ready, while other rig branches finish.
+      let pending;
+      try {
+        pending = await autoLoadWeightRig(source);
+      } finally {
+        await revealMissingAssetParts(revealOwner);
+      }
+      await pending?.settled;
+    } catch (error) {
+      console.error('Automatic post-load preparation failed:', error);
     } finally {
-      void revealMissingAssetParts(revealOwner);
+      // Health checks can be CPU intensive. Keep them behind the current
+      // model's automatic preparation so they do not delay fill or playback.
+      if (!packageMod && viewerState.currentSource === source) void refreshHealthReport();
     }
-  });
+  })();
   return true;
 }
 
@@ -568,6 +574,7 @@ async function loadAssetAt(path, entry = {}, handlers = {}) {
 // Resolves once the default clip has posed the model (or none will play); Rig and
 // Physics keep loading after that.
 async function autoLoadWeightRig(source) {
+  let settled = Promise.resolve();
   try {
     const isCurrent = () => viewerState.currentSource === source;
     const auto = await getAutoLoadSections();
@@ -581,13 +588,13 @@ async function autoLoadWeightRig(source) {
     // for the Rig or Physics; the requests share the weight decode.
     const others = names.filter((name) => name !== 'animation');
     if (others.length) {
-      feature
+      settled = feature
         .expandWeightRigSections(others)
         .catch((error) => console.error('Automatic Weight/Rig loading failed:', error));
     }
     if (auto.animation) {
       const { stale } = await feature.expandWeightRigSections(['animation']);
-      if (!isCurrent() || stale) return;
+      if (!isCurrent() || stale) return { settled };
       // A manual early open can have cached an empty Animation branch before the catalog arrived.
       const animation = feature.getRigAnimationState();
       if (animation.clips?.length && !animation.selected && !feature.hasManualPose()) {
@@ -597,6 +604,7 @@ async function autoLoadWeightRig(source) {
   } catch (error) {
     console.error('Automatic Weight/Rig loading failed:', error);
   }
+  return { settled };
 }
 
 async function performModSwitch(path, handlers = {}, importing = false) {
@@ -638,6 +646,7 @@ export async function clearCurrentSource() {
   return await runModTransition(async () => {
     try {
       if (!(await confirmLeaveCurrentModIfDirty('confirm.unsavedClear'))) return false;
+      await window.pywebview.api.clear_model_preview();
       viewerState.currentModPath = null;
       viewerState.currentSource = null;
       viewerState.displayedModPath = null;

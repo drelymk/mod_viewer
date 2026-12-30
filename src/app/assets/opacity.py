@@ -213,15 +213,22 @@ def _resolve_archive_masks(value, result):
     from .material_evidence import material_id
 
     materials, components = value.get("materials"), value.get("components")
-    if ("coverage_resolved" in value or not isinstance(materials, dict) or not isinstance(components, list)
+    if (not isinstance(materials, dict) or not isinstance(components, list)
             or len(components) > MAX_ENTRIES or not isinstance(value.get("game"), str)):
         return
     try:
-        spec = extraction_profile(value["game"]).asset.unreal_archive
+        asset = extraction_profile(value["game"]).asset
     except LookupError:
         return
-    rule = spec.scalar_mask if spec else None
-    if not rule or not rule.legacy_textures:
+    rule = asset.unreal_archive.scalar_mask if asset.unreal_archive else None
+    if asset.solid_mask_master:
+        # NTE exports already marked coverage_resolved can still carry the old diffuse cutoff.
+        from .game_extract.materials import MaterialReader
+        matches = MaterialReader.snapshot_mask(value.get("unreal"), asset.solid_mask_master)
+    elif rule and rule.legacy_textures and "coverage_resolved" not in value:
+        def matches(native):
+            return rule.matches_instance(native) and rule.solid(native["floats"])
+    else:
         return
     bindings = {}
     for row in components:
@@ -232,11 +239,14 @@ def _resolve_archive_masks(value, result):
         key = row["object"], row["first_index"], row["index_count"]
         bindings[key] = row.get("material") if key not in bindings else None
     solid = set()
-    for digest, native in materials.items():
-        if not isinstance(native, dict) or native.get("blend") != "BLEND_Masked" or not rule.matches_instance(native):
+    candidates = {digest for key, digest in bindings.items() if isinstance(digest, str)
+                  and key in result and result[key].alpha_cutoff is not None}
+    for digest in candidates:
+        native = materials.get(digest)
+        if not isinstance(native, dict) or native.get("blend") != "BLEND_Masked":
             continue
         try:
-            if material_id(native) == digest and rule.solid(native["floats"]):
+            if material_id(native) == digest and matches(native):
                 solid.add(digest)
         except (ValueError, RecursionError):
             continue

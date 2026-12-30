@@ -27,6 +27,7 @@
         "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Lit_awaken"
       ]
     },
+    "solid_mask_master": "Client/Content/CoreMaterials/Character/ToonMaterial/Master/MM_CharacterToonHair_Lit",
     "extraction_materials": {
       "opacity_scalar": "Opacity",
       "diffuse_parameter": "BaseColor",

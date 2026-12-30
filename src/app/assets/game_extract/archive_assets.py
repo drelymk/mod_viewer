@@ -207,7 +207,9 @@ class AssetState:
         self.spec = spec
         self.normal_parameter = spec.normal_parameter if spec else normal_parameter
         self.portrait = extraction_settings(game)
-        self.surface = extraction_profile(game).asset.surface_map if self.normal_parameter else None
+        profile = extraction_profile(game).asset if self.normal_parameter else None
+        self.surface = profile.surface_map if profile else None
+        self.solid_mask_master = profile.solid_mask_master if profile else None
         self.selected = {}
         self.texture_metadata = {}
         parameters = {"diffuse": base_color, "normal_map": self.normal_parameter} if self.normal_parameter else None
@@ -248,6 +250,8 @@ class AssetState:
 
     def section_blend(self, facts):
         blend = facts["blend"]
+        if self.solid_mask_master and self.reader.solid_mask(facts, self.solid_mask_master):
+            return OPAQUE_BLEND
         rule = self.spec.scalar_mask if self.spec else None
         native = facts.get("native")
         if blend == MASKED_BLEND and rule and native:

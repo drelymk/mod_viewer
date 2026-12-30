@@ -145,7 +145,7 @@ class _BranchCompatibility:
 
 
 def _resolved_texture_assignments(assignments, resolve_file, draw_conditions=None,
-                                  compatibility=None):
+                                  compatibility=None, sources=None):
     if compatibility is None:
         compatibility = _BranchCompatibility()
     resolved = []
@@ -162,12 +162,29 @@ def _resolved_texture_assignments(assignments, resolve_file, draw_conditions=Non
         if assignment.get("texture_hashes"):
             item["texture_hashes"] = tuple(assignment["texture_hashes"])
         resolved.append(item)
+        if sources is not None:
+            sources.append(assignment.get("source"))
     return resolved
 
 
-def _apply_diffuse_state(draw, authored, resolve_file, compatibility=None):
+def _resolve_role_history(draw, role, assignments, resolve_file, compatibility):
+    sources = []
     history = _resolved_texture_assignments(
-        authored.diffuse_history, resolve_file, draw.conditions, compatibility)
+        assignments, resolve_file, draw.conditions, compatibility, sources)
+    # The scan snapshot covers all branches. Only surviving writes can
+    # establish slot provenance for this particular draw.
+    if "semantic" in sources and role in draw.texture_provenance:
+        if "slot" in sources or "legacy_slot" in sources:
+            draw.semantic_texture_rules[role] = [
+                rule for rule, source in zip(history, sources) if source == "semantic"]
+        else:
+            draw.texture_provenance.pop(role)
+    return history
+
+
+def _apply_diffuse_state(draw, authored, resolve_file, compatibility=None):
+    history = _resolve_role_history(
+        draw, "diffuse", authored.diffuse_history, resolve_file, compatibility)
     variants = _resolved_texture_assignments(
         authored.diffuse_variants, resolve_file, draw.conditions, compatibility) or history
     if variants:
@@ -201,8 +218,7 @@ def _apply_diffuse_state(draw, authored, resolve_file, compatibility=None):
 def _apply_auxiliary_map_state(draw, authored, resolve_file, compatibility=None):
     for channel, state in authored.auxiliary_maps.items():
         assignments = state.get("history") or state.get("variants") or []
-        resolved = _resolved_texture_assignments(
-            assignments, resolve_file, draw.conditions, compatibility)
+        resolved = _resolve_role_history(draw, channel, assignments, resolve_file, compatibility)
         default_file = None
         for item in resolved:
             if not item["conditions"]:

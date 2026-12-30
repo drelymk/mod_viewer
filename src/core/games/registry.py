@@ -305,7 +305,7 @@ def parse_profile(data, source="<profile>", expected_id=None, *, formats=None):
         _fail(source, "texture.normal_transport_role", str(exc))
 
     geometry = _object(data.get("geometry", {}), source, "geometry",
-                       ("reverse_winding", "packed_half_uvs", "notes"))
+                       ("reverse_winding", "packed_half_uvs", "uv_layouts", "notes"))
     _check_notes(geometry.get("notes"), source, "geometry.notes")
     packed_half_uvs = geometry.get("packed_half_uvs", False)
     if not isinstance(packed_half_uvs, bool):
@@ -313,6 +313,20 @@ def parse_profile(data, source="<profile>", expected_id=None, *, formats=None):
     reverse_winding = geometry.get("reverse_winding", False)
     if not isinstance(reverse_winding, bool):
         _fail(source, "geometry.reverse_winding", "must be a boolean")
+    raw_layouts = geometry.get("uv_layouts", [])
+    if not isinstance(raw_layouts, list):
+        _fail(source, "geometry.uv_layouts", "must be a list")
+    uv_layouts = []
+    for index, item in enumerate(raw_layouts):
+        field = f"geometry.uv_layouts[{index}]"
+        item = _object(item, source, field, ("stride", "offset", "format"))
+        stride, offset, fmt = item.get("stride"), item.get("offset"), item.get("format")
+        if (type(stride) is not int or type(offset) is not int
+                or fmt not in ("<ee", "<ff") or not 0 <= offset < stride <= 256
+                or offset + (4 if fmt == "<ee" else 8) > stride
+                or any(layout[0] == stride for layout in uv_layouts)):
+            _fail(source, field, "requires a unique stride and a valid Float16/Float32 UV pair")
+        uv_layouts.append((stride, offset, fmt))
 
     raw_materials = data.get("materials", [])
     if not isinstance(raw_materials, list):
@@ -328,7 +342,8 @@ def parse_profile(data, source="<profile>", expected_id=None, *, formats=None):
         asset=asset,
         detection=MappingProxyType(strengths),
         texture=texture_profile,
-        geometry=GeometryConvention(reverse_winding=reverse_winding, packed_half_uvs=packed_half_uvs),
+        geometry=GeometryConvention(reverse_winding=reverse_winding, packed_half_uvs=packed_half_uvs,
+                                    uv_layouts=tuple(uv_layouts)),
         materials=materials,
         formats=tuple(game_formats),
         view=view,

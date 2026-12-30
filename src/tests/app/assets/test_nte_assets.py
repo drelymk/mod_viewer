@@ -178,6 +178,51 @@ def _build(tmp_path, monkeypatch):
     return report, payload, materials, shared, texture
 
 
+def test_static_hair_coverage_before_culling_and_on_existing_exports(tmp_path, monkeypatch):
+    from app.assets import opacity
+    from core.games.registry import extraction_profile
+
+    master = extraction_profile("nte").asset.solid_mask_master
+    variant = f"{CHARACTER}/Variant"
+    other = f"{CHARACTER}/{master.rsplit('/', 1)[-1]}"
+    rows, slots, shared = _rows()
+    for package in (master, other):
+        rows[package] = [dict(Type="Material", Properties=dict(BlendMode=MASKED))]
+    rows[variant] = _material(MASKED)
+    rows[variant][0]["Properties"]["Parent"] = dict(ObjectPath=_object(master))
+    for i, slot in enumerate(slots):
+        rows[slot] = _material(MASKED, shared)
+        props = rows[slot][0]["Properties"]
+        props["Parent"] = dict(ObjectPath=_object(variant if i < 2 else other))
+        if i == 0:
+            props["ScalarParameterValues"] = [dict(ParameterInfo=dict(Name="HairOpacity"), ParameterValue=1)]
+    client = FakeClient(tmp_path / "work", rows,
+                        {shared: (bytes(16), dict(format="PF_DXT5", width=4, height=4, srgb=True))},
+                        {CHARACTER: [MESH]})
+    monkeypatch.setattr(archive_assets, "read_mesh", lambda file, normals=False: _mesh())
+    payload = tmp_path / "asset"
+    report = nte_assets.build_asset(client, "synthetic_char", payload, threading.Event())
+    assert [row["material"] for row in report["skipped_sections"]] == [slots[2]]
+    value = json.loads((payload / "Materials.json").read_text(encoding="utf-8"))
+    assert all(row["blend"] == "BLEND_Masked" for row in value["materials"].values())
+    parts = next(iter(value["objects"].values()))
+    assert [row["blend_mode"] for row in parts] == ["opaque", "opaque"]
+    assert all("alpha_cutoff" not in row for row in parts)
+
+    # Earlier exports already carry coverage_resolved even with the incorrect cutoff.
+    for row in parts:
+        row.update(blend_mode="masked", alpha_cutoff=0.3333)
+    assert value["coverage_resolved"] is True
+    repaired = opacity.read_blends(str(payload), "", value)
+    assert list(repaired.values()) == [opacity.Component(blend_mode="opaque")] * 2
+    assert all(row["alpha_cutoff"] == 0.3333 for row in parts)
+    value["components"].append(value["components"][0])
+    first, second = opacity.read_blends(str(payload), "", value).values()
+    assert first.alpha_cutoff == 0.3333 and second.blend_mode == "opaque"
+    del value["unreal"]["packages"][master]
+    assert all(row.alpha_cutoff == 0.3333 for row in opacity.read_blends(str(payload), "", value).values())
+
+
 def test_build_asset_writes_proven_components_with_shared_texture(tmp_path, monkeypatch):
     report, payload, materials, shared, texture = _build(tmp_path, monkeypatch)
     vb0 = hashlib.sha256(MESH.encode("utf-8")).hexdigest()[:8]

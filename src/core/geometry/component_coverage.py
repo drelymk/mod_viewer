@@ -56,7 +56,7 @@ _AUXILIARY_RE = re.compile(
 )
 
 
-def collect_component_overrides(sections, ini_path):
+def collect_component_overrides(sections, ini_path, *, section_info=None):
     """Return geometry ownership declared by TextureOverride sections.
 
     Geometry ownership and explicit suppression claim component coverage.
@@ -66,7 +66,8 @@ def collect_component_overrides(sections, ini_path):
     """
     sections = sections or {}
     section_lookup = {str(name).casefold(): name for name in sections}
-    scanned = _scan_sections_for_draws(sections)
+    scanned = (section_info if section_info is not None
+               else _scan_sections_for_draws(sections))
     result = []
     for section in sections:
         if not str(section).casefold().startswith("textureoverride"):

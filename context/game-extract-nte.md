@@ -50,7 +50,13 @@ See [shared extraction rules](game-extract.md). NTE reads game archives directly
   `masked`, or `translucent` for all others) and, when the material instance sets an
   `Opacity` scalar, `opacity` in [0, 1] go to the Asset's `Materials.json` (game-extract.md), not
   `Metadata.json`. The viewer blends translucent parts by diffuse alpha times opacity.
-- A `BLEND_Masked` section is skipped when its BaseColor texture is `PF_DXT5` and no BC3 alpha
+- For a masked instance whose complete ancestry ends at the profile's `solid_mask_master`,
+  preview solid before BC3 culling and omit the diffuse cutoff. Keep native masked evidence.
+  The hair shader uses dissolve noise for coverage. Neither diffuse alpha nor a threshold
+  on HairOpacity identifies holes. For existing v2 exports, even with `coverage_resolved`,
+  require a unique component binding, matching material digest and a matching complete
+  saved Unreal hierarchy. Repair in memory only.
+- Any other `BLEND_Masked` section is skipped when its BaseColor texture is `PF_DXT5` and no BC3 alpha
   texel decodes to at least `round(clip * 255)`, where the clip is the material's
   `OpacityMaskClipValue` (default 0.3333). The alpha decoder follows the BC3 alpha block rules.
 - A section whose material slot is empty has nothing to prove and is skipped and recorded. Some

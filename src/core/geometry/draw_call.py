@@ -170,6 +170,8 @@ class DrawCall(MutableMapping):
     texture_checks: list | None = None
     asset_binding: object | None = None
     texture_provenance: dict = field(default_factory=dict)
+    # Resolved explicit rules sharing a role with provisional slot assignments.
+    semantic_texture_rules: dict = field(default_factory=dict)
     asset_texture_defaults: dict = field(default_factory=dict)
     asset_slot_evidence: list = field(default_factory=list)
     # The matched Asset component's authored blend/opacity (and see-through mask), or None.
@@ -201,7 +203,7 @@ class DrawCall(MutableMapping):
         "label", "conditions", "animation_conditions", "sources",
         "occurrence", "geometry_match", "auto_draw",
         "slot_textures", "texture_checks", "asset_binding", "texture_provenance",
-        "asset_slot_evidence", "texture_hashes",
+        "asset_slot_evidence", "texture_hashes", "semantic_texture_rules",
         "skinning_bone_offset",
         "skinning_source", "skinning_error", "skinning_resolution",
         "skinning_merged_layout",

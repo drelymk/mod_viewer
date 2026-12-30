@@ -26,6 +26,8 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
   Asset the mod's range-proven parts name within its INI scope when exactly one is
   proven, otherwise the first match in registry/index order. The index stores no
   component fingerprint, so equivalent copies need no collapsing.
+- A replay-selected file can use its legacy role marker when the Asset labels
+  that role for the exact component. Conflicting roles remain unresolved.
 
 ### Preview geometry and recovery
 
@@ -115,6 +117,12 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
   direct Asset previews never fill. Recompute coverage for each new fill. Clear
   and newer requests cancel earlier builders. Publish only the current result
   and check the fill ID while detaching its resources under the same lock.
+- Derive authored coverage from the per-INI analysis scan. Reuse its immutable
+  records only for the matching edit session, revision and ordered INI selection.
+  Replan against the current Asset index on each fill. Staged edits invalidate
+  the records, and a fill without a matching analysis rebuilds them. Leaving
+  the preview releases coverage without discarding staged documents. Reject
+  late results from an earlier preview epoch, including after same-path reopen.
 - `autoRestoreMissingAssetParts` defaults off; when on, each successful load/reload
   runs the same fill transaction after the mod is displayed, outside the mod
   transition. Guard delayed reads by originating path and fill epoch; stale

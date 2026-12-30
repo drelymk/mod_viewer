@@ -13,12 +13,15 @@ from app.mods.analysis import analyze_mod_inis, build_mod_ini_snapshot
 from app.mods.enrichment import _apply_texture_enrichment
 from app.mods.loader import ModLoadContext, load_mod, load_semantic_state
 from app.assets import index as asset_index
-from app.assets.enrichment import _clear_null_texture_assignments, _apply_hash_replacements, TextureSemanticEvidence
+from app.assets.enrichment import (
+    _clear_null_texture_assignments, _apply_hash_replacements, _apply_slot_hashes,
+    TextureSemanticEvidence,
+)
 from app.assets.textures import collect_texture_inventory
 from app.assets.resolver import AssetComponentBinding
 from app.assets.textures import asset_texture_key
 from core.geometry.mesh_builder import GeometryBlob, build_mesh_result
-from core.geometry.draw_call import DrawCall
+from core.geometry.draw_call import DrawCall, SlotTextureBinding
 from core.ini import draw_scan
 from core.ini.texture_roles import TextureOverrideIndex, TextureReplacement
 from core.mod_discovery import discover_ini_paths
@@ -26,6 +29,21 @@ from core.mod_source import DirectoryModSource, ZipModSource
 from tests.support.model_data import standard_component_resources
 from core.materials.game_profile import GameDetection
 from tests.support.provenance import visible
+
+
+@pytest.mark.parametrize("resource, asset_role, replayed, expected", [
+    ("ResourceColorDiffuse", "diffuse", True, "color.dds"),
+    ("ResourceColorDiffuse", "normal_map", True, None),
+    ("ResourceColor", "diffuse", True, None),
+    ("ResourceColorDiffuse", "diffuse", False, None),
+])
+def test_replayed_named_resource_uses_corroborated_asset_role(
+        resource, asset_role, replayed, expected):
+    binding = SlotTextureBinding(0, resource, "color.dds", replay=(None,) if replayed else ())
+    draw = DrawCall(slot_textures=[binding])
+    evidence = [TextureSemanticEvidence(asset_role, "11111111", slot=2)]
+    _apply_slot_hashes(draw, evidence)
+    assert draw.texture_default("diffuse") == expected
 
 
 @pytest.mark.parametrize("role", ["diffuse", "normal_map", "light_map", "material_map", "emission_map"])

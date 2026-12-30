@@ -38,6 +38,7 @@ class IniAnalysis:
     geometry_hashes: set = field(default_factory=set)
     draw_diagnostics: list = field(default_factory=list)
     component_texture_bindings: tuple = ()
+    section_info: dict = field(default_factory=dict, repr=False)
 
 
 def _component_texture_bindings(section_info, table):
@@ -169,20 +170,7 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
         sections, var_prefix=var_prefix, canonical_vars=canonical_vars,
         qualified_vars=qualified_vars, condition_aliases=condition_aliases)
 
-    section_info = _scan_sections_for_draws(
-        sections, var_prefix, scan_gating_vars, animation_analysis.frame_vars,
-        qualified_vars, resources=resources, condition_aliases=condition_aliases,
-        canonical_vars=canonical_vars, frame_flags=getattr(toggles, "frame_flags", ()))
-    draw_diagnostics = []
-    draw_groups = build_draw_groups(
-        sections, resources, var_prefix=var_prefix, source=source,
-        seen=seen, gating_vars=scan_gating_vars,
-        animation_vars=animation_analysis.frame_vars,
-        qualified_vars=qualified_vars, section_info=section_info,
-        resource_source=resource_source, external_neutral=external_neutral,
-        handlers=handlers, unformatted_blend=unformatted_blend,
-        diagnostics=draw_diagnostics, simulation_outcomes=getattr(toggles, "outcomes", None))
-    return IniAnalysis(
+    analysis = IniAnalysis(
         sections=sections,
         canonical_vars=canonical_vars,
         resources=resources,
@@ -193,13 +181,31 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
         defaults=defaults,
         gating_vars=gating_vars,
         animations=list(animation_analysis.clocks),
-        draw_groups=draw_groups,
-        draw_diagnostics=draw_diagnostics,
-        texture_override_index=section_info.texture_override_index,
-        component_texture_bindings=_component_texture_bindings(
-            section_info, resources),
         condition_aliases=condition_aliases,
-        geometry_hashes={match.hash for name, info in section_info.items()
-                         if name.lower().startswith("textureoverride")
-                         and (match := info.get("geometry_match_at_end"))},
     )
+    # Only TextureOverrides can own draw groups, geometry matches or texture
+    # replacements. Standalone command lists still contribute controls above.
+    if not any(name.lower().startswith("textureoverride") for name in sections):
+        return analysis
+
+    section_info = _scan_sections_for_draws(
+        sections, var_prefix, scan_gating_vars, animation_analysis.frame_vars,
+        qualified_vars, resources=resources, condition_aliases=condition_aliases,
+        canonical_vars=canonical_vars, frame_flags=getattr(toggles, "frame_flags", ()))
+    analysis.section_info = section_info
+    analysis.draw_groups = build_draw_groups(
+        sections, resources, var_prefix=var_prefix, source=source,
+        seen=seen, gating_vars=scan_gating_vars,
+        animation_vars=animation_analysis.frame_vars,
+        qualified_vars=qualified_vars, section_info=section_info,
+        resource_source=resource_source, external_neutral=external_neutral,
+        handlers=handlers, unformatted_blend=unformatted_blend,
+        diagnostics=analysis.draw_diagnostics,
+        simulation_outcomes=getattr(toggles, "outcomes", None))
+    analysis.texture_override_index = section_info.texture_override_index
+    analysis.component_texture_bindings = _component_texture_bindings(section_info, resources)
+    analysis.geometry_hashes = {
+        match.hash for name, info in section_info.items()
+        if name.lower().startswith("textureoverride")
+        and (match := info.get("geometry_match_at_end"))}
+    return analysis

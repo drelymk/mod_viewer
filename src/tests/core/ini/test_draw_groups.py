@@ -3,6 +3,7 @@
 import pytest
 
 from core.geometry.draw_call import AuthoredDrawCall
+from core.ini import analysis
 from core.ini.draw_scan import _buffer_resource_at_draw, _partition_binding_guards
 
 from core.ini.draw_groups import (
@@ -15,6 +16,31 @@ from tests.support.provenance import visible
 
 def _toggle_group(var, value="1"):
     return [{"var": var, "value": value, "negate": False}]
+
+
+def test_control_only_ini_skips_draw_scan_but_keeps_controls(monkeypatch):
+    sections = parse_sections("controls.ini", text="""[Constants]
+global $mode = 1
+[KeyMode]
+key = K
+type = cycle
+$mode = 0, 1
+[CommandListPanel]
+if $mode
+ps-t1 = ResourceIcon
+endif
+""")
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis, "_scan_sections_for_draws",
+                      lambda *args, **kwargs: pytest.fail("unexpected draw scan"))
+        result = analysis.analyze_ini(sections)
+    assert result.toggles and "mode" in result.gating_vars
+    assert not result.draw_groups
+
+    # Even an override without a draw can provide a replacement for another INI.
+    sections["tEXtureOverrideMap"] = ["hash = 12345678", "this = ResourceIcon"]
+    result = analysis.analyze_ini(sections)
+    assert "12345678" in result.texture_override_index.replacements_by_hash
 
 
 def test_wide_binding_partition_preserves_guard_and_last_write():

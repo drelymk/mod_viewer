@@ -19,6 +19,33 @@ class _Access:
         return path
 
 
+def test_diagnostics_reuses_matching_analysis_findings_and_rechecks_after_edit(tmp_path, monkeypatch):
+    path = tmp_path / "mod.ini"
+    path.write_text("[TextureOverridePart]\nhash = aaaaaaaa\n", encoding="utf-8")
+    folder, ini = str(tmp_path), str(path)
+    edit_session.load_documents(folder, [ini])
+    token = edit_session.snapshot_token(folder)
+    epoch = edit_session.component_coverage_epoch(folder)
+    findings = [{"code": "initial"}]
+    edit_session.cache_component_overrides(folder, token, [ini], (), epoch=epoch,
+                                           draw_diagnostics=findings)
+    findings[0]["code"] = "changed"
+    scans = []
+    monkeypatch.setattr("app.bridge.mod_preview.analyze_mod_inis", lambda *a, **kw:
+                        scans.append(True) or SimpleNamespace(draw_diagnostics=[{"code": "fresh"}]))
+    monkeypatch.setattr("app.bridge.mod_preview.analyze_mod", lambda *a, **kw:
+                        {"findings": kw["draw_diagnostics"]})
+    preview = ModPreview(_Access())
+    assert preview.get_diagnostics(folder) == {"findings": [{"code": "initial"}]}
+    assert not scans
+
+    with edit_session.transaction(folder, [ini]) as transaction:
+        transaction.document(ini).replace_lines(1, 2, ["hash = bbbbbbbb"])
+    assert preview.get_diagnostics(folder) == {"findings": [{"code": "fresh"}]}
+    assert scans == [True]
+    edit_session.discard(folder)
+
+
 class _Publication:
     def __init__(self, events):
         self.events = events

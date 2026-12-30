@@ -245,8 +245,11 @@ def extract_resources(sections):
                     pass
             elif k == "format":
                 res["format"] = v
-        if "filename" in res:
-            if "format" in res:
+        # Runtime resources can declare their view without owning a file.
+        # Keep that layout available when a copy later supplies the data.
+        if ("filename" in res or (name.casefold().startswith("resource")
+                                  and ("stride" in res or "format" in res))):
+            if "filename" in res and "format" in res:
                 res["index_editable"] = index_editable and resource_type == "buffer"
             resources[name] = res
     return ResourceTable(resources)

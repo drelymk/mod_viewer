@@ -4,6 +4,9 @@
 
 - `geometry.packed_half_uvs` selects consecutive half2 UVs (one to four
   channels). WWMI capture maps ATTRIBUTE5 to TEXCOORD0 at byte zero.
+- `geometry.uv_layouts` lists verified per-stride UV pairs using byte offsets
+  and `<ee` or `<ff` formats. Layouts are unique by stride and take precedence
+  when credible. Carry them through stream caches, draw rebinds and texture saves.
 
 - Per-game values live only in `src/core/games/profiles/*.json`, loaded and strictly
   validated by `core.games.registry` (unknown keys, evidence codes, fields, kinds and
