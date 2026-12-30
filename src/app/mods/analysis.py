@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from functools import partial
 
 from core.geometry.semantics import deduplicate_draws
+from core.geometry.component_coverage import collect_component_overrides
 from core.editing.present import SECTION_NAME as PRESENT_SECTION
 from core.ini.analysis import analyze_ini
 from core.ini.document import IniDocument, load_ini_document
@@ -57,6 +58,7 @@ class ParsedModAnalysis:
     texture_override_indexes: list = field(default_factory=list)
     component_texture_bindings: list = field(default_factory=list)
     draw_diagnostics: list = field(default_factory=list)
+    component_overrides: tuple = ()
 
     def __iter__(self):
         """Preserve six-value unpacking for ParsedModAnalysis callers."""
@@ -476,6 +478,7 @@ class _ModAnalysis:
         self.resource_files = []
         self.texture_override_indexes = []
         self.component_texture_bindings = []
+        self.component_overrides = []
         self.draw_diagnostics = []
         self.geometry_owners = {}
 
@@ -521,6 +524,8 @@ class _ModAnalysis:
             compute_animation_control_vars(
                 sparse_compute, analysis.state_rules))
         record["analysis"] = analysis
+        self.component_overrides.extend(collect_component_overrides(
+            secs, ini_path, section_info=analysis.section_info))
         for geometry_hash in analysis.geometry_hashes:
             self.geometry_owners.setdefault(geometry_hash, set()).add(ini_path)
         self.resource_files.extend(
@@ -719,6 +724,7 @@ class _ModAnalysis:
             texture_override_indexes=self.texture_override_indexes,
             component_texture_bindings=self.component_texture_bindings,
             draw_diagnostics=self.draw_diagnostics,
+            component_overrides=tuple(self.component_overrides),
         )
 
 

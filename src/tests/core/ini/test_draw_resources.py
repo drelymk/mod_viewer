@@ -445,6 +445,41 @@ filename = a.buf
     assert "resourceb" not in copy_sources
 
 
+@pytest.mark.parametrize("layout,declared,expected_stride,expected_format", [
+    ("stride = 40", {"stride": 40}, 40, None),
+    ("stride = 40\nformat = R32G32B32_FLOAT",
+     {"stride": 40, "format": "R32G32B32_FLOAT"}, 40, "R32G32B32_FLOAT"),
+    ("", {}, 4, "R32_FLOAT"),
+])
+def test_copied_compute_output_keeps_declared_vertex_layout(
+        layout, declared, expected_stride, expected_format):
+    sections = parse_sections("source-01.ini", text=f"""
+[ResourceOutput]
+type = Buffer
+{layout}
+
+[ResourceScalarInput]
+type = Buffer
+stride = 4
+format = R32_FLOAT
+filename = position.buf
+
+[CommandListTransform]
+cs-u5 = copy ResourceScalarInput
+ResourceOutput = copy cs-u5
+cs-u5 = null
+""")
+    resources = extract_resources(sections)
+    copies = _collect_resource_copy_sources(sections, resources)
+    resolved = _resolve_component_buffers({}, resources, copies, sections=sections)
+    output = resolved["resolve_vertex_info"]("ResourceOutput")
+
+    assert resources.get_ci("ResourceOutput") == declared
+    assert output["filename"] == "position.buf"
+    assert output["stride"] == expected_stride
+    assert output.get("format") == expected_format
+
+
 def test_uav_resource_tracking_is_isolated_between_sections():
     sections = parse_sections("source-01.ini", text="""
 [CustomShaderA]

@@ -112,12 +112,15 @@ def test_auto_weight_rig_load_order_and_viewport_playback_lifecycle(viewer, kind
         page.wait_for_function("window.__bridge.calls.some(call=>call.name==='fill')")
         # Prefetched with the load (still blocked) and taken once fill settles: never asked twice.
         assert bridge_calls(page, 'weights') == [['model01']]
+        assert bridge_calls(page, 'diagnostics') == []
         page.evaluate("window.__bridge.release('fill')")
     else:
         assert page.evaluate("window.modViewer.switchAsset('model01',{asset:true})")
         wait_loaded(page)
         assert bridge_calls(page, 'fill') == []
     page.wait_for_function("window.__bridge.calls.some(call=>call.name==='weights')")
+    if kind == 'mod':
+        assert bridge_calls(page, 'diagnostics') == []
     assert page.locator('#weight-rig-panel').is_hidden()
     # The mod's request may precede the feature (it is prefetched); wait for the feature itself.
     assert not page.evaluate('''async () => {
@@ -128,6 +131,8 @@ def test_auto_weight_rig_load_order_and_viewport_playback_lifecycle(viewer, kind
     page.evaluate("window.__bridge.release('weights')")
     page.wait_for_function("document.querySelector('#animation-clip .animation-picker-name').textContent==='clip01'")
     page.wait_for_function("!document.querySelector('#animation-play-pause').disabled")
+    if kind == 'mod':
+        page.wait_for_function("window.__bridge.calls.some(call=>call.name==='diagnostics')")
     assert page.locator('#animation-playback').is_visible()
     assert page.locator('#animation-frame').is_visible()
     # Rigs without props never offer the Show props toggle.

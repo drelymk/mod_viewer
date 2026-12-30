@@ -22,7 +22,8 @@ from core.mod_source import mod_source_for_path, read_scope
 class _Session:
     __slots__ = ("mod_dir", "source", "docs", "baselines", "dirty", "new_sections",
                  "present_names_baseline", "present_names", "revision", "identity",
-                 "diagnostics_epoch", "diagnostics_cache", "texture_rules_cache", "ib_edits",
+                 "diagnostics_epoch", "diagnostics_cache", "texture_rules_cache", "coverage_cache",
+                 "coverage_epoch", "ib_edits",
                  "import_buffers", "import_summary")
 
     def __init__(self, mod_dir, source=None):
@@ -40,6 +41,8 @@ class _Session:
         self.diagnostics_epoch = 0
         self.diagnostics_cache = None
         self.texture_rules_cache = None
+        self.coverage_cache = None
+        self.coverage_epoch = 0
         self.ib_edits = {}
         self.import_buffers = {}
         self.import_summary = None
@@ -81,6 +84,8 @@ class _EditTransaction:
         self._revision = self.sess.revision
         self._diagnostics_cache = self.sess.diagnostics_cache
         self._texture_rules_cache = self.sess.texture_rules_cache
+        self._coverage_cache = self.sess.coverage_cache
+        self._coverage_epoch = self.sess.coverage_epoch
         for path in requested:
             key = _key(mod_dir, path, source=self.sess.source)
             if key not in self.sess.docs:
@@ -207,6 +212,8 @@ class _EditTransaction:
         self.sess.import_buffers = self._import_buffers
         self.sess.import_summary = self._import_summary
         self.sess.texture_rules_cache = self._texture_rules_cache
+        self.sess.coverage_cache = (self._coverage_cache
+                                    if self.sess.coverage_epoch == self._coverage_epoch else None)
         if self.present_metadata:
             self.sess.present_names_baseline = _copy_metadata_state(
                 self._present_baseline)
@@ -282,6 +289,7 @@ def _touch(sess):
     sess.revision += 1
     sess.diagnostics_cache = None
     sess.texture_rules_cache = None
+    sess.coverage_cache = None
 
 
 def _ib_key(path):
@@ -434,6 +442,48 @@ def cache_texture_rules(mod_dir, token, ini_paths, rules):
     """A late analysis cannot publish into a different edit session."""
     if token is not None and token == snapshot_token(mod_dir):
         _session.texture_rules_cache = tuple(ini_paths), deepcopy(rules)
+
+
+@_locked
+def cached_component_overrides(mod_dir, token, ini_paths):
+    """Reuse immutable coverage only for the same staged INI selection."""
+    if token is None or token != snapshot_token(mod_dir) or _session.coverage_cache is None:
+        return None
+    paths, overrides, _findings = _session.coverage_cache
+    return overrides if paths == tuple(ini_paths) else None
+
+
+@_locked
+def cached_draw_diagnostics(mod_dir, token, ini_paths):
+    """Return detached draw findings for the exact diagnostics snapshot."""
+    if (not _same_mod(mod_dir) or token != (
+            _session, _session.revision, _session.diagnostics_epoch)
+            or _session.coverage_cache is None):
+        return None
+    paths, _overrides, findings = _session.coverage_cache
+    return deepcopy(findings) if paths == tuple(ini_paths) else None
+
+
+@_locked
+def component_coverage_epoch(mod_dir):
+    return _session.coverage_epoch if _same_mod(mod_dir) else None
+
+
+@_locked
+def clear_component_coverage():
+    """Release preview coverage without discarding staged documents."""
+    if _session is not None:
+        _session.coverage_epoch += 1
+        _session.coverage_cache = None
+
+
+@_locked
+def cache_component_overrides(mod_dir, token, ini_paths, overrides, *, epoch, draw_diagnostics=None):
+    """Reject analyses superseded by an edit or a preview transition."""
+    if (token is not None and token == snapshot_token(mod_dir)
+            and epoch == component_coverage_epoch(mod_dir)):
+        _session.coverage_cache = (tuple(ini_paths), tuple(overrides),
+                                   deepcopy(draw_diagnostics))
 
 
 @_locked

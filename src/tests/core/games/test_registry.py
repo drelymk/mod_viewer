@@ -506,6 +506,12 @@ def _extraction_fields(backend):
         "asset.package_mods.engine", id="package-mods-invalid-engine"),
     pytest.param(lambda d: d.update(geometry={"packed_half_uvs": "yes"}),
                  "geometry.packed_half_uvs", id="invalid-packed-uv-flag"),
+    pytest.param(lambda d: d.update(geometry={"uv_layouts": [{"stride": 4, "offset": 2, "format": "<ee"}]}),
+                 "geometry.uv_layouts[0]", id="uv-pair-outside-stride"),
+    pytest.param(lambda d: d.update(geometry={"uv_layouts": [
+        {"stride": 36, "offset": 16, "format": "<ee"},
+        {"stride": 36, "offset": 20, "format": "<ff"}]}),
+                 "geometry.uv_layouts[1]", id="duplicate-uv-stride"),
 ])
 def test_invalid_profiles_are_rejected(tmp_path, mutate, fragment):
     data = dict(_MINIMAL)
@@ -570,6 +576,18 @@ def test_extraction_materials_require_the_adapters_parameter_names(tmp_path, bac
         asset.setdefault("extraction_materials", {}).update(changes)
     (tmp_path / "examplegame.json").write_text(json.dumps(dict(_MINIMAL, asset=asset)), encoding="utf-8")
     with pytest.raises(GameProfileError, match=r"examplegame.json.*asset.extraction_materials"):
+        load_profiles(tmp_path)
+
+
+@pytest.mark.parametrize("backend, master", [
+    ("nte", "Client/Content"),
+    ("nte", "Client/Content/../Family"),
+    ("wuwa", "Client/Content/Family"),
+])
+def test_solid_mask_requires_nte_master_package(tmp_path, backend, master):
+    asset = dict(type="XMI", layout="component_metadata", solid_mask_master=master, **_extraction_fields(backend))
+    (tmp_path / "examplegame.json").write_text(json.dumps(dict(_MINIMAL, asset=asset)), encoding="utf-8")
+    with pytest.raises(GameProfileError, match="solid_mask_master"):
         load_profiles(tmp_path)
 
 

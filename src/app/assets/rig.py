@@ -15,6 +15,7 @@ from core.geometry.migoto_dump import pack_indices
 from core.geometry.skinning import wwmi_component_domain
 
 from . import paths
+from .zzz_palette import checked_palette
 from .animation_conversion import REST_SCALE_NOISE
 from .dump_cache import read_index_dump, read_vertex_dump
 from core.games.registry import asset_capability, is_component_metadata, is_hash_components
@@ -628,7 +629,7 @@ def _component_reference_dir(binding, directory, palette, cache):
 
 
 def resolve_game_rig(binding, source, bone_ids, enabled_roots, cache, *,
-                     blend_sha256=None, merged_layout=(), captured_palette=False, positions=b"", morph_signature=(), morph_topology=()):
+                     blend_sha256=None, decoded=None, merged_layout=(), captured_palette=False, positions=b"", morph_signature=(), morph_topology=()):
     """Read optional rig data for a retained exact Asset/range binding.
 
     A binding to an enabled Asset with a valid `Rig.json` always binds its rig; only a
@@ -643,7 +644,7 @@ def resolve_game_rig(binding, source, bone_ids, enabled_roots, cache, *,
         # GIMI shares the hash-Asset palette proof; only ZZZ has a merged skeleton layout.
         return _resolve_hash_rig(binding, source, bone_ids, enabled_roots, cache, blend_sha256, captured_palette,
                                 merged_layout if asset_capability(binding.asset_type, "merged_skeleton_layout") else (), positions, morph_signature,
-                                morph_topology)
+                                morph_topology, decoded)
     if binding is None or not is_component_metadata(binding.asset_type):
         return None
     try:
@@ -894,7 +895,7 @@ def game_attachment(binding, enabled_roots, cache):
 
 
 def _resolve_hash_rig(binding, source, bone_ids, enabled_roots, cache, digest, captured, merged_layout,
-                     positions, signature, topology):
+                     positions, signature, topology, decoded):
     # Attachment weights exist only for an Asset's own weightless GIMI capture.
     attachment = source.bone_id_namespace == ATTACHMENT_NAMESPACE
     if attachment and not (captured and asset_capability(binding.asset_type, "weightless_attachment")):
@@ -905,6 +906,7 @@ def _resolve_hash_rig(binding, source, bone_ids, enabled_roots, cache, digest, c
             return None
         directory, rig, palette, component = found
         mapping = palette["bone_map"]
+        check_order = False
         own_geometry = True
         absolute = False
         # Captured palettes are proven during extraction. An edited mod stream takes the
@@ -931,6 +933,9 @@ def _resolve_hash_rig(binding, source, bone_ids, enabled_roots, cache, digest, c
                     proven = _zzz_stream_bone_map(stream) if stream else None
                     if proven is not None:
                         own_geometry = any(p is palette for p in stream)
+                        check_order = (decoded is not None and source.encoding == "gimi_f32_u32_4"
+                                       and not source.bone_id_offset and not source.blend_remap and not source.vertex_vg_file
+                                       and asset_capability(binding.asset_type, "merged_skeleton_layout"))
             if proven is not None:
                 mapping = proven
         # No single captured component's morph reference describes a wildcard section's geometry.
@@ -951,6 +956,14 @@ def _resolve_hash_rig(binding, source, bone_ids, enabled_roots, cache, digest, c
             vertices = (_mod_morph_vertices(directory, directory, palette, positions, cache, signature, topology,
                                             reference=reference) if reference is not None else None)
             morph_binding = {**morph_binding, "vertices": vertices} if vertices is not None else None
+            if check_order and vertices is not None:
+                vb = paths.safe_asset_path(directory, palette["vertex_file"])
+                if vb:
+                    try:
+                        blend = read_vertex_dump(vb, skinning_only=True).blend_data
+                        mapping = checked_palette(mapping, decoded, positions, vertices, reference["vertices"], blend)
+                    except (OSError, ValueError):
+                        pass  # Optional order evidence must never disable the bound rig.
         return dict(id=rig["id"], version=2, bones=rig["bones"], bone_map=mapping, unmapped_bone_ids=unmapped,
                     humanoid_controls=rig.get("humanoid_controls"), morph_binding=morph_binding)
     except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError):

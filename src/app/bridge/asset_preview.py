@@ -481,7 +481,18 @@ class AssetPreview:
                     del self._asset_fill_sessions[key]
             if existing is not None:
                 self._release_fill(existing)
-            plan = plan_missing_asset_parts(context)
+            overrides = edit_session.cached_component_overrides(
+                context.mod_dir, context.snapshot_token, context.ini_paths)
+            if overrides is None:
+                parsed = analyze_mod_inis(context.ini)
+                overrides = parsed.component_overrides
+                edit_session.cache_component_overrides(
+                    context.mod_dir, context.snapshot_token, context.ini_paths, overrides,
+                    epoch=context.coverage_epoch, draw_diagnostics=parsed.draw_diagnostics)
+                edit_session.cache_texture_rules(
+                    context.mod_dir, context.snapshot_token, context.ini_paths,
+                    texture_rules(parsed))
+            plan = plan_missing_asset_parts(context, component_overrides=overrides)
             summary = plan.to_dict()
             if plan.status != "ready":
                 return summary

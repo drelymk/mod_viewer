@@ -17,7 +17,28 @@ _SKELETON_REMAP = r"customshader\wwmiv1\skeletonremapper"
 _FLAG = r"\$(?!\\wwmiv1\\)[\w\\]+ = -?\d+(?:\.\d+)?"
 # A literal write to a plain mod variable (no namespace, never the WWMI API).
 _LITERAL_FLAG = r"\$\w+ = -?\d+(?:\.\d+)?"
-_CHECK = r"checktextureoverride = (?:ps-t\d+|vs-cb[34])"
+_CHECK = (r"checktextureoverride = (ps-t|vs-cb)"
+          r"(?:([0-9]{1,3})|\[ *([0-9]{1,3}) *(?:: *([0-9]{1,3}) *)?\])")
+
+
+def _safe_check(line):
+    match = _match(_CHECK, line)
+    if not match:
+        return False
+    target, slot, start, end = match.groups()
+    first = int(slot or start)
+    last = int(end) if end else first
+    # XXMI ranges include both endpoints. Dynamic slots cannot prove the target.
+    return 0 <= first <= last < 128 if target == "ps-t" else 3 <= first <= last <= 4
+
+
+def _check_helper(commands, plain):
+    if plain is None:
+        # Explicit pre/post checks run both target phases together. Inspect
+        # original commands without relaxing phase rules for other programs.
+        return bool(commands) and all(_safe_check(line) for _, line in commands)
+    return any(map(_safe_check, plain)) and all(
+        _safe_check(line) or _control(line) or _local_flag(line) for line in plain)
 
 
 @dataclass(frozen=True, slots=True)
@@ -508,7 +529,7 @@ def _component_bindings(bodies, plain, binder, cleanup, checks, shaders, proxies
                 scoped.update(pair)
                 scratch.update(_assignment(line)[0] for line in plain[pair[0]])
                 body = body[1:-1]
-            body = [line for line in body if not (_match(r"[xyzw]\d+ = .+", line) or _match(_CHECK, line))]
+            body = [line for line in body if not (_match(r"[xyzw]\d+ = .+", line) or _safe_check(line))]
         values = None
         start = _proxy_start(body, proxies, binder) if proxies else None
         if start is not None:
@@ -609,9 +630,8 @@ def modern_merged_layouts(commands, plain, external_neutral=frozenset(), *, draw
                 and [line for line in lines if not _match(_LITERAL_FLAG, line)] == cleanup_body]
     if len(cleanups) != 1:
         return {}
-    checks = {name for name, lines in plain.items() if name.startswith("commandlist") and lines
-              and any(_match(_CHECK, line) for line in lines)
-              and all(_match(_CHECK, line) or _control(line) or _local_flag(line) for line in lines)}
+    checks = {name for name, lines in plain.items() if name.startswith("commandlist")
+              and _check_helper(commands[name], lines)}
     neutral = _neutral_lists(plain)
     # Sibling pixel/draw lists cannot rebind Blend, skeleton CBs or the VS.
     checks |= neutral | (external_neutral - set(commands))

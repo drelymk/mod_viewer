@@ -202,7 +202,7 @@ def _mod_sections(context):
     return [(record.path, record.sections) for record in context.ini.records]
 
 
-def plan_missing_asset_parts(context):
+def plan_missing_asset_parts(context, *, component_overrides=None):
     """Resolve one Asset and subtract all authored component coverage."""
     sections_by_ini = _mod_sections(context)
     game_evidence = []
@@ -215,7 +215,10 @@ def plan_missing_asset_parts(context):
         game_evidence.extend(game)
         runtime_evidence.extend(runtime)
         texture_api_evidence.extend(texture_api)
-        authored.extend(collect_component_overrides(sections, ini_path))
+        if component_overrides is None:
+            authored.extend(collect_component_overrides(sections, ini_path))
+    if component_overrides is not None:
+        authored.extend(component_overrides)
     detection = resolve_game_detection(
         game_evidence, runtime_evidence, texture_api_evidence)
     asset_type = asset_type_for_game(detection)

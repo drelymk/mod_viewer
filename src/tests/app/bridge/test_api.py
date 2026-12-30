@@ -12,6 +12,23 @@ from app.settings import mod_folders
 from app.settings import paths
 
 
+def test_clear_model_preview_releases_coverage_without_discarding_edits(tmp_path):
+    path = tmp_path / "mod.ini"
+    path.write_text("[TextureOverridePart]\nhash = aaaaaaaa\n", encoding="utf-8")
+    folder, ini = str(tmp_path), str(path)
+    edit_session.load_documents(folder, [ini])
+    with edit_session.transaction(folder, [ini]) as transaction:
+        transaction.document(ini).replace_lines(1, 2, ["hash = bbbbbbbb"])
+    token = edit_session.snapshot_token(folder)
+    epoch = edit_session.component_coverage_epoch(folder)
+    edit_session.cache_component_overrides(folder, token, [ini], (), epoch=epoch)
+
+    ModViewerAPI().clear_model_preview()
+    assert edit_session.has_pending(folder)
+    assert edit_session.cached_component_overrides(folder, token, [ini]) is None
+    edit_session.discard(folder)
+
+
 EXPECTED_API_METHODS = {
     "extract_asset",
     "select_asset_dump_folder",
@@ -35,6 +52,7 @@ EXPECTED_API_METHODS = {
     "delete_present_position",
     "delete_rig_pose_preset",
     "clear_humanoid_control_rig",
+    "clear_model_preview",
     "delete_toggle",
     "delete_menu_toggles",
     "discard_changes",

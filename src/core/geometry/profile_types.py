@@ -9,3 +9,5 @@ class GeometryConvention:
 
     reverse_winding: bool = False
     packed_half_uvs: bool = False
+    # (stride, byte offset, struct format) for verified per-game layouts.
+    uv_layouts: tuple[tuple[int, int, str], ...] = ()

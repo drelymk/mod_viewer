@@ -88,6 +88,7 @@ class ModPreview:
             pending_new_sections = edit_session.new_sections_for(folder_path)
             documents = edit_session.documents_for(folder_path)
             token = edit_session.snapshot_token(folder_path)
+            coverage_epoch = edit_session.component_coverage_epoch(folder_path)
             overrides = edit_session.ib_overrides_for(folder_path)
             staged_names = edit_session.staged_present_names(folder_path)
         saved_metadata = (metadata.load(folder_path, source=source)
@@ -104,7 +105,7 @@ class ModPreview:
             source=source, require_documents=True)
         context = mod_loader.ModLoadContext(
             folder_path, metadata=saved_metadata, ini=snapshot,
-            snapshot_token=token, buffer_overrides=overrides)
+            snapshot_token=token, buffer_overrides=overrides, coverage_epoch=coverage_epoch)
         context.material_proofs = self._material_proofs.get(folder_path, {})
         if defer_assets:
             context.asset_folder_loader = self._load_asset_folders
@@ -128,6 +129,7 @@ class ModPreview:
 
     def clear_loaded_model(self):
         """Release private state for the model currently shown in the scene."""
+        edit_session.clear_component_coverage()
         with self._model_state_lock:
             self._model_generation += 1
             pending = self._pending_skinning_geometry_urls
@@ -239,6 +241,11 @@ class ModPreview:
                 edit_session.cache_texture_rules(
                     folder_path, context.snapshot_token, context.ini_paths,
                     context.texture_rules)
+            if context.component_overrides is not None:
+                edit_session.cache_component_overrides(
+                    folder_path, context.snapshot_token, context.ini_paths,
+                    context.component_overrides, epoch=context.coverage_epoch,
+                    draw_diagnostics=context.draw_diagnostics)
             saved_metadata = context.metadata
             import_summary = edit_session.import_summary_for(folder_path)
             if import_summary is not None:
@@ -456,7 +463,7 @@ class ModPreview:
                     game_rig = resolve_game_rig(
                         selected.asset_binding, selected.skinning_source,
                         decoded.bone_ids, enabled_roots, rig_cache,
-                        blend_sha256=rig_cache.get(digest_key),
+                        blend_sha256=rig_cache.get(digest_key), decoded=decoded,
                         merged_layout=selected.merged_layout, positions=selected.positions,
                         morph_signature=selected.morph_signature, morph_topology=selected.morph_topology)
                     if game_rig:
@@ -634,14 +641,16 @@ class ModPreview:
                 folder_path, discovered=(ini_paths, source, discovered_docs))
         while snapshot is not None:
             token, ini_paths, source, documents = snapshot
-            try:
-                draw_diagnostics = analyze_mod_inis(
-                    ini_paths, folder_path, documents=documents,
-                    source=source).draw_diagnostics
-            except Exception:
-                # Geometry findings are optional; the text checks still run.
-                traceback.print_exc()
-                draw_diagnostics = None
+            draw_diagnostics = edit_session.cached_draw_diagnostics(folder_path, token, ini_paths)
+            if draw_diagnostics is None:
+                try:
+                    draw_diagnostics = analyze_mod_inis(
+                        ini_paths, folder_path, documents=documents,
+                        source=source).draw_diagnostics
+                except Exception:
+                    # Geometry findings are optional; the text checks still run.
+                    traceback.print_exc()
+                    draw_diagnostics = None
             try:
                 report = analyze_mod(
                     folder_path, ini_paths=ini_paths, overrides={},

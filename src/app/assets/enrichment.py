@@ -17,6 +17,7 @@ from core.textures import split_texture_key
 from core.textures.dhash import match_filter
 from core.textures.dds import inspect_dds, inspect_dds_header
 from core.ini.simulation.textures import replay_slots
+from core.ini.texture_roles import _LEGACY_TEXTURE_RESOURCE_RE
 
 from . import paths as asset_paths
 from . import textures as asset_textures
@@ -636,8 +637,22 @@ def _unique_evidence(items):
     return result
 
 
+def _merge_semantic_rules(slot_rules, explicit):
+    """Replay slot writes only outside guarded explicit assignments."""
+    rules = []
+    for rule in slot_rules:
+        conditions = rule["conditions"]
+        for assignment in explicit:
+            conditions = _condition_difference(conditions, assignment["conditions"])
+            if conditions is None:
+                break
+        if conditions is not None:
+            rules.append({**rule, "conditions": conditions})
+    return rules + explicit
+
+
 def _apply_slot_hashes(draw, evidence, declarations=(), geometry_hash=None,
-                       slot_textures=None):
+                       slot_textures=None, semantic_rules=None):
     """Promote one draw's slot history using corroborated component evidence.
 
     ``slot_textures`` defaults to the draw's own numeric slot history; Filter
@@ -648,6 +663,7 @@ def _apply_slot_hashes(draw, evidence, declarations=(), geometry_hash=None,
     by_hash = {}
     for item in evidence:
         by_hash.setdefault(item.texture_hash, []).append(item)
+    asset_roles = {item.role for item in evidence if item.role}
     # Only Metadata names the primary diffuse slot. Replay projects onto it.
     diffuse_slots = {item.slot for item in evidence
                      if item.role == "diffuse" and item.slot is not None}
@@ -684,6 +700,12 @@ def _apply_slot_hashes(draw, evidence, declarations=(), geometry_hash=None,
         roles = {item.role for item in matches if item.role}
         if binding.file:
             roles.update(declared_roles.get(_texture_file_identity(binding.file), ()))
+            # A selected layout can relocate a named resource. Require the
+            # Asset to corroborate its role before using the legacy marker.
+            if binding.replay and (marker := _LEGACY_TEXTURE_RESOURCE_RE.fullmatch(
+                    binding.resource or "")):
+                roles.update(role for role in asset_roles
+                             if _ROLE_SUFFIXES.get(role, "").casefold() == marker["role"].casefold())
         if binding.role_hint:
             for item in matches:
                 if item.role and item.role != binding.role_hint:
@@ -715,6 +737,9 @@ def _apply_slot_hashes(draw, evidence, declarations=(), geometry_hash=None,
             "conditions": conditions, "file": binding.file,
             "texture_hashes": binding.texture_hashes,
         })
+    for role, explicit in (semantic_rules or {}).items():
+        resolved[role] = _merge_semantic_rules(resolved.get(role, []), explicit)
+        draw.texture_provenance[role] = "mod_semantic"
     for role, rules in resolved.items():
         unconditional = next((rule for rule in reversed(rules)
                               if not rule["conditions"]), None)
@@ -723,7 +748,7 @@ def _apply_slot_hashes(draw, evidence, declarations=(), geometry_hash=None,
         if len(rules) > 1 or (rules and (rules[0]["conditions"] or rules[0]["file"] is None)):
             draw.set_texture_variants(role, rules)
         draw.texture_hashes[role] = list(dict.fromkeys(
-            texture_hash for rule in rules for texture_hash in rule["texture_hashes"]))
+            texture_hash for rule in rules for texture_hash in rule.get("texture_hashes", ())))
         draw.texture_provenance.setdefault(role, "mod_texture_hash")
 
 
@@ -1000,6 +1025,7 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
                     draw.texture_provenance.pop(role)
             draw.asset_texture_defaults.clear()
 
+            semantic_rules = {}
             effective_slots = draw.slot_textures
             if trace:
                 # Slot-derived rules were provisionally promoted before the
@@ -1007,6 +1033,8 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
                 for role, provenance in list(draw.texture_provenance.items()):
                     if provenance in ("mod_slot_semantic", "mod_slot_legacy") and any(
                             item.role_hint == role and item.replay for item in draw.slot_textures):
+                        if role in draw.semantic_texture_rules:
+                            semantic_rules[role] = draw.semantic_texture_rules[role]
                         draw.set_texture_default(role, None)
                         draw.set_texture_variants(role, [])
                         draw.texture_hashes.pop(role, None)
@@ -1062,7 +1090,9 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
                 draw.asset_slot_evidence.extend(filter_evidence)
             ordered_slots = sorted([*effective_slots, *filter_slots], key=lambda item: item.order)
             _apply_slot_hashes(draw, evidence + role_hint_evidence, declarations,
-                               binding.geometry_hash, ordered_slots)
+                               binding.geometry_hash, ordered_slots, semantic_rules)
+            if semantic_rules:
+                _drop_missing_mod_textures(draw, mod_file_exists)
             _apply_hash_replacements(draw, all_evidence, index, allowed)
             _clear_null_texture_assignments(draw)
             # Use the existing Asset defaults only in states with no applicable

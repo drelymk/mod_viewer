@@ -4,7 +4,7 @@ import dataclasses
 import re
 from typing import Mapping
 
-from .archive_extraction import VIRTUAL_CONTENT, SurfaceMap, parse_surface, ArchiveSpec, parse_archive, parse_engine
+from .archive_extraction import VIRTUAL_CONTENT, SurfaceMap, parse_surface, ArchiveSpec, parse_archive, parse_engine, _archive_folder
 from .extraction import ASSET_EXTRACTION_BACKENDS, parse_extraction_materials, parse_extraction_paths
 from .formats import RESERVED_IDS, _ID_RE, _check_notes, _fail, _object, _required
 
@@ -30,7 +30,7 @@ GAME_SETTINGS_FIELDS = frozenset({"default_animation", "aes_key", "mappings", "k
 OPTIONAL_FIELDS = frozenset({"mappings"})
 _ASSET_KEYS = frozenset({
     "type", "layout", "index_dialect", "texture_api", "clip_label_pattern",
-    "extraction", "extraction_paths", "extraction_materials", "unreal_archive", "surface_map", "portrait",
+    "extraction", "extraction_paths", "extraction_materials", "unreal_archive", "surface_map", "portrait", "solid_mask_master",
     "capture", "add_fields", "folder_fields", "settings_fields", "optional_fields", "package_mods", "notes",
     *ASSET_CAPABILITIES})
 _PACKAGE_MOD_KEYS = frozenset({"content_root", "engine", "notes", "preview_limits"})
@@ -89,6 +89,7 @@ class AssetSpec:
     extraction_materials: Mapping[str, str] | None = None
     portrait: tuple = ()
     surface_map: SurfaceMap | None = None
+    solid_mask_master: str | None = None
     unreal_archive: ArchiveSpec | None = None
     capture: str | None = None
     add_fields: tuple = ()  # Add/Update Asset dialog fields (ASSET_ADD_FIELDS)
@@ -205,6 +206,11 @@ def parse_asset(value, source):
     if not set(fields["optional_fields"]).issubset(fields["folder_fields"]):
         _fail(source, "asset.optional_fields", "must be listed in folder_fields")
 
+    master = None
+    if "solid_mask_master" in asset:
+        master = _archive_folder(asset["solid_mask_master"], source, "asset.solid_mask_master", virtual=True)
+        if asset.get("extraction") != "nte" or master == VIRTUAL_CONTENT:
+            _fail(source, "asset.solid_mask_master", "requires an NTE master material package")
     package_mods = _parse_package_mods(asset.get("package_mods"), source, layout, asset.get("extraction"), archive)
     paths = None if archive is not None else parse_extraction_paths(asset, source)
     if package_mods and paths:
@@ -221,6 +227,7 @@ def parse_asset(value, source):
         extraction_materials=None if archive is not None else parse_extraction_materials(asset, source),
         portrait=_portrait(asset, source),
         surface_map=parse_surface(asset, source),
+        solid_mask_master=master,
         unreal_archive=archive,
         capture=asset.get("capture"),
         package_mods=package_mods,

@@ -20,24 +20,25 @@ _WRITE = re.compile(
 _DECLARE = re.compile(r"^local\s+\$([\w\\]+)\s*$", re.I)
 _LOCAL = re.compile(r"^local\s+\$([\w\\]+)", re.I)
 _UNKNOWN = frozenset([False, True])
-_TRUE = condition.parse("1")
 _MAX_COMBINATIONS = 256
 
 
-def _join(states):
-    keys = set().union(*states)
+def _join(states, exact_prefixes=()):
+    keys = set(states[0]).intersection(*states[1:])
     joined = {}
     for key in keys:
-        values = [state.get(key) for state in states]
-        if all(value is not None for value in values):
-            merged = frozenset().union(*values)
-            if len(merged) <= 16:
-                joined[key] = merged
+        first = states[0][key]
+        merged = (first if all(state[key] is first for state in states)
+                  else first.union(*(state[key] for state in states[1:])))
+        if len(merged) <= 16 or key.startswith(exact_prefixes):
+            joined[key] = merged
     return joined
 
 
 class PathValues:
     """Known internal variable values and branch liveness for one root scan."""
+
+    exact_prefixes = ()
 
     def __init__(self, tracked):
         self.tracked = {"$" + str(name).casefold() for name in tracked}
@@ -70,51 +71,53 @@ class PathValues:
     def active(cond_stack):
         return all(frame.get("live", True) for frame in cond_stack)
 
-    def _combinations(self, nodes, state):
-        """Singleton states over the known variables ``nodes`` read, or None."""
-        names = sorted({"$" + name.casefold() for node in nodes if node is not None
-                        for name in node.variables()} & set(state))
-        if math.prod(len(state[name]) for name in names) > _MAX_COMBINATIONS:
-            return None
-        return [dict(zip(names, (frozenset([value]) for value in combo)))
-                for combo in itertools.product(*(sorted(state[name]) for name in names))]
-
     def _reaching(self, frame, node):
-        """Known values under which the chain can enter its next branch.
+        """Partition surviving entry assignments once per guard.
 
-        ``node`` is the branch guard, or None for ``else`` and the implicit
-        fall-through past every guard. Returns None when no assignment of the
-        known values reaches it.
+        An unknown test admits both outcomes. Expand only newly read variables,
+        but charge the full Cartesian product against the original scan limit.
         """
         entry = frame["entry"]
-        guards = frame["guards"]
-        combos = self._combinations([*guards, node], entry)
-        if combos is None:
+        remaining = frame["remaining"]
+        if remaining is None:
             return dict(entry)
-        reached = []
-        for combo in combos:
-            state = {**entry, **combo}
-            if any(False not in self._truth(guard, state) for guard in guards):
-                continue
-            if node is not None and True not in self._truth(node, state):
-                continue
-            reached.append(combo)
+        names = frame["names"]
+        if node is not None:
+            new = sorted({"$" + name.casefold() for name in node.variables()
+                          if "$" + name.casefold() in entry} - names)
+            if new:
+                names.update(new)
+                if math.prod(len(entry[name]) for name in names) > _MAX_COMBINATIONS:
+                    frame["remaining"] = None
+                    return dict(entry)
+                additions = [dict(zip(new, (frozenset([value]) for value in combo)))
+                             for combo in itertools.product(*(sorted(entry[name]) for name in new))]
+                remaining = [base | extra for base in remaining for extra in additions]
+            reached, pending = [], []
+            for combo in remaining:
+                truth = self._truth(node, entry | combo if combo else entry)
+                if True in truth:
+                    reached.append(combo)
+                if False in truth:
+                    pending.append(combo)
+            frame["remaining"] = pending
+        else:
+            reached = remaining
         if not reached:
             return None
-        return {**entry, **_join(reached)}
+        return entry | (_join(reached) if names else {})
 
     def open(self, frame, cond_stack, expression):
         """Start an ``if`` chain; ``cond_stack`` excludes the new frame."""
         frame.update(outer=self.active(cond_stack), entry=dict(self.values),
-                     outs=[], guards=[], has_else=False)
-        self._branch(frame, self._node(expression), False)
+                     outs=[], remaining=[{}], names=set(), has_else=False)
+        self._branch(frame, self._node(expression))
 
-    def _branch(self, frame, node, is_else):
-        reached = self._reaching(frame, None if is_else else node) if frame["outer"] else None
+    def _branch(self, frame, node):
+        reached = self._reaching(frame, node) if frame["outer"] else None
         frame["live"] = reached is not None
         # The branch runs with the values that reach it.
         self.values = reached if reached is not None else dict(frame["entry"])
-        frame["guards"].append(_TRUE if is_else else node)
 
     def _close_branch(self, frame):
         if frame.get("live"):
@@ -126,8 +129,9 @@ class PathValues:
         self._close_branch(frame)
         if expression is None:
             frame["has_else"] = True
-        self._branch(frame, None if expression is None else self._node(expression),
-                     expression is None)
+        self._branch(frame, None if expression is None else self._node(expression))
+        if expression is None and frame["remaining"] is not None:
+            frame["remaining"] = []
 
     def close(self, frame):
         """Join live exits and report whether the entry can fall through."""
@@ -139,7 +143,7 @@ class PathValues:
             if fallthrough is not None:
                 outs.append(fallthrough)
         if outs:
-            self.values = _join(outs)
+            self.values = _join(outs, self.exact_prefixes)
         return fallthrough is not None
 
     def assign(self, line):

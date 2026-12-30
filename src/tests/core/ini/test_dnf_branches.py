@@ -72,3 +72,22 @@ def test_untraceable_guard_keeps_later_branches_and_nested_toggles(
     next_branch(frame)
 
     assert frame["cur"] == expected_else
+
+
+def test_elif_expands_new_inputs_only_for_surviving_assignments():
+    from core.ini.path_values import PathValues
+
+    values = PathValues(set())
+    both = frozenset({0, 1})
+    values.values = {"$a": both, "$b": both}
+    frame = {}
+    values.open(frame, [], "$a == 0")
+    values.assign("$b = 9")
+    values.next_branch(frame, "$b == 1 && $unknown")
+    assert values.values == {"$a": {1}, "$b": {1}}
+    values.next_branch(frame, "$b == 0")
+    assert values.values == {"$a": {1}, "$b": {0}}
+    values.next_branch(frame)
+    assert values.values == {"$a": {1}, "$b": {1}}
+    values.close(frame)
+    assert values.values == {"$a": both, "$b": {0, 1, 9}}

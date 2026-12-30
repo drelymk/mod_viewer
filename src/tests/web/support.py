@@ -174,6 +174,7 @@ def viewer(edge_browser, frontend_url, request):
             export_asset_textures: call('assetTextures', {saved: 1}),
             has_pending_changes: call('pending', path => !!state.pending[path]),
             discard_changes: call('discard', path => {state.pending[path] = false;}),
+            clear_model_preview: call('clearPreview', () => {}),
             export_changes: call('export', path => {
               if (state.exportFailure) return {saved: [], failed: [{ini: 'source-01.ini', error: 'fixture failure'}]};
               state.pending[path] = false;

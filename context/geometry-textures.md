@@ -18,6 +18,9 @@
   the Float32 UV at offset 16 after a varying vec4 that would otherwise win.
   A known layout applies only when its pair is a credible UV; add layouts only
   with evidence from real buffers.
+- Game-profile layouts take precedence for their declared strides. ZZMI
+  36-byte Texcoord records can carry Float16 UVs at byte 16, after data that
+  generic detection can mistake for UVs. Preserve profile layouts on rebinds.
   For packed half2 channels, prefer credible TEXCOORD0 over wider auxiliary UVs.
   Preserve that preference through draw rebinds, animation frames, cached streams
   and texture-save coverage.
@@ -71,6 +74,9 @@
 
 ### Conditional buffers and bridge routes
 
+- Retain fileless resource layouts during extraction. A copied Position uses
+  its declared vertex stride over the compute input's scalar view.
+
 - Select conditional component buffers only when the draw guard proves the
   binding. Resolve supported IB branches at the authored draw, keeping an
   untouched fallback, direct/null bindings and baked animation. Runtime guards are
@@ -120,7 +126,9 @@
   to a role in that component/range's metadata; only those authored records bypass
   filename membership. Native TextureUsage slots stay candidate evidence; a
   labelled diffuse hash may establish its component's slot for unambiguous
-  bindings. Replay numeric writes before role promotion, preserving manual
+  bindings. Determine slot provenance after draw-guard filtering. Preserve
+  explicit assignments across replay, clipping slot rules to uncovered states.
+  Replay numeric writes before role promotion, preserving manual
   candidates even when no runtime branch is proven.
 
 ### Map associations and filters
@@ -146,6 +154,11 @@
   per load. Replay every write in order with its own conditions and resource.
   Captured Assets keep only mip 0, so hashes are close, not exact; never widen
   the runtime limit to accept a near miss. Approximate the preferred mip by box reduction.
+
+- Custom resource references and shader slots hold separate state. Resolve an
+  alias when bound, retaining guarded alternatives and the slot's value after
+  the alias is cleared or reassigned. Explicit slot writes replace or clear it.
+  Indirect role evidence comes from the resolved file-backed resource.
 
 ### Asset candidates and picker
 

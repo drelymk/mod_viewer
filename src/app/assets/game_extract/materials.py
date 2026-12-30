@@ -113,6 +113,29 @@ class MaterialReader:
         self._instances = {}
         self._cache = {}
 
+    @staticmethod
+    def solid_mask(facts, master):
+        """Only a resolved terminal material proves the static preview ignores diffuse alpha."""
+        return facts["blend"] == MASKED_BLEND and facts.get("mask_master") == master
+
+    @classmethod
+    def snapshot_mask(cls, snapshot, master):
+        """Build a coverage predicate restricted to the saved hierarchy, without archive access."""
+        reader = cls(None, None, None, inherit_textures=True)
+        reader.link(snapshot, set())
+
+        def matches(native):
+            package = native.get("package")
+            if not shader_evidence.valid_unreal_package(package) or not reader.linked(package):
+                return False
+            try:
+                facts = reader.facts(package)
+                return reader.solid_mask(facts, master) and facts["native"] == native
+            except (ValueError, TypeError, AttributeError, KeyError, OverflowError, RecursionError):
+                return False
+
+        return matches
+
     def snapshot(self):
         """One local row per package. Keep null overrides and shader permutations distinct."""
         result = {}
@@ -142,9 +165,14 @@ class MaterialReader:
     def _instance(self, package):
         if package in self._instances:
             return self._instances[package]
-        folder = self._work / "materials" / hashlib.sha256(package.encode("utf-8")).hexdigest()[:12]
         linked = self._linked.get(package.casefold())
-        material = _material([linked] if linked is not None else self._rows(package, folder))
+        if linked is not None:
+            material = _material([linked])
+        else:
+            if self._rows is None:
+                raise ValueError("Missing saved material.")
+            folder = self._work / "materials" / hashlib.sha256(package.encode("utf-8")).hexdigest()[:12]
+            material = _material(self._rows(package, folder))
         try:
             result = self._parse_instance(material, package if linked is not None else None)
         except (TypeError, AttributeError, KeyError, OverflowError) as error:
@@ -255,6 +283,8 @@ class MaterialReader:
             if not (self._inherit or self._inherit_textures) or native is None:
                 break
             complete_chain = row["Type"] == "Material"
+            if complete_chain and path != package and not native["parent"]:
+                facts["mask_master"] = path
             if native["parent"]:
                 ancestors.append(native["parent"])
             # A null texture override must shadow a valid parent binding too.

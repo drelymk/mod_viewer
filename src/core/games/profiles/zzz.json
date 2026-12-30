@@ -61,7 +61,10 @@
     "normal_transport_role": "normal_map"
   },
   "geometry": {
-    "reverse_winding": false
+    "reverse_winding": false,
+    "uv_layouts": [
+      {"stride": 36, "offset": 16, "format": "<ee"}
+    ]
   },
   "materials": [
     {
