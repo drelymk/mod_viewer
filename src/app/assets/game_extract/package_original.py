@@ -7,11 +7,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from app.assets import index, opacity, paths, unreal_resources
-from app.assets.loader.component_metadata import _metadata_paths, load_component_metadata_asset, valid_unreal_package
+from app.assets.loader.component_metadata import (
+    _metadata_paths, load_component_metadata_asset, read_component_source, valid_unreal_package)
 from app.assets.resolver import AssetComponentBinding
 from app.assets.rig import resolve_game_rig
 from app.assets.skinning import decode_captured_skinning
-from app.mods.package_modules.extraction_source import _source_of
 
 from . import archive_assets, materials, native, runtime, skin_reuse
 
@@ -124,10 +124,11 @@ class Original:
                 self.rig_meshes = {p.casefold() for p in meshes if isinstance(p, str)}
             self.masked = _masked_materials(folder, game)
             sources = {}
+            cache = {}
             for name in _metadata_paths(record):
                 runtime.check_cancelled(cancel)
                 file = paths.safe_asset_path(asset.root, name)
-                source = _source_of(file) if file else None
+                source = read_component_source(file, cache) if file else None
                 if source and source["game"] == game and isinstance(source["mesh"], str):
                     sources[name] = source["mesh"]
             if not sources:

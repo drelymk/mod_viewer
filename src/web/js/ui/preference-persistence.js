@@ -25,11 +25,12 @@ export function createPreferencePersistence({ getMethod, setMethod, apply }) {
           const result = await write;
           if (result?.error) throw new Error(result.error);
         } catch (error) {
+          const changedDuringWrite = pending.size > 0;
           for (const [name, value] of Object.entries(changes)) {
             if (!pending.has(name)) pending.set(name, value);
           }
           reportPersistenceFailure(error);
-          break;
+          if (!changedDuringWrite) break;
         }
       }
     } finally {
@@ -62,6 +63,7 @@ export function createPreferencePersistence({ getMethod, setMethod, apply }) {
   const ready = load();
   return {
     ready,
+    retry: () => (loaded ? flush() : load()),
     change(name, value, { persist = true } = {}) {
       touched.add(name);
       if (persist) {

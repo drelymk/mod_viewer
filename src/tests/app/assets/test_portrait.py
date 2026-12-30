@@ -50,18 +50,18 @@ def test_portrait_maps_require_exact_paint_and_role(tmp_path):
     entry = dict(tex_key=part.textures["diffuse"].key, normal_map_key=None, light_map_key=None)
     spec = SimpleNamespace(portrait=tuple(profile.items()))
     textures = {}
-    portrait.register(spec, part, entry, root, textures, None)
+    portrait.register(spec, part, entry, root, textures, None, make_texture)
     proof = entry.pop("material_features")
     assert proof["portrait"]["highlight"] == 0.6
     key = proof["textures"]["face_sdf"]
     assert key.startswith("light_map::") and key in textures
     data["paint"] = "other.dds"
-    portrait.register(spec, part, entry, root, textures, None)
+    portrait.register(spec, part, entry, root, textures, None, make_texture)
     assert "material_features" not in entry
     data["paint"] = "paint.dds"
     data["maps"] = {"expression": data["maps"]["shadow"]}
     textures.clear()
-    portrait.register(spec, part, entry, root, textures, None)
+    portrait.register(spec, part, entry, root, textures, None, make_texture)
     assert not textures and "material_features" not in entry
 
 

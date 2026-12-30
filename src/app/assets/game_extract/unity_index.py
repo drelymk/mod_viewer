@@ -44,6 +44,23 @@ def block_time(root, row):
         return None
 
 
+def valid_row(row, types):
+    """Check common native object identity, bounds and mesh shape."""
+    if (not isinstance(row, dict) or not isinstance(row.get("name"), str) or len(row["name"]) > 1024
+            or row.get("type") not in types
+            or not isinstance(row.get("block"), str) or len(row["block"]) > 1024
+            or not isinstance(row.get("cab"), str) or len(row["cab"]) > 256
+            or any(type(row.get(key)) is not int for key in ("offset", "file_ordinal", "path_id"))
+            or row["offset"] < 0 or not 0 <= row["file_ordinal"] < 4096):
+        return False
+    shape = row.get("shape")
+    if row["type"] == "Mesh" and (not isinstance(shape, list) or len(shape) > 4096 or any(
+            not isinstance(item, list) or len(item) != 2 or any(type(number) is not int or not 0 <= number <= 1500000 for number in item)
+            for item in shape)):
+        return False
+    return True
+
+
 def identity(row):
     return hashlib.sha256(json.dumps([row[key] for key in LOCATOR_KEYS], separators=(",", ":")).encode()).hexdigest()
 

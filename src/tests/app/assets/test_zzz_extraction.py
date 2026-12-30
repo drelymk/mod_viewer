@@ -189,8 +189,7 @@ filename = blend.buf
     from app.bridge.asset_preview import AssetPreview
 
     originals = AssetPreview(SimpleNamespace(mod_folder=lambda _: str(mod)))
-    context = preview.authoritative_context(str(mod))[2]
-    fill = originals.load_missing_asset_parts(str(mod), context)
+    fill = originals.load_missing_asset_parts(str(mod), preview.authoritative_context)
     assert fill["status"] == "loaded", fill
     fill_entry = next(iter(fill["payload"]["meshes"].values()))
     assert not fill_entry["skinning_available"] and fill_entry["animation_skinning_available"]

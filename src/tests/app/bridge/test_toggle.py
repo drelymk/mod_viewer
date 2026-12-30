@@ -4,8 +4,10 @@ The bridge tests also check that Record uses the full co-driven cycle length
 while rewriting only writable variables.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import glob
 import os
+from threading import Event
 
 import pytest
 
@@ -265,14 +267,34 @@ def test_record_staged_edit_lifecycle(toggle_mod):
 def test_new_toggle_blocks_export_until_recorded(wirable_mod, monkeypatch):
     tmp, ini_path = wirable_mod
     ini_rel = "mod.ini"
-    add_result = toggle_api.add_toggle(tmp, ini_rel, "Extra", "9", "Extra", ["0", "1"])
-    assert add_result["ok"] is True
+    tracking, resume, exporting = Event(), Event(), Event()
+    mark_added = edit_session.mark_added
 
+    def pause_tracking(*args):
+        tracking.set()
+        assert resume.wait(5)
+        mark_added(*args)
+
+    def export():
+        exporting.set()
+        return toggle_api.export_changes(tmp)
+
+    monkeypatch.setattr(edit_session, "mark_added", pause_tracking)
     monkeypatch.setattr(edit_session, "overrides_for", lambda _mod_dir:
                         (_ for _ in ()).throw(AssertionError(
                             "Export serialized staged INI documents")))
 
-    blocked = toggle_api.export_changes(tmp)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        add = pool.submit(toggle_api.add_toggle, tmp, ini_rel, "Extra", "9", "Extra", ["0", "1"])
+        try:
+            assert tracking.wait(5)
+            pending_export = pool.submit(export)
+            assert exporting.wait(5)
+            assert not pending_export.done()
+        finally:
+            resume.set()
+        assert add.result()["ok"]
+        blocked = pending_export.result()
     assert blocked["unwired"] == {"mod.ini": ["KeyExtra"]}
     assert not glob.glob(ini_path + "_*.BAK")
     assert toggle_api.has_pending_changes(tmp)
@@ -546,3 +568,19 @@ def test_simulated_cycle_rejects_edit_delete_and_record(api_root, monkeypatch):
         assert "read-only" in result["error"]
     assert edit_session.peek(api_root, path).to_bytes() == original
     assert not edit_session.has_pending(api_root)
+
+
+def test_tracking_failure_rolls_back_text_and_new_section(wirable_mod, monkeypatch):
+    folder, path = wirable_mod
+    mark_added = edit_session.mark_added
+
+    def fail_after_tracking(*args):
+        mark_added(*args)
+        raise ValueError("injected tracking failure")
+
+    monkeypatch.setattr(edit_session, "mark_added", fail_after_tracking)
+    result = toggle_api.add_toggle(folder, "mod.ini", "Extra", "9", "Extra", ["0", "1"])
+    assert "error" in result
+    assert edit_session.peek(folder, path).to_string().splitlines() == WIRABLE_FIXTURE.splitlines()
+    assert not edit_session.new_sections_for(folder)
+    assert not edit_session.has_pending(folder)

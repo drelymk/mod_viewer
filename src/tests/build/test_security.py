@@ -215,3 +215,15 @@ def test_fetch_assets_does_not_replace_asset_after_bad_refresh(tmp_path,
     with pytest.raises(RuntimeError, match="downloaded asset.*SHA-256 mismatch"):
         build.fetch_assets(refresh=True)
     assert destination.read_bytes() == b"known good"
+
+
+def test_prepare_web_only_verifies_local_application_assets(monkeypatch):
+    events = []
+    monkeypatch.setattr(build.sys, "argv", ["build.py", "--prepare-web"])
+    monkeypatch.setattr(build.os, "chdir", lambda _path: None)
+    monkeypatch.setattr(build, "fetch_assets", lambda refresh: events.append(("fetch", refresh)))
+    monkeypatch.setattr(build, "verify_assets", lambda: events.append("pins"))
+    monkeypatch.setattr(build, "verify_web", lambda: events.append("ui"))
+    monkeypatch.setattr(build, "run", lambda *_: pytest.fail("Unexpected helper build"))
+    build.main()
+    assert events == [("fetch", False), "pins", "ui"]

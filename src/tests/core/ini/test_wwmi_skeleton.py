@@ -6,7 +6,7 @@ from core.geometry.mesh_builder import build_mesh_result
 from core.ini.draw_groups import build_draw_groups
 from core.ini.sections import extract_resources, parse_sections
 from core.ini.skeleton_programs import merged_skeleton_layouts
-from tests.support.wwmi_skeleton import stock_merged_skeleton_ini
+from tests.support.wwmi_skeleton import VERTEX_RESOURCES, stock_merged_skeleton_ini
 from tests.support.wwmi_skeleton import hybrid_merged_skeleton_ini, modern_merged_skeleton_ini
 
 
@@ -479,27 +479,7 @@ match_index_count = 3
 handling = skip
 run = CommandListBind
 drawindexed = 3, 6, 0
-[ResourceIndices]
-format = DXGI_FORMAT_R32_UINT
-stride = 12
-filename = mesh.idx
-[ResourcePoints]
-format = DXGI_FORMAT_R32G32B32_FLOAT
-stride = 12
-filename = mesh.pos
-[ResourceVectors]
-format = DXGI_FORMAT_R8G8B8A8_SNORM
-stride = 8
-filename = mesh.vec
-[ResourceUv]
-format = DXGI_FORMAT_R16G16_FLOAT
-stride = 16
-filename = mesh.uv
-[ResourceColors]
-format = DXGI_FORMAT_R8G8B8A8_UNORM
-stride = 4
-filename = mesh.color
-[ResourceJoints]
+""" + VERTEX_RESOURCES + r"""[ResourceJoints]
 type = Buffer
 format = DXGI_FORMAT_R8_UINT
 stride = 8

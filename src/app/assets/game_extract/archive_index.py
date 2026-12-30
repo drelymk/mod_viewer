@@ -8,6 +8,7 @@ import re
 from tempfile import TemporaryDirectory
 from threading import Lock
 
+from app.assets.verified_files import file_sha256
 from app.settings import config, game_folders, paths
 from . import archive_runtime, runtime
 from .archive_assets import MAX_CHARACTERS, MAX_CHARACTER_MESHES
@@ -99,7 +100,7 @@ def remove(adapter, folder):
         root = adapter.validate_folder(folder)
     except (OSError, ValueError):
         return
-    with _BUILD_LOCK:
+    with _BUILD_LOCK, config.transaction():
         _path(adapter, root).unlink(missing_ok=True)
 
 
@@ -191,7 +192,7 @@ def _trace_rig(adapter, client, character, index, cancel):
 
 def store_plan(adapter, source, index, character, updated, cancel):
     """Merge one trace without overwriting work published by another extraction."""
-    with _BUILD_LOCK:
+    with _BUILD_LOCK, config.transaction():
         cache, fingerprint, _, _ = _snapshot(adapter, source)
         current = _read(cache, adapter.spec)
         if (not current or fingerprint != index["fingerprint"] or current.get("fingerprint") != fingerprint
@@ -236,8 +237,7 @@ def payload_digest(payload, cancel):
     for file in sorted(payload.rglob("*")):
         runtime.check_cancelled(cancel)
         if file.is_file():
-            with file.open("rb") as stream:
-                files[file.relative_to(payload).as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
+            files[file.relative_to(payload).as_posix()] = file_sha256(file).hexdigest()
     return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
 
 
@@ -267,6 +267,7 @@ def ensure(adapter, source, work, cancel, *, rebuild=False):
         snapshot = _snapshot(adapter, source)
         cache, fingerprint, legacy, stamps = snapshot
         index = _read(cache, adapter.spec)
+        original = index
         previous = index.get("fingerprint") if index and not rebuild else None
         if previous == fingerprint and "inputs" in index:
             return index
@@ -278,14 +279,17 @@ def ensure(adapter, source, work, cancel, *, rebuild=False):
                 index["changed_inputs"] = [name for name, stamp in stamps.items() if before.get(name) != stamp]
             if _snapshot(adapter, source) != snapshot:
                 raise ValueError("The game source changed while building the character index. Try again.")
-        runtime.check_cancelled(cancel)
-        index["fingerprint"] = fingerprint
-        index["inputs"] = stamps
-        try:
-            _publish(cache, index)
-        except (OSError, ValueError):
-            if not reuse:  # A metadata upgrade is optional for an already verified catalog.
-                raise
+        with config.transaction():
+            if _read(cache, adapter.spec) != original:
+                raise ValueError("The game index changed during extraction. Try again.")
+            runtime.check_cancelled(cancel)
+            index["fingerprint"] = fingerprint
+            index["inputs"] = stamps
+            try:
+                _publish(cache, index)
+            except (OSError, ValueError):
+                if not reuse:  # A metadata upgrade is optional for an already verified catalog.
+                    raise
         return index
 
 
@@ -293,6 +297,5 @@ def _publish(cache, index):
     payload = json.dumps(index, ensure_ascii=False).encode("utf-8")
     if len(payload) > MAX_BYTES:
         raise ValueError("The game character index exceeds its size limit.")
-    with config.transaction():
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        config.write_bytes_atomic(os.fspath(cache), payload)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    config.write_bytes_atomic(os.fspath(cache), payload)

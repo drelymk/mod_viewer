@@ -15,9 +15,7 @@ from core.geometry.buffers import BufferStore
 from core.ini.health import analyze_mod, failed_diagnostics
 from core.materials.profiles import material_profile_for
 from core.mod_discovery import discover_ini_paths
-from core.mod_source import (
-    ModSourceError, mod_source_for_path,
-)
+from core.mod_source import ModSourceError, mod_source_for_path, read_scope
 
 from app.mods.analysis import ParsedModAnalysis  # noqa: F401
 from app.mods.analysis import analyze_mod_inis, build_mod_ini_snapshot
@@ -51,9 +49,9 @@ class ModLoadContext:
     asset_folder_loader: Callable[[], list] | None = None
     skinning_manifest: dict = field(default_factory=dict)
     buffer_overrides: dict = field(default_factory=dict)
-    # Edit-session revision the INI snapshot was taken at, and the texture
+    # Edit-session identity and revision of this snapshot, and the texture
     # rules its analysis produced, so Asset Fill need not analyse again.
-    revision: int | None = None
+    snapshot_token: tuple | None = None
     texture_rules: tuple | None = None
     material_proofs: dict = field(default_factory=dict)
 
@@ -231,6 +229,11 @@ def load_mod(folder_path=None, overrides=None, pending_new_sections=None, *,
             context=context, overrides=overrides)
     except (ModSourceError, ValueError) as error:
         return _structured_payload(error=str(error))
+    with read_scope(context.source):
+        return _load_snapshot(context, pending_new_sections, geometry, texture_source, menu_image_source)
+
+
+def _load_snapshot(context, pending_new_sections, geometry, texture_source, menu_image_source):
     context.skinning_manifest = {}
     removed = context.metadata.get("removed_inis")
     has_removed_inis = isinstance(removed, list) and any(

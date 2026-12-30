@@ -211,9 +211,9 @@ def _overlap_fixture(tmp_path, other_start, other_count,
     return ini, ib, original, component01, overlay, component01_group, overlay_group, context
 
 
-def test_apply_rejects_partial_overlap_with_another_draw(tmp_path, monkeypatch):
+def _overlap_request(tmp_path, monkeypatch, start, count, **options):
     ini, ib, original, component01, overlay, component01_group, overlay_group, context = (
-        _overlap_fixture(tmp_path, 6, 6))
+        _overlap_fixture(tmp_path, start, count, **options))
     monkeypatch.setattr(mesh_edit, "resolved_draws",
                         lambda _context: (None, {
                             component01.label: (component01, component01_group),
@@ -231,6 +231,11 @@ def test_apply_rejects_partial_overlap_with_another_draw(tmp_path, monkeypatch):
         },
     }
 
+    return ini, ib, original, context, request
+
+
+def test_apply_rejects_partial_overlap_with_another_draw(tmp_path, monkeypatch):
+    ini, ib, original, context, request = _overlap_request(tmp_path, monkeypatch, 6, 6)
     result = mesh_edit.apply_component_mesh_changes(context, request)
 
     assert "overlaps another draw" in result["error"]
@@ -242,54 +247,12 @@ def test_apply_rejects_partial_overlap_with_another_draw(tmp_path, monkeypatch):
         encoding="utf-8").replace("\r\n", "\n")
 
 
-def test_apply_allows_identical_complete_overlap_with_another_draw(
-        tmp_path, monkeypatch):
-    ini, ib, _original, component01, overlay, component01_group, overlay_group, context = (
-        _overlap_fixture(tmp_path, 0, 12))
-    monkeypatch.setattr(mesh_edit, "resolved_draws",
-                        lambda _context: (None, {
-                            component01.label: (component01, component01_group),
-                            overlay.label: (overlay, overlay_group),
-                        }))
-    request = {
-        "component": "Component01",
-        "mesh": {
-            "key": mesh_identity_for_draw(component01, component01_group).key,
-            "sources": [{
-                "ini": "component01.ini", "line": 2, "section": "Component01",
-                "occurrence": {"section": "Component01", "ordinal": 0, "path": []},
-            }],
-            "parts": [[0, 2], [1, 3]],
-        },
-    }
-
-    result = mesh_edit.apply_component_mesh_changes(context, request)
-
-    assert result == {"ok": True, "component": "Component01"}
-    assert edit_session.has_pending(str(context.mod_dir))
-    assert str(ib) in edit_session.ib_overrides_for(str(context.mod_dir))
-
-
-def test_apply_ignores_unrelated_missing_index_buffer(tmp_path, monkeypatch):
-    ini, ib, _original, component01, overlay, component01_group, overlay_group, context = (
-        _overlap_fixture(tmp_path, 6, 6, other_ib_file="Missing.ib"))
-    monkeypatch.setattr(mesh_edit, "resolved_draws",
-                        lambda _context: (None, {
-                            component01.label: (component01, component01_group),
-                            overlay.label: (overlay, overlay_group),
-                        }))
-    request = {
-        "component": "Component01",
-        "mesh": {
-            "key": mesh_identity_for_draw(component01, component01_group).key,
-            "sources": [{
-                "ini": "component01.ini", "line": 2, "section": "Component01",
-                "occurrence": {"section": "Component01", "ordinal": 0, "path": []},
-            }],
-            "parts": [[0, 2], [1, 3]],
-        },
-    }
-
+@pytest.mark.parametrize(("start", "count", "options"), [
+    pytest.param(0, 12, {}, id="identical-complete-overlap"),
+    pytest.param(6, 6, {"other_ib_file": "Missing.ib"}, id="unrelated-missing-buffer"),
+])
+def test_apply_allows_compatible_draw(tmp_path, monkeypatch, start, count, options):
+    _, ib, _, context, request = _overlap_request(tmp_path, monkeypatch, start, count, **options)
     result = mesh_edit.apply_component_mesh_changes(context, request)
 
     assert result == {"ok": True, "component": "Component01"}

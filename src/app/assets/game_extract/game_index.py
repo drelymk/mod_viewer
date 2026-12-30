@@ -138,6 +138,9 @@ def build(client, game_folder, progress, cancel, roots=()):
         raise ValueError("The game index exceeds its size limit.")
     file = index_path(game_folder)
     file.parent.mkdir(parents=True, exist_ok=True)
+    if fingerprint(game_folder) != current:
+        raise ValueError("The game source changed while building the game index. Try again.")
+    check_cancelled(cancel)
     config.write_bytes_atomic(str(file), payload)
     return GameIndex(meshes), len(meshes)
 

@@ -26,9 +26,9 @@ from .formats import (
     RESERVED_IDS, GameProfileError, _check_notes, _fail, _ID_RE, _is_int, _object, _required,
     evidence_codes, format_profiles, iter_json_documents, use_format_directory)
 from .modules import DEFAULT_MODULES, parse_modules
-from ..textures.profiles import TextureProfile
-from ..geometry.conventions import GeometryConvention
-from ..materials.profiles import ChannelRef, MaterialInterpretation
+from ..textures.profile_types import TextureProfile
+from ..geometry.profile_types import GeometryConvention
+from ..materials.profile_types import ChannelRef, MaterialInterpretation
 from ..materials.kind import MATERIAL_KINDS
 
 

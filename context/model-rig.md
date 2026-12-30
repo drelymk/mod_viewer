@@ -4,6 +4,10 @@ See [Weight, palettes and rigs](weight-rig.md).
 
 ## Joint assembly
 
+- Publish the optional feature only after initialization succeeds. Concurrent
+  callers share an attempt and may retry after failure. Queued humanoid writes,
+  errors and refresh completions belong to the originating model generation.
+
 - Model Rig assembly is a viewer-owned graph over source rigs. Keep
   `SourceBoneRef {sourceKey,boneId}` and `${sourceKey}#bone=${boneId}`. Equal
   numeric IDs group directly only when every source declares validated model-wide

@@ -91,6 +91,8 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
 
 ## Asset Fill
 
+- A missing local index resource cannot claim coverage through an `ib`
+  assignment. Explicit `handling = skip` still suppresses restoration.
 - An authored component/range is handled when its component identity is in the
   mod, staged documents included. Geometry overrides and component `handling =
   skip` prevent restoration. Proven texture-only hooks (supported pixel-slot checks
@@ -104,12 +106,15 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
 - Restored parts take the mod's texture rules for their original component through the
   exact-draw path: unconditional role bindings of a geometry-free override and every
   INI's Asset-texture-hash (`this =`) overrides, authored outranking hash, conditions
-  kept as variants. Fill reuses the load's texture rules only at the same
-  edit-session revision and INI path list; otherwise it analyses again. Differing files for one role and a non-diffuse hash several
+  kept as variants. Capture documents, buffer overrides and the session token
+  together. Only publish or reuse rules for the same session, revision and INI
+  selection. Differing files for one role and a non-diffuse hash several
   restored parts carry keep the Asset texture.
 - Filling needs one unique Asset, keeps component/range provenance and is
   session-only (removed on reload/switch). Asset fill in mods is preview-only;
-  direct Asset previews never fill.
+  direct Asset previews never fill. Recompute coverage for each new fill. Clear
+  and newer requests cancel earlier builders. Publish only the current result
+  and check the fill ID while detaching its resources under the same lock.
 - `autoRestoreMissingAssetParts` defaults off; when on, each successful load/reload
   runs the same fill transaction after the mod is displayed, outside the mod
   transition. Guard delayed reads by originating path and fill epoch; stale
@@ -119,10 +124,13 @@ from frame dumps is in [asset-capture.md](asset-capture.md).
   stay out of every render layer until their requested textures settle and their
   shaders are precompiled; automatic restoration also waits for the auto-played
   default clip's first pose (or for it to be known that none will play). Stale or
-  rolled-back holds never reveal.
+  rolled-back holds never reveal. Only the load that requested a deferred reveal
+  can release its hold, including after a same-path reload.
 - A fill texture key the mod already registers (same role and file) shares the mod's
   live texture: the fill neither replaces nor owns it, so filling cannot dispose a
   texture the mod's materials sample and removal leaves it registered.
+  A delayed rollback may remove only registrations it created, even if another
+  fill uses the same key and URL.
 
 ## Legacy GIMI face alignment
 

@@ -3,7 +3,9 @@
 import os
 
 from ..resource_paths import safe_resource_path
-from . import packing
+from . import packing_inputs as packing
+from .buffers import POSITION_OFFSET
+from .vertex_attributes import decode_normals
 from .array_views import UnsupportedLayout, strided_view
 
 
@@ -32,7 +34,7 @@ def _sparse_endpoint(np, sparse, used, positions):
 
 def _endpoint(np, data, stride, used, positions):
     view = strided_view(np, data, stride=stride, width=3, dtype="<f4",
-                        offset=packing.POSITION_OFFSET)
+                        offset=POSITION_OFFSET)
     output = positions.copy()
     present = used < len(view)
     output[present] = view[used[present]]
@@ -95,7 +97,7 @@ def try_pack_draw_geometry(
     try:
         positions_view = strided_view(
             np, streams.position_data, stride=streams.position_stride,
-            width=3, dtype="<f4", offset=packing.POSITION_OFFSET)
+            width=3, dtype="<f4", offset=POSITION_OFFSET)
         if used[-1] >= len(positions_view):
             return None
         positions = positions_view[used]
@@ -143,7 +145,7 @@ def try_pack_draw_geometry(
                 else lambda left, right: left == right
             normal_data = (streams.position_data if same(normal_path, position_path)
                            else buffers.raw(normal_path))
-            normal_bytes = packing.decode_normals(
+            normal_bytes = decode_normals(
                 draw.normal_source, normal_data, used_list)
     triangles = inverse.reshape(-1, 3)
     if geometry_convention.reverse_winding:

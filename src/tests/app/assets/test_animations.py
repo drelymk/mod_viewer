@@ -1146,3 +1146,63 @@ def test_manifest_idle_face_blinks_clips_when_no_clip_has_facial_curves(tmp_path
     (directory / "Morph01.bin").write_bytes(target_data[:-4])
     manifest(idle_face=face)
     assert "idle_morphs" not in load()
+
+
+@pytest.mark.parametrize("names", [["a", "a"], ["a", "A"], ["manifest"], ["a"] * 1025])
+def test_conversion_preflight_rejects_conflicting_catalog(tmp_path, names):
+    args = type("Args", (), dict(output=tmp_path / "out", layers=None))
+    with pytest.raises(ValueError, match="clip"):
+        converter("_convert_catalog")(args, {}, {"clips": [{"name": name} for name in names]})
+    assert not args.output.exists()
+
+
+def test_conversion_stages_last_clip_and_preserves_unrelated_files(tmp_path, monkeypatch):
+    run = converter("_convert_catalog")
+    monkeypatch.setitem(run.__globals__, "convert_clip", lambda *_: (2, b"data"))
+    args = type("Args", (), dict(output=tmp_path / "out", layers=None, samples=tmp_path))
+    args.output.mkdir()
+    original = args.output / "manifest.json"
+    original.write_bytes(b"old")
+    other = args.output / "other.bin"
+    other.write_bytes(b"other")
+    clips = [dict(name=name, duration_seconds=1, psa_sha256=hashlib.sha256(b"sample").hexdigest())
+             for name in ("first", "last")]
+    rig = dict(id="skeleton", bones=[{}])
+    (tmp_path / "first.psa").write_bytes(b"sample")
+    (tmp_path / "last.psa").write_bytes(b"broken")
+    with pytest.raises(ValueError, match="checksum"):
+        run(args, rig, {"clips": clips})
+    assert original.read_bytes() == b"old" and not (args.output / "first.bin").exists()
+    (tmp_path / "last.psa").write_bytes(b"sample")
+    run(args, rig, {"clips": clips})
+    assert list(animations.read_catalog(args.output, original, rig)[1]) == ["first", "last"]
+    assert other.read_bytes() == b"other"
+
+
+@pytest.mark.parametrize("restore_fails", [False, True])
+def test_conversion_preserves_previous_catalog_on_publication_failure(tmp_path, monkeypatch, restore_fails):
+    stage, output = tmp_path / "stage", tmp_path / "output"
+    for directory, content in ((stage, b"new"), (output, b"old")):
+        directory.mkdir()
+        for name in ("clip.bin", "manifest.json"):
+            (directory / name).write_bytes(content)
+    rename, replace = Path.rename, Path.replace
+
+    def publish(path, dest):
+        if path == stage / "manifest.json":
+            raise OSError("publication failed")
+        return rename(path, dest)
+
+    def restore(path, dest):
+        if restore_fails and path.name == "clip.bin":
+            raise OSError("locked")
+        return replace(path, dest)
+
+    monkeypatch.setattr(Path, "rename", publish)
+    monkeypatch.setattr(Path, "replace", restore)
+    with pytest.raises(OSError, match="Recovery files" if restore_fails else "publication failed"):
+        converter("_publish")(stage, output)
+    assert (output / "manifest.json").read_bytes() == b"old"
+    recovery = list(tmp_path.glob(".animation-recovery-*"))
+    assert len(recovery) == int(restore_fails)
+    assert ((recovery[0] if restore_fails else output) / "clip.bin").read_bytes() == b"old"

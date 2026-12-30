@@ -24,12 +24,13 @@ import socketserver
 import shutil
 import threading
 import uuid
+from contextlib import ExitStack
 from dataclasses import dataclass
 
 from core.textures.dds import (MAX_MODEL_DDS_SIZE, native_dds_info,
                                native_dds_info_from_header)
 from core.textures import load_texture_image_full, normalize_texture_role
-from core.mod_source import ModSourceError
+from core.mod_source import ModSourceError, read_scope
 from core.textures.profiles import texture_profile_for
 from app.settings import features, paths
 
@@ -84,6 +85,7 @@ class TexturePublication:
         self._dedupe = {}
         self.source = source
         self._state = "pending"
+        self._readers = ExitStack()
         self.game_profile = "unknown"
 
     def set_game_profile(self, game):
@@ -205,6 +207,8 @@ class TexturePublication:
             _texture_publications[self.token] = self
             if replace:
                 _active_texture_publication = self
+            if self._state == "pending":
+                self._readers.enter_context(read_scope(self.source))
             self._state = "committed"
             return True
 
@@ -218,6 +222,7 @@ class TexturePublication:
             self._sources.clear()
             self._dedupe.clear()
             self._state = "discarded"
+            self._readers.close()
             return True
 
     def discard(self):

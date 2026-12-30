@@ -67,26 +67,32 @@ class ModPreview:
         return publication.register_menu_image if publication else None
 
     def authoritative_context(self, folder_path, disabled_ini=False, *,
-                              defer_assets=False):
-        """Load selected INI documents while preserving the current session."""
+                              defer_assets=False, is_current=None):
+        """Capture selected INIs unless a pending Fill was cancelled before selection."""
         folder_path = self._access.mod_folder(folder_path)
-        session_source = edit_session.source_for(folder_path)
-        source = session_source or mod_source_for_path(folder_path)
-        ini_paths = edit_session.document_paths(folder_path)
-        discovered_docs = {}
-        if not ini_paths and session_source is None:
-            discovery_kwargs = {"disabled": disabled_ini,
-                                "documents": discovered_docs}
-            if getattr(source, "virtual", False):
-                discovery_kwargs["source"] = source
-            ini_paths = discover_ini_paths(folder_path, **discovery_kwargs)
-        edit_session.load_documents(
-            folder_path, ini_paths, source=source, documents=discovered_docs)
-        pending_new_sections = edit_session.new_sections_for(folder_path)
+        with edit_session.serialized():
+            if is_current is not None and not is_current():
+                return None
+            session_source = edit_session.source_for(folder_path)
+            source = session_source or mod_source_for_path(folder_path)
+            ini_paths = edit_session.document_paths(folder_path)
+            discovered_docs = {}
+            if not ini_paths and session_source is None:
+                discovery_kwargs = {"disabled": disabled_ini,
+                                    "documents": discovered_docs}
+                if getattr(source, "virtual", False):
+                    discovery_kwargs["source"] = source
+                ini_paths = discover_ini_paths(folder_path, **discovery_kwargs)
+            edit_session.load_documents(
+                folder_path, ini_paths, source=source, documents=discovered_docs)
+            pending_new_sections = edit_session.new_sections_for(folder_path)
+            documents = edit_session.documents_for(folder_path)
+            token = edit_session.snapshot_token(folder_path)
+            overrides = edit_session.ib_overrides_for(folder_path)
+            staged_names = edit_session.staged_present_names(folder_path)
         saved_metadata = (metadata.load(folder_path, source=source)
                           if getattr(source, "virtual", False)
                           else metadata.load(folder_path))
-        staged_names = edit_session.staged_present_names(folder_path)
         if (getattr(source, "virtual", False)
                 and staged_names is not None):
             if staged_names:
@@ -94,13 +100,12 @@ class ModPreview:
             else:
                 saved_metadata.pop("present_names", None)
         snapshot = build_mod_ini_snapshot(
-            ini_paths, folder_path, edit_session.documents_for(folder_path),
+            ini_paths, folder_path, documents,
             source=source, require_documents=True)
         context = mod_loader.ModLoadContext(
             folder_path, metadata=saved_metadata, ini=snapshot,
-            revision=edit_session.current_revision(folder_path))
+            snapshot_token=token, buffer_overrides=overrides)
         context.material_proofs = self._material_proofs.get(folder_path, {})
-        context.buffer_overrides = edit_session.ib_overrides_for(folder_path)
         if defer_assets:
             context.asset_folder_loader = self._load_asset_folders
         else:
@@ -181,6 +186,7 @@ class ModPreview:
         except (ValueError, ModSourceError, OSError) as error:
             return {"error": str(error)}
 
+    @edit_session.serialized()
     def remove_ini(self, folder_path, ini_name):
         """Exclude one loaded INI from this mod's viewer state."""
         try:
@@ -231,7 +237,7 @@ class ModPreview:
 
             if context.texture_rules is not None:
                 edit_session.cache_texture_rules(
-                    folder_path, context.revision, context.ini_paths,
+                    folder_path, context.snapshot_token, context.ini_paths,
                     context.texture_rules)
             saved_metadata = context.metadata
             import_summary = edit_session.import_summary_for(folder_path)

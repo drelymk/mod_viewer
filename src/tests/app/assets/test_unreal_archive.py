@@ -506,6 +506,28 @@ def test_character_index_reuses_install_and_preserves_previous_snapshot_on_failu
     assert adapter.cached_characters(source) == [character]
 
 
+def test_archive_trace_rereads_after_acquiring_process_lock(adapter, tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    cache = tmp_path / "catalog.json"
+    rows = [dict(id=name, meshes=[_mesh(name, "Body01")]) for name in ("Hero01", "Hero02")]
+    index = dict(fingerprint="original", characters=rows, plans=dict.fromkeys(row["id"] for row in rows))
+    archive_index._publish(cache, index)
+    monkeypatch.setattr(archive_index, "_snapshot", lambda *_: (cache, "original", None, {}))
+    first = dict(archives=["first.pak"], digest="a" * 64)
+    second = dict(archives=["second.pak"], digest="b" * 64)
+
+    @contextmanager
+    def transaction():
+        # The preceding writer commits immediately before releasing the mutex.
+        archive_index._publish(cache, {**index, "plans": {"Hero01": first, "Hero02": None}})
+        yield
+
+    monkeypatch.setattr(archive_index.config, "transaction", transaction)
+    archive_index.store_plan(adapter, None, index, "Hero02", second, threading.Event())
+    assert json.loads(cache.read_bytes())["plans"] == {"Hero01": first, "Hero02": second}
+
+
 def test_archive_trace_publication_merges_other_characters_and_rejects_stale_writers(adapter, tmp_path, monkeypatch):
     cache = tmp_path / "catalog.json"
     rows = [dict(id=name, meshes=[_mesh(name, "Body01")]) for name in ("Hero01", "Hero02")]

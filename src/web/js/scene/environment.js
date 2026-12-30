@@ -2088,6 +2088,7 @@ export function createEnvironmentController({
         // stand-in's PMREM conversion never runs.
         resource.probe?.setTexture(resource.available ? resource.texture : null);
         await compileBackdrop(id);
+        if (!wanted(id)) return false;
         if (ENVIRONMENT_PRESETS[id].grass) await grass.prepare();
         if (!wanted(id)) return false;
         showIfReady(id);

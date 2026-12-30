@@ -766,18 +766,25 @@ def test_texture_rules_cache_tracks_revision_and_ini_paths():
             fh.write("[Constants]\n$active = 0\n")
         try:
             edit_session.load_documents(root, [path])
-            revision = edit_session.current_revision(root)
+            token = edit_session.snapshot_token(root)
             rules = ([TextureOverrideIndex()], ())
-            edit_session.cache_texture_rules(root, revision, [path], rules)
-            cached = edit_session.cached_texture_rules(root, [path])
+            edit_session.cache_texture_rules(root, token, [path], rules)
+            cached = edit_session.cached_texture_rules(root, token, [path])
             assert cached == rules and cached[0][0] is not rules[0][0]
-            assert edit_session.cached_texture_rules(root, []) is None
+            assert edit_session.cached_texture_rules(root, token, []) is None
 
             edit_session.update_text(root, "mod.ini", "[Constants]\n$active = 1\n")
-            assert edit_session.cached_texture_rules(root, [path]) is None
+            assert edit_session.cached_texture_rules(root, token, [path]) is None
+            assert edit_session.cached_texture_rules(root, edit_session.snapshot_token(root), [path]) is None
             # An analysis of the pre-edit documents must not refill the cache.
-            edit_session.cache_texture_rules(root, revision, [path], rules)
-            assert edit_session.cached_texture_rules(root, [path]) is None
+            edit_session.cache_texture_rules(root, token, [path], rules)
+            assert edit_session.cached_texture_rules(root, edit_session.snapshot_token(root), [path]) is None
+            edit_session.discard(root)
+            edit_session.load_documents(root, [path])
+            reopened = edit_session.snapshot_token(root)
+            assert reopened != token
+            edit_session.cache_texture_rules(root, token, [path], rules)
+            assert edit_session.cached_texture_rules(root, reopened, [path]) is None
         finally:
             edit_session.discard(root)
 

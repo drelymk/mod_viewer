@@ -23,6 +23,7 @@ def test_parse_args_reuse_window_is_opt_in():
 def test_main_hands_off_or_falls_back_to_a_new_window(monkeypatch, tmp_path):
     import viewer_app
 
+    monkeypatch.chdir(tmp_path)
     mod = str(tmp_path)
     events = []
 
@@ -32,7 +33,7 @@ def test_main_hands_off_or_falls_back_to_a_new_window(monkeypatch, tmp_path):
         viewer_app.webview, "create_window", lambda *a, **k: events.append("window")
     )
     monkeypatch.setattr(viewer_app.webview, "start", lambda: events.append("loop"))
-    monkeypatch.setattr(viewer_app, "ModViewerAPI", lambda **k: type("Api", (), {
+    monkeypatch.setattr(viewer_app, "ModViewerAPI", lambda **k: events.append(k["startup_mod"]) or type("Api", (), {
         "_shutdown": staticmethod(lambda: events.append("shutdown")),
         "_receive_launch_request": staticmethod(lambda request: None)})())
     monkeypatch.setattr(
@@ -44,13 +45,14 @@ def test_main_hands_off_or_falls_back_to_a_new_window(monkeypatch, tmp_path):
         viewer_app.instance, "serve", lambda handler: lambda: events.append("host-closed")
     )
 
-    assert viewer_app.main([mod]) == 0
-    assert events == ["window", "loop", "shutdown", "host-closed"]
+    assert viewer_app.main(["."]) == 0
+    assert events == [mod, "window", "loop", "shutdown", "host-closed"]
 
     events.clear()
-    assert viewer_app.main([mod, "--reuse-window", "--disabled-ini"]) == 0
+    assert viewer_app.main([".", "--reuse-window", "--disabled-ini"]) == 0
     assert events == [
         ("forward", mod, True),
+        mod,
         "window",
         "loop",
         "shutdown",
@@ -63,5 +65,5 @@ def test_main_hands_off_or_falls_back_to_a_new_window(monkeypatch, tmp_path):
         "forward",
         lambda path, disabled: events.append(("forward", path, disabled)) or True,
     )
-    assert viewer_app.main([mod, "--reuse-window"]) == 0
+    assert viewer_app.main([".", "--reuse-window"]) == 0
     assert events == [("forward", mod, False)]

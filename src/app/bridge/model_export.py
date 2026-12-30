@@ -45,9 +45,25 @@ def _validate(stream, size):
     document = json.loads(stream.read(length))
     if not isinstance(document, dict) or not document.get("meshes"):
         raise ValueError("The GLB contains no meshes.")
-    if any("uri" in entry for key in ("buffers", "images")
-           for entry in document.get(key, [])):
-        raise ValueError("The GLB must contain all resources.")
+    for key in ("buffers", "images"):
+        items = document.get(key, [])
+        if not isinstance(items, list) or any(
+                not isinstance(entry, dict) or "uri" in entry for entry in items):
+            raise ValueError("The GLB must contain all resources.")
+    buffers = document.get("buffers", [])
+    if not buffers and stream.tell() == size:
+        return
+    declared = buffers[0].get("byteLength") if len(buffers) == 1 else None
+    binary = stream.read(8)
+    if type(declared) is not int or declared <= 0 or len(binary) != 8:
+        raise ValueError("Missing GLB binary buffer.")
+    padded, kind = struct.unpack("<II", binary)
+    if (kind != 0x004E4942 or padded != ((declared + 3) & ~3)
+            or stream.tell() + padded != size):
+        raise ValueError("Invalid GLB binary chunk.")
+    stream.seek(declared, 1)
+    if stream.read(padded - declared) != bytes(padded - declared):
+        raise ValueError("Invalid GLB binary padding.")
 
 
 def _destination(window, folder):

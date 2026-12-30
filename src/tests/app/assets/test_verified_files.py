@@ -55,3 +55,13 @@ def test_checksum_memo_lifecycle(tmp_path, monkeypatch):
     assert verified_files.sha256_matches(texture, digest, 64) is False
     assert verified_files.sha256_matches(other, other_digest, 64)
     assert len(hashed) == 3
+
+
+def test_streaming_file_digest_without_python_311_helper(tmp_path, monkeypatch):
+    monkeypatch.delattr(hashlib, "file_digest", raising=False)
+    path = tmp_path / "payload.bin"
+    data = bytes(range(256)) * 4096 + b"tail"
+    path.write_bytes(data)
+    digest = verified_files.file_sha256(path)
+    assert digest.digest() == hashlib.sha256(data).digest()
+    assert digest.hexdigest() == hashlib.sha256(data).hexdigest()

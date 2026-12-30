@@ -232,7 +232,7 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
             entry.update(material_kind="body", material_kind_reliable=True,
                          material_kind_reason="Verified native skin section.")
         elif spec.portrait and isinstance(part.portrait, dict):
-            portrait.register(spec, part, entry, root, textures, texture_source)
+            portrait.register(spec, part, entry, root, textures, texture_source, make_texture)
         if resolver:
             resolver.asset(root, part, entry, geometry, textures, texture_source)
             if entry["material_kind_reliable"]:

@@ -2,7 +2,7 @@
 
 import struct
 
-from .packing import _decode_sparse_shape
+from .packing_inputs import _decode_sparse_shape
 from ..resource_paths import safe_resource_path
 
 

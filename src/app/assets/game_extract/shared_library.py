@@ -15,6 +15,7 @@ import shutil
 from tempfile import TemporaryDirectory
 import uuid
 
+from app.assets.verified_files import file_sha256
 from app.assets import shared_animations
 from app.assets.animation_conversion import convert_clip
 from app.assets.animations import read_clip
@@ -55,8 +56,7 @@ def _metadata(client, packages, cancel):
                 skeleton = pipeline.package_name(item["Properties"].get("Skeleton", {}).get("ObjectPath")) if item else ""
                 if not skeleton or not pipeline.is_base_clip(item):
                     continue
-                with open(file, "rb") as stream:
-                    digests[package] = hashlib.file_digest(stream, "sha256").hexdigest()
+                digests[package] = file_sha256(file).hexdigest()
                 groups.setdefault(skeleton, {})[package] = item
     return groups, digests
 
@@ -155,19 +155,23 @@ def _install(shared, name, source):
         if target.exists():
             if target.is_symlink() or not target.is_dir():
                 raise ValueError("A shared animation library path is not an ordinary directory.")
-            retired = shared / (".retired-" + uuid.uuid4().hex)
+            # A failed restore must survive even the next index job's cleanup.
+            retired = shared / (".recovery-" + uuid.uuid4().hex)
             target.rename(retired)
         try:
             stage.rename(target)
         except OSError:
             if retired is not None:
-                retired.rename(target)
-                retired = None
+                try:
+                    retired.rename(target)
+                except OSError as error:
+                    raise ValueError(
+                        f"Could not restore shared library {name}. Recover it from {retired}.") from error
             raise
-    finally:
-        shutil.rmtree(stage, ignore_errors=True)
         if retired is not None:
             shutil.rmtree(retired, ignore_errors=True)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 def _retire_outdated(shared, current):

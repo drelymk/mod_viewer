@@ -7,6 +7,7 @@ archive members; callers do not need an archive-specific loading path.
 
 from __future__ import annotations
 
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 import ntpath
 import os
@@ -487,6 +488,11 @@ class _VirtualArchiveModSource(ModSource):
         return _MAX_ARCHIVE_READ_BYTES
 
 
+def read_scope(source):
+    """Share a lazy ZIP reader for the lifetime of a load or texture publication."""
+    return source.read_scope() if isinstance(source, ZipModSource) else nullcontext()
+
+
 class ZipModSource(_VirtualArchiveModSource):
     kind = "zip"
 
@@ -516,6 +522,29 @@ class ZipModSource(_VirtualArchiveModSource):
         ]
         super().__init__(absolute, entries, kind="zip",
                          member_count=len(infos))
+        self._archive = None
+        self._scopes = 0
+
+    @contextmanager
+    def read_scope(self):
+        with self._read_lock:
+            self._scopes += 1
+        try:
+            yield
+        finally:
+            with self._read_lock:
+                self._scopes -= 1
+                if not self._scopes and self._archive is not None:
+                    archive, self._archive = self._archive, None
+                    archive.close()
+
+    def _reader(self):
+        # Member reads already hold the source lock.
+        if not self._scopes:
+            return zipfile.ZipFile(self.source_path)
+        if self._archive is None:
+            self._archive = zipfile.ZipFile(self.source_path)
+        return nullcontext(self._archive)
 
     @staticmethod
     def _max_members():
@@ -531,7 +560,7 @@ class ZipModSource(_VirtualArchiveModSource):
 
     def _read_member(self, entry):
         try:
-            with zipfile.ZipFile(self.source_path) as archive:
+            with self._reader() as archive:
                 with archive.open(entry.raw_name, "r") as stream:
                     data = stream.read(self._max_member_bytes() + 1)
         except (OSError, KeyError, RuntimeError, zipfile.BadZipFile) as error:
@@ -545,7 +574,7 @@ class ZipModSource(_VirtualArchiveModSource):
 
     def _read_prefix_member(self, entry, length):
         try:
-            with zipfile.ZipFile(self.source_path) as archive:
+            with self._reader() as archive:
                 with archive.open(entry.raw_name, "r") as stream:
                     return stream.read(length)
         except (OSError, KeyError, RuntimeError, zipfile.BadZipFile) as error:

@@ -43,7 +43,8 @@ class AssetPreview:
     def __init__(self, access):
         self._access = access
         self._asset_fill_sessions = {}
-        self._asset_fill_plan_cache = {}
+        self._fill_requests = {}
+        self._fill_epoch = 0
         self._preview_lock = RLock()
         self._preview_generation = 0
         self._texture_session = None
@@ -66,14 +67,19 @@ class AssetPreview:
 
     def clear_fill(self, folder_path=None):
         """Release session-only Asset-fill resources before a model change."""
-        keys = list(self._asset_fill_sessions)
-        if folder_path is not None:
-            requested = os.path.normcase(os.path.abspath(folder_path))
-            keys = [key for key in keys if key == requested]
-        for key in keys:
-            with self._preview_lock:
-                state = self._asset_fill_sessions.pop(key, None) or {}
-            self._release_fill(state)
+        with self._preview_lock:
+            self._fill_epoch += 1
+            if folder_path is None:
+                self._fill_requests.clear()
+                removed = list(self._asset_fill_sessions.values())
+                self._asset_fill_sessions.clear()
+            else:
+                key = os.path.normcase(os.path.abspath(folder_path))
+                self._fill_requests.pop(key, None)
+                removed = [self._asset_fill_sessions.pop(key, None)]
+        for state in removed:
+            if state is not None:
+                self._release_fill(state)
 
     @staticmethod
     def _release_fill(state):
@@ -84,34 +90,6 @@ class AssetPreview:
             for url in weights["urls"]:
                 server.release_geometry(url)
             weights["animations"].clear()
-
-    def _asset_fill_plan(self, folder_path, context):
-        revision = edit_session.current_revision(folder_path)
-        entries = tuple(sorted(
-            (item.get("type"), item.get("path"),
-             bool(item.get("enabled", True)))
-            for item in context.asset_folders
-            if isinstance(item, dict)))
-        index_versions = []
-        for asset_type, root, _enabled in entries:
-            try:
-                stat = os.stat(asset_index.index_path(asset_type, root))
-                stamp = (stat.st_mtime_ns, stat.st_size)
-            except OSError:
-                stamp = None
-            index_versions.append((asset_type, root, stamp))
-        key = (os.path.normcase(os.path.abspath(folder_path)), revision,
-               entries, tuple(index_versions))
-        cached = self._asset_fill_plan_cache.get(key)
-        if cached is not None:
-            return cached
-        plan = plan_missing_asset_parts(context)
-        self._asset_fill_plan_cache[key] = plan
-        return plan
-
-    def invalidate_plan_cache(self):
-        """Drop plans whose Asset index or enabled-root state may have changed."""
-        self._asset_fill_plan_cache.clear()
 
     def _asset_selection(self, folder_path):
         requested = self._access.asset_folder(folder_path)
@@ -338,8 +316,9 @@ class AssetPreview:
             return {"status": "error", "error": str(error), "meshes": {}}
 
     def _animation_owner(self, token):
-        return next((state["weights"]["animations"] for state in list(self._asset_fill_sessions.values())
-                     if token in state["weights"]["animations"]), self._animations)
+        with self._preview_lock:
+            owners = [state["weights"]["animations"] for state in self._asset_fill_sessions.values()]
+        return next((owner for owner in owners if token in owner), self._animations)
 
     def get_animation(self, token, clip_id):
         return self._animation_owner(token).load(token, clip_id)
@@ -458,7 +437,6 @@ class AssetPreview:
                         session["revision"] = texture_assignments.capture(entry["path"], record) if record else {}
                     except (ValueError, OSError) as error:
                         failed.append({"section": source, "error": str(error)})
-                self.invalidate_plan_cache()
                 result = {"saved": len(assignments)}
                 if removed_sections:
                     result.update(removed=removed, failed=failed)
@@ -467,74 +445,117 @@ class AssetPreview:
             return {"error": str(error)}
 
     @with_realpath_scope
-    def load_missing_asset_parts(self, folder_path, context):
-        """Append original Asset parts not covered by the current mod INIs."""
+    def load_missing_asset_parts(self, folder_path, authoritative_context):
+        """Reserve before snapshot discovery. A clear or newer request wins."""
+        request = object()
+        with self._preview_lock:
+            # Until authorization resolves the folder, the request has no key.
+            self._fill_epoch += 1
+            epoch = self._fill_epoch
+        key = None
+
+        def is_current():
+            with self._preview_lock:
+                return self._fill_requests.get(key) is request
+
         try:
+            folder_path = self._access.mod_folder(folder_path)
             key = os.path.normcase(os.path.abspath(folder_path))
-            existing = self._asset_fill_sessions.get(key)
+            with self._preview_lock:
+                if epoch != self._fill_epoch:
+                    return {"status": "stale"}
+                self._fill_requests[key] = request
+            captured = authoritative_context(folder_path, is_current=is_current)
+            if captured is None:
+                return {"status": "stale"}
+            _, _, context = captured
+            with edit_session.serialized(), self._preview_lock:
+                if not self._current_fill(key, request, context):
+                    return {"status": "stale"}
+                existing = self._asset_fill_sessions.get(key)
+                if existing is not None:
+                    if (existing["token"] == context.snapshot_token
+                            and existing["paths"] == context.ini_paths):
+                        return {**existing["summary"], "status": "loaded",
+                                "already_loaded": True, "fill_id": existing["fill_id"]}
+                    del self._asset_fill_sessions[key]
             if existing is not None:
-                return {**existing["summary"], "status": "loaded",
-                        "already_loaded": True,
-                        "fill_id": existing.get("fill_id")}
-            plan = self._asset_fill_plan(folder_path, context)
+                self._release_fill(existing)
+            plan = plan_missing_asset_parts(context)
             summary = plan.to_dict()
             if plan.status != "ready":
                 return summary
-
-            geometry = GeometryBlob()
-            publication = server.begin_texture_publication(
-                folder_path, source=context.source)
-            try:
-                loaded = asset_loader.load_asset_parts(
-                    plan.asset_type, plan.root, plan.asset,
-                    texture_source=publication.register,
-                    part_filter=set(plan.missing_parts))
-                resolver = material_evidence.Resolver()
-                payload = build_asset_fill_payload(
-                    plan.asset_type, plan.root, plan.asset, loaded.parts,
-                    geometry=geometry, warnings=loaded.warnings, texture_source=publication.register,
-                    resolver=resolver)
-                self._bind_fill_texture_rules(
-                    payload, loaded.parts, plan, context, publication, resolver)
-                server.publish_payload_geometry(
-                    payload, geometry, replace=False)
-                publication.commit(replace=False)
-            except Exception:
-                publication.discard()
-                raise
-            summary["payload"] = payload
-            fill_id = uuid.uuid4().hex
-            weight_token = uuid.uuid4().hex
-            payload["metadata"]["asset"]["rig_session"] = weight_token
-            self._asset_fill_sessions[key] = {
-                "fill_id": fill_id,
-                "publication": publication,
-                "geometry_url": payload.get("geometry", {}).get("url")
-                if payload.get("geometry") else None,
-                "summary": summary,
-                "weights": dict(token=weight_token, folder_key=key, root=plan.root,
-                                asset=plan.asset["path"], parts=tuple(loaded.parts),
-                                mesh_prefix="asset-fill::", urls=set(), animations=AnimationSessions()),
-            }
-            return {**summary, "status": "loaded", "fill_id": fill_id}
-        except (PermissionError, asset_folders.AssetFolderError,
-                asset_index.AssetIndexError, asset_loader.AssetLoadError) as error:
+            return self._build_fill(key, request, context, plan, summary)
+        except _LOAD_ERRORS as error:
             return {"status": "error", "error": str(error)}
         except Exception:
             traceback.print_exc()
             return {"status": "error",
                     "error": "Could not load missing Asset parts. See the application log for details."}
+        finally:
+            with self._preview_lock:
+                if self._fill_requests.get(key) is request:
+                    del self._fill_requests[key]
+
+    def _current_fill(self, key, request, context):
+        """Called with the session lock followed by the preview lock."""
+        return (self._fill_requests.get(key) is request
+                and context.snapshot_token is not None
+                and context.snapshot_token == edit_session.snapshot_token(context.mod_dir)
+                and context.ini_paths == edit_session.document_paths(context.mod_dir))
+
+    def _build_fill(self, key, request, context, plan, summary):
+        geometry = GeometryBlob()
+        publication = server.begin_texture_publication(context.mod_dir, source=context.source)
+        geometry_url = None
+        installed = False
+        try:
+            loaded = asset_loader.load_asset_parts(
+                plan.asset_type, plan.root, plan.asset, texture_source=publication.register,
+                part_filter=set(plan.missing_parts))
+            resolver = material_evidence.Resolver()
+            payload = build_asset_fill_payload(
+                plan.asset_type, plan.root, plan.asset, loaded.parts, geometry=geometry,
+                warnings=loaded.warnings, texture_source=publication.register, resolver=resolver)
+            self._bind_fill_texture_rules(payload, loaded.parts, plan, context, publication, resolver)
+            summary["payload"] = payload
+            fill_id = uuid.uuid4().hex
+            weight_token = uuid.uuid4().hex
+            payload["metadata"]["asset"]["rig_session"] = weight_token
+            weights = dict(token=weight_token, folder_key=key, root=plan.root,
+                           asset=plan.asset["path"], parts=tuple(loaded.parts),
+                           mesh_prefix="asset-fill::", urls=set(), animations=AnimationSessions())
+            # Finish packing before taking either lock. Only publish the winning result.
+            blob = geometry.to_bytes()
+            with edit_session.serialized(), self._preview_lock:
+                if not self._current_fill(key, request, context):
+                    return {"status": "stale"}
+                server.publish_payload_geometry(payload, blob, replace=False)
+                geometry_url = (payload.get("geometry") or {}).get("url")
+                if not publication.commit(replace=False):
+                    return {"status": "stale"}
+                self._asset_fill_sessions[key] = dict(
+                    token=context.snapshot_token, paths=context.ini_paths,
+                    fill_id=fill_id, publication=publication, geometry_url=geometry_url,
+                    summary=summary, weights=weights)
+                installed = True
+            return {**summary, "status": "loaded", "fill_id": fill_id}
+        finally:
+            if not installed:
+                publication.discard()
+                if geometry_url:
+                    server.release_geometry(geometry_url)
 
     @staticmethod
     def _bind_fill_texture_rules(payload, parts, plan, context, publication, resolver):
         """Apply the mod's texture rules for original components to restored parts."""
         # Reuse the rules the mod load analysed at this revision.
         rules = edit_session.cached_texture_rules(
-            context.mod_dir, context.ini_paths)
+            context.mod_dir, context.snapshot_token, context.ini_paths)
         if rules is None:
             rules = texture_rules(analyze_mod_inis(context.ini))
             edit_session.cache_texture_rules(
-                context.mod_dir, context.revision, context.ini_paths, rules)
+                context.mod_dir, context.snapshot_token, context.ini_paths, rules)
         texture_indexes, bindings = rules
         draws = fill_replacement_draws(
             parts, plan.root, texture_indexes, bindings)
@@ -557,13 +578,16 @@ class AssetPreview:
         try:
             folder_path = self._access.mod_folder(folder_path)
             key = os.path.normcase(os.path.abspath(folder_path))
-            state = self._asset_fill_sessions.get(key)
-            if state is None:
-                return {"status": "removed", "removed": False}
-            if fill_id is not None and state.get("fill_id") != fill_id:
-                return {"status": "removed", "removed": False, "stale": True}
             with self._preview_lock:
-                self._asset_fill_sessions.pop(key, None)
+                state = self._asset_fill_sessions.get(key)
+                if fill_id is None:
+                    self._fill_epoch += 1
+                    self._fill_requests.pop(key, None)
+                if state is None:
+                    return {"status": "removed", "removed": False}
+                if fill_id is not None and state["fill_id"] != fill_id:
+                    return {"status": "removed", "removed": False, "stale": True}
+                del self._asset_fill_sessions[key]
             self._release_fill(state)
             return {"status": "removed", "removed": True}
         except (PermissionError, asset_folders.AssetFolderError) as error:

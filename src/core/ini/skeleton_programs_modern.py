@@ -478,6 +478,83 @@ def _draw_bindings(body, binder, cleanup, proxy, plain):
     return projected, bindings
 
 
+@dataclass(frozen=True)
+class _ComponentBindings:
+    proxies: tuple | None
+    direct: tuple
+    helpers: tuple
+    streams: frozenset
+    nested: frozenset
+    scoped: frozenset
+    scratch: frozenset
+    draw_only: bool
+
+
+def _component_bindings(bodies, plain, binder, cleanup, checks, shaders, proxies, draw_bindings):
+    """Prove the complete binding lifetime before exposing any component evidence."""
+    direct_blends, helper_blends = [], {}
+    scoped, scratch, bound_streams, bound_helpers = set(), set(), set(), set()
+    draw_only = False
+    # Cleanup nulls the proxies after every block, so each block must bind
+    # the same triple (or none) for the component to keep one palette proof.
+    block_values = set()
+    for body in bodies:
+        if draw_bindings:
+            # A single outer guard skips the complete binding lifetime.
+            if body and body[0].startswith("if ") and _block_end(body, 0) == len(body) - 1:
+                body = body[1:-1]
+            pair = saved_slots(body, plain)
+            if pair:
+                scoped.update(pair)
+                scratch.update(_assignment(line)[0] for line in plain[pair[0]])
+                body = body[1:-1]
+            body = [line for line in body if not (_match(r"[xyzw]\d+ = .+", line) or _match(_CHECK, line))]
+        values = None
+        start = _proxy_start(body, proxies, binder) if proxies else None
+        if start is not None:
+            assignments = [_match(re.escape(proxy) + r" = ref (resource\w+)", line)
+                           for proxy, line in zip(proxies, body[start:start + 3])]
+            if len(assignments) != 3 or not all(assignments):
+                return None
+            values = tuple(item[1] for item in assignments)
+            body = body[:start] + body[start + 3:]
+        draw_helpers = shaders
+        if draw_bindings:
+            scope = binding_scope(body, binder, cleanup, plain)
+            if scope:
+                body, streams, helpers, saved, nested = scope
+                bound_streams.update(streams)
+                bound_helpers.update(nested)
+                scoped.update(helpers)
+                scratch.update(saved)
+        if draw_bindings and values:
+            if (len(body) >= 2 and body[-1] == f"run = {cleanup}"
+                    and body[-2].startswith("run = commandlist")):
+                helper = body[-2][6:]
+                extra = helper_draws(helper, plain)
+                if extra:
+                    streams, bindings = extra
+                    helper_blends[helper] = streams
+                    scoped.update(bindings)
+                    scoped.add(helper)
+                    draw_helpers = shaders | {helper}
+            result = _draw_bindings(body, binder, cleanup, proxies[0], plain)
+            if result is None:
+                return None
+            projected, bindings = result
+            direct_blends.extend(bindings)
+            draw_only |= projected != body
+            body = projected
+        if not _draw_body(body, binder, checks, cleanup, draw_helpers):
+            return None
+        block_values.add(values)
+    if len(block_values) != 1:
+        return None
+    return _ComponentBindings(block_values.pop(), tuple(direct_blends), tuple(helper_blends.items()),
+                              frozenset(bound_streams), frozenset(bound_helpers),
+                              frozenset(scoped), frozenset(scratch), draw_only)
+
+
 def modern_merged_layouts(commands, plain, external_neutral=frozenset(), *, draw_bindings=False):
     """Recognize complete current stock programs; leave custom programs unproven."""
     if any(name in commands for name in (_MERGER, _BLEND_REMAP, _SKELETON_REMAP, *skeleton_pixel_helpers())):
@@ -555,67 +632,20 @@ def modern_merged_layouts(commands, plain, external_neutral=frozenset(), *, draw
         if not parsed:
             return {}
         row, status, bodies = parsed
-        if bodies is None:
-            components[name], component_proxies[name] = row, None
-            statuses.append(status)
-            continue
-        # Cleanup nulls the proxies after every block, so each block must bind
-        # the same triple (or none) for the component to keep one palette proof.
-        block_values = set()
-        for body in bodies:
-            if draw_bindings:
-                # A single outer guard skips the complete binding lifetime.
-                if body and body[0].startswith("if ") and _block_end(body, 0) == len(body) - 1:
-                    body = body[1:-1]
-                pair = saved_slots(body, plain)
-                if pair:
-                    scoped.update(pair)
-                    scratch.update(_assignment(line)[0] for line in plain[pair[0]])
-                    body = body[1:-1]
-                body = [line for line in body if not (_match(r"[xyzw]\d+ = .+", line) or _match(_CHECK, line))]
-            values = None
-            start = _proxy_start(body, proxies, binder) if proxies else None
-            if start is not None:
-                assignments = [_match(re.escape(proxy) + r" = ref (resource\w+)", line)
-                               for proxy, line in zip(proxies, body[start:start + 3])]
-                if len(assignments) != 3 or not all(assignments):
-                    return {}
-                values = tuple(item[1] for item in assignments)
-                body = body[:start] + body[start + 3:]
-            draw_helpers = shaders
-            if draw_bindings:
-                scope = binding_scope(body, binder, cleanups[0], plain)
-                if scope:
-                    body, streams, helpers, saved, nested = scope
-                    bound_streams.setdefault(name, set()).update(streams)
-                    bound_helpers.setdefault(name, set()).update(nested)
-                    scoped.update(helpers)
-                    scratch.update(saved)
-            if draw_bindings and values:
-                if (len(body) >= 2 and body[-1] == f"run = {cleanups[0]}"
-                        and body[-2].startswith("run = commandlist")):
-                    helper = body[-2][6:]
-                    extra = helper_draws(helper, plain)
-                    if extra:
-                        streams, bindings = extra
-                        helper_blends.setdefault(name, {})[helper] = streams
-                        scoped.update(bindings)
-                        scoped.add(helper)
-                        draw_helpers = shaders | {helper}
-                result = _draw_bindings(body, binder, cleanups[0], proxies[0], plain)
-                if result is None:
-                    return {}
-                projected, bindings = result
-                direct_blends.setdefault(name, []).extend(bindings)
-                draw_only |= projected != body
-                body = projected
-            if not _draw_body(body, binder, checks, cleanups[0], draw_helpers):
-                return {}
-            block_values.add(values)
-        if len(block_values) != 1:
-            return {}
-        components[name], component_proxies[name] = row, block_values.pop()
+        components[name], component_proxies[name] = row, None
         statuses.append(status)
+        if bodies is None:
+            continue
+        proof = _component_bindings(bodies, plain, binder, cleanups[0], checks, shaders, proxies, draw_bindings)
+        if proof is None:
+            return {}
+        component_proxies[name] = proof.proxies
+        direct_blends[name] = proof.direct
+        helper_blends[name] = dict(proof.helpers)
+        bound_streams[name], bound_helpers[name] = proof.streams, proof.nested
+        scoped.update(proof.scoped)
+        scratch.update(proof.scratch)
+        draw_only |= proof.draw_only
     expected_resets = [f"{status} = 0" for status in statuses] if state else []
     resets, frame_flags = status_resets(resets, statuses)
     if state:

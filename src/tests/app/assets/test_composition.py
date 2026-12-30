@@ -84,6 +84,33 @@ def test_auxiliary_buffer_hash_does_not_identify_another_asset():
     assert result[0].asset_identity_evidence is False
 
 
+def test_missing_index_resource_does_not_cover_asset_range(tmp_path, monkeypatch):
+    index = _index(_geometry("aaaaaaaa", (0, 12), (12, 6)),
+                   _geometry("bbbbbbbb", (0, 6)))
+    monkeypatch.setattr(asset_index, "load_index", lambda _type, _root: index)
+    context = _context(tmp_path, {
+        "mod.ini": _zzmi("bbbbbbbb") + (
+            "[TextureOverrideSurface]\n"
+            "hash = aaaaaaaa\n"
+            "match_first_index = 0\n"
+            "ib = ref ResourceSurfaceIndices\n"
+            "[TextureOverrideOther]\n"
+            "hash = aaaaaaaa\n"
+            "match_first_index = 12\n"
+            "ib = ResourceMissing\n"
+            "handling = skip\n"),
+    })
+    plan = asset_composition.plan_missing_asset_parts(context)
+    assert [(part.geometry_hash, part.first_index) for part in plan.missing_parts] == [
+        ("aaaaaaaa", 0)]
+
+    sections = context.ini.records[0].sections
+    sections["resourcesurfaceindices"] = ["filename = indices.ib"]
+    assert asset_composition.plan_missing_asset_parts(context).status == "nothing_missing"
+    del sections["resourcesurfaceindices"]
+    assert asset_composition.plan_missing_asset_parts(context).to_dict() == plan.to_dict()
+
+
 def test_collect_component_overrides_follows_nested_command_lists():
     result = collect_component_overrides({
         "TextureOverrideComponent01": [
@@ -99,6 +126,7 @@ def test_collect_component_overrides_follows_nested_command_lists():
             "ib = ResourceComponent01IB",
             "drawindexed = 12000, 300, 0",
         ],
+        "ResourceComponent01IB": ["filename = indices.ib"],
     }, "mod.ini")
 
     assert len(result) == 1
@@ -137,10 +165,13 @@ def test_texture_only_geometry_replacement_and_skip_coverage_lifecycle(
     helper.pop(-2)
     assert [part.first_index for part in asset_composition.plan_missing_asset_parts(context).missing_parts] == [0, 300]
     helper[-1] = "ib = ResourceReplacementIB"
+    sections = context.ini.records[0].sections
+    sections["ResourceReplacementIB"] = ["filename = indices.ib"]
     replaced = asset_composition.plan_missing_asset_parts(context)
     assert replaced.status == "nothing_missing"
     assert not replaced.missing_parts
     helper.pop()
+    del sections["ResourceReplacementIB"]
     restored = asset_composition.plan_missing_asset_parts(context)
     assert restored.to_dict() == plan.to_dict()
 
@@ -165,6 +196,7 @@ def test_texture_hook_coverage_preserves_explicit_geometry_and_legacy_identity(
         lines, expected):
     overrides = collect_component_overrides({
         "TextureOverrideSurface": ["hash = aaaaaaaa", *lines],
+        "ResourceIndices": ["filename = indices.ib"],
     }, "mod.ini")
     assert len(overrides) == 1
     assert overrides[0].asset_identity_evidence is expected
@@ -195,8 +227,10 @@ def test_external_texture_check_face_coverage_tracks_local_geometry_and_suppress
     assert asset_composition.plan_missing_asset_parts(context).status == "nothing_missing"
     helper.pop()
     sections["CommandListSkinTexture"] = ["ib = ResourceReplacementIB"]
+    sections["ResourceReplacementIB"] = ["filename = indices.ib"]
     assert asset_composition.plan_missing_asset_parts(context).status == "nothing_missing"
     del sections["CommandListSkinTexture"]
+    del sections["ResourceReplacementIB"]
     assert asset_composition.plan_missing_asset_parts(context).to_dict() == plan.to_dict()
 
 

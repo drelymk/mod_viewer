@@ -6,12 +6,12 @@ same way a normal extraction does, and (when an extracted Asset is linked) plays
 that original's clips and physics. Everything is written to an app-owned cache.
 """
 
-import hashlib
 import json
 import os
 from pathlib import Path
 
 from app.assets import index as asset_index
+from app.assets.verified_files import file_sha256
 from app.assets.game_extract import archive_runtime, backends
 from app.mods.package_view_cache import CACHE, cache_key
 from app.settings import game_folders
@@ -20,17 +20,12 @@ from core.games.registry import asset_spec
 from . import UnsupportedPackageMod, register
 from .models import BuiltView
 
-_DIGEST_CHUNK = 1024 * 1024
 ASSETS = "assets"  # the built Asset root inside a cache entry
 BUILD_FILE = "build.json"
 
 
 def _file_digest(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as stream:
-        while chunk := stream.read(_DIGEST_CHUNK):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return file_sha256(path).hexdigest()
 
 
 def _file_digest_or_none(path):

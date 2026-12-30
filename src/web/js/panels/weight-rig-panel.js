@@ -1270,38 +1270,50 @@ export function expandWeightRigSections(names) {
   return loadWeightRigSections(names);
 }
 
+let initializedPanel = null;
+let panelListeners = null;
+
 export function initWeightRigPanel() {
   panel = $('weight-rig-panel');
-  if (!panel) return;
+  if (!panel || panel === initializedPanel) return;
   buildPanel();
-  window.addEventListener('mod-viewer-model-weight-changed', (event) => {
+  latestWeightState = getModelWeightState();
+  latestRigState = getModelRigState();
+  syncWeightControls(latestWeightState);
+  syncPhysicsControls();
+  syncRigOptions(latestRigState);
+  syncStatus();
+  panelListeners?.abort();
+  panelListeners = new AbortController();
+  const listen = (target, event, handler) => target.addEventListener(event, handler, { signal: panelListeners.signal });
+  listen(window, 'mod-viewer-model-weight-changed', (event) => {
     latestWeightState = event.detail;
     syncWeightControls(event.detail);
     syncAnimation();
     syncStatus();
   });
-  window.addEventListener('mod-viewer-model-physics-changed', (event) => {
+  listen(window, 'mod-viewer-model-physics-changed', (event) => {
     syncPhysicsControls(event.detail);
     syncRigOptions(latestRigState);
   });
-  window.addEventListener('mod-viewer-model-animation-changed', (event) => syncAnimation(event.detail));
-  window.addEventListener('mod-viewer-model-rig-changed', (event) => {
+  listen(window, 'mod-viewer-model-animation-changed', (event) => syncAnimation(event.detail));
+  listen(window, 'mod-viewer-model-rig-changed', (event) => {
     syncAnimation();
     latestRigState = event.detail;
     syncRigOptions(event.detail);
     syncStatus();
   });
-  window.addEventListener('mod-viewer-model-rig-pose-changed', () => {
+  listen(window, 'mod-viewer-model-rig-pose-changed', () => {
     if (latestRigState) syncRigOptions(latestRigState);
   });
-  window.addEventListener(LANGUAGE_CHANGED, () => {
+  listen(window, LANGUAGE_CHANGED, () => {
     applyTranslations(panel);
     syncWeightControls(latestWeightState || getModelWeightState());
     syncPhysicsControls();
     syncRigOptions(latestRigState || getModelRigState());
     syncStatus();
   });
-  window.addEventListener('mod-viewer-weight-point-picked', () => {
+  listen(window, 'mod-viewer-weight-point-picked', () => {
     latestWeightState = getModelWeightState();
     syncWeightControls(latestWeightState);
     syncStatus();
@@ -1311,7 +1323,7 @@ export function initWeightRigPanel() {
       ui.boneButton.setAttribute('aria-expanded', 'true');
     }
   });
-  window.addEventListener('mod-viewer-right-dock-tab-changed', (event) => {
+  listen(window, 'mod-viewer-right-dock-tab-changed', (event) => {
     const active = event.detail?.tab === 'weight-rig' && event.detail?.open;
     if (!active) {
       closePopover();
@@ -1322,15 +1334,15 @@ export function initWeightRigPanel() {
       if (expanded.length) void loadWeightRigSections(expanded);
     }
   });
-  window.addEventListener('mod-viewer-weight-rig-reset', () => {
+  listen(window, 'mod-viewer-weight-rig-reset', () => {
     for (const name of ACTIVATION_BRANCHES) setSectionExpanded(name, false);
   });
-  document.addEventListener('pointerdown', (event) => {
+  listen(document, 'pointerdown', (event) => {
     if (ui?.popover?.hidden || ui.picker.contains(event.target)) return;
     if (event.target.closest?.('#canvas-container canvas, .draw-item')) return;
     closePopover();
   });
-  document.addEventListener('keydown', (event) => {
+  listen(document, 'keydown', (event) => {
     if (event.key !== 'Escape') return;
     if (latestWeightState?.picking) cancelWeightModelPicking();
     if (latestRigState?.jointPickIntent) cancelRigJointPicking();
@@ -1339,10 +1351,5 @@ export function initWeightRigPanel() {
       ui.boneButton.focus();
     }
   });
-  latestWeightState = getModelWeightState();
-  latestRigState = getModelRigState();
-  syncWeightControls(latestWeightState);
-  syncPhysicsControls();
-  syncRigOptions(latestRigState);
-  syncStatus();
+  initializedPanel = panel;
 }

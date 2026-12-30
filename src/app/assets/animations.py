@@ -544,6 +544,26 @@ def _prop_textures(directory, prop):
     return result
 
 
+MAX_CATALOG_CLIPS = 1024
+
+
+def read_catalog(animation_dir, manifest, rig):
+    """Validate a local catalog before playback or publication."""
+    raw = _json(manifest)
+    if (not isinstance(raw, dict) or raw.get("format") != "mod-viewer-animations" or type(raw.get("version")) is not int or raw["version"] != 1
+            or raw.get("skeleton_id") != rig["id"] or not isinstance(raw.get("clips"), list)
+            or len(raw["clips"]) > MAX_CATALOG_CLIPS):
+        return None, {}, None
+    entries = {}
+    for entry in raw["clips"]:
+        if not isinstance(entry, dict):
+            raise ValueError("Invalid animation catalog.")
+        if not _valid_entry(entry, str(animation_dir)) or entry["id"] in entries:
+            raise ValueError("Invalid animation catalog entry.")
+        entries[entry["id"]] = dict(entry)
+    return animation_dir, entries, raw
+
+
 def _valid_entry(entry, directory):
     """Whether a catalog entry has a usable id, name, duration and file."""
     key, name, file, duration = entry.get("id"), entry.get("name"), entry.get("file"), entry.get("duration")
@@ -690,19 +710,7 @@ class AnimationSessions:
         manifest = paths.safe_asset_path(animation_dir, "manifest.json") if animation_dir else None
         if not manifest:
             return None, {}, None
-        raw = _json(manifest)
-        if (not isinstance(raw, dict) or raw.get("format") != "mod-viewer-animations" or type(raw.get("version")) is not int or raw["version"] != 1
-                or raw.get("skeleton_id") != rig["id"] or not isinstance(raw.get("clips"), list)
-                or len(raw["clips"]) > 1024):
-            return None, {}, None
-        entries = {}
-        for entry in raw["clips"]:
-            if not isinstance(entry, dict):
-                raise ValueError("Invalid animation catalog.")
-            if not _valid_entry(entry, animation_dir) or entry["id"] in entries:
-                raise ValueError("Invalid animation catalog entry.")
-            entries[entry["id"]] = dict(entry)
-        return animation_dir, entries, raw
+        return read_catalog(animation_dir, manifest, rig)
 
     def catalog(self, root, asset, rig, is_current, asset_type=None, *, original_root=None):
         """Issue opaque clip IDs only after the caller proved its loaded rig.

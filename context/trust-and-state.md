@@ -51,6 +51,8 @@
   or capability suppression. Panel opacity fades surfaces and fills only, never
   text, content previews, active/selected states, editor selections or viewport
   annotations.
+- Resolve relative CLI paths before forwarding or starting a window. The receiving
+  viewer still requires an absolute path and the usual native checks.
 - The first viewer to take the per-user `Local\` mutex hosts a default-DACL
   named pipe; `--reuse-window` forwards `{path, disabled_ini}` only while that
   mutex exists and exits after the ack, else opens a normal window. The host
@@ -65,6 +67,7 @@
 - Read-only package mods come from authorized directories or private staging of authorized archives. The helper receives Python-validated absolute container paths, the build lives in an app-owned cache and the original's Asset Folder is chosen from the registry, never by the browser. Reauthorize the original directory for manual package texture metadata. Never write to containers, archive staging, game resources or Asset folders.
 - ZIP, 7z and RAR mods are virtual, read-only `ModSource`s: normalize member
   paths, reject traversal and case-ambiguous members, keep resource lookup inside
-  the archive. 7z/RAR readers retain a private extraction for lazy size-checked reads.
+  the archive. ZIP reads share a lazy reader across overlapping load and committed
+  texture publication scopes. Close it when the last scope ends. 7z/RAR readers retain a private extraction for lazy size-checked reads.
   Preview and diagnostics may read them; Export, metadata mutation,
   mesh editing and texture saving stay unavailable.

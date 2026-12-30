@@ -252,7 +252,9 @@ def test_authoritative_context_reuses_discovery_document_on_reopen(
                 1, 2, ["drawindexed = 6,0,0"])
         _folder, _pending, reopened = preview.authoritative_context(folder)
         assert Counter(loads) == {str(root): 1, str(nested): 1}
-        assert reopened.ini.records[0].document is staged
+        assert reopened.ini.records[0].document is edit_session.peek(folder, str(root))
+        assert reopened.ini.records[0].document is not staged
+        assert "drawindexed = 6,0,0" not in staged.to_string()
         assert reopened.ini.records[0].sections[
             "TextureOverrideComponent01"] == ["drawindexed = 6,0,0"]
     finally:
@@ -789,3 +791,44 @@ def test_late_diagnostics_retry_after_session_change(tmp_path, monkeypatch, reop
         assert preview.get_diagnostics(folder) == {"text": "; second"}
     finally:
         edit_session.discard(folder)
+
+
+@pytest.mark.parametrize("reopen", [False, True])
+def test_delayed_snapshot_keeps_its_own_documents_and_token(api_root, tmp_path, monkeypatch, reopen):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from app.bridge import mod_preview
+
+    ini = tmp_path / "mod.ini"
+    original = "[Constants]\n$active = 0\n"
+    edited = original.replace("0", "1")
+    ini.write_bytes(original.encode())
+    preview = ModPreview(_Access())
+    monkeypatch.setattr(preview, "_load_asset_folders", lambda: [])
+    captured, resume = Event(), Event()
+    build = mod_preview.build_mod_ini_snapshot
+
+    def paused(*args, **kwargs):
+        captured.set()
+        assert resume.wait(5)
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(mod_preview, "build_mod_ini_snapshot", paused)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(preview.authoritative_context, api_root)
+        try:
+            assert captured.wait(5)
+            if reopen:
+                edit_session.discard(api_root)
+                ini.write_bytes(edited.encode())
+                edit_session.load_documents(api_root, [str(ini)])
+            else:
+                edit_session.update_text(api_root, ini.name, edited)
+        finally:
+            resume.set()
+        _, _, old = pending.result()
+    assert old.docs[str(ini)].to_string() == original
+    current = edit_session.snapshot_token(api_root)
+    assert current != old.snapshot_token
+    edit_session.cache_texture_rules(api_root, old.snapshot_token, old.ini_paths, ([], ()))
+    assert edit_session.cached_texture_rules(api_root, current, old.ini_paths) is None

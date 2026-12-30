@@ -16,7 +16,8 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   asset-index folder) caches only SkeletalMesh section shapes under `Role/*` and
   `Prop/RoleProp`. Missing, stale or invalid indexes fall back to native searches;
   a truncated direct-folder search or unreadable mesh metadata fails the build.
-  Broad scans include direct packages before recursing.
+  Broad scans include direct packages before recursing. Recheck cancellation
+  and the installation fingerprint after shared library work before publishing.
 - Building is explicit (Settings confirm or index button) or automatic when
   extracting without a ready index; the Browse pick is saved to Settings; clearing
   the folder deletes the index.
@@ -27,7 +28,9 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   skeleton, whose BoneTree must use only Animation retargeting. A library is reused
   while its fingerprint (converter version, skeleton fingerprint, every package's
   metadata digest) holds, else rebuilt in staging and renamed in; libraries of
-  vanished sets are retired and staging leftovers removed.
+  vanished sets are retired and staging leftovers removed. Preserve the prior
+  library until promotion succeeds. If restoration fails, report its
+  `.recovery-*` path and leave it untouched on subsequent runs.
 
 ## Character proof
 

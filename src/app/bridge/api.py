@@ -9,7 +9,6 @@ import json
 import logging
 import os
 import threading
-import traceback
 
 import webview
 
@@ -72,7 +71,6 @@ class ModViewerAPI:
         self._mod_registry = ModFolderRegistry(self._access)
         self._asset_registry = AssetFolderRegistry(
             self._access,
-            on_changed=self._asset_preview.invalidate_plan_cache,
             rig_extraction=self._rig_extraction)
 
     def _shutdown(self):
@@ -381,19 +379,8 @@ class ModViewerAPI:
 
     def load_missing_asset_parts(self, folder_path):
         """Append original Asset parts not covered by the current mod INIs."""
-        try:
-            folder_path, _pending, context = \
-                self._mod_preview.authoritative_context(folder_path)
-            return self._asset_preview.load_missing_asset_parts(
-                folder_path, context)
-        except PermissionError as error:
-            return {"status": "error", "error": str(error)}
-        except Exception:
-            traceback.print_exc()
-            return {
-                "status": "error",
-                "error": "Could not load missing Asset parts. See the application log for details.",
-            }
+        return self._asset_preview.load_missing_asset_parts(
+            folder_path, self._mod_preview.authoritative_context)
 
     def remove_missing_asset_parts(self, folder_path, fill_id=None):
         return self._asset_preview.remove_missing_asset_parts(

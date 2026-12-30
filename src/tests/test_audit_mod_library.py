@@ -168,8 +168,18 @@ def test_resume_signatures_follow_external_assets_indexes_and_browser_ui(tmp_pat
     assert signatures() == previous
     (disabled / 'ignored.dds').write_bytes(b'changed')
     assert signatures() == previous
-    for path in [metadata, texture, root / 'src/asset-index/index.json',
-                 root / 'src/web/index.html', root / 'src/web/css/view.css']:
+    fixture = root / 'src/tests/test_example.py'
+    fixture.parent.mkdir(exist_ok=True)
+    fixture.write_bytes(b'changed')
+    assert signatures() == previous
+    for path in [root / 'src/web/index.html', root / 'src/web/css/view.css',
+                 root / 'src/assets/three.webgpu.js', root / 'src/assets/addons/controls/ArcballControls.js']:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'modified')
+        current = signatures()
+        assert current[0] == previous[0] and current[1] != previous[1]
+        previous = current
+    for path in [metadata, texture, root / 'src/asset-index/index.json']:
         stamp = path.stat()
         path.write_bytes(b'modified')
         # Metadata content is relevant even when an indexer preserves its stamp.

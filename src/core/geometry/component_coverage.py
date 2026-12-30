@@ -45,7 +45,9 @@ class AuthoredComponentOverride:
 _HASH_RE = re.compile(r"^hash\s*=\s*(\S+)$", re.I)
 _FIRST_RE = re.compile(r"^match_first_index\s*=\s*(\d+)$", re.I)
 _COUNT_RE = re.compile(r"^match_index_count\s*=\s*(\d+)$", re.I)
-_IB_RE = re.compile(r"^ib\s*=\s*(?!null\b)\S+", re.I)
+_IB_RE = re.compile(
+    r"^ib\s*=\s*(?:(?:copy(?:\s+(?:ref|reference))?|ref(?:erence)?)\s+)?"
+    r"(?P<resource>\S+)", re.I)
 _DRAW_INDEXED_RE = re.compile(r"^drawindexed\s*=\s*\S+", re.I)
 _SKIP_RE = re.compile(r"^handling\s*=\s*skip$", re.I)
 _AUXILIARY_RE = re.compile(
@@ -77,6 +79,8 @@ def collect_component_overrides(sections, ini_path):
         explicit_asset_identity = False
         auxiliary_geometry = False
         handling_skip = False
+        missing_ib = False
+        resolved_ib = False
         last_first_index = None
         last_index_count = None
         for raw in scope_lines:
@@ -97,12 +101,26 @@ def collect_component_overrides(sections, ini_path):
             if match:
                 last_index_count = int(match.group(1))
                 continue
-            if _IB_RE.match(line) or _DRAW_INDEXED_RE.match(line):
+            ib = _IB_RE.match(line)
+            if ib:
+                resource = ib.group("resource")
+                if (resource.casefold().startswith("resource")
+                        and "\\" not in resource
+                        and resource.casefold() not in section_lookup):
+                    missing_ib = True
+                elif resource.casefold() != "null":
+                    resolved_ib = True
+            if _DRAW_INDEXED_RE.match(line):
                 explicit_asset_identity = True
             if _AUXILIARY_RE.match(line):
                 auxiliary_geometry = True
             if _SKIP_RE.match(line):
                 handling_skip = True
+        # A missing local resource cannot supply an index buffer. Do not
+        # let its override claim coverage through the hash-only fallback.
+        if missing_ib and not resolved_ib and not handling_skip:
+            continue
+        explicit_asset_identity |= resolved_ib
         info = scanned.get(section, {})
         texture_only = bool(
             info.get("diffuse_history_at_end") or info.get("aux_maps_at_end")

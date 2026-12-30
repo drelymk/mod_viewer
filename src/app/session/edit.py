@@ -16,12 +16,12 @@ from copy import deepcopy
 
 from core.ini.document import IniDocument, load_ini_document
 from core.mod_discovery import filter_removed_ini_paths
-from core.mod_source import mod_source_for_path
+from core.mod_source import mod_source_for_path, read_scope
 
 
 class _Session:
     __slots__ = ("mod_dir", "source", "docs", "baselines", "dirty", "new_sections",
-                 "present_names_baseline", "present_names", "revision",
+                 "present_names_baseline", "present_names", "revision", "identity",
                  "diagnostics_epoch", "diagnostics_cache", "texture_rules_cache", "ib_edits",
                  "import_buffers", "import_summary")
 
@@ -35,6 +35,7 @@ class _Session:
                                  # this session and not yet exported -- see mark_added
         self.present_names_baseline = _NO_METADATA_BASELINE
         self.present_names = _NO_METADATA_BASELINE
+        self.identity = object()
         self.revision = 0
         self.diagnostics_epoch = 0
         self.diagnostics_cache = None
@@ -79,15 +80,15 @@ class _EditTransaction:
             load_documents(mod_dir, missing, source=self.sess.source)
         self._revision = self.sess.revision
         self._diagnostics_cache = self.sess.diagnostics_cache
+        self._texture_rules_cache = self.sess.texture_rules_cache
         for path in requested:
             key = _key(mod_dir, path, source=self.sess.source)
             if key not in self.sess.docs:
                 raise KeyError(f"{path!r} is not an active INI in this mod")
             doc = self.sess.docs[key]
             self.entries.setdefault(key, {
-                "path": doc.path,
-                "doc": doc,
-                "text": doc.to_string(),
+                "original": doc,
+                "doc": None,
                 "dirty": key in self.sess.dirty,
                 "new_sections": set(self.sess.new_sections.get(key, set())),
             })
@@ -113,12 +114,16 @@ class _EditTransaction:
         return False
 
     def document(self, path):
-        """Return the authoritative staged document for ``path``."""
+        """Edit a private draft so existing load snapshots retain their version."""
         key = _key(self.mod_dir, path, source=self.sess.source)
         try:
-            return self.entries[key]["doc"]
+            entry = self.entries[key]
         except KeyError as error:
             raise KeyError(f"{path!r} is not part of this transaction") from error
+        if entry["doc"] is None:
+            original = entry["original"]
+            entry["doc"] = IniDocument.from_string(original.to_string(), path=original.path)
+        return entry["doc"]
 
     def stage_ib_edit(self, path, candidate, original_hash, ranges,
                       dependent_inis=()):
@@ -164,12 +169,16 @@ class _EditTransaction:
         if key not in self.entries or candidate.path != path:
             raise ValueError("Replacement document is outside this transaction.")
         self.entries[key]["doc"] = candidate
+        # Import validates the converted model via a nested load before commit.
+        # The session lock excludes other snapshots until commit or rollback.
         self.sess.docs[key] = candidate
 
     def _commit(self):
         try:
             for key, entry in self.entries.items():
                 doc = entry["doc"]
+                if doc is None:
+                    continue
                 self.sess.docs[key] = doc
                 if doc.to_string() == self.sess.baselines[key]:
                     self.sess.dirty.discard(key)
@@ -185,8 +194,7 @@ class _EditTransaction:
 
     def _rollback(self):
         for key, entry in self.entries.items():
-            self.sess.docs[key] = IniDocument.from_string(
-                entry["text"], path=entry["path"])
+            self.sess.docs[key] = entry["original"]
             if entry["dirty"]:
                 self.sess.dirty.add(key)
             else:
@@ -198,6 +206,7 @@ class _EditTransaction:
         self.sess.ib_edits = _clone_ib_edits(self._ib_edits)
         self.sess.import_buffers = self._import_buffers
         self.sess.import_summary = self._import_summary
+        self.sess.texture_rules_cache = self._texture_rules_cache
         if self.present_metadata:
             self.sess.present_names_baseline = _copy_metadata_state(
                 self._present_baseline)
@@ -225,6 +234,13 @@ def _locked(function):
         with _lock:
             return function(*args, **kwargs)
     return wrapped
+
+
+@contextmanager
+def serialized():
+    """Keep a composite session operation on one consistent version."""
+    with _lock:
+        yield
 
 
 @contextmanager
@@ -287,19 +303,23 @@ def _clone_ib_edits(records):
 @_locked
 def load_documents(mod_dir, ini_paths, *, source=None, documents=None):
     """Load active INIs into the session, preserving staged docs on same-mod reloads."""
+    existing = _session.docs if _same_mod(mod_dir) else {}
+    source = source or source_for(mod_dir) or mod_source_for_path(mod_dir)
+    additions, baselines = {}, {}
+    with read_scope(source):
+        for path in ini_paths:
+            key = _key(mod_dir, path, source=source)
+            if key in existing or key in additions:
+                continue
+            doc = documents.get(path) if documents is not None else None
+            if doc is None:
+                doc = load_ini_document(path, source)
+            additions[key] = doc
+            baselines[key] = doc.to_string()
     sess = _get_or_create(mod_dir, source=source)
-    added = False
-    for path in ini_paths:
-        key = _key(mod_dir, path, source=sess.source)
-        if key in sess.docs:
-            continue
-        doc = documents.get(path) if documents is not None else None
-        if doc is None:
-            doc = load_ini_document(path, sess.source)
-        sess.docs[key] = doc
-        sess.baselines[key] = doc.to_string()
-        added = True
-    if added:
+    if additions:
+        sess.docs.update(additions)
+        sess.baselines.update(baselines)
         _touch(sess)
     return sess
 
@@ -310,6 +330,11 @@ def peek(mod_dir, ini_path):
     if not _same_mod(mod_dir) or key not in _session.docs:
         load_documents(mod_dir, [ini_path])
     return _session.docs[key]
+
+
+def pending_elsewhere(mod_dir):
+    """Check before selecting a different mod without a desktop switch prompt."""
+    return _session is not None and not _same_mod(mod_dir) and has_pending(_session.mod_dir)
 
 
 def has_pending(mod_dir):
@@ -355,6 +380,12 @@ def current_revision(mod_dir):
 
 
 @_locked
+def snapshot_token(mod_dir):
+    """Identify one version even when a reopened folder repeats its revision."""
+    return (_session.identity, _session.revision) if _same_mod(mod_dir) else None
+
+
+@_locked
 def cached_diagnostics(mod_dir):
     """Return a detached diagnostics report for the current revision, if any."""
     if not _same_mod(mod_dir) or _session.diagnostics_cache is None:
@@ -389,26 +420,20 @@ def cache_diagnostics(mod_dir, report, token):
     return report
 
 
-def cached_texture_rules(mod_dir, ini_paths):
-    """Return detached INI texture rules analysed at the current revision."""
-    if not _same_mod(mod_dir) or _session.texture_rules_cache is None:
+@_locked
+def cached_texture_rules(mod_dir, token, ini_paths):
+    """Only reuse rules for the caller's current session, revision and selection."""
+    if token is None or token != snapshot_token(mod_dir) or _session.texture_rules_cache is None:
         return None
-    revision, paths, rules = _session.texture_rules_cache
-    if revision != _session.revision or paths != tuple(ini_paths):
-        return None
-    return deepcopy(rules)
+    paths, rules = _session.texture_rules_cache
+    return deepcopy(rules) if paths == tuple(ini_paths) else None
 
 
-def cache_texture_rules(mod_dir, revision, ini_paths, rules):
-    """Keep texture rules analysed from the documents of ``revision``.
-
-    A result from an older revision is dropped, so an edit made while the
-    analysis ran is never hidden behind stale rules.
-    """
-    if (revision is not None and _same_mod(mod_dir)
-            and revision == _session.revision):
-        _session.texture_rules_cache = (
-            revision, tuple(ini_paths), deepcopy(rules))
+@_locked
+def cache_texture_rules(mod_dir, token, ini_paths, rules):
+    """A late analysis cannot publish into a different edit session."""
+    if token is not None and token == snapshot_token(mod_dir):
+        _session.texture_rules_cache = tuple(ini_paths), deepcopy(rules)
 
 
 @_locked
@@ -443,6 +468,7 @@ def editable_text(doc):
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+@_locked
 def update_text(mod_dir, ini_name, text):
     """Replace loaded document text and update dirty state, preserving line endings by position."""
     key, doc = document(mod_dir, ini_name)
@@ -452,10 +478,9 @@ def update_text(mod_dir, ini_name, text):
     with transaction(mod_dir, [doc.path]) as edit:
         staged = edit.document(doc.path)
         staged.replace_lines(0, len(staged.lines), normalized.splitlines())
-    tracked = _session.new_sections.get(key)
-    if tracked:
-        present = {sec.name for sec in doc.sections}
-        tracked.intersection_update(present)
+        tracked = _session.new_sections.get(key)
+        if tracked:
+            tracked.intersection_update(sec.name for sec in staged.sections)
     return True
 
 

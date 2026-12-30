@@ -1,4 +1,4 @@
-"""Process-wide memo of SHA-256 checks on Asset files.
+"""Streaming file digests and a process-wide memo of bounded Asset checks.
 
 A check is remembered by the file's absolute normcased path, size and mtime_ns,
 the expected digest and the read limit, so a rewritten file is read and hashed
@@ -15,6 +15,15 @@ MAX_ENTRIES = 4096
 
 _lock = threading.Lock()
 _results = OrderedDict()
+
+
+def file_sha256(path):
+    """Hash the whole file without memoization, including on Python 3.10."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    return digest
 
 
 def sha256_matches(path, expected, max_bytes):

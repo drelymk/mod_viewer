@@ -82,7 +82,7 @@ export async function loadWeightRigFeature() {
       import('../scene/rig-overlay-controller.js'),
       import('./weight-rig-status.js'),
     ]);
-    feature = {
+    const activated = {
       ...core.weightRigApi,
       createRigOverlayController: overlay.createRigOverlayController,
       weightRigStatus: status.weightRigStatus,
@@ -90,22 +90,41 @@ export async function loadWeightRigFeature() {
       isWeightRigActivating: panel.isWeightRigActivating,
     };
     panel.initWeightRigPanel();
+    feature = activated;
     return feature;
   })();
 
-  return featurePromise;
+  try {
+    return await featurePromise;
+  } finally {
+    featurePromise = null;
+  }
 }
 
 async function loadCore() {
-  corePromise ||= import('./weight-rig-core.js').then((core) => {
-    coreModule = core;
-    core.setWeightRigAssetContext(pendingAssetRigContext);
-    skinning = core.weightRigSkinningRuntime;
-    for (const mesh of pendingSkinningMeshes) core.registerWeightRigMesh(mesh);
-    core.weightRigApi.setRigMetadata(pendingRigMetadata);
-    core.weightRigApi.setHumanoidRigMetadata(pendingHumanoidRigMetadata);
-    return core;
-  });
+  corePromise ||= import('./weight-rig-core.js')
+    .then((core) => {
+      core.setWeightRigAssetContext(pendingAssetRigContext);
+      const registered = [];
+      try {
+        for (const mesh of pendingSkinningMeshes) {
+          registered.push(mesh);
+          core.registerWeightRigMesh(mesh);
+        }
+        core.weightRigApi.setRigMetadata(pendingRigMetadata);
+        core.weightRigApi.setHumanoidRigMetadata(pendingHumanoidRigMetadata);
+      } catch (error) {
+        for (const mesh of registered) core.unregisterWeightRigMesh(mesh);
+        throw error;
+      }
+      skinning = core.weightRigSkinningRuntime;
+      coreModule = core;
+      return core;
+    })
+    .catch((error) => {
+      corePromise = null;
+      throw error;
+    });
   return corePromise;
 }
 

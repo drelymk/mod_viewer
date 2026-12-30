@@ -1,7 +1,6 @@
 """Bundled, pinned direct CUE4Parse helper and one bounded extraction session."""
 
 import copy
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,6 +8,7 @@ from stat import S_ISREG
 import subprocess
 import time
 
+from app.assets.verified_files import file_sha256
 from core.games.registry import extraction_profile
 from .bundle import runtime_directory
 
@@ -81,9 +81,8 @@ def ensure_runtime(cancel, bundle=None):
             file = (root / relative).resolve()
             if not file.is_relative_to(root.resolve()) or not file.is_file():
                 raise ValueError("Unsafe or missing extraction runtime file.")
-            with file.open("rb") as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-                    raise ValueError("Extraction runtime checksum verification failed.")
+            if file_sha256(file).hexdigest() != digest:
+                raise ValueError("Extraction runtime checksum verification failed.")
     except (OSError, KeyError, TypeError, json.JSONDecodeError) as error:
         raise ValueError("The bundled extraction helper is missing or incomplete. Rebuild it with tools/build_game_extract.py or reinstall the viewer.") from error
     return executable
