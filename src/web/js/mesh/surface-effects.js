@@ -4,7 +4,7 @@ import { TSL } from 'three/webgpu';
 // Matcaps are sampled in view space.
 export function bindSurface(state, settings, bind) {
   state.surface = settings;
-  for (const config of [settings.hair, settings.relief, settings.archive]) {
+  for (const config of [settings.hair, settings.masked_band, settings.relief, settings.archive]) {
     if (!config) continue;
     for (const slot of config.slots) state.bindings[slot] = bind(slot, TSL.uv(config.uv));
   }
@@ -19,6 +19,17 @@ export function bindSurface(state, settings, bind) {
     // Keep the paint and its packed material maps on the same surface.
     for (const role of ['diffuse', 'normal_map', 'normal_data', 'light_map', 'material_map']) {
       state.bindings[role].textureNode.uvNode = displaced;
+    }
+  }
+  if (settings.unity) {
+    const effects = settings.unity.effects || [settings.unity];
+    for (const effect of effects) {
+      const scale = effect.scale ?? 1;
+      const coord =
+        effect.kind === 'stockings'
+          ? TSL.uv(0).mul(scale).fract()
+          : TSL.normalView.xy.mul(TSL.vec2(scale, 1)).mul(0.5).add(0.5).fract();
+      for (const slot of effect.slots) state.bindings[slot] = bind(slot, coord);
     }
   }
   if (settings.matcap && !state.bindings.matcap) {

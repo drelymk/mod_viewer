@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from app.assets import index
+from app.assets import index, texture_match
 from app.assets.game_extract import component_textures, native, pipeline, runtime, unity_dds, wuwa_layout, wuwa_props
 from app.assets.loader import load_asset
 from app.assets.game_extract.native import capture, read_mesh, match_components, make_rig, humanoid_controls
@@ -1614,6 +1614,75 @@ def test_normal_texture_relabels_matching_slot_or_adds_missing_file(tmp_path):
     assert staged[1]["texture_assignment_roles"] == {"0": ["normal_map"]}
     assert "ObjectA/game.dds" in written
     assert (output / "AssetFiles/ObjectA/game.dds").read_bytes() == normal
+
+
+def test_texture_matching_accepts_recompressed_pixels_but_rejects_far_pixels():
+    base = bytearray((value * 11) % 256 for value in range(64 * 64 * 4))
+    near = bytearray(base)
+    near[17 * 4] = min(255, near[17 * 4] + 20)
+    far = bytearray(base)
+    for pixel in range(64 * 64 // 100):
+        far[pixel * 4] = min(255, far[pixel * 4] + 20)
+    reference = unity_dds.wrap(64, 64, 28, base)
+    assert texture_match.match_reencoded(
+        component_textures._image(reference, "reference.dds"),
+        component_textures._image(unity_dds.wrap(64, 64, 28, near), "near.dds"),
+    ) == "near"
+    assert texture_match.match_reencoded(
+        component_textures._image(reference, "reference.dds"),
+        component_textures._image(unity_dds.wrap(64, 64, 28, far), "far.dds"),
+    ) is None
+
+
+def test_component_texture_reuses_recompressed_role_file(tmp_path):
+    asset = tmp_path / "Asset"
+    folder = asset / "ObjectA"
+    folder.mkdir(parents=True)
+    base = bytearray((value * 11) % 256 for value in range(64 * 64 * 4))
+    near = bytearray(base)
+    near[17 * 4] = min(255, near[17 * 4] + 20)
+    held = unity_dds.wrap(64, 64, 28, base)
+    game = unity_dds.wrap(64, 64, 28, near)
+    held_name = "Components-1 t=held.dds"
+    metadata = folder / "Metadata.json"
+    document = {"components": [{"texture_hashes": [[
+        ["TextureExtra01", ".dds", "", held_name, "NormalMap"]]]}]}
+    metadata.write_text(json.dumps(document, indent=2))
+    (folder / held_name).write_bytes(held)
+    fingerprint = hashlib.sha256(metadata.read_bytes()).hexdigest()
+    output = tmp_path / "output"
+
+    written = component_textures.stage(
+        asset, [dict(object="ObjectA", component_ordinal=0)],
+        {str(metadata): fingerprint},
+        {0: {"normal_map": ("game.dds", game)}}, output)
+
+    assert written == []
+    assert not (output / "AssetFiles").exists()
+
+
+def test_component_texture_reuses_unreferenced_existing_file(tmp_path):
+    asset = tmp_path / "Asset"
+    folder = asset / "ObjectA"
+    folder.mkdir(parents=True)
+    data = unity_dds.wrap(4, 4, 28, bytes(range(64)))
+    name = "T_Existing_N-01234567.dds"
+    (folder / name).write_bytes(data)
+    metadata = folder / "Metadata.json"
+    metadata.write_text(json.dumps({"components": [{"texture_hashes": [[]]}]}), encoding="utf-8")
+    fingerprint = hashlib.sha256(metadata.read_bytes()).hexdigest()
+    output = tmp_path / "output"
+
+    written = component_textures.stage(
+        asset, [dict(object="ObjectA", component_ordinal=0)],
+        {str(metadata): fingerprint},
+        {0: {"normal_map": (name, data)}}, output)
+
+    assert written == ["ObjectA/Metadata.json"]
+    assert not list((output / "AssetFiles").glob("**/*.dds"))
+    staged = json.loads((output / "AssetFiles/ObjectA/Metadata.json").read_text())
+    assert staged["components"][0]["texture_hashes"] == [[
+        ["TextureExtra01", ".dds", "", name, "NormalMap"]]]
 
 
 def test_install_transaction_rolls_back_every_sidecar(tmp_path, monkeypatch):

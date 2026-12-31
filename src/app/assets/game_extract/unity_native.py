@@ -44,6 +44,8 @@ def capture(root, record, *, extraction):
             vertex_sha256=files[vb], index_sha256=files[ib], metadata_sha256=files[metadata],
             vertex_file=Path(vb).relative_to(asset).as_posix(), index_file=Path(ib).relative_to(asset).as_posix(),
             metadata_file=Path(metadata).relative_to(asset).as_posix(), metadata_entry=part.metadata_entry,
+            primary_candidates=tuple(t.path for t in part.textures.values()),
+            surface_candidates=tuple(dict.fromkeys(t.path for t in part.texture_candidates)),
             source_vertex_count=dump.layout.vertex_count,
             source_vertices=manifest.vertices,
             positions=np.frombuffer(part.positions, dtype="<f4").reshape(-1, 3),

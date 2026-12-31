@@ -15,7 +15,7 @@ def parse_surface_effects(asset, source):
     if asset.get("layout") != "component_metadata":
         _fail(source, path, "requires the component_metadata layout")
     config = _object(value, source, path, ("matcap", "eye", "face_parents", "scalars", "vectors",
-                                            "auxiliary_textures", "limits", "previews"))
+                                            "auxiliary_textures", "limits", "previews", "masked_band"))
     result = {}
 
     def name(value, field):
@@ -94,6 +94,21 @@ def parse_surface_effects(asset, source):
             if type(item.get(flag, False)) is not bool:
                 _fail(source, field + "." + flag, "expected a boolean")
         auxiliary[key] = MappingProxyType(dict(item))
+    if "masked_band" in config:
+        field = path + ".masked_band"
+        channels = ("offset_channel", "highlight_channel")
+        values = ("start", "power", "offset", "cutoff", "threshold", "bias", "width", "blend", "highlight_gain")
+        band = _object(config["masked_band"], source, field, (*channels, *values))
+        if not auxiliary.get("band_mask", {}).get("switch"):
+            _fail(source, field, "requires a switched band_mask texture")
+        for key in channels:
+            if band.get(key) not in ("r", "g", "b", "a"):
+                _fail(source, field + "." + key, "expected a single RGBA channel")
+        for key in values:
+            number(band.get(key), field + "." + key, 0, 8 if key == "power" else 1)
+        if band["start"] >= 1 or not band["power"] or not band["width"]:
+            _fail(source, field, "requires start below one and positive power and width")
+        result["masked_band"] = MappingProxyType(dict(band))
     for kind, fields in (
         ("matcap", ("texture", "switch", "strength", "strength_default", "strength_max")),
         ("eye", ("mask", "width_x", "width_y", "width_default", "width_min", "width_max",

@@ -79,6 +79,9 @@ def _file_list(root):
                 for entry in entries:
                     try:
                         if entry.is_file(follow_symlinks=False):
+                            # Digest substrings cannot establish capture hashes.
+                            if re.fullmatch(r"UnitySurface-[a-f0-9]{64}\.dds", entry.name, re.I):
+                                continue
                             result.append(os.path.abspath(entry.path))
                         elif (entry.is_dir(follow_symlinks=False)
                               and not asset_paths.is_disabled_folder(entry.name)):

@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from app.assets import material_evidence as evidence
-from app.assets.game_extract import gi_materials, unity_dds, unity_index
+from app.assets.game_extract import gi_materials, unity_dds, unity_index, unity_surface
 from app.assets.loader.models import AssetLoadResult, AssetMeshPart, build_asset_fill_payload, make_texture
 from app.assets.resolver import AssetComponentBinding
 from core.geometry.transport import GeometryBlob
@@ -36,6 +36,78 @@ from core.geometry.transport import GeometryBlob
 def test_structural_features(switches, slots, kind, features):
     maps = dict.fromkeys(slots, "texture")
     assert evidence.classify(switches, maps, maps) == (kind, features)
+
+@pytest.mark.parametrize("missing", [None, "_MainTex", "_EyeMaskWithMatcap", "_ParallaxLayer2Tex",
+                                     "_BaseMatcapTex", "depth", "mode"])
+def test_embedded_eye_reflection(missing):
+    floats = dict(_UseEyeMask=1, _EyeMatcapBlendMode=1, _EyeMatcapIntensity=0.3,
+                  _EyeDiscRadius=0.36, _EyeDiscFeather=0.065)
+    maps = dict.fromkeys(["_MainTex", "_EyeMaskWithMatcap", "_ParallaxLayer1Tex", "_ParallaxLayer2Tex"], "key")
+    for index, depth in enumerate([1, 0.4], 1):
+        prefix = f"_ParallaxLayer{index}"
+        floats.update({prefix: 1, prefix + "DepthOffsetStrength": depth, prefix + "Intensity": 1,
+                       prefix + "BlendMode": 0, prefix + "ParallaxScale": 0.05 / index})
+    native = maps.copy()
+    if missing == "_BaseMatcapTex":
+        native[missing] = None
+    elif missing == "depth":
+        floats["_ParallaxLayer1DepthOffsetStrength"] = 1.1
+    elif missing == "mode":
+        floats["_EyeMatcapBlendMode"] = 2
+    elif missing:
+        del maps[missing]
+    assert evidence.classify(floats, maps, native) == ((None, []) if missing else ("eye", ["layered_iris"]))
+    if not missing:
+        iris = evidence._iris_parameters(floats, embedded=True)
+        assert iris["embedded"] and [layer["depth"] for layer in iris["layers"]] == [1, 0.4]
+
+
+@pytest.mark.parametrize("overrides, accepted", [
+    ({}, True), ({"_UseEyeMask": 0}, False), ({"_EyeDiscRadius": 0.72}, False),
+    ({"_EyeDiscFeather": 0.6}, False), ({"_EyeMatcapUseBinary": 1}, False),
+])
+def test_single_layer_embedded_mask_without_switch(overrides, accepted):
+    floats = dict(_EyeMatcapBlendMode=1, _EyeMatcapIntensity=2, _EyeDiscRadius=0.551, _EyeDiscFeather=0.3,
+                  _ParallaxLayer1=1, _ParallaxLayer1BlendMode=0, _ParallaxLayer1Intensity=1,
+                  _ParallaxLayer1DepthOffsetStrength=0, _ParallaxLayer1ParallaxScale=0.06)
+    maps = dict.fromkeys(["_MainTex", "_EyeMaskWithMatcap", "_ParallaxLayer1Tex"], "key")
+    assert evidence.classify(floats | overrides, maps, maps) == (("eye", ["layered_iris"]) if accepted else (None, []))
+
+
+def _bc7_block(level):
+    # Mode 6, constant endpoints and zero indices.
+    return (64 + sum(level << (7 + 7 * i) for i in range(8))).to_bytes(16, "little")
+
+
+@pytest.mark.parametrize("others, accepted", [
+    ([], True), (["near"], False), (["native"], False), (["different"], True),
+])
+def test_reencoded_capture_requires_unique_match_and_unchanged_bytes(tmp_path, others, accepted):
+    original = _bc7_block(30) * 4096
+    native = dict(width=256, height=256, format=25, sha256=hashlib.sha256(original).hexdigest())
+    data = {"native": original, "near": _bc7_block(41) + original[16:], "different": _bc7_block(91) * 4096}
+    paths = []
+    for i, kind in enumerate(["near", *others]):
+        path = tmp_path / f"slot{i}.dds"
+        path.write_bytes(unity_dds.encode(256, 256, 25, data[kind], srgb=False))
+        paths.append(path)
+    staging = unity_surface.Staging(tmp_path, threading.Event(), compare_bc7=True)
+    staging.remember(native, original)
+    facts = dict(textures={"_MainTex": native}, floats={"_UseCharacterShining_V2": 1})
+    row = dict(material="test")
+    staging.plan(dict(primary_candidates=paths[:1], surface_candidates=paths[1:]), row, facts)
+
+    def resolve():
+        entry = dict(tex_key="paint")
+        evidence.Resolver()._features(entry, row, facts, {"paint": paths[0]}, None, None, "GIMI")
+        return "material_features" in entry
+
+    assert resolve() is accepted
+    if accepted:
+        paths[0].write_bytes(unity_dds.encode(256, 256, 25, _bc7_block(40) + original[16:], srgb=False))
+        assert not resolve()
+        paths[0].write_bytes(unity_dds.encode(256, 256, 25, original, srgb=True))
+        assert resolve()
 
 
 def test_native_features_survive_matching_asset_fill_and_replacement_only(tmp_path):

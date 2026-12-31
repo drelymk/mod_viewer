@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, JpegImagePlugin
 
 from app.assets import paths, texture_match
 from app.assets.texture_rows import canonical_rows
@@ -35,7 +35,57 @@ def _game_image(info):
         return image.convert("RGBA")
 
 
-def collect(client, asset, captured, fingerprints, parameters, cancel, *, reader=None):
+def _capture_match(image, file, digest):
+    """Compare only channels encoded by the capture, reproducing JPEG quantization."""
+    with Image.open(file) as capture:
+        if capture.format == "PNG":
+            if "A" in capture.getbands() or "transparency" in capture.info:
+                return None  # Full RGBA equality was already checked.
+            projected = image.convert("RGB")
+        elif capture.format == "JPEG" and capture.mode in ("L", "RGB"):
+            encoded = io.BytesIO()
+            image.convert(capture.mode).save(encoded, "JPEG", qtables=capture.quantization,
+                                             subsampling=JpegImagePlugin.get_sampling(capture))
+            encoded.seek(0)
+            with Image.open(encoded) as decoded:
+                projected = decoded.convert("RGB")
+        else:
+            return None
+    return "encoded" if hashlib.sha256(projected.convert("RGBA").tobytes()).digest() == digest else None
+
+
+def _compare(info, uses, slots, signatures, matches):
+    matched = set()
+    image = _game_image(info)
+    size, digest, sample = _image_signature(image)
+    quality = {}
+    bc7 = info["format"] == "PF_BC7"
+    limit = texture_match.NEAR_MAX_LEVELS if bc7 else texture_match.NEAR_LEVELS
+    compare = texture_match.match_reencoded if bc7 else texture_match.match
+    for index, name in uses:
+        for row, file in slots.get(index, []):
+            dim, captured_digest, captured_sample = signatures[file]
+            if dim != size:
+                continue
+            match = None
+            if captured_digest == digest:
+                match = "encoded" if file.lower().endswith((".jpg", ".jpeg", ".png")) else "exact"
+            elif file.lower().endswith((".jpg", ".jpeg", ".png")):
+                if file not in quality:
+                    quality[file] = _capture_match(image, file, captured_digest)
+                match = quality[file]
+            elif np.max(np.abs(captured_sample.astype(np.int16) - sample.astype(np.int16))) <= limit:
+                # Samples only reject candidates. Confirm every channel of every pixel.
+                if file not in quality:
+                    quality[file] = compare(image, load_texture_image_full(file))
+                match = quality[file]
+            if match:
+                matched.add(index)
+                matches.setdefault((index, row[0], row[3], row[2]), []).append(dict(name=name, match=match))
+    return matched
+
+
+def collect(client, asset, captured, fingerprints, parameters, cancel, *, reader=None, compare_uhd=False):
     """Return slot annotations by captured index and a list of incomplete reads.
 
     Compare only the proven component's own material parameters. Exact pixels win
@@ -83,7 +133,7 @@ def collect(client, asset, captured, fingerprints, parameters, cancel, *, reader
     reader = reader or unreal_textures.TextureReader(client, cancel)
     cached = {package for _, package in reader.cache}
     total, count, unread = 0, 0, 0
-    matches, compared = {}, set()
+    matches, compared, retries = {}, set(), {}
     for package in sorted(requests, key=lambda key: key not in cached):
         uses = requests[package]
         runtime.check_cancelled(cancel)
@@ -101,21 +151,10 @@ def collect(client, asset, captured, fingerprints, parameters, cancel, *, reader
             if total > MAX_BYTES:
                 warnings.append("Texture slot matching reached its byte budget.")
                 break
-            image = _game_image(info)
-            size, digest, sample = _image_signature(image)
-            for index, name in uses:
-                for row, file in slots.get(index, []):
-                    dim, captured_digest, captured_sample = signatures[file]
-                    if dim != size:
-                        continue
-                    match = None
-                    if captured_digest == digest:
-                        match = "exact"
-                    elif np.max(np.abs(captured_sample.astype(np.int16) - sample.astype(np.int16))) <= unreal_textures.NEAR_LEVELS:
-                        # Samples only reject candidates. Confirm every channel of every pixel.
-                        match = texture_match.match(image, load_texture_image_full(file))
-                    if match:
-                        matches.setdefault((index, row[0], row[3], row[2]), []).append(dict(name=name, match=match))
+            matched = _compare(info, uses, slots, signatures, matches)
+            pending = [(index, name) for index, name in uses if index not in matched]
+            if compare_uhd and pending and reader.cache.get(("HD", package)) is info:
+                retries[package] = pending
             compared.add(package)
         except runtime.ExtractionCancelled:
             raise
@@ -124,7 +163,30 @@ def collect(client, asset, captured, fingerprints, parameters, cancel, *, reader
             continue
         finally:
             for tier in unreal_textures.TIERS:
+                if tier == "UHD" and package in retries:
+                    continue
                 reader.cache.pop((tier, package), None)
+    # Spend only the remaining budget on alternate encodings of unmatched captures.
+    for package, uses in retries.items():
+        runtime.check_cancelled(cancel)
+        if reader.reads >= unreal_textures.MAX_TEXTURE_READS or count >= MAX_TEXTURES or total >= MAX_BYTES:
+            warnings.append("Texture slot matching reached its alternate tier budget.")
+            break
+        count += 1
+        try:
+            alternate = reader.read("UHD", package)
+            if alternate:
+                total += len(alternate["data"])
+                if total > MAX_BYTES:
+                    warnings.append("Texture slot matching reached its byte budget.")
+                    break
+                _compare(alternate, uses, slots, signatures, matches)
+        except runtime.ExtractionCancelled:
+            raise
+        except (ValueError, OSError, NotImplementedError, OverflowError, Image.DecompressionBombError):
+            unread += 1
+        finally:
+            reader.cache.pop(("UHD", package), None)
     # An unread candidate could match the same slot. Never publish a partial
     # comparison as a unique binding, including when the read budget is hit.
     incomplete = {index for package, uses in requests.items() if package not in compared for index, _ in uses}

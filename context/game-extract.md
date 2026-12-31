@@ -154,11 +154,36 @@ For adapter-specific proof, use the [extraction index](../context.md).
   A WuWa skin still exports its own materials when it borrows clips. Oversized evidence yields empty
   material/component tables without losing blend settings.
 
+### Unity surface previews
+
+- Unity material descriptions include finite reflection colors and texture scale/offset vectors.
+  Keep per-property agreement for ZZZ and whole-material agreement for GIMI. After section proof,
+  reuse a unique captured auxiliary top mip (dimensions, Unity format and SHA-256).
+  Stage missing or ambiguous enabled metallic maps, matcap layers and eye palettes as
+  content-addressed DDS under AssetFiles, at most 64 MiB total. Never use these filenames to
+  discover paint. Validate the complete staged file and native top mip before registration.
+  The extraction report records each attempted slot. The eye palette is evidence only.
+  Compare copies and hash native top mips before conversion. RGB24 expands to opaque
+  RGBA8 only for DDS delivery. Verify the added alpha and original RGB at registration.
+  RGBAHalf retains all eight bytes per pixel (DXGI 10). Failed material image reads
+  stay null with per-source slot reasons in `texture_failures`.
+- The Unity key-light previews require original paint and live packed bindings. GIMI uses
+  LightMap red above 0.89 for the linear metallic sphere, excluding leather and stockings.
+  ZZZ requires matching _OtherDataTex and _OtherDataTex2. Descending fifths of the first
+  red channel select static default-routed sRGB layers, with coverage from the second blue
+  channel. GIMI's `_PackedShadowRampTex` is sampled only for an enabled, finite static ramp;
+  `_StockingsDetailTex` is a component-local fabric detail and never changes opacity or
+  neighboring components. Skip refraction, scrolling and unsupported blends. These are
+  bounded approximations. The ZZZ eye palette remains evidence-only because its native
+  vertex-color lookup coordinate is not present in the viewer geometry contract.
+  Reuse older evidence only with matching registered captures. Never infer a missing map.
+
 ### Authored game textures
 
 - Game textures become authored `Metadata.json` roles (`game_extract/component_textures.py`): the mask
   is the `light_map` (replacing a light map with other pixels), a translucent base color fills only a
-  missing Diffuse (not read when one exists). Game textures are compared in memory. A captured texture with identical pixels takes the role (keeping its hash for mods),
+  missing Diffuse (not read when one exists). Game textures are compared in memory. A captured texture
+  with a unique exact or bounded decoded-pixel match takes the role (keeping its hash for mods),
   else the game file goes into the object folder as a `TextureExtra` row (staged under `AssetFiles/`,
   installed and rolled back with the sidecars); only such a new file's role is authored. The Metadata
   must still match the capture's digest. A

@@ -123,5 +123,5 @@ LAYOUT = pipeline.Layout(game=runtime.EXTRACTION, search_root=ROLE_ROOT, charact
                          companions=lambda client, root: client.search(root.rsplit("/", 1)[-1], "SkeletalMesh",
                                                                       CHARACTER_ROOT),
                          ramp=_ramp, texture_slot_labels=_PROFILE.texture_slot_labels,
-                         effect_mask=_effect_mask,
+                         effect_mask=_effect_mask, compare_uhd=True,
                          **{key: value for key, value in _NAMES.items() if not key.startswith(("ramp_", "effect_mask_"))})

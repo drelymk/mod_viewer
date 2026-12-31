@@ -130,7 +130,14 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
 - Rig extraction writes matching section material parameter names directly onto captured
   `texture_hashes` rows. `asset.texture_slot_labels` maps names to roles, with other names
   retained unchanged. Compare decoded RGBA at equal dimensions, preferring exact matches over the
-  eight-level maximum-channel tolerance. Leave ambiguous names unchanged. Bound game reads and
+  eight-level maximum-channel tolerance. BC7 also accepts bounded re-encoding differences
+  after full-image verification. MaskTex maps to ShadowMask even on hair materials.
+  After the initial comparisons retry unmatched HD bindings against UHD within the
+  remaining budgets. For PNG compare all stored channels, including transparency.
+  For JPG/JPEG reproduce the capture's quantization tables, subsampling and color
+  mode and require identical decoded pixels. Missing alpha cannot disambiguate names.
+  A unique matching capture takes precedence over its generated extra. Retire only the corresponding generated
+  metadata row, preserving captured rows and files. Leave ambiguous names unchanged. Bound game reads and
   report incomplete matching when the budget is reached.
 - Read textures from HD, UHD, then the main archives. For an enabled matcap, stage
   the resolved game texture even when slot matching cannot identify it. Reuse a

@@ -29,6 +29,7 @@ import {
 } from './color-adjustment.js';
 import { lighting, studioRoughness } from './character-lighting.js';
 import { bindPortrait, portraitOutput, portraitShade, updatePortrait } from './portrait.js';
+import { unityReflection } from './unity-reflection.js';
 import { archiveResponse, regionDiffuse, bindSurface, hairResponse, surfaceSpecular } from './surface-effects.js';
 import { bindIris, irisLighting } from './iris.js';
 import { headLightDirection, prepareFaceCoordinates } from './face-frame.js';
@@ -106,9 +107,12 @@ const PACKED_PLACEHOLDER = createPlaceholder('packed', [0, 0, 0, 255], NoColorSp
 
 const PLACEHOLDERS = Object.freeze({
   glint: createPlaceholder('glint', [0, 0, 0, 255], NoColorSpace),
-  hair_uv: PACKED_PLACEHOLDER,
   ...Object.fromEntries(
     [
+      'hair_uv',
+      'hair_ramp',
+      'hair_noise',
+      'band_mask',
       'region',
       'atlas',
       'cap_two',
@@ -124,8 +128,6 @@ const PLACEHOLDERS = Object.freeze({
     ].map((slot) => [slot, createPlaceholder(slot, [0, 0, 0, 0], NoColorSpace)]),
   ),
   reflection: createPlaceholder('reflection', [0, 0, 0, 0], SRGBColorSpace),
-  hair_ramp: PACKED_PLACEHOLDER,
-  hair_noise: PACKED_PLACEHOLDER,
   flow_map: PACKED_PLACEHOLDER,
   height_map: PACKED_PLACEHOLDER,
   coverage: PACKED_PLACEHOLDER,
@@ -135,6 +137,15 @@ const PLACEHOLDERS = Object.freeze({
   expression: PACKED_PLACEHOLDER,
   occlusion: PACKED_PLACEHOLDER,
   glow: DIFFUSE_PLACEHOLDER,
+  unity_metal: createPlaceholder('unity_metal', [0, 0, 0, 0], NoColorSpace),
+  unity_shadow: createPlaceholder('unity_shadow', [255, 255, 255, 255], SRGBColorSpace),
+  unity_stockings: createPlaceholder('unity_stockings', [128, 128, 128, 255], SRGBColorSpace),
+  ...Object.fromEntries(
+    Array.from({ length: 5 }, (_, i) => [
+      'unity_cap' + i,
+      createPlaceholder('unity_cap' + i, [0, 0, 0, 0], SRGBColorSpace),
+    ]),
+  ),
   matcap: createPlaceholder('matcap', [0, 0, 0, 255], SRGBColorSpace),
   _EyeMaskWithMatcap: createPlaceholder('iris-mask', [0, 0, 0, 0], NoColorSpace),
   ...Object.fromEntries(
@@ -147,7 +158,8 @@ const PLACEHOLDERS = Object.freeze({
   normal_map: NORMAL_PLACEHOLDER,
   normal_data: PACKED_PLACEHOLDER,
   light_map: PACKED_PLACEHOLDER,
-  material_map: PACKED_PLACEHOLDER,
+  // ZZZ IDs and coverage arrive independently after shader compilation.
+  material_map: createPlaceholder('material-map', [0, 0, 0, 255], NoColorSpace),
   emission_map: PACKED_PLACEHOLDER,
   opacity_map: PACKED_PLACEHOLDER,
   // Keep the mirrored sampler distinct from other packed inputs even
@@ -762,6 +774,22 @@ function wrappedDiffuse(direction) {
   return mix(shade, vec3(1), response);
 }
 
+function maskedBand(state, direction, wrapped, alignment, specular, color) {
+  const config = state.surface.masked_band;
+  const mask = state.bindings.band_mask;
+  const enabled = mask.enabledNode.and(state.bindings.diffuse.enabledNode);
+  const channel = mask.textureNode[config.offset_channel];
+  const offset = smoothstep(config.start, 1, channel).pow(config.power).mul(config.offset);
+  const facing = normalView.dot(direction).mul(0.5).add(0.5).add(config.bias).add(offset);
+  const width = fwidth(facing).mul(0.5).max(config.width);
+  const lit = lightBand(facing, float(config.threshold), width).mul(step(float(config.cutoff), channel));
+  const shade = diffuseShade(0.08, vec3(0.06, 0.08, 0.13));
+  const response = mix(shade, vec3(1), lit);
+  const highlight = mask.textureNode[config.highlight_channel].add(alignment).sub(1).max(0);
+  specular.addAssign(color.mul(highlight).mul(enabled.select(float(config.highlight_gain), float(0))));
+  return enabled.select(mix(wrapped, response, config.blend), wrapped);
+}
+
 function characterLight({ lightNode, lightColor }) {
   // Leave the floor's shadow map and specular visibility alone.
   return lightNode.baseColorNode ? mix(lightNode.baseColorNode, lightColor, shadowStrength()) : lightColor;
@@ -858,9 +886,13 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
 
     const { bindings, packed, specularAreaNode } = state;
     const wrapped = wrappedDiffuse(lightDirection);
-    const factor =
+    let factor =
       packed && state.profile.hair_shadow_threshold != null ? hairDiffuse(state, lightDirection, wrapped) : wrapped;
     const isKey = lightData.lightNode.light === faceKeyLight;
+    if (isKey && state.surface?.masked_band) {
+      const alignment = normalView.dot(lightDirection.add(positionViewDirection).normalize()).clamp(0, 1);
+      factor = maskedBand(state, lightDirection, factor, alignment, reflectedLight.directSpecular, lightColor);
+    }
     const falloff = isKey && state.portrait?.layer !== 'iris' ? faceFalloff : float(1);
     let direct =
       bindings.face_sdf && isKey
@@ -899,6 +931,7 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
       if (state.surface.archive.kind === 'regions') diffuse = regionDiffuse(state, diffuse, lightDirection);
       reflectedLight.directSpecular.addAssign(archiveResponse(state, lightDirection, lightColor));
     }
+    if (isKey && state.surface?.unity) diffuse = unityReflection(state, diffuse, direct, lightDirection);
     if (isKey && state.surface?.hair) diffuse = hairResponse(state, diffuse, lightDirection, lightColor);
     reflectedLight.directDiffuse.assign(diffuseBefore.add(diffuse));
 
@@ -1354,6 +1387,8 @@ export function getGameMaterialSources(material) {
   const state = material?.userData?.gameMaterial;
   if (!state || !state.hasUv) return new Set();
   const sources = new Set(profileRenderSources(state.profile));
+  if (state.surface?.unity) sources.add('light_map');
+  if (state.surface?.unity?.kind === 'regions') sources.add('material_map');
   for (const source of profileNormalSources(state.profile)) {
     sources.add(source);
   }

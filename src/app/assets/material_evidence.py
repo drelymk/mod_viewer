@@ -56,6 +56,11 @@ def validate_facts(facts):
     if not all(isinstance(k, str) and type(v) in (int, float) and math.isfinite(v)
                for k, v in facts["floats"].items()):
         raise ValueError("Invalid native float.")
+    for field in ("colors", "transforms"):
+        for vector in facts.get(field, {}).values():
+            if not isinstance(vector, list) or len(vector) != 4 or not all(
+                    type(v) in (int, float) and math.isfinite(v) for v in vector):
+                raise ValueError("Invalid material vector.")
     for image in facts["textures"].values():
         if image is not None and not (_DIGEST.fullmatch(image["sha256"]) and _positive(image["width"])
                                       and _positive(image["height"]) and type(image["format"]) is int):
@@ -90,7 +95,14 @@ def read(root, asset, runtime=gi_runtime):
                                for k in ("metadata_sha256", "vertex_sha256", "index_sha256"))
                     or len(base64.b64decode(row["triangles"], validate=True)) != key[3] // 3 * 16):
                 return {}
-            result[key] = row, value["materials"][row["material"]]
+            facts = value["materials"][row["material"]]
+            if "bc7_matches" in row:
+                if runtime is not gi_runtime or not isinstance(row["bc7_matches"], dict):
+                    return {}
+                for name, digest in row["bc7_matches"].items():
+                    if facts["textures"][name]["format"] != 25 or not _DIGEST.fullmatch(digest):
+                        return {}
+            result[key] = row, facts
         return result
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
         return {}
@@ -104,7 +116,7 @@ def _iris_layers(floats):
     return [slot for slot, enabled in switches.items() if enabled]
 
 
-def _iris_parameters(floats):
+def _iris_parameters(floats, *, embedded=False):
     """Only project the supported blend operations and bounded authored controls."""
     def bounded(key, low, high):
         value = floats.get(key)
@@ -113,17 +125,29 @@ def _iris_parameters(floats):
         return value
 
     try:
-        if floats.get("_BaseMatcapBlendMode") != 0:
+        if embedded:
+            if (floats.get("_EyeMatcapBlendMode") != 1 or floats.get("_UseEyeMask", 1) != 1
+                    or floats.get("_EyeMatcapUseBinary", 0) != 0):
+                return None
+        elif floats.get("_BaseMatcapBlendMode") != 0:
             return None
         layers = []
         for prefix in _iris_layers(floats):
             mode = floats.get(prefix + "BlendMode")
             if mode not in (0, 2) or any(floats.get(prefix + flag, 0) != 0
-                                         for flag in ("UseRamp", "UseClockTick", "DepthOffsetStrength")):
+                                         for flag in ("UseRamp", "UseClockTick")):
                 return None
             layers.append(dict(slot=prefix + "Tex", additive=mode == 2,
                                intensity=bounded(prefix + "Intensity", 0, 2),
                                scale=bounded(prefix + "ParallaxScale", -0.1, 0.1)))
+            if embedded:
+                layers[-1]["depth"] = bounded(prefix + "DepthOffsetStrength", 0, 1)
+            elif floats.get(prefix + "DepthOffsetStrength", 0) != 0:
+                return None
+        if embedded:
+            radius = bounded("_EyeDiscRadius", 0.01, math.sqrt(0.5))
+            return dict(embedded=True, radius=radius, feather=bounded("_EyeDiscFeather", 0.001, radius),
+                        intensity=bounded("_EyeMatcapIntensity", 0, 2), layers=layers)
         return dict(size=bounded("_BaseMatcapSize", 0.5, 2),
                     intensity=bounded("_BaseMatcapIntensity", 0, 2), layers=layers)
     except ValueError:
@@ -137,7 +161,8 @@ def classify(floats, maps, native):
         features.append("face_sdf")
         kinds.append("face")
     layers = _iris_layers(floats)
-    if (layers and "_EyeMaskWithMatcap" in maps and "_BaseMatcapTex" in maps
+    if (layers and "_EyeMaskWithMatcap" in maps and ("_BaseMatcapTex" in maps or (
+            "_BaseMatcapTex" not in native and "_MainTex" in maps and _iris_parameters(floats, embedded=True)))
             and all(prefix + "Tex" in maps for prefix in layers)):
         features.append("layered_iris")
         kinds.append("eye")
@@ -164,7 +189,7 @@ def classify(floats, maps, native):
     return kinds[0] if kinds else None, features
 
 
-def _fingerprint(path, source):
+def _fingerprint(path, source, *, staged_rgb24=False):
     # Compare DDS bytes only, never decode a model texture during load.
     limit = 64 * 1024 * 1024
     try:
@@ -185,12 +210,30 @@ def _fingerprint(path, source):
                 fmt = struct.unpack_from("<I", raw, 128)[0]
             else:
                 fmt = {b"DXT1": 71, b"DXT5": 77, b"ATI1": 80, b"ATI2": 83}.get(code)
+            if staged_rgb24:
+                if fmt not in (28, 29) or len(mip) != width * height * 4 or mip[3::4].count(255) != width * height:
+                    return None
+                rgb = bytearray(width * height * 3)
+                for channel in range(3):
+                    rgb[channel::3] = mip[channel::4]
+                return width, height, 3, hashlib.sha256(rgb).hexdigest()
             for native, (linear, srgb, _) in unity_dds.FORMATS.items():
-                if fmt in (linear, srgb):
+                if native != 3 and fmt in (linear, srgb):
                     return width, height, native, hashlib.sha256(mip).hexdigest()
     except (OSError, ValueError):
         pass
     return None
+
+
+def matches_capture(row, name, native, actual):
+    """Compare only exact top-mip bytes, including a draw's verified BC7 alternative."""
+    if not native or not actual:
+        return False
+    if native == actual:
+        return True
+    matches = row.get("bc7_matches")
+    return (native[2] == 25 and native[:3] == actual[:3] and isinstance(matches, dict)
+            and matches.get(name) == actual[3])
 
 
 class Resolver:
@@ -255,6 +298,11 @@ class Resolver:
             return
         if current != row["triangles"] and (not replacement or not _triangles(current) <= _triangles(row["triangles"])):
             return
+        self._features(entry, row, facts, files, source, auxiliary, asset_type)
+        return True
+
+    def _features(self, entry, row, facts, files, source, auxiliary, asset_type):
+        replacement = auxiliary is not None
         # Reject changed primaries before reading any optional candidates.
         expected = {name: (image["width"], image["height"], image["format"], image["sha256"])
                     for name, image in facts["textures"].items() if image}
@@ -268,7 +316,7 @@ class Resolver:
             active = entry.get(field)
             if active:
                 required = expected.pop(name, None)
-                if not required or self._image(files.get(active), source) != required:
+                if not matches_capture(row, name, required, self._image(files.get(active), source)):
                     return
                 bindings[field] = active
                 maps[name] = active
@@ -282,6 +330,9 @@ class Resolver:
                     by_digest.setdefault(digest, []).append(key)
             for name, digest in expected.items():
                 keys = by_digest.get(digest, [])
+                if not keys and row.get("bc7_matches"):
+                    keys = [key for actual, group in by_digest.items()
+                            if matches_capture(row, name, digest, actual) for key in group]
                 if len(keys) == 1:
                     maps[name] = keys[0]
         kind, features = classify(facts["floats"], maps, facts["textures"])
@@ -296,7 +347,7 @@ class Resolver:
         if "normal_strength" in features:
             entry["material_features"]["normal_strength"] = scale
         if "layered_iris" in features:
-            parameters = _iris_parameters(facts["floats"])
+            parameters = _iris_parameters(facts["floats"], embedded="_BaseMatcapTex" not in maps)
             if parameters:
                 entry["material_features"]["iris"] = parameters
         if kind:
@@ -330,7 +381,11 @@ class Resolver:
         if not proof:
             return
         originals = {t.key: t.path for t in part.textures.values()}
-        for field, name in _ROLES:
+        roles = _ROLES
+        if "material_map_key" in proof["bindings"]:
+            roles = (("tex_key", "_MainTex"), ("light_map_key", "_OtherDataTex"),
+                     ("material_map_key", "_OtherDataTex2"))
+        for field, name in roles:
             old = proof["bindings"].get(field)
             new = entry.get(field)
             if new == old:
@@ -351,7 +406,13 @@ class Resolver:
                             part.first_index, part.index_count, asset_type=part.asset_type)
         if match:
             files = {t.key: t.path for t in (*part.texture_candidates, *part.textures.values())}
-            self.resolve(entry, match, blob, files, asset_type=part.asset_type)
+            if not self.resolve(entry, match, blob, files, asset_type=part.asset_type):
+                return
+            from . import unity_preview
+
+            atlas = "atlas" in dict(asset_spec(part.asset_type).portrait)
+            unity_preview.register(entry, *match, root, part.asset_path, files, textures, texture_source,
+                                   self._image, atlas=atlas)
             proof = entry.get("material_features")
             if proof:
                 features = proof["features"]
@@ -368,7 +429,8 @@ class Resolver:
 def invalidate_changed(entry):
     """Drop evidence after saved bindings or Asset Fill rules replace its inputs."""
     proof = entry.get("material_features")
-    if proof and any(entry.get(field) != proof["bindings"].get(field) for field, _ in _ROLES):
+    if proof and (any(entry.get(field) != proof["bindings"].get(field) for field, _ in _ROLES)
+                  or any(entry.get(field) != value for field, value in proof["bindings"].items())):
         entry.pop("material_features")
         if not entry.get("material_kind_override"):
             entry.pop("material_kind_evidence", None)

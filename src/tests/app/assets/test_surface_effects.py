@@ -276,6 +276,27 @@ def test_extracted_matcap_reaches_viewer_with_or_without_captured_slot(tmp_path,
         assert not textures
 
 
+def test_surface_staging_reuses_labeled_extra(tmp_path):
+    folder = tmp_path / "Object"
+    folder.mkdir()
+    data = unity_dds.wrap(4, 4, 28, bytes(range(64)))
+    name = surface_effects.map_filename(data)
+    (folder / name).write_bytes(data)
+    rows = [["TextureExtra01", ".dds", "", name, "MatCap"]]
+    metadata = folder / "Metadata.json"
+    metadata.write_text(json.dumps(dict(components=[dict(texture_hashes=[rows])])), encoding="utf-8")
+    output = tmp_path / "output"
+
+    written = component_textures.stage(
+        tmp_path, [dict(object="Object", component_ordinal=0)],
+        {str(metadata): hashlib.sha256(metadata.read_bytes()).hexdigest()},
+        {0: {"surface": {"MatCapTex": ("map.dds", data)}}}, output,
+        label_names={"MatCapTex": "MatCap"})
+
+    assert written == ["Object/Metadata.json"]
+    assert not list((output / "AssetFiles").glob("**/*.dds"))
+
+
 def test_game_texture_reader_falls_back_to_main_archives(tmp_path):
     calls = []
     client = object.__new__(runtime.Client)
@@ -466,6 +487,39 @@ def test_preview_requires_resolved_controls_and_complete_bindings(kind, missing,
         assert result["previews"][kind]["controls"] == controls
         native["switches"][binding["switch"]] = False
         assert surface_effects.resolve(evidence, "abcd", b"vertices", b"indices", rows, SPEC) is None
+
+
+def test_masked_band_uses_distinct_mask_without_ramp_maps():
+    document, _ = section()
+    binding = SPEC.surface_effects["auxiliary_textures"]["band_mask"]
+    native = dict(textures={binding["parameter"]: dict(package="Example/Content/Mask")},
+                  switches={binding["switch"]: True}, floats={})
+    rows = [["TextureSlot00", ".dds", "paint", "paint.dds", "Diffuse"],
+            ["TextureSlot01", ".dds", "other", "other.dds", "LightMap"]]
+
+    def resolve():
+        return surface_effects.resolve((document["components"][0], native), "abcd", b"vertices", b"indices", rows, SPEC)
+
+    assert resolve() is None
+    rows.append(["TextureSlot02", ".dds", "mask", "mask.dds", "ShadowMask"])
+    result = resolve()
+    assert result["maps"] == {"band_mask": "mask.dds"}
+    assert result["previews"]["masked_band"]["offset_channel"] == "g"
+    native["switches"][binding["switch"]] = False
+    assert resolve() is None
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("offset_channel", "rg"), ("start", 1), ("power", 0), ("width", 0), ("blend", float("nan")),
+])
+def test_profile_rejects_invalid_masked_band(key, value):
+    from core.games.formats import GameProfileError
+
+    band = dict(SPEC.surface_effects["masked_band"])
+    band[key] = value
+    effects = dict(masked_band=band, auxiliary_textures=dict(band_mask=dict(parameter="Map", switch="Enabled")))
+    with pytest.raises(GameProfileError, match="masked_band"):
+        parse_surface_effects(dict(layout="component_metadata", surface_effects=effects), "example")
 
 
 def test_secondary_uvs_follow_first_use_order_and_flip_once():

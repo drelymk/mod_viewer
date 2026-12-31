@@ -92,6 +92,9 @@
   splits: take cheap footprints before the `If`, and put its edge where the skipped term's weight is already
   about zero (never on a hard edge such as the reflected model).
 
+Unity reflection previews and their packed channel requirements are documented in
+[shared extraction](game-extract.md#unity-surface-previews).
+
 ## Native material controls
 
 - NTE and Silver Palace character extraction verifies linear BC5 primary maps. Decode RG as
@@ -117,8 +120,8 @@
   them to direct specular lighting. The eye
   mask uses its red and alpha channels for a secondary highlight, with the
   authored highlight widths. Keep missing or changed bindings inactive.
-  The matcap response is a bounded preview approximation. Region ramps and
-  unknown packed channels remain inactive.
+  WuWa's masked_band uses verified MaskTex G for key-light shadow offset
+  and R for highlights independently of HairRamp. Keep TypeMask separate.
 - Profile opt-in surface previews approximate hair and directional relief in
   full material mode. Require proven section, paint, enabled switches, valid
   controls and every requested map. If any binding is unavailable, bypass
@@ -155,8 +158,10 @@ The SDF shapes only the key light's diffuse contribution.
 Preserve scene tint, ambient light and highlights. Missing diffuse, missing SDF and
 incompatible kinds retain ordinary lighting.
 
-Layered irises require the linear eye mask, sRGB base matcap and every enabled sRGB
-layer. The mask alpha confines the whole effect. Sample each layer in native order
+Layered irises require the linear eye mask, every enabled sRGB layer and
+either an sRGB base matcap (mask alpha coverage) or verified mode-1 embedded
+reflection with MainTex and no native base slot. The latter uses mask RGB,
+disc radius and feather, and approximates depth as bounded extra UV travel. Sample each layer in native order
 with its bounded scale in posed head space. Leave zero-scale pupils fixed. Unsupported
 blend settings or missing inputs preserve ordinary shading. The resolver projects
 only validated settings. Include these graph inputs and all live keys in sharing.

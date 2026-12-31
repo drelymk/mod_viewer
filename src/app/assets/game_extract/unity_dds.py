@@ -3,19 +3,21 @@ decoding, and read the top mip a captured DDS file holds."""
 
 import struct
 
-# Unity TextureFormat -> (DXGI unorm, DXGI sRGB, bytes per 4x4 block or None for 4 bytes per pixel).
+# Unity TextureFormat -> (DXGI linear, DXGI sRGB, bytes per 4x4 block or None for pixels).
 FORMATS = {
+    3: (28, 29, None),  # RGB24 expands only for DDS delivery
     4: (28, 29, None),  # RGBA32
     10: (71, 72, 8),  # DXT1 / BC1
     12: (77, 78, 16),  # DXT5 / BC3
+    17: (10, 10, None),  # RGBAHalf
     24: (95, 95, 16),  # BC6H
     25: (98, 99, 16),  # BC7
     26: (80, 80, 8),  # BC4
     27: (83, 83, 16),  # BC5
 }
 MAX_DIMENSION = 16384
-# Bytes per 4x4 block (None: 4 bytes per pixel) of the DXGI formats and legacy FourCCs captures use.
-_DXGI_BLOCKS = {28: None, 29: None, 87: None, 91: None, 70: 8, 71: 8, 72: 8, 79: 8, 80: 8, 81: 8,
+# Bytes per 4x4 block (None for uncompressed pixels).
+_DXGI_BLOCKS = {10: None, 28: None, 29: None, 87: None, 91: None, 70: 8, 71: 8, 72: 8, 79: 8, 80: 8, 81: 8,
                 73: 16, 74: 16, 75: 16, 76: 16, 77: 16, 78: 16, 82: 16, 83: 16, 84: 16,
                 94: 16, 95: 16, 96: 16, 97: 16, 98: 16, 99: 16}
 _FOURCC_BLOCKS = {b"DXT1": 8, b"ATI1": 8, b"BC4U": 8, b"BC4S": 8,
@@ -40,7 +42,7 @@ def top_mip(raw):
         key, blocks = raw[84:88], _FOURCC_BLOCKS
     if not 0 < width <= MAX_DIMENSION or not 0 < height <= MAX_DIMENSION or key not in blocks:
         return data
-    size = _level_size(width, height, blocks[key])
+    size = width * height * 8 if dx10 and key == 10 else _level_size(width, height, blocks[key])
     return data[:size] if len(data) >= size else None
 
 
@@ -49,6 +51,8 @@ def _level_size(width, height, block):
 
 
 def mip0_size(width, height, unity_format):
+    if unity_format in (3, 17):
+        return width * height * (3 if unity_format == 3 else 8)
     return _level_size(width, height, FORMATS[unity_format][2])
 
 
@@ -62,7 +66,13 @@ def encode(width, height, unity_format, data, *, srgb):
     if len(data) < size:
         raise ValueError("The texture data is incomplete.")
     unorm, srgb_format, _block = FORMATS[unity_format]
-    return wrap(width, height, srgb_format if srgb else unorm, data[:size])
+    pixels = data[:size]
+    if unity_format == 3:
+        rgba = bytearray(b"\xff") * (width * height * 4)
+        for channel in range(3):
+            rgba[channel::4] = pixels[channel::3]
+        pixels = rgba
+    return wrap(width, height, srgb_format if srgb else unorm, pixels)
 
 
 def wrap(width, height, dxgi_format, data):
