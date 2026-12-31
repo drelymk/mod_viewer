@@ -19,6 +19,55 @@
       "mirror": "left",
       "shadow": "FaceLightMask"
     },
+    "archive_effects": {
+      "switch_table": "RuntimeEntries[8]",
+      "parents": {
+        "single": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Translucent_XL",
+        "strand": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToonHair_Lit",
+        "regional": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Lit",
+        "regional_awake": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Lit_awaken",
+        "regional_cap": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Lit_MatCap"
+      },
+      "textures": {
+        "single": "Matcap1",
+        "strand": "LightMap",
+        "region": "ID_Tex",
+        "cap_two": "Matcap2",
+        "cap_three": "Matcap3",
+        "cap_four": "Matcap4",
+        "cap_five": "Matcap5",
+        "cap_six": "Matcap6",
+        "atlas": "RampAltas"
+      },
+      "switches": {
+        "single": "UseMatcap0",
+        "strand": "EnableAnisotropicSpecular",
+        "red": "AnisotropicSpecularUseLightMapRChannel",
+        "cap_two": "UseMatcap2",
+        "cap_three": "UseMatcap3",
+        "cap_four": "UseMatcap4"
+      },
+      "floats": {
+        "gain": "Matcap1Int",
+        "low": "Matcap1Min",
+        "high": "Matcap1Max",
+        "power": "SpecIntensity",
+        "offset": "AnisotropicOffset1",
+        "stretch": "AnisotropicLengthMul",
+        "cap_two_low": "Matcap2Min",
+        "cap_two_high": "Matcap2Max",
+        "cap_two_gain": "Matcap2Int",
+        "cap_two_row": "RampID2",
+        "cap_three_low": "Matcap3Min",
+        "cap_three_high": "Matcap3Max",
+        "cap_three_gain": "Matcap3Int",
+        "cap_three_row": "RampID3",
+        "cap_four_low": "Matcap4Min",
+        "cap_four_high": "Matcap4Max",
+        "cap_four_gain": "Matcap4Int",
+        "cap_four_row": "RampID4"
+      }
+    },
     "surface_map": {
       "parameter": "LightMap",
       "encoding": "bc7",

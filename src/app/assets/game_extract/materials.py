@@ -10,7 +10,7 @@ import hashlib
 import re
 
 from core.games.archive_extraction import unique_parameters
-from app.assets import shader_evidence
+from app.assets import archive_effects, shader_evidence
 
 from . import unreal_materials
 from .runtime import ExtractionCancelled
@@ -89,7 +89,7 @@ def section_material(sections, slots, first):
 
 def switch_value(row, name):
     """The overriding value of static switch *name* on one instance row, or None when it does not set one."""
-    for entry in (properties(row).get("StaticParameters") or {}).get("StaticSwitchParameters") or []:
+    for entry in unreal_materials.switch_entries(properties(row)):
         if isinstance(entry, dict) and (entry.get("ParameterInfo") or {}).get("Name") == name and entry.get("bOverride", True):
             value = entry.get("Value")
             return value if isinstance(value, bool) else None
@@ -104,13 +104,14 @@ class MaterialReader:
     game's opacity scalar parameter."""
 
     def __init__(self, rows, work, opacity_scalar, switch=None, *, inherit=False, shader_parameters=None,
-                 inherit_textures=False, surface_parameters=None):
+                 inherit_textures=False, surface_parameters=None, archive_profile=None):
         self._shader_parameters = shader_parameters
         self._inherit_textures = inherit_textures
         self._linked = {}
         self._rows, self._work, self._opacity_scalar, self._switch = rows, work, opacity_scalar, switch
         self._inherit = inherit
         self._surface_parameters = surface_parameters
+        self._archive_profile = archive_profile
         self._instances = {}
         self._cache = {}
 
@@ -131,7 +132,7 @@ class MaterialReader:
                 return False
             try:
                 facts = reader.facts(package)
-                return reader.solid_mask(facts, master) and facts["native"] == native
+                return reader.solid_mask(facts, master) and facts["native"] == {k: v for k, v in native.items() if k != "archive"}
             except (ValueError, TypeError, AttributeError, KeyError, OverflowError, RecursionError):
                 return False
 
@@ -186,7 +187,7 @@ class MaterialReader:
 
         props = properties(material)
         if linked and any(props.get(k) and not isinstance(props[k], dict)
-                          for k in ("Parent", "BasePropertyOverrides", "StaticParameters")):
+                          for k in ("Parent", "BasePropertyOverrides", "StaticParameters", "StaticParametersRuntime")):
             raise ValueError("Invalid linked material properties.")
         params, references, opacity = {}, {}, None
         for entry in props.get("ScalarParameterValues") or []:
@@ -202,14 +203,16 @@ class MaterialReader:
             if isinstance(name, str) and value:
                 params[name] = value
                 index = re.search(r"\.([0-9]{1,9})'?$", path)
-                obj = re.fullmatch(r"Texture2D'([^']+)'", str(ref.get("ObjectName")))
+                obj = re.fullmatch(r"(?:Texture2D|CurveLinearColorAtlas)'([^']+)'", str(ref.get("ObjectName")))
                 references[name] = (int(index[1]) if index else None, obj[1] if obj else None)
         # Do not retain cooked shader data or unrelated exports in the per-build cache.
         fields = ("Parent", "BasePropertyOverrides", "BlendMode", "OpacityMaskClipValue",
-                  "bOverride_BlendMode", "bOverride_OpacityMaskClipValue", "StaticParameters",
+                  "bOverride_BlendMode", "bOverride_OpacityMaskClipValue", "StaticParameters", "StaticParametersRuntime",
                   "TextureParameterValues", "VectorParameterValues", "ScalarParameterValues")
         instance = dict(Type=material["Type"], Properties={key: props[key] for key in fields if key in props})
         result = instance, dict(params=params, references=references, opacity=opacity)
+        if material["Type"] == "Material" and self._archive_profile:
+            result[1]["archive_defaults"] = archive_effects.defaults(material, self._archive_profile)
         if material["Type"] == "Material" and self._surface_parameters:
             result[1]["surface_defaults"] = unreal_materials.cached_parameters(material, self._surface_parameters)
         if linked:
@@ -305,6 +308,8 @@ class MaterialReader:
                         merged[name] = native[key][name]
                     elif key == "floats":
                         merged[folded] = None
+                    if not name and self._archive_profile:
+                        facts.setdefault("ambiguous", set()).add(folded)
         if self._inherit or (self._inherit_textures and facts["native"] is not None):
             textures = {name: ref for name, ref in effective["textures"].items() if ref}
             opacity = parameter_name(effective["floats"], self._opacity_scalar)
@@ -313,5 +318,7 @@ class MaterialReader:
                          params={name: ref["package"] for name, ref in textures.items()},
                          references={name: (ref["export_index"], ref["export_name"]) for name, ref in textures.items()},
                          opacity=unit(effective["floats"].get(opacity)) if self._inherit else local["opacity"])
+        if self._archive_profile and not self._linked:
+            facts["archive"] = archive_effects.evidence(chain, facts, self._archive_profile)
         self._cache[package] = facts
         return facts

@@ -196,6 +196,13 @@ as linear light maps or sRGB diffuse maps, bound only with the original componen
 The preview approximates the authored response. Apply AO to indirect light and specular
 to key highlights. Restore ordinary blending when evidence or material maps are disabled.
 
+Archive key-light previews are approximations. NTE single reflections require UseMatcap0
+and compiled Matcap1 without an ID or additional matcaps. Directional hair highlights
+require both anisotropic switches and LightMap red. SVP clear coat uses the linear map's
+RG as a normal perturbation and alpha as coverage for its sRGB reflection. Give each
+lazy auxiliary sampler its own placeholder so the initial shader keeps distinct bindings.
+Disable the response when any required map or the original paint is unavailable.
+
 NTE face and eye sections use the red FaceLightMask threshold with the opposite
 mirror direction to the WuWa red MaskTex field. For WuWa, stage auxiliary maps
 with rig extraction only for the declared native switches and matching captured

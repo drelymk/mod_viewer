@@ -4,7 +4,7 @@ import { TSL } from 'three/webgpu';
 // Matcaps are sampled in view space.
 export function bindSurface(state, settings, bind) {
   state.surface = settings;
-  for (const config of [settings.hair, settings.relief]) {
+  for (const config of [settings.hair, settings.relief, settings.archive]) {
     if (!config) continue;
     for (const slot of config.slots) state.bindings[slot] = bind(slot, TSL.uv(config.uv));
   }
@@ -125,4 +125,143 @@ function reliefUv(b, config) {
     offset = offset.add(step.mul(fraction));
   }
   return TSL.uv().sub(offset.clamp(-0.025, 0.025));
+}
+
+// Bounded key-light previews. The compiled permutation establishes the inputs,
+// while view-space reflections and the strand lobe approximate the response.
+export function archiveResponse(state, direction, light) {
+  const b = state.bindings;
+  const config = state.surface.archive;
+  const c = config.controls;
+  const n = TSL.normalView;
+  const facing = n.dot(direction).mul(0.5).add(0.5).clamp(0, 1);
+  let contribution;
+  if (config.kind === 'regions') {
+    contribution = regionReflection(b, config, facing);
+  } else if (config.kind === 'luster') {
+    contribution = luster(b, direction, c);
+  } else if (config.kind === 'coat') {
+    const mask = b.coat.textureNode;
+    const xy = mask.rg.mul(2).sub(1).mul(c.normal);
+    const perturbed = n.add(TSL.vec3(xy, 0)).normalize();
+    const coord = perturbed.xy.mul(0.49).add(0.5);
+    const gain = TSL.mix(TSL.float(c.shade), TSL.float(c.lit), facing).mul(c.scale * c.thickness);
+    contribution = sample(b.reflection, coord).rgb.mul(mask.a).mul(gain).mul(0.25);
+  } else if (config.kind === 'strand') {
+    const half = direction.add(TSL.positionViewDirection).normalize();
+    const tangent = strandDirection();
+    const alignment = tangent.dot(half).add(c.offset);
+    const width = Math.max(0.25, c.stretch ?? 1);
+    const lobe = alignment
+      .mul(alignment)
+      .oneMinus()
+      .clamp(0, 1)
+      .pow(48 / width);
+    contribution = TSL.vec3(
+      b.strand.textureNode.r
+        .mul(lobe)
+        .mul(facing)
+        .mul(c.power * 0.5),
+    );
+  } else {
+    const cap = sample(b.single, n.xy.mul(0.49).add(0.5)).rgb;
+    const weight = TSL.mix(TSL.float(c.low), TSL.float(c.high), cap.clamp(0, 1));
+    contribution = cap
+      .mul(weight)
+      .mul(c.gain * 0.25)
+      .mul(facing);
+  }
+  return activeMaps(b, config).select(contribution.clamp(-0.25, 1).mul(light), TSL.vec3(0));
+}
+
+function strandDirection() {
+  const dx = TSL.dFdx(TSL.uv());
+  const dy = TSL.dFdy(TSL.uv());
+  const axis = TSL.dFdy(TSL.positionView).mul(dx.x).sub(TSL.dFdx(TSL.positionView).mul(dy.x));
+  return axis.div(axis.length().max(1e-8)).mul(dx.x.mul(dy.y).sub(dx.y.mul(dy.x)).sign());
+}
+
+// Accept small block-compression errors, leaving boundary pixels unclassified.
+function regionMask(b, code) {
+  return b.region.textureNode.r.mul(255).sub(code).abs().lessThanEqual(4);
+}
+
+export function regionDiffuse(state, diffuse, direction) {
+  const b = state.bindings;
+  const config = state.surface.archive;
+  const u = TSL.normalView
+    .dot(direction)
+    .mul(0.5)
+    .add(0.5)
+    .clamp(0.5 / 128, 127.5 / 128);
+  let tint = TSL.vec3(1);
+  for (const layer of config.layers) {
+    const uv = TSL.vec2(u, 1 - (layer.row + 0.5) / 128);
+    const curve = sample(b.atlas, uv).level(0).rgb.mul(4);
+    tint = regionMask(b, layer.code).select(curve, tint);
+  }
+  return activeMaps(b, config).select(diffuse.mul(tint), diffuse);
+}
+
+function regionReflection(b, config, facing) {
+  const coord = TSL.normalView.xy.mul(0.49).add(0.5);
+  let result = TSL.vec3(0);
+  for (const layer of config.layers) {
+    if (!layer.slot) continue;
+    const cap = sample(b[layer.slot], coord).rgb;
+    const weight = TSL.mix(TSL.float(layer.low), TSL.float(layer.high), cap.clamp(0, 1));
+    const reflection = cap
+      .mul(weight)
+      .mul(layer.gain * 0.18)
+      .mul(facing);
+    result = regionMask(b, layer.code).select(reflection, result);
+  }
+  return result;
+}
+
+function directionalHighlight(b, half, c) {
+  const axis = strandDirection();
+  const normal = TSL.normalView;
+  const lobe = (angle, roughness, offset) => {
+    const tangent = axis.mul(Math.cos(angle * Math.PI)).add(normal.cross(axis).mul(Math.sin(angle * Math.PI)));
+    const distance = tangent.dot(half).add(offset);
+    return distance
+      .mul(distance)
+      .oneMinus()
+      .clamp(0, 1)
+      .pow(8 / Math.max(0.04, roughness * roughness));
+  };
+  let shine = lobe(c.direction, c.roughness, 0);
+  if (c.power_two != null) shine = shine.add(lobe(c.direction_two, c.roughness_two, c.offset_two).mul(c.power_two));
+  const tint = TSL.mix(TSL.vec3(1), b.diffuse.textureNode.rgb, Math.max(0, Math.min(1, c.blend)));
+  return tint.mul(shine).mul(b.anisotropy.textureNode.r).mul(0.22);
+}
+
+function luster(b, direction, c) {
+  const view = TSL.positionViewDirection;
+  const half = direction.add(view).normalize();
+  const n = TSL.normalView;
+  const facing = n.dot(half).clamp(0, 1);
+  let result = b.anisotropy ? directionalHighlight(b, half, c) : TSL.vec3(0);
+  if (b.crystal) {
+    const shift = n.xy.sub(view.xy).mul(c.distortion * 0.06);
+    const color = sample(b.sparkle, TSL.uv().add(shift).fract()).rgb;
+    const shine = facing.pow(8).mul(0.75).add(0.25);
+    result = result.add(color.mul(shine).mul(b.crystal.textureNode.r).mul(c.scatter));
+  }
+  if (b.glitter) {
+    const cell = TSL.uv()
+      .mul(64 / Math.max(0.125, c.scale_one))
+      .floor();
+    const noise = cell.dot(TSL.vec2(12.9898, 78.233)).add(c.seed).sin().mul(43758.5453).fract();
+    const phase = noise.add(n.dot(view).mul(c.camera_speed)).fract().sub(0.5).abs();
+    const sparkle = TSL.smoothstep(0.005, 0.05, phase).oneMinus();
+    result = result.add(
+      b.glitter.textureNode.r
+        .mul(sparkle)
+        .mul(facing)
+        .mul(c.glitter_gain * 0.3),
+    );
+  }
+  return result.mul(n.dot(direction).mul(0.5).add(0.5).clamp(0, 1));
 }

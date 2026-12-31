@@ -9,20 +9,21 @@ come from the caller: the game's adapter or its profile.
 
 import hashlib
 import json
+import re
 from pathlib import Path
 import struct
 
 from core.games.archive_extraction import unique_parameters
 from core.games.registry import extraction_profile
 from app.assets.portrait import extraction_settings, map_filename
-from app.assets import opacity as opacity_sidecar, paths
+from app.assets import archive_effects, opacity as opacity_sidecar, paths, surface_effects
 from app.assets.loader.component_metadata import _metadata_paths
 from .unreal_materials import MaterialExport
 from .materials import MASKED_BLEND, OPAQUE_BLEND, MaterialReader, blend_mode, mesh_sections, parameter_name, section_material
 from .native import read_mesh
 from .pipeline import document
 from .runtime import ExtractionCancelled, check_cancelled
-from .unreal_textures import texture_dds
+from .unreal_textures import MAX_TEXTURE_BYTES, texture_dds
 
 
 MAX_PALETTE = 256
@@ -175,12 +176,26 @@ def _portrait(state, facts, out, paint):
     for slot in LAYERS[layer]:
         if slot not in profile:
             continue
-        name = parameter_name(facts["params"], profile[slot])
-        if not name:
-            continue
-        package = facts["params"][name]
+        if slot == "glow" and getattr(state, "effects", None):
+            proof = facts.get("archive") or {}
+            if proof.get("compiled", {}).get("glow") is not True:
+                continue
+            gain = proof["controls"].get("glow_gain")
+            if layer == "cornea" and gain is not None:
+                result["glowGain"] = gain
+            ref = proof["textures"].get(slot)
+            if not ref:
+                continue
+            package = ref["package"]
+            reference = _identity(ref)
+        else:
+            name = parameter_name(facts["params"], profile[slot])
+            if not name:
+                continue
+            package = facts["params"][name]
+            reference = _reference(facts, name)
         try:
-            info = state.texture(package, _reference(facts, name))
+            info = state.texture(package, reference)
             if info["srgb"] != (slot in COLOR):
                 raise ValueError("Unexpected portrait texture color space.")
             dds = texture_dds(info, info["srgb"])
@@ -194,6 +209,92 @@ def _portrait(state, facts, out, paint):
             (out / filename).write_bytes(dds)
         maps[slot] = filename
     return result
+
+
+def _identity(ref):
+    identity = ref["export_index"], ref["export_name"]
+    return None if identity == (None, None) else identity
+
+
+def _atlas_dds(info, curves, expected):
+    """Encode linear half-float curve samples in [0,4] for the standard linear DDS path."""
+    import numpy as np
+
+    if (info["format"] != "PF_FloatRGBA" or info["width"] != 128 or info["height"] != 128
+            or len(info["data"]) != 128 * 128 * 8 or not isinstance(curves, list)):
+        raise ValueError("Unsupported curve atlas.")
+    for row, code in expected.items():
+        curve = curves[int(row)] if int(row) < len(curves) else None
+        name = curve.get("ObjectName") if isinstance(curve, dict) else None
+        if not isinstance(name, str) or not re.fullmatch(rf"CurveLinearColor'[^']+_{code}'", name):
+            raise ValueError("Unverified atlas region.")
+    samples = np.frombuffer(info["data"], dtype="<f2").reshape(128, 128, 4).astype(np.float32)
+    if not np.isfinite(samples).all():
+        raise ValueError("Non-finite curve samples.")
+    pixels = np.rint(samples.clip(0, 4) * (255 / 4)).astype(np.uint8)
+    pixels[:, :, 3] = 255
+    return texture_dds(dict(info, format="PF_R8G8B8A8", data=pixels.tobytes()), False)
+
+
+def _auxiliary_dds(slot, info):
+    if slot in ("region", "strand", "coat", "anisotropy", "glitter", "crystal") and info["srgb"]:
+        raise ValueError("Expected a linear mask.")
+    if slot == "reflection" and not info["srgb"]:
+        raise ValueError("Expected an sRGB reflection.")
+    if slot == "glitter":
+        size = info["width"] * info["height"]
+        if info["format"] != "PF_G8" or len(info["data"]) != size or size > MAX_TEXTURE_BYTES // 4:
+            raise ValueError("Unsupported glitter mask.")
+        rgba = bytearray(size * 4)
+        for channel in range(3):
+            rgba[channel::4] = info["data"]
+        rgba[3::4] = bytes([255]) * size
+        info = dict(info, format="PF_R8G8B8A8", data=bytes(rgba))
+    return texture_dds(info, info["srgb"])
+
+
+def _stage_surface(state, facts, out, paint):
+    data = facts["archive"]
+    config = archive_effects.preview(state.effects, facts["native"]["parent"], data)
+    if not config:
+        return facts
+    maps = {}
+    pending = {}
+    for slot in config["slots"]:
+        ref = data["textures"].get(slot)
+        if not ref:
+            return facts
+        package = ref["package"]
+        try:
+            info = state.texture(package, _identity(ref))
+            if slot == "anisotropy" and info["width"] == info["height"] == 1:
+                data = dict(data, constant_anisotropy=True)
+                continue
+            if slot == "atlas":
+                curves = state.atlas_curves(package, ref["export_name"])
+                data = dict(data, curve_rows=archive_effects.curve_rows(config))
+                dds = _atlas_dds(info, curves, data["curve_rows"])
+            else:
+                dds = _auxiliary_dds(slot, info)
+        except ExtractionCancelled:
+            raise
+        except (ValueError, OSError):
+            state.texture_warnings.append(dict(texture=package, reason="Unavailable surface map."))
+            return facts
+        name = surface_effects.map_filename(dds)
+        if not (out / name).exists():
+            pending[name] = dds
+        maps[slot] = name
+    if not maps:
+        return facts
+    size = sum(map(len, pending.values()))
+    if size > state.surface_budget:
+        state.texture_warnings.append(dict(texture=package, reason="Surface texture budget exceeded."))
+        return facts
+    state.surface_budget -= size
+    for name, dds in pending.items():
+        (out / name).write_bytes(dds)
+    return dict(facts, archive=dict(data, maps=maps, paint=paint))
 
 
 class AssetState:
@@ -212,8 +313,14 @@ class AssetState:
         self.solid_mask_master = profile.solid_mask_master if profile else None
         self.selected = {}
         self.texture_metadata = {}
+        self.atlases = {}
         parameters = {"diffuse": base_color, "normal_map": self.normal_parameter} if self.normal_parameter else None
+        self.surface_budget = MAX_TEXTURE_BYTES
+        self.effects = profile.archive_effects if profile else None
+        if self.effects:
+            parameters.update(self.effects["textures"])
         self.reader = MaterialReader(self.rows, self.work, opacity_scalar, shader_parameters=parameters,
+                                     archive_profile=self.effects,
                                      inherit_textures=bool(parameters and not spec),
                                      inherit=bool(spec and spec.inherit_material_parameters))
         self.skipped, self.texture_warnings, self.meshes = [], [], []
@@ -300,6 +407,16 @@ class AssetState:
         if str(props.get("CompressionSettings")).split("::")[-1] != "TC_Normalmap":
             raise ValueError("The texture has no normal map compression evidence.")
         return texture_dds(info, False)
+
+    def atlas_curves(self, package, name):
+        key = package, name
+        if key not in self.atlases:
+            folder = self.work / "atlas" / hashlib.sha256(package.encode()).hexdigest()[:16]
+            matches = [r for r in self.rows(package, folder) if isinstance(r, dict)
+                       and r.get("Type") == "CurveLinearColorAtlas" and name and r.get("Name") == name]
+            props = matches[0].get("Properties") if len(matches) == 1 else None
+            self.atlases[key] = props.get("GradientCurves") if isinstance(props, dict) else None
+        return self.atlases[key]
 
     def texture_properties(self, package, reference):
         if package not in self.texture_metadata:
@@ -601,6 +718,8 @@ def _write_object(state, package, payload):
             portrait = _portrait(state, facts, out, textures["base", part["base"]][1])
             if portrait:
                 component["portrait"] = portrait
+        if mesh["uv"] and facts.get("archive") and "sha256" in resources.get("diffuse", {}):
+            facts = _stage_surface(state, facts, out, resources["diffuse"]["sha256"])
         selected = state.selected.get(part["material"])
         if facts.get("ancestors"):
             component["unreal"]["parents"] = facts["ancestors"]

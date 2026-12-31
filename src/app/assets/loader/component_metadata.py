@@ -293,7 +293,7 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
         spec = asset_spec(asset_type)
         if spec and spec.portrait:
             skins = portrait.skin_sections(document, game, dict(spec.portrait))
-        if spec and spec.surface_effects:
+        if spec and (spec.surface_effects or spec.archive_effects):
             surface_sections = surface_effects.sections(document, game)
     except ValueError as error:
         authored = None
@@ -401,7 +401,7 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
             skin = portrait.skin_matches(skins.get(section), unreal, geometry_hash, vertex_data, index_data)
             ranges = component.get("texture_hashes")
             surface = (surface_effects.resolve(surface_sections.get(section), geometry_hash, vertex_data, index_data,
-                                               ranges[0] if isinstance(ranges, list) and ranges else [], spec)
+                                               ranges[0] if isinstance(ranges, list) and ranges else [], spec, unreal)
                        if section in surface_sections else None)
             extra_uvs = {}
             for kind, settings in list((surface or {}).get("previews", {}).items()):

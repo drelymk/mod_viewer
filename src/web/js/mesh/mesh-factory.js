@@ -538,6 +538,7 @@ export function refreshMeshTexture(mesh, { render = true } = {}) {
     const proof = mesh.userData.materialFeatures;
     const allowed = requestTextures && showMaterialMaps && map && proof?.surface;
     const slots = [...(surface.hair?.slots || []), ...(surface.relief?.slots || [])];
+    if (surface.archive) slots.push(...surface.archive.slots);
     if (surface.matcap) slots.push('matcap');
     for (const slot of slots) {
       const key = allowed && proof.textures?.[slot];
