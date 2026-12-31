@@ -3,7 +3,7 @@
 A see-through garment's mask (the game's TypeMask) becomes the component's ``light_map``: WWMI captures that
 texture in its light-map slot, so a mod's light map (by hash, shader slot or RabbitFX) replaces it like any role.
 A translucent component's game base color becomes its ``diffuse`` only when its ``Metadata.json`` names none.
-A captured texture with exactly the game texture's pixels takes the role (keeping its native hash for mod
+A uniquely matching captured texture takes the role (keeping its native hash for mod
 replacements); otherwise the game file is written beside the component's textures as a ``TextureExtra`` row.
 Only a role on such a new file is recorded as authored: the loader accepts a file outside the captured naming
 only then, while a captured file's role label already loads it.
@@ -20,7 +20,7 @@ from pathlib import Path
 from app.assets import paths, texture_match
 from app.assets.metadata import authored_roles, texture_role
 from app.assets.surface_effects import auxiliary_role, map_filename
-from app.assets.texture_rows import canonical_rows, next_extra_label, row_role, row_slot, set_role
+from app.assets.texture_rows import ROLE_LABELS, canonical_rows, next_extra_label, row_role, row_slot, set_role
 from core.textures.dds import inspect_dds_header
 from core.textures.pipeline import load_texture_image_full
 
@@ -30,10 +30,23 @@ ASSET_FILES = "AssetFiles"
 _RANGE = 0
 
 
-def _pixels(source, name=None):
-    """Decoded ``(size, RGBA bytes)`` of a texture file, or of DDS bytes named *name*; None when undecodable."""
-    image = load_texture_image_full(source if name else str(source), source_name=name)
-    return (image.size, image.tobytes()) if image is not None else None
+def _image(source, name=None):
+    """Decode one texture for the tolerant, full-resolution matcher."""
+    return load_texture_image_full(source if name else str(source), source_name=name)
+
+
+def _existing_texture(asset, relative, data, name):
+    """Whether an unreferenced existing file can safely be reused by its path."""
+    path = paths.safe_asset_path(str(asset), relative)
+    if not path:
+        return False
+    try:
+        with open(path, "rb") as stream:
+            if stream.read(len(data) + 1) == data:
+                return True
+    except OSError:
+        return False
+    return texture_match.match_reencoded(_image(data, name), _image(path)) is not None
 
 
 def _row_file(asset, folder, row):
@@ -45,16 +58,24 @@ def _row_file(asset, folder, row):
 
 
 def _matching_row(rows, asset, folder, wanted):
-    """The row whose file decodes to exactly *wanted* pixels, or None when none or several files do."""
+    """Return the unique exact/near pixel match, or None when ambiguous."""
     files = {}
     for row in rows:
         path = _row_file(asset, folder, row)
         if path:
             files.setdefault(path, []).append(row)
-    matches = [held for path, held in files.items() if _pixels(path) == wanted]
-    if len(matches) != 1:
-        return None
-    return next((row for row in matches[0] if row_slot(row) is not None), matches[0][0])
+    matches = {quality: [] for quality in ("exact", "near")}
+    for path, held in files.items():
+        quality = texture_match.match_reencoded(wanted, _image(path))
+        if quality:
+            matches[quality].append(held)
+    for quality in ("exact", "near"):
+        if len(matches[quality]) == 1:
+            held = matches[quality][0]
+            return next((row for row in held if row_slot(row) is not None), held[0])
+        if matches[quality]:
+            return None
+    return None
 
 
 def _surface_row(rows, asset, folder, name, data, legacy_srgb):
@@ -64,7 +85,7 @@ def _surface_row(rows, asset, folder, name, data, legacy_srgb):
     candidates = {}
     for row in rows:
         path = _row_file(asset, folder, row)
-        if path and row[0].startswith("TextureSlot"):
+        if path and row[0].startswith(("TextureSlot", "TextureExtra")):
             candidates.setdefault(path, row)
     matches = {"exact": [], "near": []}
     role = auxiliary_role(data, legacy_srgb)
@@ -79,7 +100,7 @@ def _surface_row(rows, asset, folder, name, data, legacy_srgb):
             continue
         if auxiliary_role(header, legacy_srgb) != role:
             continue
-        quality = texture_match.match(wanted, load_texture_image_full(path))
+        quality = texture_match.match_reencoded(wanted, load_texture_image_full(path))
         if quality:
             matches[quality].append(row)
     for quality, found in matches.items():
@@ -185,7 +206,30 @@ def _stage_portrait(asset, folder, rows, item, put, written):
     return dict(descriptor, paint=Path(path).name, maps=files)
 
 
-def stage(asset, captured, fingerprints, roles, output, *, slot_labels=None, label_names=None, diagnostics=None,
+def _proven_slot(rows, labels, parameter):
+    """Only a unique captured file and unambiguous parameter can replace a generated map."""
+    found = {}
+    for label in labels or ():
+        params = label["parameters"]
+        if len(params) != 1 or params[0]["name"] != parameter or params[0].get("match") not in ("exact", "near", "encoded"):
+            continue
+        for row in rows:
+            if (row[0], row[3], row[2]) == (label["slot"], label["file"], label["hash"]):
+                found.setdefault(row[3], (row, params[0]["match"]))
+    return next(iter(found.values())) if len(found) == 1 else (None, None)
+
+
+def _encoded_capture(asset, folder, row, quality):
+    return (quality == "encoded" and row[3].lower().endswith((".png", ".jpg", ".jpeg"))
+            and paths.safe_asset_path(str(asset), posixpath.normpath(posixpath.join(folder, row[3]))))
+
+
+def _retire_extra(rows, name, label):
+    rows[:] = [row for row in rows if not (row[0].startswith("TextureExtra") and not row[2]
+                                          and row[3] == name and row[4:] in ([], [label]))]
+
+
+def stage(asset, captured, fingerprints, roles, output, *, slot_labels=None, label_names=None, diagnostics=None, role_parameters=None,
           legacy_srgb=()):
     """Stage the files and ``Metadata.json`` rewrites that give components the game *roles*; returns their paths.
 
@@ -231,17 +275,28 @@ def stage(asset, captured, fingerprints, roles, output, *, slot_labels=None, lab
                 if role not in textures:
                     continue
                 name, texture = textures[role]
-                wanted = _pixels(texture, name)
+                parameter = (role_parameters or {}).get(role)
+                if parameter:
+                    slot, quality = _proven_slot(rows, labels, parameter)
+                    if slot and row_role(slot) in (None, role) and (
+                            _row_file(asset, folder, slot) or _encoded_capture(asset, folder, slot, quality)):
+                        _retire_extra(rows, name, ROLE_LABELS[role])
+                        set_role(rows, slot, role)
+                        tagged = True
+                        continue
+                wanted = _image(texture, name)
                 held = next((row for row in rows if row_role(row) == role), None)
                 target = extra = None
                 if held is None or (role in ("light_map", "normal_map") and (
-                        (path := _row_file(asset, folder, held)) is None or _pixels(path) != wanted)):
+                        (path := _row_file(asset, folder, held)) is None
+                        or texture_match.match_reencoded(wanted, _image(path)) is None)):
                     free = [row for row in rows if row_role(row) in (None, role)]
                     target = _matching_row(free, asset, folder, wanted) if wanted is not None else None
                     if target is None:
                         # Only a texture the Asset does not hold is written, once even when components share it.
                         game_relative = posixpath.normpath(posixpath.join(folder, name))
-                        if game_relative not in written:
+                        if (game_relative not in written
+                                and not _existing_texture(asset, game_relative, texture, name)):
                             put(game_relative, texture)
                         target = extra = [next_extra_label(rows), ".dds", "", name]
                         rows.append(extra)
@@ -266,7 +321,14 @@ def stage(asset, captured, fingerprints, roles, output, *, slot_labels=None, lab
                 label = (label_names or {}).get(parameter, parameter)
                 reserved.add(label)
                 free = [row for row in rows if len(row) <= 4 or row[4:] in ([label], [parameter])]
-                target, quality = _surface_row(free, asset, folder, name, data, parameter in legacy_srgb)
+                target, quality = _proven_slot(rows, labels, parameter)
+                srgb = parameter in legacy_srgb
+                if target and target in free and (
+                        _encoded_capture(asset, folder, target, quality)
+                        or ((path := _row_file(asset, folder, target)) and auxiliary_role(path, srgb) == auxiliary_role(data, srgb))):
+                    _retire_extra(rows, map_filename(data), label)
+                else:
+                    target, quality = _surface_row(free, asset, folder, name, data, srgb)
                 outcomes[parameter] = dict(status="matched" if target else "staged", comparison=quality)
                 if target is None:
                     name = map_filename(data)
@@ -289,7 +351,9 @@ def stage(asset, captured, fingerprints, roles, output, *, slot_labels=None, lab
                     continue
                 name = next(iter(names))
                 # A pixel match cannot displace or duplicate a staged game binding.
-                if name in reserved or texture_role(name) in textures:
+                if (name in reserved or texture_role(name) in textures) and not (
+                        len(label["parameters"]) == 1 and label["parameters"][0].get("match") == "encoded"
+                        and any(r[3] == label["file"] and r[4:] == [name] for r in rows)):
                     continue
                 for row in rows:
                     if id(row) in protected:

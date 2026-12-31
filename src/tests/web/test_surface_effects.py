@@ -102,7 +102,10 @@ def test_eye_mask_limits_secondary_highlight(module_page):
     assert closed_mask == plain
 
 
-@pytest.mark.parametrize("kind", ["hair", "relief", "single", "strand", "coat", "regions", "luster"])
+@pytest.mark.parametrize("kind", [
+    "hair", "relief", "single", "strand", "coat", "regions", "luster", "metal", "caps",
+    "shadow", "stockings", "masked_band",
+])
 def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
     errors = []
     module_page.on("console", lambda event: errors.append(event.text) if event.type == "error" else None)
@@ -117,7 +120,23 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
                                      scale_one=0.25, camera_speed=0.2, scatter=1, distortion=0.5)),
     }
     game, api = "wuwa", "wwmi"
-    if kind in archive:
+    if kind == "masked_band":
+        config = dict(asset_spec("WWMI").surface_effects[kind], slots=["band_mask"], uv=0)
+    elif kind == "metal":
+        game, api = "genshin", "gimi"
+        config = dict(kind=kind, slots=["unity_metal"], scale=1, brightness=2, dark=[0.5] * 3, light=[2] * 3)
+    elif kind == "shadow":
+        game, api = "genshin", "gimi"
+        config = dict(kind=kind, slots=["unity_shadow"], area=0.55, width=1)
+    elif kind == "stockings":
+        game, api = "genshin", "gimi"
+        config = dict(kind=kind, slots=["unity_stockings"], scale=2, strength=1.25)
+    elif kind == "caps":
+        game, api = "zzz", "zzmi"
+        config = dict(kind="regions", slots=["unity_cap0", "unity_cap1", "unity_cap2"],
+                      layers=[dict(region=i, mode=i, slot=f"unity_cap{i}", color=1, alpha=1, tint=[1] * 3)
+                              for i in range(3)])
+    elif kind in archive:
         game, api = ("silver_palace", "svp") if kind in ("luster", "coat") else ("nte", "nte")
         config = dict(archive[kind], kind=kind, uv=0)
     else:
@@ -146,6 +165,7 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
       scene.add(key, new T.AmbientLight(0xffffff, 0.3));
       const geometry = new T.PlaneGeometry(2, 2);
       geometry.setAttribute('uv2', geometry.attributes.uv.clone());
+      if (surface.masked_band) key.position.set(-1, 0, 0.08);
       const material = M.createGameMaterial(profile, 0xffffff, {surface});
       const mesh = new T.Mesh(geometry, material);
       mesh.rotation.y = 0.6;
@@ -154,33 +174,82 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
       for (let i = 0; i < 256; i++) pixels.set([i % 16 < 8 ? 30 : 200, 80, 80, 255], 4 * i);
       const diffuse = new T.DataTexture(pixels, 256, 1);
       diffuse.needsUpdate = true;
-      const effect = new T.DataTexture(new Uint8Array([255, 90, 40, 255]), 1, 1);
+      const effect = new T.DataTexture(new Uint8Array([255, surface.masked_band ? 200 : 90, 40, 255]), 1, 1);
       effect.needsUpdate = true;
       const region = new T.DataTexture(new Uint8Array([50, 255, 255, 255]), 1, 1);
       region.needsUpdate = true;
-      const sample = async count => {
+      const idMap = new T.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1);
+      const coverageMap = new T.DataTexture(new Uint8Array([0, 0, 255, 255]), 1, 1);
+      idMap.needsUpdate = coverageMap.needsUpdate = true;
+      const sample = async (count, mask = idMap, coverage = coverageMap) => {
         const maps = slots.map((k,i)=>[k,i<count?(k==='region'?region:effect):null]);
-        M.updateGameMaterialTextures(mesh, {diffuse, ...Object.fromEntries(maps)});
+        const packed = surface.unity ? {light_map: mask, material_map: coverage} : {};
+        M.updateGameMaterialTextures(mesh, {diffuse, ...packed, ...Object.fromEntries(maps)});
         await new Promise(requestAnimationFrame);
         renderer.render(scene, camera);
         return Array.from(await renderer.readRenderTargetPixelsAsync(target, 0, 0, 32, 32));
       };
+      if (surface.unity) {
+        // Compile before any lazy texture arrives, as in an Asset preview.
+        renderer.render(scene, camera);
+        await new Promise(requestAnimationFrame);
+      }
       const plain = await sample(0), partial = await sample(slots.length-1);
       const active = await sample(slots.length), restored = await sample(0);
+      let channelSums;
+      if (surface.masked_band) {
+        effect.image.data[0] = 0;
+        effect.needsUpdate = true;
+        const noHighlight = await sample(1);
+        // Both green values exceed the hard cutoff. Only the offset moves the band.
+        effect.image.data[1] = 74;
+        effect.needsUpdate = true;
+        const dark = await sample(1);
+        const sum = pixels => pixels.reduce((a,b)=>a+b,0);
+        channelSums = [active, noHighlight, dark].map(sum);
+      }
+      if (surface.unity) {
+        const off = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+        off.needsUpdate = true;
+        // Only metals and region layers use the red channel as an activation mask.
+        const inactive = [[null, coverageMap]];
+        if (surface.unity.kind === 'metal' || surface.unity.layers) inactive.push([off, coverageMap]);
+        if (surface.unity.layers) inactive.push([idMap, off]);
+        for (const [mask, coverage] of inactive) {
+          const before = await sample(0, mask, coverage);
+          const after = await sample(slots.length, mask, coverage);
+          if (!before.every((v,i)=>v===after[i])) throw Error('Inactive Unity preview changed pixels');
+        }
+        if (surface.unity.layers) {
+          for (const code of [180, 130]) {
+            const band = new T.DataTexture(new Uint8Array([code, 0, 0, 255]), 1, 1);
+            band.needsUpdate = true;
+            const before = await sample(0, band);
+            const after = await sample(slots.length, band);
+            if (before.every((v,i)=>v===after[i])) throw Error('Missing reflection band');
+            band.dispose();
+          }
+        }
+        off.dispose();
+      }
       if (slots.includes('region')) {
         region.image.data[0] = 75;
         region.needsUpdate = true;
         const unmatched = await sample(slots.length);
         if (!plain.every((v,i)=>v===unmatched[i])) throw Error('Unclassified region changed');
       }
+      idMap.dispose();
+      coverageMap.dispose();
       region.dispose();
       M.disposeGameMaterial(material);
       for (const resource of [material, geometry, diffuse, effect, target, renderer]) resource.dispose();
       const same = a => a.every((v,i)=>v===plain[i]);
-      return [same(partial), same(active), same(restored)];
+      return [same(partial), same(active), same(restored), ...(channelSums || [])];
     }""", dict(profile=material_profile_for(game, api, material_kind="body").to_metadata(),
-              surface={"archive" if kind in archive else kind: config}, slots=config["slots"]))
+              surface={"archive" if kind in archive else "unity" if kind in ("metal", "caps", "shadow", "stockings") else kind: config}, slots=config["slots"]))
     assert not errors
     if result is None:
         pytest.skip("A core WebGPU adapter is unavailable")
-    assert result == [True, False, True]
+    assert result[:3] == [True, False, True]
+    if kind == "masked_band":
+        assert result[3] > result[4] > result[5], result

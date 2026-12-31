@@ -725,6 +725,7 @@ class Layout:
     # The game's own static switch for a see-through garment: a masked section with it on records its see-through mask.
     translucent_switch: Optional[str] = None
     effect_mask: Optional[Callable] = None
+    compare_uhd: bool = False
     # The TypeMask texture whose red channel is a switched garment's see-through mask.
     translucent_mask_parameter: Optional[str] = None
     # The character shader's remap (offset, width) of that red channel: multiplier 1, range 0..1, proven from its pixel shader.
@@ -1657,7 +1658,8 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
 
                 try:
                     slot_labels, label_warnings = unreal_slot_labels.collect(
-                        client, asset, captured, fingerprints, slot_label_inputs, cancel, reader=texture_reader)
+                        client, asset, captured, fingerprints, slot_label_inputs, cancel, reader=texture_reader,
+                        compare_uhd=layout.compare_uhd)
                     head.update(texture_slot_labels=sum(len(rows) for rows in slot_labels.values()),
                                 texture_slot_label_warnings=label_warnings)
                 except ExtractionCancelled:
@@ -1667,6 +1669,9 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                                                            else "Texture slot labels could not be read."]
             game_textures = component_textures.stage(asset, captured, fingerprints, opacity_roles, output,
                                                       slot_labels=slot_labels, label_names=layout.texture_slot_labels,
+                                                      role_parameters=dict(normal_map=layout.normal_parameter,
+                                                                           light_map=layout.translucent_mask_parameter,
+                                                                           diffuse=layout.diffuse_parameter) if layout.compare_uhd else None,
                                                       diagnostics=diagnostics,
                                                       legacy_srgb={item["parameter"] for item in auxiliary.values()
                                                                    if item.get("legacy_srgb")})

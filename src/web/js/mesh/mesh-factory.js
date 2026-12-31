@@ -455,6 +455,7 @@ export function syncMaterialFeatures(mesh) {
     bindings &&
     (bindings.tex_key ?? null) === (mesh.userData.texKey ?? null) &&
     (bindings.light_map_key ?? null) === (mesh.userData.lightMapKey ?? null) &&
+    (!Object.hasOwn(bindings, 'material_map_key') || bindings.material_map_key === mesh.userData.materialMapKey) &&
     (bindings.normal_map_key ?? null) === (mesh.userData.normalMapKey ?? null)
       ? evidence
       : null;
@@ -538,7 +539,9 @@ export function refreshMeshTexture(mesh, { render = true } = {}) {
     const proof = mesh.userData.materialFeatures;
     const allowed = requestTextures && showMaterialMaps && map && proof?.surface;
     const slots = [...(surface.hair?.slots || []), ...(surface.relief?.slots || [])];
+    if (surface.masked_band) slots.push(...surface.masked_band.slots);
     if (surface.archive) slots.push(...surface.archive.slots);
+    if (surface.unity) slots.push(...surface.unity.slots);
     if (surface.matcap) slots.push('matcap');
     for (const slot of slots) {
       const key = allowed && proof.textures?.[slot];

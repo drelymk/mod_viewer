@@ -39,12 +39,19 @@
         "eye_mask": {"parameter": "EM", "switch": "UseHeightLightShape"},
         "face_sdf": {"parameter": "MaskTex", "switch": "UseSDFShadow"},
         "iris_sdf": {"parameter": "MaskTex", "switch": "UseEyeSDF", "stage_if_missing": true},
+        "band_mask": {"parameter": "MaskTex", "switch": "UseHairHighlight"},
         "hair_ramp": {"parameter": "HairRamp", "switch": "UseHairHighlight", "stage_if_missing": true},
         "hair_uv": {"parameter": "HairUVMap", "switch": "UseHairHighlight", "stage_if_missing": true},
         "hair_noise": {"parameter": "HairNoise", "switch": "UseHairHighlight", "stage_if_missing": true},
         "flow_map": {"parameter": "FlowmapMap", "switch": "UseFurryParallax", "stage_if_missing": true},
         "height_map": {"parameter": "HeightMap", "switch": "UseFurryParallax", "stage_if_missing": true},
         "coverage": {"parameter": "Fur_Tex", "switch": "UseFurry", "stage_if_missing": true}
+      },
+      "masked_band": {
+        "offset_channel": "g", "highlight_channel": "r",
+        "start": 0.1, "power": 0.56, "offset": 0.42, "cutoff": 0.05,
+        "threshold": 0.55, "bias": 0.1, "width": 0.01,
+        "blend": 0.65, "highlight_gain": 0.18
       },
       "previews": {
         "hair": {

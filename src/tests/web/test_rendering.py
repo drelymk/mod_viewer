@@ -699,10 +699,11 @@ def test_native_binding_follows_live_semantics_visibility_and_replacement_rollba
     }""", dict(entries=payload["meshes"], profiles=payload["metadata"]["material_profiles"], role=role))
 
 
-def test_layered_iris_preserves_unmasked_pixels_and_requires_every_layer(module_page):
+@pytest.mark.parametrize("embedded", [False, True])
+def test_layered_iris_preserves_unmasked_pixels_and_requires_every_layer(module_page, embedded):
     import numpy as np
 
-    result = module_page.evaluate("""async profile => {
+    result = module_page.evaluate("""async ([profile, embedded]) => {
       const T = await import('three/webgpu');
       const M = await import('./js/mesh/material-profile.js');
       const {updateFaceFrame} = await import('./js/mesh/face-frame.js');
@@ -715,6 +716,10 @@ def test_layered_iris_preserves_unmasked_pixels_and_requires_every_layer(module_
       const iris = {size:1,intensity:0.5,layers:[
         {slot:'_ParallaxLayer1Tex',scale:0,intensity:1,additive:false},
         {slot:'_ParallaxLayer2Tex',scale:-0.08,intensity:1,additive:true}]};
+      if (embedded) {
+        Object.assign(iris,{embedded:true,radius:0.45,feather:0.01});
+        Object.assign(iris.layers[1],{scale:0.028,depth:0.4});
+      }
       const material = M.createGameMaterial(profile,0xffffff,{iris});
       const mesh = new T.Mesh(new T.PlaneGeometry(2,2),material);
       mesh.userData.materialEvidence={iris}; scene.add(mesh);
@@ -726,9 +731,10 @@ def test_layered_iris_preserves_unmasked_pixels_and_requires_every_layer(module_
       }
       const layer = strip(i=>[0,90,0,i===40?255:0]);
       const maps = {diffuse:strip(()=>[50,60,70,255]),
-        _EyeMaskWithMatcap:strip(i=>[0,0,0,i>=16&&i<48?255:0]),
+        _EyeMaskWithMatcap:strip(i=>embedded?[0,0,125,255]:[0,0,0,i>=16&&i<48?255:0]),
         _BaseMatcapTex:strip(()=>[0,0,125,255]),
         _ParallaxLayer1Tex:strip(i=>[i===32?100:30,0,0,255])};
+      if (embedded) delete maps._BaseMatcapTex;
       const state = {baselinePositions:mesh.geometry.attributes.position.array,
         indices:new Uint32Array(4), weights:new Float32Array(4).fill(1), influenceCount:1};
       async function sample(angle,last) {
@@ -743,7 +749,7 @@ def test_layered_iris_preserves_unmasked_pixels_and_requires_every_layer(module_
       M.disposeGameMaterial(material); material.dispose(); mesh.geometry.dispose();
       textures.forEach(t=>t.dispose()); renderer.setRenderTarget(null); target.dispose(); renderer.dispose();
       return result;
-    }""", material_profile_for("genshin", "gimi").to_metadata())
+    }""", [material_profile_for("genshin", "gimi").to_metadata(), embedded])
     baseline, front, left, right, restored = map(np.asarray, result)
     assert np.array_equal(baseline, restored)
     for sample in (front, left, right):
@@ -751,7 +757,7 @@ def test_layered_iris_preserves_unmasked_pixels_and_requires_every_layer(module_
         assert np.array_equal(sample[48:], baseline[48:])
         assert sample[:, 0].argmax() == 32 and sample[32, 2] > baseline[32, 2]
     assert front[:, 1].argmax() == 40
-    assert {left[:, 1].argmax(), right[:, 1].argmax()} == {37, 43}
+    assert {left[:, 1].argmax(), right[:, 1].argmax()} == ({38, 42} if embedded else {37, 43})
 
 
 def test_native_ramp_tints_only_the_key_and_normal_strength_tracks_the_verified_map(module_page):
@@ -2590,6 +2596,7 @@ def test_uncompressed_dds_mips_keep_orientation_across_roles_and_reload(
       const camera = new T.OrthographicCamera(-1,1,1,-1,0,2);camera.position.z=1;
       const quad = new T.Mesh(new T.PlaneGeometry(2,2));scene.add(quad);
       const gameMaterial = createGameMaterial(null,0xffffff);
+      const mesh = new T.Mesh(quad.geometry, gameMaterial);
       const nodes = gameMaterial.userData.gameMaterial.bindings;
       const results = [];
       for(const role of ['diffuse','normal_map','normal_data','light_map','material_map','emission_map']) {
@@ -2609,7 +2616,6 @@ def test_uncompressed_dds_mips_keep_orientation_across_roles_and_reload(
         await sample();
         const source = await new Promise((resolve,reject)=>loadDDSTexture('/mips-initial.dds',resolve,reject));
         source.colorSpace = colorSpace;
-        const mesh = {material:gameMaterial};
         updateGameMaterialTextures(mesh,{[role]:source});
         const levels = [];
         for(let level=0;level<mipCount;level++) {mipLevel.value=level;levels.push(await sample());}

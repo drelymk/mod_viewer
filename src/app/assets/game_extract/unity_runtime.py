@@ -13,7 +13,7 @@ from .bundle import runtime_directory
 
 PARSER_COMMIT = "76234e9f6f5a839504f41f9612719529fe2309a5"
 # Persisted bundle manifest version; the bundle kind and file names are part of the contract.
-VERSION = "zzz-17-" + PARSER_COMMIT[:12]
+VERSION = "zzz-18-" + PARSER_COMMIT[:12]
 
 
 def block_directories(root, paths):

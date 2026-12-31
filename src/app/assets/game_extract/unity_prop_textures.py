@@ -37,6 +37,7 @@ class Reader:
         self.route = route
         self.cache, self.reads, self.routes, self.avatars = {}, 0, None, None
         self.routed_rows, self.renderer_reads = {}, {}
+        self.failures = {}
 
     def routed(self, chosen, mesh, source):
         """The renderer rows proven to draw ``mesh`` (the game's ``route`` or :func:`renderers`)."""
@@ -82,19 +83,33 @@ class Reader:
             except (ValueError, KeyError, TypeError):
                 value = None
             if isinstance(value, dict) and isinstance(value.get("file"), str):
-                file = Path(self.client.work) / Path(value["file"]).name
-                try:
-                    data = file.read_bytes()
-                finally:
-                    file.unlink(missing_ok=True)
-                try:
-                    size = unity_dds.mip0_size(value["width"], value["height"], value["format"])
-                except (KeyError, TypeError):
-                    size = len(data) + 1
-                # The top mip is the one level compared with captures and written for the viewer.
-                value = {**value, "data": data[:size]} if len(data) >= size else None
+                value = self._image(key, value)
             self.cache[key] = value
         return self.cache[key]
+
+    def _image(self, key, value):
+        file = Path(self.client.work) / Path(value["file"]).name
+        try:
+            fmt = value.get("format")
+            if type(fmt) is not int or any(type(value.get(k)) is not int or not 0 < value[k] <= unity_dds.MAX_DIMENSION
+                                           for k in ("width", "height")):
+                self.failures[key] = dict(reason="invalid-metadata")
+                return None
+            if fmt not in unity_dds.FORMATS:
+                self.failures[key] = dict(reason="unsupported-format", format=fmt)
+                return None
+            size = unity_dds.mip0_size(value["width"], value["height"], fmt)
+            with file.open("rb") as stream:
+                data = stream.read(min(size, file.stat().st_size))
+            if len(data) != size:
+                self.failures[key] = dict(reason="truncated", format=fmt, expected=size, actual=len(data))
+                return None
+            return {**value, "data": data}
+        except OSError:
+            self.failures[key] = dict(reason="image-read-failed")
+            return None
+        finally:
+            file.unlink(missing_ok=True)
 
     def _agreed(self, owner, pointer, comparable):
         copies = self.locate(owner, pointer)
@@ -120,6 +135,20 @@ class Reader:
 
     def texture(self, owner, pointer):
         return self._agreed(owner, pointer, lambda value: (value["format"], value["width"], value["height"], value["data"]))[1]
+
+    def texture_failure(self, owner, pointer):
+        """Explain a failed agreement using only the already attempted reads."""
+        copies = self.locate(owner, pointer)
+        if not copies:
+            return dict(reason="unresolved-reference")
+        if len(copies) > MAX_COPIES:
+            return dict(reason="copy-limit", copies=len(copies))
+        for copy in copies:
+            key = unity_index.identity(copy)
+            if self.cache.get(key) is None:
+                return self.failures.get(key, dict(reason="native-read-failed"))
+        return dict(reason="conflicting-copies", copies=len(copies),
+                    formats=sorted({self.cache[unity_index.identity(c)]["format"] for c in copies}))
 
 
 def _routing(reader):

@@ -151,6 +151,11 @@ def resolve(section, geometry, vertices, indices, rows, spec, unreal=None):
         return float(value) if type(value) in (int, float) and math.isfinite(value) and minimum <= value <= maximum else default
 
     previews = {}
+    if band := effects.get("masked_band"):
+        binding = effects["auxiliary_textures"]["band_mask"]
+        if switches.get(binding["switch"]) is True and (path := file("band_mask", binding["parameter"])):
+            maps["band_mask"] = path
+            previews["masked_band"] = dict(band, uv=0, slots=["band_mask"])
     for kind, config in effects.get("previews", {}).items():
         controls = {key: bounded(scalars.get(key), None, *bounds) for key, bounds in config["controls"].items()}
         if None in controls.values():

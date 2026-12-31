@@ -27,6 +27,18 @@ proof is in [weight-rig.md](weight-rig.md).
   material files it points to. Pointers resolve only by case-insensitive CAB + PathID; a CAB in
   several blocks is ambiguous.
 
+## Material textures
+
+Prefer exact top-mip fingerprints. During extraction only, compare unmatched
+BC7 maps against same-size BC7 captures on the proven component with the shared
+WuWa full-image matcher. Prefer decoded equality over a near match. Skip ties
+and competing native images. Record only the verified capture digest per draw
+in `bc7_matches`, retaining the native fingerprint. Loading accepts only exact
+native or recorded capture bytes. Never decode for this fallback at load time.
+
+Mode-1 embedded eye masks may omit `_UseEyeMask`. Explicit off still disables
+the effect. Bound the disc radius by the UV center-to-corner distance.
+
 ## Mesh proof
 
 - A character's meshes share its Avatar's bundle (generic names are not evidence)

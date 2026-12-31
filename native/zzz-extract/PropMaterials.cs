@@ -183,6 +183,23 @@ internal static class PropMaterials
         {
             pointer,
             name = material.m_Name,
+            // Keep the complete finite color table.  GIMI's shadow, stocking and
+            // shining controls are ordinary serialized colors rather than a
+            // special prefix, and dropping them here would make agreement look
+            // like missing evidence.  The reader still bounds the table above.
+            colors = material.m_SavedProperties.m_Colors
+                .GroupBy(e => e.Key).Where(g => g.Count() == 1)
+                .Select(g => g.First()).Select(e => new
+                {
+                    e.Key,
+                    Values = new[] { e.Value.R, e.Value.G, e.Value.B, e.Value.A }
+                }).Where(e => e.Values.All(float.IsFinite)).ToDictionary(e => e.Key, e => e.Values),
+            transforms = textures.GroupBy(e => e.Key).Where(g => g.Count() == 1)
+                .Select(g => g.First()).Select(e => new
+                {
+                    e.Key,
+                    Values = new[] { e.Value.m_Scale.X, e.Value.m_Scale.Y, e.Value.m_Offset.X, e.Value.m_Offset.Y }
+                }).Where(e => e.Values.All(float.IsFinite)).ToDictionary(e => e.Key, e => e.Values),
             // Float properties by name (the first value wins); a non-finite value is left out.
             floats = floats.Where(entry => float.IsFinite(entry.Value))
                 .GroupBy(entry => entry.Key).ToDictionary(group => group.Key, group => group.First().Value),
