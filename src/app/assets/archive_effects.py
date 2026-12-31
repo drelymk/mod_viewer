@@ -3,6 +3,8 @@
 import math
 import re
 
+from core.games.archive_extraction import unique_parameters
+
 from . import shader_evidence
 
 
@@ -140,13 +142,13 @@ def preview(profile, parent, data):
         if data.get("constant_anisotropy") is True and isinstance(refs, dict):
             refs = dict(refs, anisotropy=None)
         return _luster(family, c, used, refs) if isinstance(refs, dict) else None
-    if parent == parents.get("single") and c.get("single") is True:
+    if family == "single" and c.get("single") is True:
         if not all(used.get(k) is False for k in ("region", "cap_two", "cap_three", "cap_four", "cap_five", "cap_six")):
             return None
         kind, slots, fields = "single", ["single"], ("gain", "low", "high")
-    elif parent == parents.get("strand") and c.get("strand") is True and c.get("red") is True:
+    elif family == "strand" and c.get("strand") is True and c.get("red") is True:
         kind, slots, fields = "strand", ["strand"], ("power", "offset")
-    elif parent in (parents.get("coat"), parents.get("offset_coat")) and c.get("coat") is True:
+    elif family in ("coat", "offset_coat") and c.get("coat") is True:
         kind, slots, fields = "coat", ["coat", "reflection"], ("thickness", "normal", "scale", "lit", "shade")
     else:
         return None
@@ -183,12 +185,14 @@ def resolve(profile, native, unreal):
     refs = data.get("textures")
     if not isinstance(refs, dict):
         return None
+    bindings = unique_parameters(unreal.get("textures", {}).items())
     for slot in maps:
         ref = refs.get(slot)
         if not isinstance(ref, dict) or not shader_evidence.valid_unreal_package(ref.get("package")):
             return None
-        name = profile["textures"].get(slot)
-        bindings = unreal.get("textures", {})
+        if slot not in profile["textures"]:
+            return None
+        name = profile["textures"][slot].casefold()
         if name in bindings and bindings[name] != ref["package"]:
             return None
     return dict(maps=maps, previews=dict(archive=config), paint=data.get("paint"))

@@ -164,12 +164,7 @@ export function archiveResponse(state, direction, light) {
         .mul(c.power * 0.5),
     );
   } else {
-    const cap = sample(b.single, n.xy.mul(0.49).add(0.5)).rgb;
-    const weight = TSL.mix(TSL.float(c.low), TSL.float(c.high), cap.clamp(0, 1));
-    contribution = cap
-      .mul(weight)
-      .mul(c.gain * 0.25)
-      .mul(facing);
+    contribution = reflectionLayer(b.single, c, facing, 0.25);
   }
   return activeMaps(b, config).select(contribution.clamp(-0.25, 1).mul(light), TSL.vec3(0));
 }
@@ -203,17 +198,20 @@ export function regionDiffuse(state, diffuse, direction) {
   return activeMaps(b, config).select(diffuse.mul(tint), diffuse);
 }
 
+function reflectionLayer(binding, controls, facing, scale) {
+  const cap = sample(binding, TSL.normalView.xy.mul(0.49).add(0.5)).rgb;
+  const weight = TSL.mix(TSL.float(controls.low), TSL.float(controls.high), cap.clamp(0, 1));
+  return cap
+    .mul(weight)
+    .mul(controls.gain * scale)
+    .mul(facing);
+}
+
 function regionReflection(b, config, facing) {
-  const coord = TSL.normalView.xy.mul(0.49).add(0.5);
   let result = TSL.vec3(0);
   for (const layer of config.layers) {
     if (!layer.slot) continue;
-    const cap = sample(b[layer.slot], coord).rgb;
-    const weight = TSL.mix(TSL.float(layer.low), TSL.float(layer.high), cap.clamp(0, 1));
-    const reflection = cap
-      .mul(weight)
-      .mul(layer.gain * 0.18)
-      .mul(facing);
+    const reflection = reflectionLayer(b[layer.slot], layer, facing, 0.18);
     result = regionMask(b, layer.code).select(reflection, result);
   }
   return result;

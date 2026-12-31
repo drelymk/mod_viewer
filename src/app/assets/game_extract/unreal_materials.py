@@ -44,11 +44,8 @@ def cached_parameters(material, requested):
 
 def switch_entries(props):
     """Runtime tables are authoritative where present, including an empty override list."""
-    for key in ("StaticParametersRuntime", "StaticParameters"):
-        source = props.get(key)
-        if isinstance(source, dict) and "StaticSwitchParameters" in source:
-            return source["StaticSwitchParameters"] or []
-    return []
+    source = props.get("StaticParametersRuntime", props.get("StaticParameters"))
+    return (source.get("StaticSwitchParameters") or []) if isinstance(source, dict) else []
 
 
 def describe(package, props, facts):

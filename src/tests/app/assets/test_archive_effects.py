@@ -7,12 +7,21 @@ import pytest
 
 from app.assets import archive_effects
 from app.assets.game_extract.archive_assets import _atlas_dds, _auxiliary_dds, _portrait, _stage_surface
-from app.assets.game_extract.materials import MaterialReader
+from app.assets.game_extract.materials import MaterialReader, switch_value
 from core.games.registry import asset_spec
 
 
 def _info(name):
     return dict(Name=name, Index=-1, Association="GlobalParameter")
+
+
+@pytest.mark.parametrize(("runtime", "expected"), [(None, True), ({}, None), ({"StaticSwitchParameters": []}, None)])
+def test_runtime_switch_table_supersedes_legacy(runtime, expected):
+    legacy = dict(StaticSwitchParameters=[dict(ParameterInfo=_info("Enabled"), Value=True)])
+    props = dict(StaticParameters=legacy)
+    if runtime is not None:
+        props["StaticParametersRuntime"] = runtime
+    assert switch_value(dict(Properties=props), "Enabled") is expected
 
 
 @pytest.mark.parametrize("variant", ["default", "off", "inherit", "null", "mixed", "unreadable", "ambiguous"])
@@ -70,6 +79,21 @@ def test_emission_needs_compiled_texture(tmp_path, active):
     assert ("glow" in result["maps"]) == bool(active)
     if active:
         assert result["glowGain"] == 0.3
+
+
+@pytest.mark.parametrize("variant", ["matching", "conflicting", "ambiguous"])
+def test_archive_map_checks_unreal_names_case_insensitively(variant):
+    profile = asset_spec("NTE").archive_effects
+    material, package = "Client/Content/Instance", "Client/Content/Mask"
+    name = profile["textures"]["strand"]
+    bindings = {name.swapcase(): "Client/Content/Other" if variant == "conflicting" else package}
+    if variant == "ambiguous":
+        bindings[name] = package
+    proof = dict(controls=dict(strand=True, red=True, power=1, offset=0), compiled=dict(strand=True),
+                 textures=dict(strand=dict(package=package)), maps=dict(strand="Surface-" + "a" * 64 + ".dds"))
+    native = dict(package=material, parent=profile["parents"]["strand"], archive=proof)
+    result = archive_effects.resolve(profile, native, dict(material=material, textures=bindings))
+    assert bool(result) == (variant == "matching")
 
 
 def test_single_reflection_excludes_regions_and_unproven_slots():
