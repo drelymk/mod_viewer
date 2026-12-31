@@ -72,7 +72,9 @@ def _ramp(facts, read):
     native = facts.get("native")
     if not native:
         return None
-    switches, floats = native["switches"], native["floats"]
+    # Texture bindings and their controls may be overridden at different levels.
+    effective = facts.get("effective") or native
+    switches, floats = effective["switches"], effective["floats"]
     if (not switches.get(_RAMP["ramp_enabled"]) or switches.get(_RAMP["ramp_mask"])
             or switches.get(_RAMP["ramp_id_mask"]) or floats.get(_RAMP["ramp_curve"]) != 1):
         return None
@@ -99,11 +101,13 @@ def _ramp(facts, read):
     return dict(rgb=rgb.hex(), strength=strength)
 
 
-_NAMES = extraction_profile(runtime.EXTRACTION).asset.extraction_materials
+_PROFILE = extraction_profile(runtime.EXTRACTION).asset
+_NAMES = _PROFILE.extraction_materials
 _RAMP = {key: value for key, value in _NAMES.items() if key.startswith("ramp_")}
 LAYOUT = pipeline.Layout(game=runtime.EXTRACTION, search_root=ROLE_ROOT, character_root=_character_root,
                          animation_root=None, extract_props=_extract_props, shared_layers=True, structural_fallback=structural_candidates,
                          common_prefix=_common, local_layer=_companion,
                          companions=lambda client, root: client.search(root.rsplit("/", 1)[-1], "SkeletalMesh",
                                                                       CHARACTER_ROOT),
-                         ramp=_ramp, **{key: value for key, value in _NAMES.items() if key not in _RAMP})
+                         ramp=_ramp, texture_slot_labels=_PROFILE.texture_slot_labels,
+                         **{key: value for key, value in _NAMES.items() if key not in _RAMP})

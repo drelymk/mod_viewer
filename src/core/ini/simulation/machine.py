@@ -18,7 +18,7 @@ Speed comes from exact reductions only:
 """
 
 from .program import (
-    COMMAND_ROOTS, MISSING, UNKNOWN, compile_expression, declared_variables, f32,
+    COMMAND_ROOTS, MISSING, UNKNOWN, compile_expression, declared_variables, f32, format_value,
     parse_block, parse_key, presets)
 
 MAX_DEPTH = 32
@@ -66,6 +66,11 @@ class Machine:
         # validated merger is externalized. Its caller still controls whether
         # it runs, copies the result, publishes it and resets the next frame.
         self.frame_flags = frozenset()
+        from .cb_filters import cb_filter_inputs
+
+        roots = (*draw_sections, "present", *(name for name in sections if name.casefold().startswith("key")))
+        cb_inputs = cb_filter_inputs(sections, roots) if draw_sections else {}
+        self.cb_inputs = frozenset(cb_inputs)
         if draw_sections and any(r"customshader\wwmiv1\skeletonmerger" in str(line).casefold()
                                  for lines in sections.values() for line in lines):
             from ..skeleton_programs import merged_skeleton_layouts
@@ -73,7 +78,7 @@ class Machine:
             layouts = merged_skeleton_layouts(sections, draw_bindings=True)
             proof = next(iter(layouts.values()), None)
             if proof and proof.merge_state and proof.merger and proof.frame_flags:
-                self.frame_flags = proof.frame_flags
+                self.frame_flags |= proof.frame_flags
                 self.blocks[proof.merger] = parse_block([f"{proof.merge_state} = 2"], proof.merger)
         self.keys = {name: parse_key(name, lines) for name, lines in sections.items()
                      if name.casefold().startswith("key")}
@@ -81,6 +86,8 @@ class Machine:
         self.draw_sections = tuple(draw_sections)
         self.draw_types = tuple(draw_types)
         self.assume = dict(assume or {})
+        for name, value in cb_inputs.items():
+            self.assume.setdefault(name, value)
         self._uses_registration = False
         self.draw_helpers = None
         self.work = 0
@@ -530,6 +537,35 @@ class Machine:
         volatile = {var for var in st
                     if any(h.get(var) != history[-1].get(var) for h in history[-4:])}
         return st, volatile
+
+    def independent_frame_vars(self, candidates):
+        """Exclude gates written during draws or influenced by keys."""
+        if not candidates:
+            return set()
+        present = self.section_writes("present", "pre")
+        draw_writes = set().union(*(self.section_writes(section, phase)
+                                    for section in self.draw_sections for phase in ("pre", "post")))
+        key_writes = set().union(*(self.key_writes(name) for name in self.keys))
+        deps = self.dependency_graph()
+        return {var for var in set(candidates) & present - draw_writes
+                if not _closure({var}, deps) & key_writes}
+
+    def settled_filter_values(self, draw_vars, state):
+        """Find stable draw gates written at Present and independent of keys."""
+        if not self.cb_inputs:
+            return {}
+        candidates = self.independent_frame_vars(draw_vars)
+        deps = self.dependency_graph()
+        initial = self.initial()
+        values = {}
+        for var in candidates:
+            value = state.get(var, UNKNOWN)
+            if value is UNKNOWN or initial.get(var, UNKNOWN) is UNKNOWN:
+                continue
+            sources = _closure({var}, deps)
+            if sources & self.cb_inputs:
+                values[var] = format_value(value)
+        return values
 
 
 def _closure(seeds, edges):

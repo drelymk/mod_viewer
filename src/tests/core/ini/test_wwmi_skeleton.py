@@ -778,8 +778,9 @@ filename = {name}.buf
     group = analysis.draw_groups[0]
     draws = deduplicate_draws(group)
     for choice, expected in enumerate(("Base.buf", "Low.buf", "High.buf")):
+        values = {**analysis.defaults, "choice": str(choice)}
         active = [draw for draw in draws if draw.start == 0 and any(
-            all((clause["value"] == str(choice)) != clause["negate"] for clause in path)
+            all((clause["value"] == values[clause["var"]]) != clause["negate"] for clause in path)
             for path in draw.conditions)]
         assert len(active) == 1
         source = active[0].skinning_source

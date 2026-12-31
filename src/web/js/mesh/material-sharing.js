@@ -125,6 +125,8 @@ function sharingKey(mesh, material) {
     packedFeatures(mesh),
     source.portrait,
     source.portrait && [data.materialFeatures?.textures, data.materialKind, data.materialKindOverride],
+    source.surface,
+    source.surface && data.materialFeatures?.textures,
     source.iris,
     irisKeys(mesh),
     source.faceSdf,

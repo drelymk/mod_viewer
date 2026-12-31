@@ -102,9 +102,48 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   see-through mask (`light_map_mask`, offset 0, width 1): WWMI captures TypeMask in its light-map slot. The character shader keeps
   a pixel by dither with coverage `min(1, 1.2 * smoothstep(0, 1, R))`; the diffuse (MainTex) alpha
   does not take part. The mask alone sets that section's intensity, so its `OpacityIntensity` scalar
-  is not recorded (the viewer's opacity defaults to 1). A switched section whose chain sets no `TypeMask` (the base default is black,
+  is not recorded (the viewer's opacity defaults to 1). Resolve `TypeMask` through the parent
+  chain, with the nearest override winning. A switched section whose chain sets no `TypeMask` (the base default is black,
   which would hide it) records `diffuse_alpha_mask` instead: its MainTex alpha is the mask (the base
   chain turns `UseMainTexA` on). The viewer blends at that coverage with depth writes on (materials.md).
   Its shader also raises opacity under bright highlights, which the viewer omits.
 - A translucent section's `MainTex` is its authored base color: read from HD then UHD, it fills a
   missing Diffuse role (game-extract.md; at most 32 textures, 64 MiB). Opaque and masked sections keep their captured roles.
+- Rig extraction reads the section's inherited `Normal_Roughness_Metallic` texture as a packed normal.
+  Match decoded pixels against that component's captured slots and move `NormalMap` to the unique
+  matching row, retaining its hash. If no unique match exists, stage the game texture as an extra.
+  The WuWa texture profile transports this role as `normal_data`; packed channels remain intact.
+  Missing or unreadable textures leave existing roles untouched. Coverage and base colors take priority
+  under the shared texture budget.
+- Fixed ramp controls and texture bindings resolve through the material parent chain together.
+  Explicit child switches and null texture overrides still win. Region-masked ramps remain unsupported.
+- Rig extraction writes matching section material parameter names directly onto captured
+  `texture_hashes` rows. `asset.texture_slot_labels` maps names to roles, with other names
+  retained unchanged. Compare decoded RGBA at equal dimensions, preferring exact matches over the
+  eight-level maximum-channel tolerance. Leave ambiguous names unchanged. Bound game reads and
+  report incomplete matching when the budget is reached.
+- Read textures from HD, UHD, then the main archives. For an enabled matcap, stage
+  the resolved game texture even when slot matching cannot identify it. Reuse a
+  uniquely matching captured file when possible, preserving its hash. Otherwise
+  store a content-addressed surface map and bind it as a texture extra.
+- The viewer resolves optional profile-declared surface effects from these labels and the
+  matching `Materials.json` section and buffer proofs. It can use previously
+  extracted assets without rewriting their files. Auxiliary maps remain separate
+  from selectable paint. Missing labels or switches leave the effect disabled.
+  Native parameter names, channel routing and preview defaults belong to the game
+  profile. Older assets with native labels remain readable.
+- Cooked master materials retain cached parameter defaults, referenced textures
+  and material-function references. The reader's cooked function exports may
+  contain only a StateId, with no expression graph. Do not infer shader math
+  from parameter names or cached defaults alone.
+- Surface profiles select scalar, vector, texture and switch parameters for `Materials.json`.
+  Resolve instance overrides before cooked master defaults. Save selected
+  values under `surface_parameters` alongside the original instance evidence.
+  Keep local texture and switch bindings in the native record and save inherited
+  bindings separately. Preserve cleared overrides and suppress ambiguous names.
+  Reject misaligned or ambiguous cached parameter tables. Older Assets can use
+  their recorded instance values without re-extraction.
+- Preserve typed DDS color space for auxiliary maps. The shared texture
+  transport uses the diffuse role for sRGB sampling and the light-map role for
+  linear sampling. Legacy untagged DDS retains the slot's existing convention.
+  Texture color-space tags do not establish which channels the shader uses.

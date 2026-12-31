@@ -160,12 +160,26 @@ def analyze_ini(sections, *, resources=None, var_prefix=None, source=None,
     state_rules += draw_rules
     gating_vars.update(rule["var"] for rule in draw_rules)
     scan_gating_vars.update(rule["var"][len(scan_prefix):] for rule in draw_rules)
+    # Settled frame flags describe the active preview. Replaying their
+    # literal Present writes against startup-only values would reset them
+    # before the viewer has executed the frame that establishes them.
+    frame_values = dict.fromkeys(getattr(toggles, "frame_flags", ()), "1")
+    frame_values.update(getattr(toggles, "frame_values", {}))
+    frame_defaults = {
+        f"{scan_prefix}{canonical_vars.get(name.casefold(), name)}": value
+        for name, value in frame_values.items()
+    }
+    frame_vars = set(frame_defaults)
+    state_rules = [rule for rule in state_rules if rule["var"] not in frame_vars]
+    gating_vars.update(frame_vars)
+    scan_gating_vars.update(var[len(scan_prefix):] for var in frame_vars)
     ruled = {rule["var"].casefold() for rule in state_rules}
     shapes = [item for item in shapes
               if not item.get("derived") or item["var"].casefold() in ruled]
     defaults = extract_variable_defaults(
         sections, var_prefix=var_prefix, canonical_vars=canonical_vars,
         zero_initialized=[item["name"] for item in shapes if item.get("derived")])
+    defaults.update(frame_defaults)
     animation_analysis = discover_animation_clocks(
         sections, var_prefix=var_prefix, canonical_vars=canonical_vars,
         qualified_vars=qualified_vars, condition_aliases=condition_aliases)

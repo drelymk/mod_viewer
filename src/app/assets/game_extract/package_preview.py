@@ -16,7 +16,7 @@ from app.assets import shader_evidence
 from . import archive_assets, native, pipeline
 from .package_original import Original, PreviewTexture, preview_texture
 from .runtime import ExtractionCancelled, check_cancelled
-from .wuwa_props import _dds
+from .unreal_textures import texture_dds
 
 
 def _preview_profile(game, texture_api, *, standalone):
@@ -271,7 +271,7 @@ def publish(state, plan, chosen, choices, packages, job, *, standalone=False):
             if binding.gradient_material:
                 facts = state.reader.facts(binding.gradient_material)
                 info = archive_assets._gradient_texture(state, facts, state.spec.translucent_gradient)
-                data = _dds(info, True)
+                data = texture_dds(info, True)
             elif binding in original.textures:
                 data = native.read_limited(original.textures[binding], 160 * 1024 * 1024, "Asset texture")
             else:
@@ -281,7 +281,7 @@ def publish(state, plan, chosen, choices, packages, job, *, standalone=False):
                         continue
                     data = state.surface_dds(info, package, reference)
                 else:
-                    data = state.normal_dds(info, package, reference) if role == "normal_map" else _dds(info, info["srgb"])
+                    data = state.normal_dds(info, package, reference) if role == "normal_map" else texture_dds(info, info["srgb"])
         except ExtractionCancelled:
             raise
         except (ValueError, OSError):

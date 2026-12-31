@@ -55,25 +55,25 @@ export function normalizeLoosePartTolerance(value) {
 }
 
 /** Find triangle ordinals for each connected island. */
-export function findLoosePartGroups(mesh, { tolerance = 0 } = {}) {
+export function findLoosePartGroups(mesh, { byPosition = false, tolerance = 0 } = {}) {
   const geometry = mesh?.geometry;
   const index = geometry?.index;
   const position = geometry?.getAttribute?.('position') || geometry?.attributes?.position;
   const triangleCount = Math.floor(Number(index?.count || 0) / 3);
-  const normalizedTolerance = normalizeLoosePartTolerance(tolerance);
+  const normalizedTolerance = byPosition ? normalizeLoosePartTolerance(tolerance) : 0;
   if (!position || !index || triangleCount < 2 || normalizedTolerance === null) return [];
 
   const components = unionFind(triangleCount);
   if (normalizedTolerance === 0) {
-    const firstTriangleByPosition = new Map();
+    const firstTriangle = new Map();
     for (let triangle = 0; triangle < triangleCount; triangle += 1) {
       const offset = triangle * 3;
       const vertices = [index.getX(offset), index.getX(offset + 1), index.getX(offset + 2)];
       if (vertices.some((vertex) => !Number.isInteger(vertex) || vertex < 0 || vertex >= position.count)) return [];
       for (const vertex of vertices) {
-        const key = positionKey(position, vertex);
-        const previous = firstTriangleByPosition.get(key);
-        if (previous === undefined) firstTriangleByPosition.set(key, triangle);
+        const key = byPosition ? positionKey(position, vertex) : vertex;
+        const previous = firstTriangle.get(key);
+        if (previous === undefined) firstTriangle.set(key, triangle);
         else components.union(triangle, previous);
       }
     }
@@ -214,11 +214,11 @@ function createLoosePart(source, triangles, { index = 0, template = null, copyTr
 }
 
 /** Create viewer children while retaining the source mesh as semantic owner. */
-export function separateLooseParts(source, { label = null, tolerance = 0 } = {}) {
+export function separateLooseParts(source, { label = null, byPosition = false, tolerance = 0 } = {}) {
   if (!source?.geometry || source.userData?.looseParts?.length) {
     return source?.userData?.looseParts || [];
   }
-  const groups = findLoosePartGroups(source, { tolerance });
+  const groups = findLoosePartGroups(source, { byPosition, tolerance });
   if (groups.length <= 1) return [];
   topologyCleanup?.();
 

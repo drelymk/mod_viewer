@@ -1,8 +1,10 @@
-"""Exact-position triangle connectivity shared with the loose-parts UI contract."""
+"""Vertex connectivity shared with the loose-parts UI contract."""
 
 
-def find_loose_part_groups(triangles, position_keys):
+def find_loose_part_groups(triangles, position_keys=None, *, by_position=False):
     """Return original triangle ordinals, ordered like zero-tolerance separation."""
+    if by_position and position_keys is None:
+        return []
     if len(triangles) < 2:
         return []
     parents = list(range(len(triangles)))
@@ -31,9 +33,9 @@ def find_loose_part_groups(triangles, position_keys):
     first_triangle = {}
     for ordinal, triangle in enumerate(triangles):
         for vertex in triangle:
-            if vertex < 0 or vertex >= len(position_keys):
+            if vertex < 0 or (position_keys is not None and vertex >= len(position_keys)):
                 return []
-            key = position_keys[vertex]
+            key = position_keys[vertex] if by_position else vertex
             previous = first_triangle.setdefault(key, ordinal)
             union(ordinal, previous)
     groups = {}

@@ -319,8 +319,9 @@ internal sealed class GameSession(GameLayout layout, string work) : IDisposable
     // for meshes, metadata or animations.
     private async Task<DefaultFileProvider> Tier(string? name)
     {
-        // NTE textures live in the main archives.
-        if (layout.UserKey) return name == "base" ? provider! : throw new InvalidDataException();
+        // Some shared WuWa textures and NTE textures live in the main archives.
+        if (name == "base") return provider!;
+        if (layout.UserKey) throw new InvalidDataException();
         if (name is not ("HD" or "UHD")) throw new InvalidDataException();
         if (tiers.TryGetValue(name, out var existing)) return existing;
         var parent = Path.GetDirectoryName(Path.GetFullPath(layout.Root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))

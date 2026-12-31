@@ -29,6 +29,7 @@ import {
 } from './color-adjustment.js';
 import { lighting, studioRoughness } from './character-lighting.js';
 import { bindPortrait, portraitOutput, portraitShade, updatePortrait } from './portrait.js';
+import { bindSurface, surfaceSpecular } from './surface-effects.js';
 import { bindIris, irisLighting } from './iris.js';
 import { headLightDirection, prepareFaceCoordinates } from './face-frame.js';
 import { SOLID_ALPHA, blendPlan, normalizeBlend } from './blend-state.js';
@@ -104,13 +105,14 @@ const NORMAL_PLACEHOLDER = createPlaceholder('normal', [128, 128, 255, 255], NoC
 const PACKED_PLACEHOLDER = createPlaceholder('packed', [0, 0, 0, 255], NoColorSpace);
 
 const PLACEHOLDERS = Object.freeze({
-  glint: PACKED_PLACEHOLDER,
+  glint: createPlaceholder('glint', [0, 0, 0, 255], NoColorSpace),
+  eye_mask: createPlaceholder('eye-mask', [0, 0, 0, 0], NoColorSpace),
   specular: PACKED_PLACEHOLDER,
   transition: PACKED_PLACEHOLDER,
   expression: PACKED_PLACEHOLDER,
   occlusion: PACKED_PLACEHOLDER,
   glow: DIFFUSE_PLACEHOLDER,
-  matcap: DIFFUSE_PLACEHOLDER,
+  matcap: createPlaceholder('matcap', [0, 0, 0, 255], SRGBColorSpace),
   _EyeMaskWithMatcap: createPlaceholder('iris-mask', [0, 0, 0, 0], NoColorSpace),
   ...Object.fromEntries(
     ['_BaseMatcapTex', '_ParallaxLayer1Tex', '_ParallaxLayer2Tex', '_ParallaxLayer3Tex'].map((slot) => [
@@ -825,10 +827,12 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
 
   direct(lightData, builder) {
     const { lightDirection, lightColor, reflectedLight } = lightData;
-    const diffuseBefore = reflectedLight.directDiffuse.toVar('gameDirectDiffuseBefore');
-    super.direct(lightData, builder);
-
     const state = this.gameMaterialState;
+    const diffuseBefore = reflectedLight.directDiffuse.toVar('gameDirectDiffuseBefore');
+    const specularBefore = state.surface?.matcap ? reflectedLight.directSpecular.toVar() : null;
+    super.direct(lightData, builder);
+    surfaceSpecular(state, reflectedLight, specularBefore);
+
     const { bindings, packed, specularAreaNode } = state;
     const wrapped = wrappedDiffuse(lightDirection);
     const factor =
@@ -860,7 +864,11 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
         .sub(lightColor)
         .dot(vec3(1 / 3))
         .clamp(0, 1);
-      builder.context.characterKey = { power, blocked, direction: lightDirection };
+      builder.context.characterKey = {
+        power,
+        blocked,
+        direction: lightDirection,
+      };
       direct = direct.mul(lighting.studioShading.mul(0.2).add(1));
     }
     const diffuse = direct.mul(BRDF_Lambert({ diffuseColor: diffuseContribution }));
@@ -1007,12 +1015,14 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
       })
     : new GameStandardNodeMaterial(materialOptions);
   const portrait = hasUv && options.portrait?.layer !== 'skin' ? options.portrait || null : null;
+  const surface = hasUv ? options.surface || null : null;
   const iris = hasUv ? options.iris || null : null;
   const faceSdf = hasUv && options.faceSdf === true;
   const ramp = hasUv && options.ramp ? options.ramp : null;
   configureGameMaterial(material, profile, {
     iris,
     portrait,
+    surface,
     ramp,
     faceSdf,
     packedResponse,
@@ -1030,6 +1040,7 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
     faceSdf,
     iris,
     portrait,
+    surface,
     ramp,
   };
   return material;
@@ -1045,6 +1056,7 @@ export function cloneGameMaterial(material) {
     blend: source.blend,
     faceSdf: source.faceSdf,
     portrait: source.portrait,
+    surface: source.surface,
     iris: source.iris,
     ramp: source.ramp,
   });
@@ -1191,6 +1203,7 @@ export function configureGameMaterial(material, profile, options = {}) {
   if (options.ramp) state.ramp = shadingRamp(options.ramp);
   if (options.iris) bindIris(state, options.iris, createBinding);
   if (options.portrait) bindPortrait(state, options.portrait, createBinding);
+  if (options.surface) bindSurface(state, options.surface, createBinding);
   if (options.faceSdf || options.portrait) {
     const direction = uniform(new Vector3()).onObjectUpdate(({ object }) => {
       if (faceKeyLight) faceKey.subVectors(faceKeyLight.position, faceKeyLight.target.position).normalize();

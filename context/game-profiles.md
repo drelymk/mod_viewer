@@ -154,3 +154,14 @@ unchanged. `set_game_settings` rejects unlisted settings.
   first frame; `initial_rotation_y_deg` sets the initial model yaw. The frontend reads
   profiles only through `get_game_profiles`; Game Folder rows and Asset types come from
   profiles.
+
+- Component-metadata profiles map native texture parameters to shared labels in
+  `asset.texture_slot_labels` during extraction. Optional `asset.surface_effects`
+  declares matcap and eye map parameters, switches, scalar bounds, preview
+  defaults and channel routing. Portrait parents and switches live in
+  `asset.portrait`; additional face parents live in `surface_effects.face_parents`.
+  Optional `scalars` and `vectors` map semantic names to native parameters
+  saved with resolved values during extraction. Effect texture and switch names
+  also select inherited bindings for the material record.
+  The viewer consumes these declarations and verified section evidence without
+  branching on game identifiers.

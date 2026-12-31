@@ -157,11 +157,11 @@
   Probe declared dHashes per slot for HammingDistance. Keep conflicting cycles
   unresolved and copied preview values separate from editable tuples.
   An external WWMIv1 RegisterMod call publishes its result at execution time.
-  Assume a compatible preview host for missing version inputs, respecting
-  supplied version, compatibility and registration values and local definitions.
-  For a proven WWMI status merger, preview both native CBs at its call site.
-  Keep component gates, publication and resets in execution order. Settled
-  readiness flags constrain binding histories without becoming controls.
+  Preview a compatible host for missing versions; respect supplied inputs and
+  local definitions. Preview CB filter indices from unique metadata-only hash
+  markers. Execute gates and resets in order. Publish settled CB-dependent draw
+  values only when keys and draws cannot write them. Seed preview defaults with
+  those values and omit their Present writes from replay. Compare float32 literals.
   A helper countdown with a verified complete 0..N cycle preserves its finite
   domain for ordered comparisons. Other unproven writers invalidate it.
   Keep editable key tuples separate from visibility rules. A draw helper

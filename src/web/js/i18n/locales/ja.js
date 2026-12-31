@@ -891,6 +891,7 @@ export default {
   'mesh.applyMeshChangesHint': 'このコンポーネントのメッシュ変更を適用',
   'mesh.unappliedChangesDetail': '未適用のメッシュ変更があります',
   'mesh.separate': '分離',
+  'mesh.joinByPosition': '位置で接続',
   'mesh.connectionTolerance': '接続許容値',
   'mesh.connectionToleranceRange': '範囲：0 ～ 0.01',
 };

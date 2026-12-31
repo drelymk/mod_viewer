@@ -8,7 +8,7 @@ from core.materials.profiles import material_profile_for
 from core.geometry.identity import (
     DrawOccurrence, MeshIdentity, make_geometry_match, normalize_identity_source,
 )
-from app.assets import material_evidence, portrait
+from app.assets import material_evidence, portrait, surface_effects
 from app.assets.textures import asset_root_id, asset_texture_key
 
 
@@ -58,6 +58,7 @@ class AssetMeshPart:
     # or the diffuse alpha ({"source": "diffuse_alpha", "offset", "width"}).
     translucent_mask: dict | None = None
     portrait: dict | None = None
+    surface_effects: dict | None = None
     body_skin: bool = False
     unreal: dict | None = None
     alpha_cutoff: float | None = None
@@ -233,6 +234,8 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
                          material_kind_reason="Verified native skin section.")
         elif spec.portrait and isinstance(part.portrait, dict):
             portrait.register(spec, part, entry, root, textures, texture_source, make_texture)
+        if part.surface_effects:
+            surface_effects.register(part, entry, root, textures, texture_source, make_texture)
         if resolver:
             resolver.asset(root, part, entry, geometry, textures, texture_source)
             if entry["material_kind_reliable"]:

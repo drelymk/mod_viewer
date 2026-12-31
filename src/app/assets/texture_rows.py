@@ -1,7 +1,7 @@
 """Asset texture rows: a permanent slot label first, an optional role last.
 
-A row is ``[slot_label, extension, hash, file]`` or the same plus a trailing role
-label. The slot label names the captured shader slot (``TextureSlot02``), another
+A row is ``[slot_label, extension, hash, file]`` or the same plus a texture label.
+The slot label names the captured shader slot (``TextureSlot02``), another
 captured pass (``TextureSlot02Variant001``) or a chosen file that was never
 captured (``TextureExtra01``). It never changes once written. Only the trailing
 role moves: extraction sets it where it proves a role, and a saved choice moves
@@ -129,7 +129,10 @@ def canonical_rows(rows, *, component_metadata=True):
         if component_metadata and role == "normal_data":
             role = "normal_map"
         if _CAPTURED.fullmatch(label) or _EXTRA.fullmatch(label):
-            result.append(_row(label, item, role))
+            row = _row(label, item, role)
+            if len(item) > 4 and isinstance(item[4], str) and item[4] and not texture_role(item[4]):
+                row = row[:4] + [item[4]]
+            result.append(row)
             continue
         slot = proven.get(index)
         if slot is not None:

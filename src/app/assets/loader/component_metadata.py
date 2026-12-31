@@ -15,7 +15,7 @@ from core.textures.profiles import texture_profile_for
 
 from app.assets import opacity as asset_opacity
 from app.assets import paths as asset_paths
-from app.assets import portrait
+from app.assets import portrait, surface_effects
 from app.assets import textures as asset_textures
 from app.assets import unreal_resources
 from app.assets.shader_evidence import read as read_shader, valid_unreal_package
@@ -285,12 +285,15 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
     if not metadata_paths:
         raise AssetLoadError("Component-metadata Asset has no indexed Metadata.json.")
     skins = {}
+    surface_sections = {}
     try:
         document = asset_opacity.read_document(root, record.get("path"))
         authored = asset_opacity.read_blends(root, record.get("path"), document)
         spec = asset_spec(asset_type)
         if spec and spec.portrait:
             skins = portrait.skin_sections(document, game, dict(spec.portrait))
+        if spec and spec.surface_effects:
+            surface_sections = surface_effects.sections(document, game)
     except ValueError as error:
         authored = None
         warnings.append(_warning(None, None, "opacity_invalid", str(error)))
@@ -395,6 +398,10 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
             authored_row = (authored or {}).get(section, asset_opacity.Component())
             unreal = unreal_references(component)
             skin = portrait.skin_matches(skins.get(section), unreal, geometry_hash, vertex_data, index_data)
+            ranges = component.get("texture_hashes")
+            surface = (surface_effects.resolve(surface_sections.get(section), geometry_hash, vertex_data, index_data,
+                                               ranges[0] if isinstance(ranges, list) and ranges else [], spec)
+                       if section in surface_sections else None)
             label = name or f"Part {ordinal + 1}"
             source_path = record.get("path")
             key = f"{source_path}::{label}::{geometry_hash or 'unknown'}::{ordinal}"
@@ -416,7 +423,8 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                 uvs=uv, normals=normal, textures=textures, texture_candidates=candidates,
                 metadata_path=metadata_relative, metadata_entry=ordinal,
                 skinning=capture_skinning(root, files["vb"], layout, used_vertices),
-                portrait=component.get("portrait"), body_skin=skin, unreal=unreal, **authored_row.part_fields()))
+                portrait=component.get("portrait"), surface_effects=surface, body_skin=skin, unreal=unreal,
+                **authored_row.part_fields()))
     if not parts:
         raise AssetLoadError("Component-metadata Asset contains no renderable components.")
     if any(part.unreal for part in parts):

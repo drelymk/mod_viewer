@@ -11,6 +11,37 @@ def _number(value):
     return value
 
 
+def cached_parameters(material, requested):
+    """Read only requested defaults from a cooked master with aligned parameter tables."""
+    result = dict(floats={}, vectors={})
+    cached = material.get("CachedExpressionData")
+    cached = cached.get("Parameters") if isinstance(cached, dict) else None
+    cached = cached if isinstance(cached, dict) else {}
+    for field, table, values in (("floats", "RuntimeEntries", "ScalarValues"),
+                                 ("vectors", "RuntimeEntries[1]", "VectorValues")):
+        names = set((requested or {}).get(field, {}).values())
+        entries = cached.get(table)
+        infos = entries.get("ParameterInfos") if isinstance(entries, dict) else None
+        defaults = cached.get(values)
+        if not names or not isinstance(infos, list) or not isinstance(defaults, list) or len(infos) != len(defaults):
+            continue
+        seen = set()
+        for info, value in zip(infos, defaults):
+            name = info.get("Name") if isinstance(info, dict) else None
+            if not isinstance(name, str) or name not in names:
+                continue
+            if name in seen:
+                result[field].pop(name, None)
+                continue
+            seen.add(name)
+            try:
+                result[field][name] = (_number(value) if field == "floats"
+                                       else {c: _number(value[c]) for c in "RGBA"})
+            except (ValueError, TypeError, KeyError):
+                continue
+    return result
+
+
 def describe(package, props, facts):
     """Keep instance overrides separate from resolved blend settings. Reject ambiguous parameters."""
     from .pipeline import package_name
@@ -43,7 +74,8 @@ def describe(package, props, facts):
 
 
 class MaterialExport:
-    def __init__(self):
+    def __init__(self, surface_parameters=None):
+        self.surface_parameters = surface_parameters
         self.materials = {}
         self.components = []
         self.unread = []
@@ -54,6 +86,20 @@ class MaterialExport:
         if native is None:
             self.unread.append(row)
             return
+        if self.surface_parameters and facts.get("effective"):
+            selected = {}
+            for field, names in self.surface_parameters.items():
+                values = facts["effective"].get(field, {})
+                local = native.get(field, {})
+                selected[field] = {}
+                for semantic, name in names.items():
+                    # Suppress ambiguous local values even on the legacy fallback path.
+                    if name not in values:
+                        if name in local:
+                            selected[field][semantic] = None
+                    elif semantic != name or name not in local or local[name] != values[name]:
+                        selected[field][semantic] = values[name]
+            native = dict(native, surface_parameters=selected)
         key = material_evidence.material_id(native)
         self.materials[key] = native
         self.components.append(dict(row, material=key, mesh=mesh, native_first_index=first,

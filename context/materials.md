@@ -110,6 +110,18 @@
 - WuWa fixed curves use a single sRGB row from the selected uniform band of a 512Ã—25 BGRA ramp.
   Require the explicit curve switch, normalized index and strength, and skip masked routes. Tint
   only the key diffuse at half-Lambert facing in full texture mode. Preserve indirect and specular.
+- WuWa auxiliary surface effects use the shared material graph. Resolve labelled
+  matcap, eye highlight, shadow and eye-mask maps from unique native section records
+  with matching geometry and buffer digests. Require the corresponding switches
+  and retain the original paint binding. Sample matcaps in view space and apply
+  them to direct specular lighting. The eye
+  mask uses its red and alpha channels for a secondary highlight, with the
+  authored highlight widths. Keep missing or changed bindings inactive.
+  The matcap response is a bounded preview approximation. Region ramps, hair
+  effects and unknown packed channels remain inactive until their shader paths
+  are proven.
+- Content-addressed surface extras must pass their filename digest and size
+  checks before registration. Captured maps retain the normal component path checks.
 
 ## Automatic GIMI features
 
@@ -180,7 +192,8 @@ to key highlights. Restore ordinary blending when evidence or material maps are 
 NTE face and eye sections use the red FaceLightMask threshold with the opposite
 mirror direction to the WuWa red MaskTex field. For WuWa, stage auxiliary maps
 with rig extraction only for the declared native switches and matching captured
-diffuse DDS. HeightLightMap supplies a linear eye highlight. Keep missing or
+diffuse DDS. Profile-declared texture labels identify the linear eye highlight and
+packed mask channels. Keep missing or
 ambiguous switches inactive. Both games use local +Y forward.
 ZZZ uses the verified shared atlas, face shadow switch and renderer properties
 to distinguish eye and face layers for studio shading. Its eye palette identifies

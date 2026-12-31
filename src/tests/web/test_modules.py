@@ -11,22 +11,23 @@ from core.geometry.loose_parts import find_loose_part_groups
 from .support import prepare_compute_clock, set_geometry_blob
 
 
-def test_import_partition_matches_separate_by_loose_parts(module_page):
+@pytest.mark.parametrize("by_position", [False, True])
+def test_import_partition_matches_separate_by_loose_parts(module_page, by_position):
     points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (3, 0, 0), (4, 0, 0),
               (3, 1, 0), (0, 0, 0), (1, 1, 0), (0, 1, 0)]
     triangles = [(0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 2, 1)]
-    expected = find_loose_part_groups(triangles, points)
-    assert expected == [[0, 2, 3], [1]]
-    actual = module_page.evaluate('''async ({points,triangles}) => {
+    expected = find_loose_part_groups(triangles, points, by_position=by_position)
+    assert expected == ([[0, 2, 3], [1]] if by_position else [[0, 3], [1], [2]])
+    actual = module_page.evaluate('''async ({points,triangles,by_position}) => {
       const T = await import('three/webgpu');
       const {findLoosePartGroups} = await import('./js/mesh/loose-parts.js');
       const geometry = new T.BufferGeometry();
       geometry.setAttribute('position', new T.Float32BufferAttribute(points.flat(),3));
       geometry.setIndex(triangles.flat());
-      const groups = findLoosePartGroups(new T.Mesh(geometry), {tolerance:0});
+      const groups = findLoosePartGroups(new T.Mesh(geometry), {byPosition:by_position, tolerance:0});
       geometry.dispose();
       return groups.map(group => group.triangles);
-    }''', dict(points=points, triangles=triangles))
+    }''', dict(points=points, triangles=triangles, by_position=by_position))
     assert actual == expected
 
 
@@ -4088,3 +4089,46 @@ def test_texture_larger_than_gpu_limit_is_rejected_with_its_size(module_page):
     assert result['accepted'] == {'usable': True, 'ready': True}
     assert [event['oversized'] for event in result['events']] == [
         {'width': 8, 'height': 2, 'max': 4}]
+
+
+def test_loose_part_dialog_position_option_and_tolerance(module_page):
+    result = module_page.evaluate('''async () => {
+      const html = await (await fetch('/')).text();
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      document.body.append(doc.querySelector('#dialog-backdrop'));
+      const {rangeInputDialog} = await import('./js/ui/dialogs.js');
+      const options = {label:'Tolerance', min:0, max:0.01, step:0.0001, checkboxKey:'mesh.joinByPosition'};
+      const first = rangeInputDialog('Separate', options);
+      const checkbox = document.querySelector('#dialog-range-checkbox');
+      const input = document.querySelector('#dialog-range-input');
+      const initial = [checkbox.checked, input.disabled];
+      checkbox.click();
+      input.value = '0.001';
+      document.querySelector('#dialog-ok').click();
+      const selected = await first;
+      const second = rangeInputDialog('Separate', options);
+      const reset = [checkbox.checked, input.disabled];
+      document.querySelector('#dialog-cancel').click();
+      return {initial, selected, reset, cancelled:await second};
+    }''')
+    assert result == dict(initial=[False, True], selected=dict(value=0.001, checked=True),
+                          reset=[False, True], cancelled=None)
+
+
+def test_loose_part_position_tolerance_is_opt_in(module_page):
+    result = module_page.evaluate('''async () => {
+      const T = await import('three/webgpu');
+      const {findLoosePartGroups} = await import('./js/mesh/loose-parts.js');
+      const geometry = new T.BufferGeometry();
+      geometry.setAttribute('position', new T.Float32BufferAttribute([
+        0,0,0, 1,0,0, 0,1,0, 0.0005,0,0, 2,0,0, 2,1,0
+      ], 3));
+      geometry.setIndex([0,1,2,3,4,5]);
+      const mesh = new T.Mesh(geometry);
+      const count = options => findLoosePartGroups(mesh, options).length;
+      const counts = [count({tolerance:0.001}), count({byPosition:true}),
+        count({byPosition:true,tolerance:0.001})];
+      geometry.dispose();
+      return counts;
+    }''')
+    assert result == [2, 2, 1]
