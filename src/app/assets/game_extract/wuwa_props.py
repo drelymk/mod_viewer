@@ -31,31 +31,18 @@ from app.assets.animations import (MAX_PROP_INDICES, MAX_PROP_TRACK_BYTES, MAX_P
 from app.assets.loader.component_metadata import _metadata_paths
 from app.assets.texture_rows import canonical_rows, row_role
 from . import unity_dds
+from .unreal_textures import MAX_TEXTURE_BYTES, NEAR_LEVELS, TIERS, TextureReader, texture_dds
 from .native import read_limited, read_mesh
 from .wuwa_layout import CHARACTER_ROOT as CHARACTER_FOLDER
 from .pipeline import document, package_name, rest_worlds
-from .runtime import ExtractionCancelled, check_cancelled
+from .runtime import ExtractionCancelled
 
 MODEL_CONFIG = "Client/Content/Aki/Data/Entity/CDT_ModelConfig"
 CHARACTER_ROOT = CHARACTER_FOLDER + "/"
 # Viewer texture roles extraction can prove byte-exactly from captured textures.
 CAPTURED_ROLES = frozenset({"diffuse", "light_map", "material_map"})
-TIERS = ("HD", "UHD")
-# Unreal pixel format -> (DXGI unorm, DXGI sRGB, bytes per 4x4 block or None for 4 bytes per pixel).
-FORMATS = {
-    "PF_DXT1": (71, 72, 8), "PF_DXT5": (77, 78, 16), "PF_BC4": (80, 80, 8), "PF_BC5": (83, 83, 16),
-    "PF_BC6H": (95, 95, 16), "PF_BC7": (98, 99, 16), "PF_B8G8R8A8": (87, 91, None), "PF_R8G8B8A8": (28, 29, None),
-}
-MAX_TEXTURE_READS = 96
-MAX_TEXTURE_BYTES = 96 * 1024 * 1024
 MAX_TOTAL_BYTES = 64 * 1024 * 1024
 _SUFFIX = re.compile(r"_\d+_[0-9A-F]{32}$")
-# A captured texture and a game texture of the same size whose decoded pixels differ by at
-# most this many levels per channel are the same image re-encoded (game updates re-encode
-# textures by a few levels; different textures of one set differ by far more).
-NEAR_LEVELS = 8
-
-
 def model_rows(client):
     """Model id -> mesh and blueprint packages from the game's model table."""
     file = client.export("json", MODEL_CONFIG, client.work / "model-config")[0]
@@ -131,37 +118,6 @@ def _geometry(mesh, first, count, world):
         raise ValueError("Unsupported prop geometry.")
     joints, weights = _skin(mesh, used)
     return pack_prop(placed, turned, texcoords, joints, weights, triangles), len(used), int(indices.size)
-
-
-class _Textures:
-    """Bounded, cached tier texture reads keeping each texture's stored top mip."""
-
-    def __init__(self, client, cancel):
-        self.client, self.cancel, self.cache, self.reads = client, cancel, {}, 0
-
-    def read(self, tier, package):
-        key = (tier, package)
-        if key not in self.cache:
-            check_cancelled(self.cancel)
-            if self.reads >= MAX_TEXTURE_READS:
-                raise ValueError("The prop materials need too many texture reads.")
-            self.reads += 1
-            value = None
-            try:
-                file, texture = self.client.texture(package, self.client.work / "textures", tier)
-            except ExtractionCancelled:
-                raise
-            except (ValueError, KeyError, TypeError, OSError):
-                pass
-            else:
-                try:
-                    value = {**texture, "data": read_limited(file, MAX_TEXTURE_BYTES, "Native texture")}
-                except ValueError:
-                    value = None
-                finally:
-                    Path(file).unlink(missing_ok=True)
-            self.cache[key] = value
-        return self.cache[key]
 
 
 def _materials(exports):
@@ -278,7 +234,7 @@ def _learn(reader, tier, parts):
             if not candidates:
                 continue
             try:
-                game = _pixels(_dds(texture, srgb=False))
+                game = _pixels(texture_dds(texture, srgb=False))
             except ValueError:
                 continue
             if game is None:
@@ -312,20 +268,9 @@ def _role_textures(slots, parameters):
     return {role: next(iter(packages)) for role, packages in found.items() if len(packages) == 1}
 
 
-def _dds(texture, srgb):
-    if texture["format"] not in FORMATS:
-        raise ValueError("Unsupported texture format.")
-    unorm, srgb_format, block = FORMATS[texture["format"]]
-    width, height = texture["width"], texture["height"]
-    size = ((width + 3) // 4) * ((height + 3) // 4) * block if block else width * height * 4
-    if len(texture["data"]) != size:
-        raise ValueError("The texture data is incomplete.")
-    return unity_dds.wrap(width, height, srgb_format if srgb else unorm, texture["data"])
-
-
 def _attach_textures(client, root, record, captured, palettes, body_exports, props, library, cancel):
     """Give each written (entry, material) its proven ``textures``, or a ``texture_error``."""
-    reader, cache = _Textures(client, cancel), {}
+    reader, cache = TextureReader(client, cancel), {}
     try:
         sections = _materials(body_exports)
         parts = []
@@ -355,7 +300,7 @@ def _attach_textures(client, root, record, captured, palettes, body_exports, pro
                 if texture is None:
                     continue
                 try:
-                    data = _dds(texture, srgb=role == "diffuse")
+                    data = texture_dds(texture, srgb=role == "diffuse")
                 except ValueError:
                     continue
                 digest = hashlib.sha256(data).hexdigest()

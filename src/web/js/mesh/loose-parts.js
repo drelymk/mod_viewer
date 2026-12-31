@@ -60,31 +60,20 @@ export function findLoosePartGroups(mesh, { byPosition = false, tolerance = 0 } 
   const index = geometry?.index;
   const position = geometry?.getAttribute?.('position') || geometry?.attributes?.position;
   const triangleCount = Math.floor(Number(index?.count || 0) / 3);
-  const normalizedTolerance = normalizeLoosePartTolerance(tolerance);
+  const normalizedTolerance = byPosition ? normalizeLoosePartTolerance(tolerance) : 0;
   if (!position || !index || triangleCount < 2 || normalizedTolerance === null) return [];
 
   const components = unionFind(triangleCount);
-  if (!byPosition) {
-    const firstTriangleByVertex = new Map();
-    for (let triangle = 0; triangle < triangleCount; triangle += 1) {
-      for (let corner = 0; corner < 3; corner += 1) {
-        const vertex = index.getX(triangle * 3 + corner);
-        if (!Number.isInteger(vertex) || vertex < 0 || vertex >= position.count) return [];
-        const previous = firstTriangleByVertex.get(vertex);
-        if (previous === undefined) firstTriangleByVertex.set(vertex, triangle);
-        else components.union(triangle, previous);
-      }
-    }
-  } else if (normalizedTolerance === 0) {
-    const firstTriangleByPosition = new Map();
+  if (normalizedTolerance === 0) {
+    const firstTriangle = new Map();
     for (let triangle = 0; triangle < triangleCount; triangle += 1) {
       const offset = triangle * 3;
       const vertices = [index.getX(offset), index.getX(offset + 1), index.getX(offset + 2)];
       if (vertices.some((vertex) => !Number.isInteger(vertex) || vertex < 0 || vertex >= position.count)) return [];
       for (const vertex of vertices) {
-        const key = positionKey(position, vertex);
-        const previous = firstTriangleByPosition.get(key);
-        if (previous === undefined) firstTriangleByPosition.set(key, triangle);
+        const key = byPosition ? positionKey(position, vertex) : vertex;
+        const previous = firstTriangle.get(key);
+        if (previous === undefined) firstTriangle.set(key, triangle);
         else components.union(triangle, previous);
       }
     }

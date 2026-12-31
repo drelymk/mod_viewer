@@ -3,13 +3,22 @@
 import hashlib
 import math
 import os
+import re
 
 from core.textures.dds import inspect_dds_header
 from core.games.surface_effects import surface_parameters
 
-from . import paths, textures as asset_textures
+from . import paths, textures as asset_textures, verified_files
 from .material_evidence import material_id
 from .texture_rows import canonical_rows
+
+_STAGED_MAP = re.compile(r"Surface-([0-9a-f]{64})\.dds")
+_MAX_STAGED_MAP_BYTES = 96 * 1024 * 1024
+
+
+def map_filename(data):
+    """Content-address a game surface map staged outside captured slot names."""
+    return "Surface-" + hashlib.sha256(data).hexdigest() + ".dds"
 
 
 def auxiliary_role(path, slot):
@@ -68,8 +77,7 @@ def resolve(section, geometry, vertices, indices, rows, spec):
             or row.get("vertex_sha256") != hashlib.sha256(vertices).hexdigest()
             or row.get("index_sha256") != hashlib.sha256(indices).hexdigest()):
         return None
-    params, switches, floats = (native.get(k) for k in ("textures", "switches", "floats"))
-    if not all(isinstance(value, dict) for value in (params, switches, floats)):
+    if not all(isinstance(native.get(k), dict) for k in ("textures", "switches", "floats")):
         return None
     rows = canonical_rows(rows)
 
@@ -83,8 +91,6 @@ def resolve(section, geometry, vertices, indices, rows, spec):
     names = surface_parameters(spec) or {}
     # Resolved values include inherited bindings and explicit null/false overrides.
     # Older exports contain only local bindings.
-    params = {**params, **(authored.get("textures") if isinstance(authored.get("textures"), dict) else {})}
-    switches = {**switches, **(authored.get("switches") if isinstance(authored.get("switches"), dict) else {})}
 
     def parameters(field):
         local = native.get(field)
@@ -93,6 +99,7 @@ def resolve(section, geometry, vertices, indices, rows, spec):
         saved = saved if isinstance(saved, dict) else {}
         return {**{key: local[name] for key, name in names.get(field, {}).items() if name in local}, **saved}
 
+    params, switches = parameters("textures"), parameters("switches")
     scalars, vectors = parameters("floats"), parameters("vectors")
 
     def file(label):
@@ -128,21 +135,18 @@ def resolve(section, geometry, vertices, indices, rows, spec):
     def bounded(value, default, minimum, maximum):
         return float(value) if type(value) in (int, float) and math.isfinite(value) and minimum <= value <= maximum else default
 
-    def number(name, default, minimum, maximum, semantic):
-        return bounded(scalars.get(semantic, floats.get(name)), default, minimum, maximum)
-
     result = dict(maps=maps, eye=eye, portrait=portrait)
     if matcap:
-        result["matcapStrength"] = number(matcap["strength"], matcap["strength_default"], 0, matcap["strength_max"],
-                                          "matcap_strength")
+        result["matcapStrength"] = bounded(scalars.get("matcap_strength"), matcap["strength_default"],
+                                           0, matcap["strength_max"])
         metal = bounded(scalars.get("matcap_metal_strength"), None, 0, 16)
         if metal is not None:
             result["matcapMetalStrength"] = metal
     if eye_config:
-        result.update(glintPower=number(portrait.get("glintPower"), eye_config["power_default"], 0,
-                                        eye_config["power_max"], "eye_height_max"),
-                      eyeWidth=[number(eye_config[k], eye_config["width_default"], eye_config["width_min"],
-                                       eye_config["width_max"], "eye_" + k) for k in ("width_x", "width_y")],
+        result.update(glintPower=bounded(scalars.get("eye_height_max"), eye_config["power_default"], 0,
+                                         eye_config["power_max"]),
+                      eyeWidth=[bounded(scalars.get("eye_width_" + axis), eye_config["width_default"],
+                                        eye_config["width_min"], eye_config["width_max"]) for axis in ("x", "y")],
                       glintChannel=eye_config["glint_channel"], eyeMaskChannel=eye_config["mask_channel"],
                       eyeMaskCutoutChannel=eye_config["cutout_channel"])
         scale = bounded(scalars.get("eye_scale"), None, 0, 16)
@@ -170,7 +174,14 @@ def register(part, entry, root, textures, texture_source, make_texture):
     for slot, name in data["maps"].items():
         relative = os.path.normpath(os.path.join(os.path.dirname(part.metadata_path), name))
         path = paths.safe_asset_path(root, relative)
-        path = asset_textures.metadata_texture_file(path, authored=False, ordinal=part.component_ordinal,
+        staged = _STAGED_MAP.fullmatch(name)
+        if staged and path:
+            try:
+                if not verified_files.sha256_matches(path, staged[1], _MAX_STAGED_MAP_BYTES):
+                    continue
+            except OSError:
+                continue
+        path = asset_textures.metadata_texture_file(path, authored=bool(staged), ordinal=part.component_ordinal,
                                                    directory=directory, asset_dir=asset_dir)
         role = auxiliary_role(path, slot) if path else "light_map"
         item = make_texture(root, path, role, texture_source=texture_source) if path else None

@@ -22,7 +22,7 @@ from .materials import MASKED_BLEND, OPAQUE_BLEND, MaterialReader, blend_mode, m
 from .native import read_mesh
 from .pipeline import document
 from .runtime import ExtractionCancelled, check_cancelled
-from .wuwa_props import _dds
+from .unreal_textures import texture_dds
 
 
 MAX_PALETTE = 256
@@ -183,7 +183,7 @@ def _portrait(state, facts, out, paint):
             info = state.texture(package, _reference(facts, name))
             if info["srgb"] != (slot in COLOR):
                 raise ValueError("Unexpected portrait texture color space.")
-            dds = _dds(info, info["srgb"])
+            dds = texture_dds(info, info["srgb"])
         except ExtractionCancelled:
             raise
         except (OSError, ValueError):
@@ -291,7 +291,7 @@ class AssetState:
         compression = str(self.texture_properties(package, reference).get("CompressionSettings")).split("::")[-1]
         if info["srgb"] or info["format"] not in formats or compression != ("TC_Masks" if masks else "TC_BC7"):
             raise ValueError("Expected a linear packed surface texture with matching compression.")
-        return _dds(info, False)
+        return texture_dds(info, False)
 
     def normal_dds(self, info, package, reference):
         if info["format"] != "PF_BC5" or info["srgb"]:
@@ -299,7 +299,7 @@ class AssetState:
         props = self.texture_properties(package, reference)
         if str(props.get("CompressionSettings")).split("::")[-1] != "TC_Normalmap":
             raise ValueError("The texture has no normal map compression evidence.")
-        return _dds(info, False)
+        return texture_dds(info, False)
 
     def texture_properties(self, package, reference):
         if package not in self.texture_metadata:
@@ -432,7 +432,7 @@ def _varying_alpha(texture):
         return False
     if not (0 < texture["width"] <= 4096 and 0 < texture["height"] <= 4096):
         raise ValueError("Unsupported effect texture dimensions.")
-    with Image.open(io.BytesIO(_dds(texture, False))) as image:
+    with Image.open(io.BytesIO(texture_dds(texture, False))) as image:
         low, high = image.convert("RGBA").getchannel("A").getextrema()
         return low < high
 
@@ -476,7 +476,7 @@ def _bake_gradient(texture, top, bottom, top_alpha, bottom_alpha):
         raise ValueError("Unsupported gradient texture dimensions.")
     try:
         # Decode the stored bytes as UNORM. Apply the sRGB transfer separately from the linear tint.
-        with Image.open(io.BytesIO(_dds(texture, False))) as image:
+        with Image.open(io.BytesIO(texture_dds(texture, False))) as image:
             pixels = np.array(image.convert("RGBA"))
     except (OSError, NotImplementedError) as error:
         raise ValueError("Unsupported gradient texture format.") from error
@@ -536,7 +536,7 @@ def _write_object(state, package, payload):
                 if info["format"] == "PF_DXT5":
                     alpha_maps.add(texture_package)
             else:
-                dds = state.normal_dds(info, *texture_package) if role == "normal" else _dds(info, info["srgb"])
+                dds = state.normal_dds(info, *texture_package) if role == "normal" else texture_dds(info, info["srgb"])
         except ExtractionCancelled:
             raise
         except OSError:
@@ -563,7 +563,7 @@ def _write_object(state, package, payload):
                 if baked:
                     digest = hashlib.sha256(baked["data"]).hexdigest()[:8]
                     name = f"Components-{number} t={digest}.dds"
-                    (out / name).write_bytes(_dds(baked, True))
+                    (out / name).write_bytes(texture_dds(baked, True))
                     rows.append(["TextureSlot00", ".dds", digest, name, "Diffuse"])
             except ExtractionCancelled:
                 raise

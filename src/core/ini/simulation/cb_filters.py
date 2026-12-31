@@ -86,21 +86,22 @@ def cb_filter_inputs(sections, roots=None):
         metadata_only = True
         for raw in lines:
             match = _FIELD.fullmatch(str(raw).strip())
-            if not match or match[1].casefold() in fields:
+            if not match:
                 metadata_only = False
                 continue
-            fields[match[1].casefold()] = match[2].strip().casefold()
-        # Count every hash declaration, including ones with commands or
-        # additional match constraints, when checking for ambiguity.
-        hash_values = [m[1].casefold() for raw in lines
-                       if (m := re.fullmatch(r"hash\s*=\s*([0-9a-f]{8})", str(raw).strip(), re.I))]
-        for value in hash_values:
-            hashes[value] = hashes.get(value, 0) + 1
-        if (metadata_only and len(hash_values) == 1 and "filter_index" in fields
-                and re.fullmatch(_NUMBER, fields["filter_index"], re.I)):
-            value = f32(sscanf_float(fields["filter_index"]))
+            key, value = (part.strip().casefold() for part in match.groups())
+            if key in fields:
+                metadata_only = False
+            fields[key] = value
+            if key == "hash" and re.fullmatch(r"[0-9a-f]{8}", value):
+                hashes[value] = hashes.get(value, 0) + 1
+        # Executable or constrained overrides can still collide with a marker.
+        digest = fields.get("hash", "")
+        index = fields.get("filter_index", "")
+        if re.fullmatch(r"[0-9a-f]{8}", digest) and re.fullmatch(_NUMBER, index):
+            value = f32(sscanf_float(index))
             if value is not UNKNOWN and value != 0:
-                markers.setdefault(value, []).append(hash_values[0])
+                markers.setdefault(value, []).append(digest if metadata_only else None)
 
     if not markers:
         return {}
@@ -110,4 +111,4 @@ def cb_filter_inputs(sections, roots=None):
             if value in markers:
                 candidates.setdefault(slot, set()).add(value)
     return {"@" + slot: value for slot, values in candidates.items() if len(values) == 1
-            for value in values if len(markers[value]) == 1 and hashes[markers[value][0]] == 1}
+            for value in values if len(markers[value]) == 1 and hashes.get(markers[value][0]) == 1}

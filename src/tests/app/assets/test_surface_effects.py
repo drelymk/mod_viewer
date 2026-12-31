@@ -1,12 +1,18 @@
 import hashlib
+import json
 import struct
+import threading
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
 from app.assets import surface_effects
 from app.assets.game_extract.materials import MaterialReader
+from app.assets.game_extract import component_textures, unity_dds
+from app.assets.game_extract import pipeline, runtime
 from app.assets.game_extract.unreal_materials import MaterialExport
+from app.assets.loader.models import make_texture
 from app.assets.material_evidence import material_id
 from core.games.registry import asset_spec
 from core.games.surface_effects import surface_parameters
@@ -179,6 +185,12 @@ def test_surface_export_keeps_inherited_bindings_and_cleared_overrides(tmp_path)
     assert not cleared["surface_parameters"]["textures"]
     assert not cleared["surface_parameters"]["switches"]
 
+    child_row["Properties"]["ScalarParameterValues"] = [
+        dict(ParameterInfo=dict(Name=name), ParameterValue=value)
+        for name, value in (("EyeScale", 1), ("eyesCALE", 2))
+    ]
+    assert exported()["surface_parameters"]["floats"]["eye_scale"] is None
+
 
 def test_surface_uses_saved_authored_parameters_before_local_values():
     document, rows = section()
@@ -215,3 +227,80 @@ def test_surface_uses_resolved_inherited_bindings_and_overrides(enabled):
     evidence = surface_effects.sections(document, "wuwa")[("Object", 0, 3)]
     result = surface_effects.resolve(evidence, "abcd", b"vertices", b"indices", rows, SPEC)
     assert ("matcap" in result["maps"]) is enabled
+
+
+@pytest.mark.parametrize("captured_match", [False, True])
+def test_extracted_matcap_reaches_viewer_with_or_without_captured_slot(tmp_path, captured_match):
+    asset = tmp_path / "Asset"
+    folder = asset / "Object"
+    folder.mkdir(parents=True)
+    data = unity_dds.wrap(4, 4, 28, bytes(range(64)))
+    rows = [["TextureSlot00", ".dds", "paint", "Components-0 t=paint.dds", "Diffuse"]]
+    if captured_match:
+        (folder / "Components-0 t=cap.dds").write_bytes(data)
+        rows.append(["TextureSlot01", ".dds", "cap", "Components-0 t=cap.dds"])
+    metadata = folder / "Metadata.json"
+    metadata.write_text(json.dumps(dict(components=[dict(texture_hashes=[rows])])))
+    output = tmp_path / "output"
+    component_textures.stage(asset, [dict(object="Object", component_ordinal=0)],
+                             {str(metadata): hashlib.sha256(metadata.read_bytes()).hexdigest()},
+                             {0: {"surface": {"MatCapTex": ("cap.dds", data)}}}, output,
+                             label_names={"MatCapTex": "MatCap"})
+    root = output / "AssetFiles"
+    if captured_match:
+        (root / "Object" / "Components-0 t=cap.dds").write_bytes(data)
+    staged = json.loads((root / "Object" / "Metadata.json").read_text())["components"][0]["texture_hashes"][0]
+    document, _ = section()
+    evidence = surface_effects.sections(document, "wuwa")[("Object", 0, 3)]
+    resolved = surface_effects.resolve(evidence, "abcd", b"vertices", b"indices", staged, SPEC)
+    assert resolved and "matcap" in resolved["maps"]
+    part = SimpleNamespace(surface_effects=resolved, uvs=b"uv", metadata_path="Object/Metadata.json",
+                           asset_path="Object", component_ordinal=0)
+    entry, textures = dict(tex_key="paint"), {}
+    surface_effects.register(part, entry, str(root), textures, None, make_texture)
+    assert entry["material_features"]["surface"]["matcap"] and len(textures) == 1
+    if not captured_match:
+        (root / "Object" / resolved["maps"]["matcap"]).write_bytes(b"changed")
+        entry, textures = dict(tex_key="paint"), {}
+        surface_effects.register(part, entry, str(root), textures, None, make_texture)
+        assert not textures
+
+
+def test_game_texture_reader_falls_back_to_main_archives(tmp_path):
+    calls = []
+    client = object.__new__(runtime.Client)
+    client.work, client.paks = tmp_path, tmp_path / "Paks"
+    (tmp_path / "HD").mkdir()
+    (tmp_path / "UHD").mkdir()
+
+    def export(_package, _destination, tier):
+        calls.append(tier)
+        if tier != "base":
+            raise ValueError("Texture unavailable")
+        path = tmp_path / "texture.mip"
+        path.write_bytes(bytes(range(64)))
+        return path, dict(width=4, height=4, format="PF_R8G8B8A8", srgb=True)
+
+    client.texture = export
+    data = pipeline._game_texture_reader(client, threading.Event())("Client/Content/Test/Texture")
+    assert calls == ["HD", "UHD", "base"]
+    assert data[:4] == b"DDS "
+    assert not (tmp_path / "texture.mip").exists()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_matcap_extraction_uses_effective_switch(tmp_path, monkeypatch, enabled):
+    facts = dict(blend="BLEND_Opaque", opacity=None, switch=False, params={"MatCapTex": "Client/Content/Test/Cap"},
+                 effective=dict(switches={"UseMatCap": enabled}))
+    monkeypatch.setattr(pipeline, "MaterialReader", lambda *a, **kw: SimpleNamespace(facts=lambda _: facts))
+    monkeypatch.setattr(pipeline, "mesh_sections", lambda _: (None, None))
+    monkeypatch.setattr(pipeline, "section_material", lambda *a: "Client/Content/Test/Material")
+    client = SimpleNamespace(work=tmp_path)
+    captured = [dict(object="Object", first_index=0, index_count=3)]
+    reads = []
+    _, unread, roles = pipeline.component_opacity(
+        client, captured, {0: ("mesh", 0)}, {"mesh": []}, None, None,
+        read_texture=lambda name: reads.append(name) or b"dds", matcap=SPEC.surface_effects["matcap"])
+    assert not unread
+    assert bool(reads) is enabled
+    assert ("surface" in roles.get(0, {})) is enabled

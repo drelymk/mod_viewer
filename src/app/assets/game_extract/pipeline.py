@@ -16,7 +16,7 @@ from app.assets.animations import read_clip
 from app.assets.rig import local_transform_matrix, validate_rig
 from . import component_textures, facial_layers, montage_sequences, shared_layers, skin_reuse
 from .unreal_materials import MaterialExport
-from .materials import MaterialReader, blend_mode, mesh_sections, section_material
+from .materials import MaterialReader, blend_mode, mesh_sections, parameter_name, section_material
 from .native import capture, float_noise_bound, make_rig, match_components, read_mesh, read_limited
 from .runtime import ExtractionCancelled, check_cancelled, list_packages
 from .morphs import export_morphs, sample_curves
@@ -921,7 +921,7 @@ MAX_GAME_TEXTURE_BYTES = 64 * 1024 * 1024
 
 def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, diffuse=None, read_texture=None, switch=None,
                       mask_parameter=None, mask_range=(0.0, 1.0), has_diffuse=frozenset(), materials=None, ramp=None, portrait=None,
-                      normal_parameter=None, slot_label_inputs=None):
+                      normal_parameter=None, slot_label_inputs=None, matcap=None):
     """The blend mode and opacity of each proven captured component, read from its game section's material.
 
     *sources* maps a captured component index to ``(mesh package, native first index)`` and *mesh_rows* holds
@@ -977,6 +977,7 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
     pending_ramps = []
     pending_portraits = []
     pending_normals = []
+    pending_matcaps = []
     for index in sorted(sources):
         package, first = sources[index]
         component = captured[index]
@@ -1026,6 +1027,14 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
             pending_ramps.append((component, facts, row))
         if normal_parameter:
             pending_normals.append((index, component, facts["params"].get(normal_parameter)))
+        if matcap:
+            effective = facts.get("effective") or {}
+            switches = effective.get("switches", {})
+            switch = parameter_name(switches, matcap["switch"])
+            params = facts["params"]
+            texture = parameter_name(params, matcap["texture"])
+            if switch and switches[switch] is True and texture:
+                pending_matcaps.append((index, component, matcap["texture"], params[texture]))
     # Preserve priority for coverage and base color under the shared texture budget.
     for index, component, package in pending_normals:
         normal = stored_texture(component, package, "The normal texture could not be read.")
@@ -1042,21 +1051,25 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
 
         item = component_textures.portrait_inputs(portrait, facts, diffuse, fetch)
         roles.setdefault(index, {})["portrait"] = item
+    for index, component, label, package in pending_matcaps:
+        texture = stored_texture(component, package, "The matcap texture could not be read.")
+        if texture:
+            roles.setdefault(index, {})["surface"] = {label: texture}
     return objects, unread, roles
 
 
 def _game_texture_reader(client, cancel):
-    """``read(package)`` giving a game texture's stored top mip as DDS bytes, trying the HD then the UHD tier."""
-    from .wuwa_props import TIERS, _dds, _Textures
+    """Read a stored top mip from HD, UHD or the main archives as DDS bytes."""
+    from .unreal_textures import TIERS, texture_dds, TextureReader
 
-    reader = _Textures(client, cancel)
+    reader = TextureReader(client, cancel)
 
     def read(package):
         for tier in TIERS:
             texture = reader.read(tier, package)
             if texture is not None:
-                return _dds(texture, texture["srgb"])
-        raise ValueError("The game texture could not be read from any quality tier.")
+                return texture_dds(texture, texture["srgb"])
+        raise ValueError("The game texture could not be read from any archive tier.")
 
     return read
 
@@ -1585,8 +1598,10 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     from core.games.surface_effects import surface_parameters
 
     try:
-        surface = surface_parameters(extraction_profile(layout.game).asset)
+        surface_spec = extraction_profile(layout.game).asset
+        surface = surface_parameters(surface_spec)
     except LookupError:
+        surface_spec = None
         surface = None
     materials = MaterialExport(surface)
     if layout.opacity_scalar:
@@ -1601,6 +1616,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                 client, captured, sources, {mesh_package: mesh_document}, layout.opacity_scalar, cancel,
                 diffuse=layout.diffuse_parameter, read_texture=_game_texture_reader(client, cancel),
                 normal_parameter=layout.normal_parameter,
+                matcap=(surface_spec.surface_effects or {}).get("matcap") if surface_spec else None,
                 slot_label_inputs=slot_label_inputs,
                 switch=layout.translucent_switch, mask_parameter=layout.translucent_mask_parameter,
                 mask_range=layout.translucent_mask_range,
@@ -1617,10 +1633,10 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
             head.update(materials.write(output, opacity_objects, layout.game))
             slot_labels = None
             if slot_label_inputs:
-                from . import wuwa_slot_labels
+                from . import unreal_slot_labels
 
                 try:
-                    slot_labels, label_warnings = wuwa_slot_labels.collect(
+                    slot_labels, label_warnings = unreal_slot_labels.collect(
                         client, asset, captured, fingerprints, slot_label_inputs, cancel)
                     head.update(texture_slot_labels=sum(len(rows) for rows in slot_labels.values()),
                                 texture_slot_label_warnings=label_warnings)

@@ -122,6 +122,10 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   retained unchanged. Compare decoded RGBA at equal dimensions, preferring exact matches over the
   eight-level maximum-channel tolerance. Leave ambiguous names unchanged. Bound game reads and
   report incomplete matching when the budget is reached.
+- Read textures from HD, UHD, then the main archives. For an enabled matcap, stage
+  the resolved game texture even when slot matching cannot identify it. Reuse a
+  uniquely matching captured file when possible, preserving its hash. Otherwise
+  store a content-addressed surface map and bind it as a texture extra.
 - The viewer resolves optional profile-declared surface effects from these labels and the
   matching `Materials.json` section and buffer proofs. It can use previously
   extracted assets without rewriting their files. Auxiliary maps remain separate

@@ -1561,8 +1561,11 @@ def test_normal_texture_relabels_matching_slot_or_adds_missing_file(tmp_path):
     fingerprints = {str(metadata): hashlib.sha256(metadata.read_bytes()).hexdigest()}
     captured = [dict(object="ObjectA", component_ordinal=i) for i in range(2)]
     output = tmp_path / "output"
+    labels = [dict(slot=row[0], file=row[3], hash=row[2], parameters=[dict(name=name)])
+              for row, name in ((slot, "Other"), (old, "NormalMap"))]
     written = component_textures.stage(asset, captured, fingerprints,
-                                       {i: {"normal_map": ("game.dds", normal)} for i in range(2)}, output)
+                                       {i: {"normal_map": ("game.dds", normal)} for i in range(2)}, output,
+                                       slot_labels={0: labels})
     staged = json.loads((output / "AssetFiles/ObjectA/Metadata.json").read_text())["components"]
     assert staged[0]["texture_hashes"][0] == [[*slot, "NormalMap"], old[:4]]
     assert "texture_assignment_roles" not in staged[0]

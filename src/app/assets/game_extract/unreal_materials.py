@@ -93,15 +93,11 @@ class MaterialExport:
                 local = native.get(field, {})
                 selected[field] = {}
                 for semantic, name in names.items():
-                    if field in ("textures", "switches"):
-                        # Local bindings already live in the native record. Mask
-                        # ambiguous local names when resolution rejected them.
-                        if name not in values and name in local:
+                    # Suppress ambiguous local values even on the legacy fallback path.
+                    if name not in values:
+                        if name in local:
                             selected[field][semantic] = None
-                            continue
-                        if semantic == name and name in local and local[name] == values.get(name):
-                            continue
-                    if name in values:
+                    elif semantic != name or name not in local or local[name] != values[name]:
                         selected[field][semantic] = values[name]
             native = dict(native, surface_parameters=selected)
         key = material_evidence.material_id(native)

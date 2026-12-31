@@ -212,6 +212,7 @@ def test_filter_preview_requires_unambiguous_metadata():
         _INI.replace("hash = 12345678", "hash = 12345678\nmatch_first_index = 1"),
         _INI + "\n[TextureOverrideCollision]\nhash = 12345678\nfilter_index = 9\n",
         _INI + "\n[TextureOverrideOther]\nhash = 87654321\nfilter_index = 1234.5678\n",
+        _INI + "\n[TextureOverrideOther]\nhash = 87654321\nfilter_index = 1234.5678\nmatch_first_index = 1\n",
         _INI.replace("filter_index = 1234.5678", "filter_index = 1234.5678\n$enabled = 0"),
     ):
         sections = _sections(text)

@@ -120,6 +120,8 @@
   The matcap response is a bounded preview approximation. Region ramps, hair
   effects and unknown packed channels remain inactive until their shader paths
   are proven.
+- Content-addressed surface extras must pass their filename digest and size
+  checks before registration. Captured maps retain the normal component path checks.
 
 ## Automatic GIMI features
 

@@ -46,7 +46,8 @@ from . import nte_runtime, runtime
 from .runtime import ExtractionCancelled, check_cancelled, list_packages
 from .wuwa_blueprint_props import _identity, _still_sets, in_component_space, prepare, sequence_items, skeleton_of, write_tracks
 from .wuwa_effect_props import ClipPoses
-from .wuwa_props import Writer, _dds, _geometry, mesh_parts
+from .unreal_textures import texture_dds
+from .wuwa_props import Writer, _geometry, mesh_parts
 
 MAX_USES = 512
 MAX_BLUEPRINT_DEPTH = 4
@@ -619,7 +620,7 @@ def _attach_textures(client, library, props, cancel):
             if not base:
                 raise ValueError(f"The prop material has no {DIFFUSE_PARAMETER} texture.")
             info = state.texture(base)
-            data = _dds(info, info["srgb"])
+            data = texture_dds(info, info["srgb"])
             digest = hashlib.sha256(data).hexdigest()
             file = f"Props/{digest[:32]}.dds"
             (library / file).write_bytes(data)

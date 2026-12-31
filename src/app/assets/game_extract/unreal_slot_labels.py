@@ -1,4 +1,4 @@
-"""Match captured WWMI slots to the section's game texture parameters."""
+"""Match captured texture slots to the section's game texture parameters."""
 
 import hashlib
 import io
@@ -11,7 +11,7 @@ from PIL import Image
 from app.assets import paths
 from app.assets.texture_rows import canonical_rows
 from core.textures.pipeline import load_texture_image_full
-from . import runtime, wuwa_props
+from . import runtime, unreal_textures
 
 MAX_TEXTURES = 64
 MAX_BYTES = 256 * 1024 * 1024
@@ -31,7 +31,7 @@ def _game_image(info):
     if fmt in ("PF_B8G8R8A8", "PF_R8G8B8A8"):
         return Image.frombytes("RGBA", size, info["data"], "raw",
                                "BGRA" if fmt == "PF_B8G8R8A8" else "RGBA")
-    with Image.open(io.BytesIO(wuwa_props._dds(info, False))) as image:
+    with Image.open(io.BytesIO(unreal_textures.texture_dds(info, False))) as image:
         return image.convert("RGBA")
 
 
@@ -45,10 +45,11 @@ def collect(client, asset, captured, fingerprints, parameters, cancel):
     digests = {Path(file).resolve(): digest for file, digest in fingerprints.items()}
     documents, signatures, slots, requests, labels, warnings = {}, {}, {}, {}, {}, []
     for index, params in parameters.items():
+        runtime.check_cancelled(cancel)
         component = captured[index]
         folder = component["object"]
         if folder not in documents:
-            file = paths.safe_asset_path(str(asset), folder + "/Metadata.json")
+            file = paths.safe_asset_path(str(asset), str(Path(folder) / "Metadata.json"))
             if not file:
                 continue
             data = Path(file).read_bytes()
@@ -65,7 +66,7 @@ def collect(client, asset, captured, fingerprints, parameters, cancel):
         for row in rows:
             if not row[0].startswith("TextureSlot") or not isinstance(row[3], str):
                 continue
-            file = paths.safe_asset_path(str(asset), folder + "/" + row[3])
+            file = paths.safe_asset_path(str(asset), str(Path(folder) / row[3]))
             if not file:
                 continue
             if file not in signatures:
@@ -73,21 +74,24 @@ def collect(client, asset, captured, fingerprints, parameters, cancel):
                 signatures[file] = _image_signature(image) if image else None
             if signatures[file] is not None:
                 slots.setdefault(index, []).append((row, file))
+        if index not in slots:
+            continue
         for name, package in params.items():
             if isinstance(name, str) and isinstance(package, str):
                 requests.setdefault(package, []).append((index, name))
 
-    reader = wuwa_props._Textures(client, cancel)
+    reader = unreal_textures.TextureReader(client, cancel)
     total, count, unread = 0, 0, 0
     matches, compared = {}, set()
     for package, uses in requests.items():
         runtime.check_cancelled(cancel)
-        if count >= MAX_TEXTURES or total >= MAX_BYTES or reader.reads >= wuwa_props.MAX_TEXTURE_READS - 1:
+        if (count >= MAX_TEXTURES or total >= MAX_BYTES
+                or reader.reads + len(unreal_textures.TIERS) > unreal_textures.MAX_TEXTURE_READS):
             warnings.append("Texture slot matching reached its read budget.")
             break
         count += 1
         try:
-            info = next((value for tier in wuwa_props.TIERS if (value := reader.read(tier, package))), None)
+            info = next((value for tier in unreal_textures.TIERS if (value := reader.read(tier, package))), None)
             if not info:
                 unread += 1
                 continue
@@ -106,12 +110,12 @@ def collect(client, asset, captured, fingerprints, parameters, cancel):
                     match = None
                     if captured_digest == digest:
                         match = "exact"
-                    elif np.max(np.abs(captured_sample.astype(np.int16) - sample.astype(np.int16))) <= wuwa_props.NEAR_LEVELS:
+                    elif np.max(np.abs(captured_sample.astype(np.int16) - sample.astype(np.int16))) <= unreal_textures.NEAR_LEVELS:
                         # Samples only reject candidates. Confirm every channel of every pixel.
                         if game_pixels is None:
                             game_pixels = np.asarray(image, dtype=np.int16)
                         other = load_texture_image_full(file)
-                        if other and np.max(np.abs(np.asarray(other, dtype=np.int16) - game_pixels)) <= wuwa_props.NEAR_LEVELS:
+                        if other and np.max(np.abs(np.asarray(other, dtype=np.int16) - game_pixels)) <= unreal_textures.NEAR_LEVELS:
                             match = "near"
                     if match:
                         matches.setdefault((index, row[0], row[3], row[2]), []).append(dict(name=name, match=match))

@@ -15,7 +15,7 @@ from .bundle import runtime_directory
 
 EXTRACTION = "wuwa"  # game-folder extraction id; also the persisted report `game`
 PARSER_COMMIT = "cb909733773daea9015a67f6955d6f2ec24d3629"
-VERSION = "direct-32-" + PARSER_COMMIT[:12]
+VERSION = "direct-33-" + PARSER_COMMIT[:12]
 # Helper changes that leave discovery metadata unchanged keep existing game indexes valid.
 INDEX_VERSION = "direct-4-" + PARSER_COMMIT[:12]
 # Every game's packages appear under this virtual prefix, whatever the archive mount root is.
@@ -268,11 +268,11 @@ class Client:
         return files
 
     def texture(self, package, destination, tier):
-        """One Texture2D's stored top mip from a quality-tier archive: (file, description)."""
-        if tier not in ("HD", "UHD"):
+        """One Texture2D's stored top mip from a quality tier or the main archives."""
+        if tier not in ("HD", "UHD", "base"):
             raise ValueError("Unsupported game texture tier.")
         # An absent tier fails here: a helper error would restart the helper for every texture.
-        if not (self.paks.parent / tier).is_dir():
+        if tier != "base" and not (self.paks.parent / tier).is_dir():
             raise ValueError("The game texture tier is not installed.")
         return self._export_texture(package, destination, tier)
 

@@ -6,7 +6,7 @@ import tempfile
 from . import native
 from .package_similarity import tokens
 from .runtime import ExtractionCancelled, MAX_EXPORT_BYTES, MAX_WORK_BYTES, VIRTUAL_PREFIX, check_cancelled
-from .wuwa_props import MAX_TEXTURE_BYTES, MAX_TEXTURE_READS, _dds
+from .unreal_textures import MAX_TEXTURE_BYTES, MAX_TEXTURE_READS, texture_dds
 
 _COLOR = {"d", "dif", "diff", "diffuse", "albedo", "basecolor", "basecolour", "color", "colour", "bc"}
 _NORMAL = {"n", "nm", "nrm", "normal", "normalmap"}
@@ -81,7 +81,7 @@ def discover(state, job, geometry, entries, published, original, suggestions=Non
                 kind = hint(package, info)
                 normal = kind == "normal" and info["format"] == "PF_BC5" and not info["srgb"]
                 role = "normal_map" if normal else "diffuse"
-                data = _dds(info, info["srgb"])
+                data = texture_dds(info, info["srgb"])
             if total + len(data) > MAX_WORK_BYTES:
                 skipped += 1
                 continue

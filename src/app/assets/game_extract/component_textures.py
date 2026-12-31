@@ -18,7 +18,8 @@ import struct
 from pathlib import Path
 
 from app.assets import paths
-from app.assets.metadata import authored_roles
+from app.assets.metadata import authored_roles, texture_role
+from app.assets.surface_effects import map_filename
 from app.assets.texture_rows import canonical_rows, next_extra_label, row_role, row_slot, set_role
 from core.textures.pipeline import load_texture_image_full
 
@@ -221,12 +222,38 @@ def stage(asset, captured, fingerprints, roles, output, *, slot_labels=None, lab
                     if portrait:
                         component["portrait"] = portrait
                     changed = True
+            protected = set()
+            for parameter, (name, data) in (textures.get("surface") or {}).items():
+                label = (label_names or {}).get(parameter, parameter)
+                wanted = _pixels(data, name)
+                free = [row for row in rows if len(row) <= 4 or row[4:] == [label]]
+                target = _matching_row(free, asset, folder, wanted) if wanted is not None else None
+                if target is None:
+                    name = map_filename(data)
+                    relative_map = posixpath.normpath(posixpath.join(folder, name))
+                    if relative_map not in written:
+                        put(relative_map, data)
+                    target = [next_extra_label(rows), ".dds", "", name]
+                    rows.append(target)
+                for row in rows:
+                    if row is not target and row[4:] == [label]:
+                        del row[4:]
+                target[4:] = [label]
+                protected.add(id(target))
+                tagged = True
             for label in labels or ():
                 names = {(label_names or {}).get(p["name"], p["name"]) for p in label["parameters"]}
                 if len(names) != 1:
                     continue
                 name = next(iter(names))
+                # A pixel match cannot displace or duplicate a staged game binding.
+                if texture_role(name) in textures:
+                    continue
                 for row in rows:
+                    if id(row) in protected:
+                        continue
+                    if row_role(row) in textures:
+                        continue
                     if (row[0], row[3], row[2]) != (label["slot"], label["file"], label["hash"]):
                         continue
                     if row[4:] == [name]:
