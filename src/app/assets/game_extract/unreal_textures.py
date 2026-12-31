@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from app.assets.texture_match import NEAR_LEVELS as NEAR_LEVELS
+
 from . import unity_dds
 from .native import read_limited
 from .runtime import ExtractionCancelled, check_cancelled
@@ -14,10 +16,6 @@ FORMATS = {
 }
 MAX_TEXTURE_READS = 96
 MAX_TEXTURE_BYTES = 96 * 1024 * 1024
-# A captured texture and a game texture of the same size whose decoded pixels differ by at
-# most this many levels per channel are the same image re-encoded (game updates re-encode
-# textures by a few levels; different textures of one set differ by far more).
-NEAR_LEVELS = 8
 
 
 class TextureReader:
@@ -50,6 +48,13 @@ class TextureReader:
             self.cache[key] = value
         return self.cache[key]
 
+    def read_dds(self, package):
+        for tier in TIERS:
+            texture = self.read(tier, package)
+            if texture is not None:
+                return texture_dds(texture, texture["srgb"])
+        raise ValueError("The game texture could not be read from any archive tier.")
+
 
 def texture_dds(texture, srgb):
     if texture["format"] not in FORMATS:
@@ -59,4 +64,12 @@ def texture_dds(texture, srgb):
     size = ((width + 3) // 4) * ((height + 3) // 4) * block if block else width * height * 4
     if len(texture["data"]) != size:
         raise ValueError("The texture data is incomplete.")
-    return unity_dds.wrap(width, height, srgb_format if srgb else unorm, texture["data"])
+    data = texture["data"]
+    # Pillow cannot decode DX10 BGRA on every supported runtime. Preserve alpha
+    # and the transfer function while normalizing to portable DX10 RGBA.
+    if texture["format"] == "PF_B8G8R8A8":
+        rgba = bytearray(data)
+        rgba[0::4], rgba[2::4] = data[2::4], data[0::4]
+        data = rgba
+        unorm, srgb_format, _ = FORMATS["PF_R8G8B8A8"]
+    return unity_dds.wrap(width, height, srgb_format if srgb else unorm, data)

@@ -87,9 +87,12 @@ def _ramp(facts, read):
     if not stored:
         return None
     data = stored[1]
-    # One sRGB BGRA top mip. Require all five scanlines in the selected band to agree.
+    # Accept both native BGRA and normalized RGBA sRGB top mips.
     if (len(data) != 148 + 512 * 25 * 4 or data[:4] != b"DDS " or data[84:88] != b"DX10"
-            or struct.unpack_from("<II", data, 12) != (25, 512) or struct.unpack_from("<I", data, 128)[0] != 91):
+            or struct.unpack_from("<II", data, 12) != (25, 512)):
+        return None
+    fmt, = struct.unpack_from("<I", data, 128)
+    if fmt not in (29, 91):
         return None
     start = 148 + min(int(index * 5), 4) * 5 * 2048
     row = data[start:start + 2048]
@@ -97,8 +100,18 @@ def _ramp(facts, read):
         return None
     rgb = bytearray(512 * 3)
     for channel in range(3):
-        rgb[channel::3] = row[2 - channel::4]
+        source = 2 - channel if fmt == 91 else channel
+        rgb[channel::3] = row[source::4]
     return dict(rgb=rgb.hex(), strength=strength)
+
+
+def _effect_mask(facts):
+    """The masked body effect takes coverage from TypeMask even without garment dithering."""
+    parent = (facts.get("native") or {}).get("parent")
+    switches = (facts.get("effective") or {}).get("switches", {})
+    return (bool(parent) and parent.rsplit("/", 1)[-1] == _NAMES["effect_mask_parent"]
+            and all(switches.get(_NAMES[key]) is True for key in
+                    ("effect_mask_enabled", "effect_mask_material", "effect_mask_second")))
 
 
 _PROFILE = extraction_profile(runtime.EXTRACTION).asset
@@ -110,4 +123,5 @@ LAYOUT = pipeline.Layout(game=runtime.EXTRACTION, search_root=ROLE_ROOT, charact
                          companions=lambda client, root: client.search(root.rsplit("/", 1)[-1], "SkeletalMesh",
                                                                       CHARACTER_ROOT),
                          ramp=_ramp, texture_slot_labels=_PROFILE.texture_slot_labels,
-                         **{key: value for key, value in _NAMES.items() if key not in _RAMP})
+                         effect_mask=_effect_mask,
+                         **{key: value for key, value in _NAMES.items() if not key.startswith(("ramp_", "effect_mask_"))})

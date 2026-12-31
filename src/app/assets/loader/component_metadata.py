@@ -174,7 +174,7 @@ def _decode_normals(data, count, stride, element, path):
     return bytes(decoded) if decoded is not None else None
 
 
-def _decode_uvs(data, count, stride, element):
+def _decode_uvs(data, count, stride, element, *, vertices=None):
     fmt = _format(element.format)
     if fmt == "R16G16_FLOAT":
         width, unpack = 4, "<ee"
@@ -184,9 +184,10 @@ def _decode_uvs(data, count, stride, element):
         raise AssetLoadError(f"Unsupported TEXCOORD0 format: {element.format}.")
     if element.offset + width > stride:
         raise AssetLoadError("TEXCOORD0 lies outside the declared vertex stride.")
-    result = bytearray(count * 8)
-    for index in range(count):
-        source = index * stride + element.offset
+    vertices = range(count) if vertices is None else vertices
+    result = bytearray(len(vertices) * 8)
+    for index, vertex in enumerate(vertices):
+        source = vertex * stride + element.offset
         if source + width > len(data):
             raise AssetLoadError("Component-metadata texture-coordinate stream is truncated.")
         values = struct.unpack_from(unpack, data, source)
@@ -402,6 +403,23 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
             surface = (surface_effects.resolve(surface_sections.get(section), geometry_hash, vertex_data, index_data,
                                                ranges[0] if isinstance(ranges, list) and ranges else [], spec)
                        if section in surface_sections else None)
+            extra_uvs = {}
+            for kind, settings in list((surface or {}).get("previews", {}).items()):
+                channel = settings["uv"]
+                if not channel or channel in extra_uvs:
+                    continue
+                element = layout.semantic("TEXCOORD", channel)
+                try:
+                    coords = (_decode_uvs(vertex_data, vertex_count, stride, element, vertices=used_vertices)
+                              if element else None)
+                except (AssetLoadError, MigotoFormatError, struct.error):
+                    coords = None
+                if coords:
+                    extra_uvs[channel] = coords
+                else:
+                    surface["previews"].pop(kind)
+                    for slot in settings["slots"]:
+                        surface["maps"].pop(slot, None)
             label = name or f"Part {ordinal + 1}"
             source_path = record.get("path")
             key = f"{source_path}::{label}::{geometry_hash or 'unknown'}::{ordinal}"
@@ -423,7 +441,7 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                 uvs=uv, normals=normal, textures=textures, texture_candidates=candidates,
                 metadata_path=metadata_relative, metadata_entry=ordinal,
                 skinning=capture_skinning(root, files["vb"], layout, used_vertices),
-                portrait=component.get("portrait"), surface_effects=surface, body_skin=skin, unreal=unreal,
+                portrait=component.get("portrait"), surface_effects=surface, extra_uvs=extra_uvs, body_skin=skin, unreal=unreal,
                 **authored_row.part_fields()))
     if not parts:
         raise AssetLoadError("Component-metadata Asset contains no renderable components.")

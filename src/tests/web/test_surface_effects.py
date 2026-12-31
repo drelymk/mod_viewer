@@ -1,5 +1,8 @@
 """WebGPU checks for auxiliary surface bindings."""
 
+import pytest
+
+from core.games.registry import asset_spec
 from core.materials.profiles import material_profile_for
 
 
@@ -97,3 +100,62 @@ def test_eye_mask_limits_secondary_highlight(module_page):
     assert not errors
     assert open_mask[0] > plain[0], (plain, open_mask, closed_mask)
     assert closed_mask == plain
+
+
+@pytest.mark.parametrize("kind", ["hair", "relief"])
+def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
+    errors = []
+    module_page.on("console", lambda event: errors.append(event.text) if event.type == "error" else None)
+    config = dict(asset_spec("WWMI").surface_effects["previews"][kind])
+    if kind == "hair":
+        config.update(slots=["hair_ramp", "hair_uv", "hair_noise"],
+                      controls=dict(hair_center=0.7, hair_width=0.4, hair_gain=1, hair_noise=1))
+    else:
+        config.update(uv=2, slots=["flow_map", "height_map", "coverage"],
+                      controls=dict(relief_height=2, relief_min=4, relief_max=4, relief_scale=2,
+                                    relief_flow=0.2, flow_scale=1, coverage_gain=1))
+    result = module_page.evaluate("""async ({profile, surface, slots}) => {
+      const T = await import('three/webgpu');
+      const M = await import('./js/mesh/material-profile.js');
+      const renderer = new T.WebGPURenderer();
+      await renderer.init();
+      if (!renderer.backend.isWebGPUBackend || renderer.backend.compatibilityMode) return null;
+      const target = new T.RenderTarget(32, 32);
+      renderer.setRenderTarget(target);
+      const scene = new T.Scene();
+      const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+      camera.position.z = 2;
+      const key = new T.DirectionalLight(0xffffff, 1);
+      key.position.z = 2;
+      M.setFaceKeyLight(key);
+      scene.add(key, new T.AmbientLight(0xffffff, 0.3));
+      const geometry = new T.PlaneGeometry(2, 2);
+      geometry.setAttribute('uv2', geometry.attributes.uv.clone());
+      const material = M.createGameMaterial(profile, 0xffffff, {surface});
+      const mesh = new T.Mesh(geometry, material);
+      mesh.rotation.y = 0.6;
+      scene.add(mesh);
+      const pixels = new Uint8Array(256 * 4);
+      for (let i = 0; i < 256; i++) pixels.set([i % 16 < 8 ? 30 : 200, 80, 80, 255], 4 * i);
+      const diffuse = new T.DataTexture(pixels, 256, 1);
+      diffuse.needsUpdate = true;
+      const effect = new T.DataTexture(new Uint8Array([255, 90, 40, 255]), 1, 1);
+      effect.needsUpdate = true;
+      const sample = async count => {
+        M.updateGameMaterialTextures(mesh, {diffuse, ...Object.fromEntries(slots.map((k,i)=>[k,i<count?effect:null]))});
+        await new Promise(requestAnimationFrame);
+        renderer.render(scene, camera);
+        return Array.from(await renderer.readRenderTargetPixelsAsync(target, 0, 0, 32, 32));
+      };
+      const plain = await sample(0), partial = await sample(slots.length-1);
+      const active = await sample(slots.length), restored = await sample(0);
+      M.disposeGameMaterial(material);
+      for (const resource of [material, geometry, diffuse, effect, target, renderer]) resource.dispose();
+      const same = a => a.every((v,i)=>v===plain[i]);
+      return [same(partial), same(active), same(restored)];
+    }""", dict(profile=material_profile_for("wuwa", "wwmi", material_kind="body").to_metadata(),
+              surface={kind: config}, slots=config["slots"]))
+    assert not errors
+    if result is None:
+        pytest.skip("A core WebGPU adapter is unavailable")
+    assert result == [True, False, True]

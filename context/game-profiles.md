@@ -163,5 +163,16 @@ unchanged. `set_game_settings` rejects unlisted settings.
   Optional `scalars` and `vectors` map semantic names to native parameters
   saved with resolved values during extraction. Effect texture and switch names
   also select inherited bindings for the material record.
+  `surface_effects.auxiliary_textures` maps semantic slots to native parameters
+  and switches. Opt into fallback staging with `stage_if_missing` and untagged
+  sRGB transport with `legacy_srgb`. An `observe_only` declaration reports a bound
+  parameter as unsupported without enabling a shader or requesting staging.
+  Optional `limits` bound metal strength, eye scale, position magnitude and RGB.
+  `surface_effects.previews` opts into shared `hair` or `relief` shader paths.
+  Specify control bounds, channels, UV set, and ramp rows and blends or bounded
+  depth settings. A null relief mask permits an unmasked profile. Native scalar
+  names may begin with digits. Only decode requested secondary TEXCOORD sets
+  in compacted vertex order and send them as binary blob references. Drop the
+  affected preview if the requested stream is absent or invalid.
   The viewer consumes these declarations and verified section evidence without
   branching on game identifiers.

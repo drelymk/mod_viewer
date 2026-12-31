@@ -2047,8 +2047,18 @@ html.app-fullscreen #footer:not(.dock-revealed) { transform: translateY(100%); }
   margin-top: 6px;
 }
 .uv-viewport {
+  --uv-left: 12px;
+  --uv-right: 12px;
   position: absolute;
-  inset: 0;
+  top: 12px;
+  bottom: 12px;
+  left: var(--uv-left);
+  right: var(--uv-right);
+  margin: auto;
+  width: max-content;
+  height: max-content;
+  max-width: calc(100% - var(--uv-left) - var(--uv-right));
+  max-height: calc(100% - 24px);
   z-index: 90;
   display: flex;
   flex-direction: column;
@@ -2057,11 +2067,17 @@ html.app-fullscreen #footer:not(.dock-revealed) { transform: translateY(100%); }
   background: var(--panel-fill-raised);
   border: 1px solid var(--border);
 }
+body:has(#left-dock.ui-visible) .uv-viewport {
+  --uv-left: calc(min(var(--left-dock-size), 50vw - 36px) + 24px);
+}
+body:has(#right-dock.ui-visible) .uv-viewport {
+  --uv-right: calc(min(var(--right-dock-size), 50vw - 24px) + 24px);
+}
 .uv-viewport-close { align-self: flex-end; }
 .uv-viewport-body {
-  flex: 1;
+  flex: 0 1 auto;
   min-height: 0;
-  width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: center;

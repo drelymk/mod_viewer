@@ -23,6 +23,8 @@ _SCHEMAS = {
     "wuwa": _Schema(
         ("paks_candidates", "character_root", "role_root", "companion_root", "body_folders"),
         ("opacity_scalar", "diffuse_parameter", "normal_parameter", "translucent_switch", "translucent_mask_parameter",
+         "masked_diffuse_parameter", "masked_diffuse_parent",
+         "effect_mask_parent", "effect_mask_enabled", "effect_mask_material", "effect_mask_second",
          "ramp_texture", "ramp_enabled", "ramp_index", "ramp_intensity", "ramp_mask", "ramp_id_mask", "ramp_curve")),
     "nte": _Schema(
         ("content_candidates", "archive_dirs", "player_roots", "physics_root", "weapon_root", "blueprint_root"),

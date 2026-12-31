@@ -73,3 +73,20 @@ def test_slot_labels_map_names_and_leave_ambiguous_matches_unchanged(tmp_path):
     assert [row[4:] for row in result] == [["Diffuse"], ["NormalMap"], ["LightMap"], []]
     assert row_role(result[1]) == "normal_map"
     assert row_role(canonical_rows(result)[2]) == "light_map"
+
+
+
+def test_slot_matching_reuses_stored_package_at_read_limit(tmp_path):
+    pixels = bytes(range(64))
+    (tmp_path / "map.dds").write_bytes(unity_dds.wrap(4, 4, 28, pixels))
+    rows = [["TextureSlot01", ".dds", "abcd", "map.dds"]]
+    meta = tmp_path / "Metadata.json"
+    meta.write_text(json.dumps(dict(components=[dict(texture_hashes=[rows])])))
+    reader = unreal_slot_labels.unreal_textures.TextureReader(None, threading.Event())
+    reader.reads = unreal_slot_labels.unreal_textures.MAX_TEXTURE_READS
+    reader.cache["HD", "package"] = dict(width=4, height=4, format="PF_R8G8B8A8", data=pixels)
+    labels, warnings = unreal_slot_labels.collect(
+        None, tmp_path, [dict(object="", component_ordinal=0)], {str(meta): hashlib.sha256(meta.read_bytes()).hexdigest()},
+        {0: {"Reflection": "package"}}, threading.Event(), reader=reader)
+    assert not warnings and not reader.cache
+    assert labels[0][0]["parameters"] == [dict(name="Reflection", match="exact")]

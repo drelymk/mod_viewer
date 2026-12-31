@@ -537,8 +537,12 @@ export function refreshMeshTexture(mesh, { render = true } = {}) {
   if (surface) {
     const proof = mesh.userData.materialFeatures;
     const allowed = requestTextures && showMaterialMaps && map && proof?.surface;
-    const key = allowed && proof.textures?.matcap;
-    auxiliary.matcap = key && hasTexture(key) ? getTexture(mesh, key, { prime: false }) : null;
+    const slots = [...(surface.hair?.slots || []), ...(surface.relief?.slots || [])];
+    if (surface.matcap) slots.push('matcap');
+    for (const slot of slots) {
+      const key = allowed && proof.textures?.[slot];
+      auxiliary[slot] = key && hasTexture(key) ? getTexture(mesh, key, { prime: false }) : null;
+    }
   }
   if (iris) {
     const keys = requestTextures && showMaterialMaps && map && irisKeys(mesh);
@@ -667,6 +671,11 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   if (data.uv) {
     const uv = new THREE.BufferAttribute(decodeF32(data.uv), 2);
     geo.setAttribute('uv', uv);
+    for (const [index, reference] of Object.entries(data.extra_uvs || {})) {
+      if (!/^[1-3]$/.test(index)) continue;
+      const values = decodeF32(reference);
+      if (values.length === uv.array.length) geo.setAttribute('uv' + index, new THREE.BufferAttribute(values, 2));
+    }
   }
   geo.setIndex(new THREE.BufferAttribute(decodeU32(data.idx), 1));
 

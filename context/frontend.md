@@ -75,8 +75,8 @@
 - Read-only and independent of `edit_mesh`: reads live geometry/draw range and part
   ordinals only when expanded. Keep one current mesh wireframe and resolve
   highlights from selected face IDs; texture changes never rebuild it. The section
-  follows Color; viewport expansion reparents the same canvases, keeps aspect, fills
-  the whole viewport (auto-hiding docks float over it) and follows selection. Its X
+  follows Color; expansion reparents the same canvases into an image-sized panel,
+  preserves aspect, fits the space between open docks and follows selection. Its X
   button or a second zoom click closes it; it does not intercept Escape. Model
   teardown releases it.
 - Reuse the current diffuse publication and DDS preview across rebuilds. UV previews

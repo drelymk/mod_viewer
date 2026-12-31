@@ -24,6 +24,7 @@
     },
     "texture_slot_labels": {
       "MainTex": "Diffuse",
+      "BaseCol": "Diffuse",
       "TypeMask": "LightMap",
       "Normal_Roughness_Metallic": "NormalMap",
       "MatCapTex": "MatCap",
@@ -32,7 +33,53 @@
       "MaskTex": "ShadowMask"
     },
     "surface_effects": {
+      "auxiliary_textures": {
+        "matcap": {"parameter": "MatCapTex", "switch": "UseMatCap", "stage_if_missing": true, "legacy_srgb": true},
+        "glint": {"parameter": "HeightLightMap", "switch": "UseHeightLightShape"},
+        "eye_mask": {"parameter": "EM", "switch": "UseHeightLightShape"},
+        "face_sdf": {"parameter": "MaskTex", "switch": "UseSDFShadow"},
+        "iris_sdf": {"parameter": "MaskTex", "switch": "UseEyeSDF", "stage_if_missing": true},
+        "hair_ramp": {"parameter": "HairRamp", "switch": "UseHairHighlight", "stage_if_missing": true},
+        "hair_uv": {"parameter": "HairUVMap", "switch": "UseHairHighlight", "stage_if_missing": true},
+        "hair_noise": {"parameter": "HairNoise", "switch": "UseHairHighlight", "stage_if_missing": true},
+        "flow_map": {"parameter": "FlowmapMap", "switch": "UseFurryParallax", "stage_if_missing": true},
+        "height_map": {"parameter": "HeightMap", "switch": "UseFurryParallax", "stage_if_missing": true},
+        "coverage": {"parameter": "Fur_Tex", "switch": "UseFurry", "stage_if_missing": true}
+      },
+      "previews": {
+        "hair": {
+          "controls": {"hair_center": [0, 1], "hair_width": [0.001, 1], "hair_gain": [0, 8], "hair_noise": [0, 1]},
+          "uv": 0, "direction": "rg", "mask": "a", "noise": "r",
+          "rows": [0.125, 0.375, 0.625], "blend": ["multiply", "screen", "add"],
+          "strength": 0.32, "mask_gain": 2.0, "noise_gain": 0.15
+        },
+        "relief": {
+          "controls": {
+            "relief_height": [0, 4], "relief_scale": [0.01, 256], "relief_flow": [0, 4],
+            "flow_scale": [0.01, 256], "relief_min": [0, 64], "relief_max": [0, 64], "coverage_gain": [0, 8]
+          },
+          "uv": 0, "direction": "rg", "height": "r", "mask": "r",
+          "depth_scale": 0.003, "steps": 4, "flow_sign": [1, 1]
+        }
+      },
+      "limits": {
+        "matcap_metal_strength": 16,
+        "eye_scale": 16,
+        "eye_position": 16,
+        "eye_color": 16
+      },
       "scalars": {
+        "hair_center": "0_Position",
+        "hair_width": "0_Width",
+        "hair_gain": "0_HighlightColorIntensity",
+        "hair_noise": "0_UseNoise",
+        "relief_height": "Height",
+        "relief_scale": "HeightMapSize",
+        "relief_flow": "FlowMapInt",
+        "flow_scale": "FlowmapScale",
+        "relief_min": "FurParallaxMin",
+        "relief_max": "FurParallaxMax",
+        "coverage_gain": "FurAlphaIntensity",
         "matcap_metal_strength": "MetalMatCapInt",
         "eye_scale": "EyeScale",
         "eye_position_x": "HeightLight_PositionX",
@@ -42,8 +89,6 @@
         "eye_color": "HeightLight_Color"
       },
       "matcap": {
-        "texture": "MatCapTex",
-        "switch": "UseMatCap",
         "strength": "NonMetallicMatCapInt",
         "strength_default": 1.0,
         "strength_max": 5.0
@@ -68,6 +113,12 @@
     "extraction_materials": {
       "opacity_scalar": "OpacityIntensity",
       "diffuse_parameter": "MainTex",
+      "masked_diffuse_parameter": "D",
+      "masked_diffuse_parent": "M_Char_XinHen",
+      "effect_mask_parent": "MI_CharV2_Body",
+      "effect_mask_enabled": "UseTypeMask",
+      "effect_mask_material": "UseEffectMaterial",
+      "effect_mask_second": "UseSecond",
       "normal_parameter": "Normal_Roughness_Metallic",
       "translucent_switch": "UseTranslucent",
       "translucent_mask_parameter": "TypeMask",

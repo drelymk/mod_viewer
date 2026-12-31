@@ -716,12 +716,15 @@ class Layout:
     ramp: Optional[Callable] = None
     # The material texture parameter holding a translucent section's base color, extracted from the game as its Diffuse.
     diffuse_parameter: Optional[str] = None
+    masked_diffuse_parameter: Optional[str] = None
+    masked_diffuse_parent: Optional[str] = None
     # Optional packed normal texture parameter, resolved through the section's material parents.
     normal_parameter: Optional[str] = None
     # Compare captured slots with the section's game texture parameters during extraction.
     texture_slot_labels: Optional[dict] = None
     # The game's own static switch for a see-through garment: a masked section with it on records its see-through mask.
     translucent_switch: Optional[str] = None
+    effect_mask: Optional[Callable] = None
     # The TypeMask texture whose red channel is a switched garment's see-through mask.
     translucent_mask_parameter: Optional[str] = None
     # The character shader's remap (offset, width) of that red channel: multiplier 1, range 0..1, proven from its pixel shader.
@@ -921,7 +924,8 @@ MAX_GAME_TEXTURE_BYTES = 64 * 1024 * 1024
 
 def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, diffuse=None, read_texture=None, switch=None,
                       mask_parameter=None, mask_range=(0.0, 1.0), has_diffuse=frozenset(), materials=None, ramp=None, portrait=None,
-                      normal_parameter=None, slot_label_inputs=None, matcap=None):
+                      normal_parameter=None, slot_label_inputs=None, auxiliary=None, diagnostics=None,
+                      masked_diffuse_parameter=None, masked_diffuse_parent=None, effect_mask=None):
     """The blend mode and opacity of each proven captured component, read from its game section's material.
 
     *sources* maps a captured component index to ``(mesh package, native first index)`` and *mesh_rows* holds
@@ -977,7 +981,7 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
     pending_ramps = []
     pending_portraits = []
     pending_normals = []
-    pending_matcaps = []
+    pending_maps = []
     for index in sorted(sources):
         package, first = sources[index]
         component = captured[index]
@@ -1003,7 +1007,20 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
         texture = (facts["params"].get(diffuse)
                    if diffuse and mode == "translucent" and index not in has_diffuse else None)
         switched = mode == "masked" and bool(facts["switch"])
-        mask_texture = facts["params"].get(mask_parameter) if switched and mask_parameter else None
+        cutoff = None
+        parent = (facts.get("native") or {}).get("parent")
+        if (mode == "masked" and not switched and parent and masked_diffuse_parent
+                and parent.rsplit("/", 1)[-1] == masked_diffuse_parent):
+            parameter = parameter_name(facts["params"], masked_diffuse_parameter)
+            if parameter and facts["params"][parameter]:
+                cutoff = facts["clip"]
+                if index not in has_diffuse:
+                    texture = facts["params"][parameter]
+                # Preserve an existing diffuse assignment on subsequent label discovery.
+                if slot_label_inputs is not None:
+                    slot_label_inputs[index] = {k: v for k, v in facts["params"].items() if k != parameter}
+        effect = mode == "masked" and not switched and cutoff is None and effect_mask and effect_mask(facts)
+        mask_texture = facts["params"].get(mask_parameter) if (switched or effect) and mask_parameter else None
         base = stored_texture(component, texture, "The material texture could not be read.")
         if base:
             roles.setdefault(index, {})["diffuse"] = base
@@ -1018,7 +1035,7 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
         opacity = None if remapped else facts["opacity"]
         row = opacity_sidecar.entry(
             component["first_index"], component["index_count"], mode, opacity,
-            material.rsplit("/", 1)[-1], light_map_mask=bool(mask), diffuse_alpha_mask=alpha_mask,
+            material.rsplit("/", 1)[-1], light_map_mask=bool(mask), diffuse_alpha_mask=alpha_mask, alpha_cutoff=cutoff,
             mask_offset=mask_range[0] if remapped else None, mask_width=mask_range[1] if remapped else None)
         objects.setdefault(component["object"], []).append(row)
         if portrait:
@@ -1027,14 +1044,24 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
             pending_ramps.append((component, facts, row))
         if normal_parameter:
             pending_normals.append((index, component, facts["params"].get(normal_parameter)))
-        if matcap:
-            effective = facts.get("effective") or {}
-            switches = effective.get("switches", {})
-            switch = parameter_name(switches, matcap["switch"])
+        for slot, binding in (auxiliary or {}).items():
             params = facts["params"]
-            texture = parameter_name(params, matcap["texture"])
-            if switch and switches[switch] is True and texture:
-                pending_matcaps.append((index, component, matcap["texture"], params[texture]))
+            texture = parameter_name(params, binding["parameter"])
+            record = dict(component=index, slot=slot, parameter=binding["parameter"], status="disabled")
+            if binding.get("observe_only"):
+                if diagnostics is not None and texture and params[texture]:
+                    diagnostics.append(dict(record, status="unsupported"))
+                continue
+            switches = (facts.get("effective") or {}).get("switches", {})
+            switch = parameter_name(switches, binding["switch"])
+            if diagnostics is not None:
+                diagnostics.append(record)
+            if switch and switches[switch] is True:
+                record["status"] = "missing"
+                if texture and params[texture]:
+                    record["status"] = "unmatched"
+                    if binding.get("stage_if_missing"):
+                        pending_maps.append((index, component, binding["parameter"], params[texture], record))
     # Preserve priority for coverage and base color under the shared texture budget.
     for index, component, package in pending_normals:
         normal = stored_texture(component, package, "The normal texture could not be read.")
@@ -1051,27 +1078,13 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
 
         item = component_textures.portrait_inputs(portrait, facts, diffuse, fetch)
         roles.setdefault(index, {})["portrait"] = item
-    for index, component, label, package in pending_matcaps:
-        texture = stored_texture(component, package, "The matcap texture could not be read.")
+    for index, component, label, package, record in pending_maps:
+        texture = stored_texture(component, package, "The auxiliary texture could not be read.")
         if texture:
-            roles.setdefault(index, {})["surface"] = {label: texture}
+            roles.setdefault(index, {}).setdefault("surface", {})[label] = texture
+        else:
+            record["status"] = "unreadable"
     return objects, unread, roles
-
-
-def _game_texture_reader(client, cancel):
-    """Read a stored top mip from HD, UHD or the main archives as DDS bytes."""
-    from .unreal_textures import TIERS, texture_dds, TextureReader
-
-    reader = TextureReader(client, cancel)
-
-    def read(package):
-        for tier in TIERS:
-            texture = reader.read(tier, package)
-            if texture is not None:
-                return texture_dds(texture, texture["srgb"])
-        raise ValueError("The game texture could not be read from any archive tier.")
-
-    return read
 
 
 def _physics_fields(physics):
@@ -1607,6 +1620,11 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
     if layout.opacity_scalar:
         from app.assets.portrait import extraction_settings
 
+        from .unreal_textures import TextureReader
+
+        texture_reader = TextureReader(client, cancel)
+        diagnostics = []
+        auxiliary = (surface_spec.surface_effects or {}).get("auxiliary_textures", {}) if surface_spec else {}
         slot_label_inputs = {} if layout.texture_slot_labels is not None else None
         # A failed material read never blocks clips: the viewer then draws every component as opaque.
         try:
@@ -1614,11 +1632,13 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                                palette_by_component[index]["native_first_index"]) for index in proven}
             opacity_objects, opacity_unread, opacity_roles = component_opacity(
                 client, captured, sources, {mesh_package: mesh_document}, layout.opacity_scalar, cancel,
-                diffuse=layout.diffuse_parameter, read_texture=_game_texture_reader(client, cancel),
+                diffuse=layout.diffuse_parameter, read_texture=texture_reader.read_dds,
+                masked_diffuse_parameter=layout.masked_diffuse_parameter, masked_diffuse_parent=layout.masked_diffuse_parent,
                 normal_parameter=layout.normal_parameter,
-                matcap=(surface_spec.surface_effects or {}).get("matcap") if surface_spec else None,
+                auxiliary=auxiliary,
+                diagnostics=diagnostics,
                 slot_label_inputs=slot_label_inputs,
-                switch=layout.translucent_switch, mask_parameter=layout.translucent_mask_parameter,
+                switch=layout.translucent_switch, mask_parameter=layout.translucent_mask_parameter, effect_mask=layout.effect_mask,
                 mask_range=layout.translucent_mask_range,
                 has_diffuse=component_textures.with_role(asset, captured, "diffuse"), materials=materials, ramp=layout.ramp,
                 portrait=extraction_settings(layout.game))
@@ -1637,7 +1657,7 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
 
                 try:
                     slot_labels, label_warnings = unreal_slot_labels.collect(
-                        client, asset, captured, fingerprints, slot_label_inputs, cancel)
+                        client, asset, captured, fingerprints, slot_label_inputs, cancel, reader=texture_reader)
                     head.update(texture_slot_labels=sum(len(rows) for rows in slot_labels.values()),
                                 texture_slot_label_warnings=label_warnings)
                 except ExtractionCancelled:
@@ -1646,7 +1666,13 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
                     head["texture_slot_label_warnings"] = [str(error) if isinstance(error, ValueError)
                                                            else "Texture slot labels could not be read."]
             game_textures = component_textures.stage(asset, captured, fingerprints, opacity_roles, output,
-                                                      slot_labels=slot_labels, label_names=layout.texture_slot_labels)
+                                                      slot_labels=slot_labels, label_names=layout.texture_slot_labels,
+                                                      diagnostics=diagnostics,
+                                                      legacy_srgb={item["parameter"] for item in auxiliary.values()
+                                                                   if item.get("legacy_srgb")})
+            if diagnostics:
+                head["auxiliary_textures"] = diagnostics
+        texture_reader.cache.clear()
         head.update(opacity_components=sum(len(rows) for rows in opacity_objects.values()), unread_opacity=opacity_unread,
                     game_textures=sorted(game_textures), **({"opacity_error": opacity_error} if opacity_error else {}))
     progress("animations", 0, 0)
