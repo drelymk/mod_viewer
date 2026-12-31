@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from app.assets import paths
+from app.assets import paths, texture_match
 from app.assets.texture_rows import canonical_rows
 from core.textures.pipeline import load_texture_image_full
 from . import runtime, unreal_textures
@@ -35,7 +35,7 @@ def _game_image(info):
         return image.convert("RGBA")
 
 
-def collect(client, asset, captured, fingerprints, parameters, cancel):
+def collect(client, asset, captured, fingerprints, parameters, cancel, *, reader=None):
     """Return slot annotations by captured index and a list of incomplete reads.
 
     Compare only the proven component's own material parameters. Exact pixels win
@@ -80,13 +80,15 @@ def collect(client, asset, captured, fingerprints, parameters, cancel):
             if isinstance(name, str) and isinstance(package, str):
                 requests.setdefault(package, []).append((index, name))
 
-    reader = unreal_textures.TextureReader(client, cancel)
+    reader = reader or unreal_textures.TextureReader(client, cancel)
+    cached = {package for _, package in reader.cache}
     total, count, unread = 0, 0, 0
     matches, compared = {}, set()
-    for package, uses in requests.items():
+    for package in sorted(requests, key=lambda key: key not in cached):
+        uses = requests[package]
         runtime.check_cancelled(cancel)
         if (count >= MAX_TEXTURES or total >= MAX_BYTES
-                or reader.reads + len(unreal_textures.TIERS) > unreal_textures.MAX_TEXTURE_READS):
+                or package not in cached and reader.reads + len(unreal_textures.TIERS) > unreal_textures.MAX_TEXTURE_READS):
             warnings.append("Texture slot matching reached its read budget.")
             break
         count += 1
@@ -101,7 +103,6 @@ def collect(client, asset, captured, fingerprints, parameters, cancel):
                 break
             image = _game_image(info)
             size, digest, sample = _image_signature(image)
-            game_pixels = None
             for index, name in uses:
                 for row, file in slots.get(index, []):
                     dim, captured_digest, captured_sample = signatures[file]
@@ -112,11 +113,7 @@ def collect(client, asset, captured, fingerprints, parameters, cancel):
                         match = "exact"
                     elif np.max(np.abs(captured_sample.astype(np.int16) - sample.astype(np.int16))) <= unreal_textures.NEAR_LEVELS:
                         # Samples only reject candidates. Confirm every channel of every pixel.
-                        if game_pixels is None:
-                            game_pixels = np.asarray(image, dtype=np.int16)
-                        other = load_texture_image_full(file)
-                        if other and np.max(np.abs(np.asarray(other, dtype=np.int16) - game_pixels)) <= unreal_textures.NEAR_LEVELS:
-                            match = "near"
+                        match = texture_match.match(image, load_texture_image_full(file))
                     if match:
                         matches.setdefault((index, row[0], row[3], row[2]), []).append(dict(name=name, match=match))
             compared.add(package)
@@ -126,7 +123,8 @@ def collect(client, asset, captured, fingerprints, parameters, cancel):
             unread += 1
             continue
         finally:
-            reader.cache.clear()
+            for tier in unreal_textures.TIERS:
+                reader.cache.pop((tier, package), None)
     # An unread candidate could match the same slot. Never publish a partial
     # comparison as a unique binding, including when the read budget is hit.
     incomplete = {index for package, uses in requests.items() if package not in compared for index, _ in uses}

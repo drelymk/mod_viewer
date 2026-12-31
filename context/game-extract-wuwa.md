@@ -108,7 +108,17 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   chain turns `UseMainTexA` on). The viewer blends at that coverage with depth writes on (materials.md).
   Its shader also raises opacity under bright highlights, which the viewer omits.
 - A translucent section's `MainTex` is its authored base color: read from HD then UHD, it fills a
-  missing Diffuse role (game-extract.md; at most 32 textures, 64 MiB). Opaque and masked sections keep their captured roles.
+  missing Diffuse role (game-extract.md; at most 32 textures, 64 MiB).
+- Masked V2 body sections with UseTypeMask, UseEffectMaterial and UseSecond
+  enabled use TypeMask red even without UseTranslucent. Approximate static
+  coverage with the light-map remap. The game also combines effect brightness
+  before discard. Missing TypeMask does not imply diffuse-alpha coverage here.
+- For a masked section with the configured XinHen parent and bound D, preserve
+  existing paint or fill missing Diffuse from D. Record the clip as alpha_cutoff
+  for static coverage. Garment masks take precedence. Never treat red as a color key.
+  Keep D local to this material family. Animated noise is not simulated.
+- Stage the enabled iris SDF from the game when no unique capture matches.
+  Fixed ramps accept sRGB BGRA and normalized RGBA with the same RGB ordering.
 - Rig extraction reads the section's inherited `Normal_Roughness_Metallic` texture as a packed normal.
   Match decoded pixels against that component's captured slots and move `NormalMap` to the unique
   matching row, retaining its hash. If no unique match exists, stage the game texture as an extra.
@@ -126,6 +136,13 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   the resolved game texture even when slot matching cannot identify it. Reuse a
   uniquely matching captured file when possible, preserving its hash. Otherwise
   store a content-addressed surface map and bind it as a texture extra.
+- Auxiliary staging prefers a unique exact capture, then a unique match within
+  eight levels in every RGBA channel at equal size and compatible color space.
+  Reserve the chosen label against later slot assignments. For legacy duplicates
+  accept one digest-verified staged map and one valid capture only after the
+  same pixel and color checks. Never rewrite metadata during preview.
+  Report per-component auxiliary status and staging comparison in the extraction
+  report. Share bounded tier reads between staging and slot discovery.
 - The viewer resolves optional profile-declared surface effects from these labels and the
   matching `Materials.json` section and buffer proofs. It can use previously
   extracted assets without rewriting their files. Auxiliary maps remain separate
@@ -147,3 +164,21 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   transport uses the diffuse role for sRGB sampling and the light-map role for
   linear sampling. Legacy untagged DDS retains the slot's existing convention.
   Texture color-space tags do not establish which channels the shader uses.
+- Hair research: observed linear HairRamp (four rows), HairUVMap (RG and
+  sometimes varying alpha) and grayscale HairNoise. A same-size captured
+  candidate can be opaque where the native texture has varying alpha. Keep
+  full RGBA proof and prefer native staging when capture is lossy. Check
+  inherited bindings and per-layer noise controls independently of the
+  highlight switch. Native scalar names can start with a digit (e.g.
+  `0_Width`), distinct from internal semantic identifiers.
+- Fur research: the cooked master references ParallaxOcclusionMapping_Fur.
+  Its inspected export has no expression graph. FlowmapMap can be BC5 or BC7,
+  HeightMap and Fur_Tex can be separate grayscale textures. An enabled
+  UseFurryParallax can coexist with zero Height and zero parallax bounds.
+  Do not infer displacement, shell count, region IDs or opacity from bound
+  maps alone. The profile opts into approximate UV0 previews using authored
+  controls. Require both fur switches, positive height and a positive maximum
+  before previewing relief. UV choice, masks, ramp blends and displacement
+  scale are preview assumptions pending a matching shader draw. No shells.
+- Normalize uncompressed Unreal BGRA8 top mips to RGBA8 for DDS delivery,
+  preserving alpha and sRGB mode. A staged texture must be decodable.

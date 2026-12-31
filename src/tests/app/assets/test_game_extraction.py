@@ -1274,9 +1274,11 @@ def test_fixed_ramp_exports_only_the_selected_uniform_srgb_band(tmp_path):
             path.write_text(json.dumps(documents[package]))
             return [path]
 
+    fmt = 91
+
     def read(package):
         assert package == ramp
-        return unity_dds.wrap(512, 25, 91, bytes(data))
+        return unity_dds.wrap(512, 25, fmt, bytes(data))
 
     def extract():
         objects, unread, roles = pipeline.component_opacity(
@@ -1288,6 +1290,9 @@ def test_fixed_ramp_exports_only_the_selected_uniform_srgb_band(tmp_path):
         return opacity.read(str(tmp_path), "")["Object01", 0, 3].shading_ramp
 
     assert extract() == dict(rgb="030201" * 512, strength=0.5)
+    fmt = 29
+    assert extract() == dict(rgb="010203" * 512, strength=0.5)
+    fmt = 91
     data[512 * 5 * 4] = 0
     assert extract() is None
     data[512 * 5 * 4] = 1
@@ -1344,6 +1349,42 @@ def test_translucent_sections_take_their_diffuse_from_the_game_material(tmp_path
     assert len(objects["ObjectA"]) == 4 and not any("diffuse" in row for row in objects["ObjectA"])
     assert reads == [shared, broken]
     assert [(item["index_offset"], item["texture"], "quality tier" in item["reason"]) for item in unread] == [(3, broken, True)]
+
+
+@pytest.mark.parametrize(("blend", "parent_matches", "disabled", "bound", "expected"), [
+    ("BLEND_Masked", True, None, True, True),
+    ("BLEND_Opaque", True, None, True, False),
+    ("BLEND_Masked", False, None, True, False),
+    ("BLEND_Masked", True, "effect_mask_second", True, False),
+    ("BLEND_Masked", True, None, False, False),
+])
+def test_body_effect_mask_requires_proven_binding_without_alpha_fallback(
+        tmp_path, blend, parent_matches, disabled, bound, expected):
+    layout = wuwa_layout.LAYOUT
+    names = wuwa_layout._NAMES
+    mesh, material, texture = (CHARACTER + "/Model/" + name for name in ("Mesh01", "Material01", "Map01"))
+    parent = CHARACTER + "/Model/" + (names["effect_mask_parent"] if parent_matches else "Other")
+    switches = {names[key]: key != disabled for key in ("effect_mask_enabled", "effect_mask_material", "effect_mask_second")}
+    documents = {material: _material_rows(blend, parent=parent, mask=texture if bound else None),
+                 parent: _material_rows(None, switches=_switches(**switches))}
+
+    class Client:
+        work = tmp_path
+
+        def export(self, kind, package, destination):
+            path = tmp_path / "rows.json"
+            path.write_text(json.dumps(documents[package]))
+            return [path]
+
+    objects, unread, roles = pipeline.component_opacity(
+        Client(), [dict(object="Object01", first_index=0, index_count=3)], {0: (mesh, 0)},
+        {mesh: _mesh_rows([material], [dict(BaseIndex=0, MaterialIndex=0)])}, layout.opacity_scalar, threading.Event(),
+        read_texture=lambda _: b"dds", switch=layout.translucent_switch, mask_parameter=layout.translucent_mask_parameter,
+        effect_mask=layout.effect_mask)
+    row = objects["Object01"][0]
+    assert not unread and "diffuse_alpha_mask" not in row
+    assert row.get("light_map_mask", False) is expected
+    assert ("light_map" in roles.get(0, {})) is expected
 
 
 def test_a_masked_section_with_the_translucent_switch_records_its_see_through_mask(tmp_path):

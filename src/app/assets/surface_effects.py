@@ -8,7 +8,7 @@ import re
 from core.textures.dds import inspect_dds_header
 from core.games.surface_effects import surface_parameters
 
-from . import paths, textures as asset_textures, verified_files
+from . import paths, texture_match, textures as asset_textures, verified_files
 from .material_evidence import material_id
 from .texture_rows import canonical_rows
 
@@ -21,20 +21,23 @@ def map_filename(data):
     return "Surface-" + hashlib.sha256(data).hexdigest() + ".dds"
 
 
-def auxiliary_role(path, slot):
+def auxiliary_role(path, legacy_srgb=False):
     """Preserve a DDS's explicit color space in the texture transport key."""
-    try:
-        with open(path, "rb") as stream:
-            header = stream.read(148)
-        info = inspect_dds_header(header)
-    except OSError:
-        info = None
+    if isinstance(path, bytes):
+        header = path[:148]
+    else:
+        try:
+            with open(path, "rb") as stream:
+                header = stream.read(148)
+        except OSError:
+            header = b""
+    info = inspect_dds_header(header)
     if info and info.format.endswith("_srgb"):
         return "diffuse"
     if info and header[84:88] == b"DX10":
         return "light_map"
-    # Legacy DDS has no color-space tag. Retain the existing matcap convention.
-    return "diffuse" if slot == "matcap" else "light_map"
+    # Legacy DDS has no color-space tag. Use the profile fallback.
+    return "diffuse" if legacy_srgb else "light_map"
 
 
 def sections(document, game):
@@ -102,13 +105,22 @@ def resolve(section, geometry, vertices, indices, rows, spec):
     params, switches = parameters("textures"), parameters("switches")
     scalars, vectors = parameters("floats"), parameters("vectors")
 
-    def file(label):
+    conflicts = {}
+
+    def file(slot, label):
         if not label:
             return None
         if not isinstance(params.get(label), dict) or not params[label].get("package"):
             return None
         matches = {r[3] for r in rows if len(r) > 4 and r[4] in (label, labels.get(label, label))
                    and isinstance(r[3], str)}
+        if len(matches) == 2:
+            staged = [name for name in matches if _STAGED_MAP.fullmatch(name)]
+            if len(staged) == 1:
+                other = next(iter(matches - set(staged)))
+                if other and any(r[0].startswith("TextureSlot") and r[3] == other for r in rows):
+                    conflicts[slot] = other
+                    return staged[0]
         return next(iter(matches)) if len(matches) == 1 else None
 
     # Each auxiliary effect also requires the section's authored paint.
@@ -120,27 +132,54 @@ def resolve(section, geometry, vertices, indices, rows, spec):
     face = parent in (portrait.get("face"), *effects["face_parents"]) and bool(parent)
     matcap, eye_config = effects.get("matcap"), effects.get("eye")
     maps = {}
-    if matcap and switches.get(matcap["switch"]) is True and (path := file(matcap["texture"])):
+    if matcap and switches.get(matcap["switch"]) is True and (path := file("matcap", matcap["texture"])):
         maps["matcap"] = path
-    if eye and eye_config and switches.get(portrait.get("glintSwitch")) is True and (path := file(portrait.get("glint"))):
+    if eye and eye_config and switches.get(portrait.get("glintSwitch")) is True and (path := file("glint", portrait.get("glint"))):
         maps["glint"] = path
     if ((eye and switches.get(portrait.get("eyeSwitch")) is True
          or face and switches.get(portrait.get("faceSwitch")) is True)
-            and (path := file(portrait.get("shadow")))):
+            and (path := file("face_sdf", portrait.get("shadow")))):
         maps["face_sdf"] = path
-    if eye and eye_config and "glint" in maps and (path := file(eye_config["mask"])):
+    if eye and eye_config and "glint" in maps and (path := file("eye_mask", eye_config["mask"])):
         maps["eye_mask"] = path
-    if not maps:
-        return None
+
     def bounded(value, default, minimum, maximum):
         return float(value) if type(value) in (int, float) and math.isfinite(value) and minimum <= value <= maximum else default
 
-    result = dict(maps=maps, eye=eye, portrait=portrait)
+    previews = {}
+    for kind, config in effects.get("previews", {}).items():
+        controls = {key: bounded(scalars.get(key), None, *bounds) for key, bounds in config["controls"].items()}
+        if None in controls.values():
+            continue
+        if kind == "hair":
+            slots = ["hair_ramp", "hair_uv"]
+            if controls["hair_noise"]:
+                slots.append("hair_noise")
+        else:
+            if (not controls["relief_height"] or not controls["relief_max"]
+                    or controls["relief_min"] > controls["relief_max"]):
+                continue
+            slots = ["height_map", "flow_map"]
+            if config["mask"]:
+                slots.append("coverage")
+        required = {}
+        for slot in slots:
+            binding = effects["auxiliary_textures"].get(slot)
+            if binding and switches.get(binding.get("switch")) is True and (path := file(slot, binding["parameter"])):
+                required[slot] = path
+        if len(required) == len(slots):
+            maps.update(required)
+            previews[kind] = dict(config, slots=slots, controls=controls)
+    if not maps:
+        return None
+    limits = effects.get("limits", {})
+    legacy = tuple(key for key, item in effects.get("auxiliary_textures", {}).items() if item.get("legacy_srgb"))
+    result = dict(maps=maps, previews=previews, eye=eye, portrait=portrait, conflicts=conflicts, legacy_srgb=legacy)
     if matcap:
         result["matcapStrength"] = bounded(scalars.get("matcap_strength"), matcap["strength_default"],
                                            0, matcap["strength_max"])
-        metal = bounded(scalars.get("matcap_metal_strength"), None, 0, 16)
-        if metal is not None:
+        metal = bounded(scalars.get("matcap_metal_strength"), None, 0, limits.get("matcap_metal_strength", 0))
+        if metal is not None and "matcap_metal_strength" in limits:
             result["matcapMetalStrength"] = metal
     if eye_config:
         result.update(glintPower=bounded(scalars.get("eye_height_max"), eye_config["power_default"], 0,
@@ -149,15 +188,16 @@ def resolve(section, geometry, vertices, indices, rows, spec):
                                         eye_config["width_min"], eye_config["width_max"]) for axis in ("x", "y")],
                       glintChannel=eye_config["glint_channel"], eyeMaskChannel=eye_config["mask_channel"],
                       eyeMaskCutoutChannel=eye_config["cutout_channel"])
-        scale = bounded(scalars.get("eye_scale"), None, 0, 16)
-        if scale is not None:
+        scale = bounded(scalars.get("eye_scale"), None, 0, limits.get("eye_scale", 0))
+        if scale is not None and "eye_scale" in limits:
             result["eyeScale"] = scale
-        position = [bounded(scalars.get("eye_position_" + axis), None, -16, 16) for axis in ("x", "y")]
-        if all(value is not None for value in position):
+        extent = limits.get("eye_position", 0)
+        position = [bounded(scalars.get("eye_position_" + axis), None, -extent, extent) for axis in ("x", "y")]
+        if "eye_position" in limits and all(value is not None for value in position):
             result["eyePosition"] = position
         color = vectors.get("eye_color")
-        if isinstance(color, dict):
-            rgb = [bounded(color.get(channel), None, 0, 16) for channel in "RGB"]
+        if "eye_color" in limits and isinstance(color, dict):
+            rgb = [bounded(color.get(channel), None, 0, limits.get("eye_color", 0)) for channel in "RGB"]
             if all(value is not None for value in rgb):
                 result["eyeColor"] = rgb
     return result
@@ -183,11 +223,26 @@ def register(part, entry, root, textures, texture_source, make_texture):
                 continue
         path = asset_textures.metadata_texture_file(path, authored=bool(staged), ordinal=part.component_ordinal,
                                                    directory=directory, asset_dir=asset_dir)
-        role = auxiliary_role(path, slot) if path else "light_map"
+        legacy = slot in data.get("legacy_srgb", ())
+        role = auxiliary_role(path, legacy) if path else "light_map"
+        if path and (other := data.get("conflicts", {}).get(slot)):
+            relative = os.path.normpath(os.path.join(os.path.dirname(part.metadata_path), other))
+            captured = asset_textures.metadata_texture_file(
+                paths.safe_asset_path(root, relative), authored=False, ordinal=part.component_ordinal,
+                directory=directory, asset_dir=asset_dir)
+            if not captured or auxiliary_role(captured, legacy) != role or not texture_match.equivalent(path, captured):
+                continue
         item = make_texture(root, path, role, texture_source=texture_source) if path else None
         if item:
             pending[item.key] = item.uri
             maps[slot] = item.key
+    previews = {}
+    for kind, config in data.get("previews", {}).items():
+        if all(slot in maps for slot in config["slots"]):
+            previews[kind] = config
+        else:
+            for slot in config["slots"]:
+                maps.pop(slot, None)
     if not maps:
         return
     proof = entry.get("material_features") or {}
@@ -213,5 +268,7 @@ def register(part, entry, root, textures, texture_source, make_texture):
         if "matcapMetalStrength" in data:
             proof["surface"]["matcapMetalStrength"] = data["matcapMetalStrength"]
     proof.setdefault("features", [])
-    textures.update(pending)
+    if previews:
+        proof.setdefault("surface", {}).update(previews)
+    textures.update({key: pending[key] for key in maps.values()})
     entry["material_features"] = proof

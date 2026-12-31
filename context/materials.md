@@ -117,9 +117,16 @@
   them to direct specular lighting. The eye
   mask uses its red and alpha channels for a secondary highlight, with the
   authored highlight widths. Keep missing or changed bindings inactive.
-  The matcap response is a bounded preview approximation. Region ramps, hair
-  effects and unknown packed channels remain inactive until their shader paths
-  are proven.
+  The matcap response is a bounded preview approximation. Region ramps and
+  unknown packed channels remain inactive.
+- Profile opt-in surface previews approximate hair and directional relief in
+  full material mode. Require proven section, paint, enabled switches, valid
+  controls and every requested map. If any binding is unavailable, bypass
+  that preview as a unit. Mix ramp layers on the key light only. Derive a UV
+  frame from deformed positions for relief and keep the paint and packed
+  lookups together. Bound the search to eight steps and the per-axis offset
+  to 0.025. Coverage limits displacement and never establishes transparency.
+  Share materials only with matching settings and texture keys.
 - Content-addressed surface extras must pass their filename digest and size
   checks before registration. Captured maps retain the normal component path checks.
 

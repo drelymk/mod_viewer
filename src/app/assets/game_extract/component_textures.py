@@ -17,10 +17,11 @@ import posixpath
 import struct
 from pathlib import Path
 
-from app.assets import paths
+from app.assets import paths, texture_match
 from app.assets.metadata import authored_roles, texture_role
-from app.assets.surface_effects import map_filename
+from app.assets.surface_effects import auxiliary_role, map_filename
 from app.assets.texture_rows import canonical_rows, next_extra_label, row_role, row_slot, set_role
+from core.textures.dds import inspect_dds_header
 from core.textures.pipeline import load_texture_image_full
 
 
@@ -54,6 +55,37 @@ def _matching_row(rows, asset, folder, wanted):
     if len(matches) != 1:
         return None
     return next((row for row in matches[0] if row_slot(row) is not None), matches[0][0])
+
+
+def _surface_row(rows, asset, folder, name, data, legacy_srgb):
+    wanted = load_texture_image_full(data, source_name=name)
+    if wanted is None:
+        return None, "unsupported"
+    candidates = {}
+    for row in rows:
+        path = _row_file(asset, folder, row)
+        if path and row[0].startswith("TextureSlot"):
+            candidates.setdefault(path, row)
+    matches = {"exact": [], "near": []}
+    role = auxiliary_role(data, legacy_srgb)
+    for path, row in candidates.items():
+        try:
+            with open(path, "rb") as stream:
+                header = stream.read(148)
+        except OSError:
+            continue
+        info = inspect_dds_header(header)
+        if info and (info.width, info.height) != wanted.size:
+            continue
+        if auxiliary_role(header, legacy_srgb) != role:
+            continue
+        quality = texture_match.match(wanted, load_texture_image_full(path))
+        if quality:
+            matches[quality].append(row)
+    for quality, found in matches.items():
+        if found:
+            return (found[0], quality) if len(found) == 1 else (None, "ambiguous")
+    return None, "unmatched"
 
 
 def with_role(asset, captured, role):
@@ -153,7 +185,8 @@ def _stage_portrait(asset, folder, rows, item, put, written):
     return dict(descriptor, paint=Path(path).name, maps=files)
 
 
-def stage(asset, captured, fingerprints, roles, output, *, slot_labels=None, label_names=None):
+def stage(asset, captured, fingerprints, roles, output, *, slot_labels=None, label_names=None, diagnostics=None,
+          legacy_srgb=()):
     """Stage the files and ``Metadata.json`` rewrites that give components the game *roles*; returns their paths.
 
     *roles* is ``{captured index: {role: (file name, DDS bytes)}}`` with ``light_map``, ``diffuse`` or ``normal_map`` roles.
@@ -170,11 +203,15 @@ def stage(asset, captured, fingerprints, roles, output, *, slot_labels=None, lab
         written.append(relative)
         return target
 
+    reports = {}
+    for record in diagnostics or ():
+        if record["status"] == "unmatched":
+            reports.setdefault(record["component"], []).append(record)
     by_object = {}
     slot_labels = slot_labels or {}
     for index in sorted(set(roles) | set(slot_labels)):
         by_object.setdefault(captured[index]["object"], []).append(
-            (captured[index]["component_ordinal"], roles.get(index, {}), slot_labels.get(index)))
+            (captured[index]["component_ordinal"], index, roles.get(index, {}), slot_labels.get(index)))
     for folder, items in by_object.items():
         relative = posixpath.normpath(posixpath.join(folder, "Metadata.json"))
         file = asset / relative
@@ -183,7 +220,7 @@ def stage(asset, captured, fingerprints, roles, output, *, slot_labels=None, lab
             raise ValueError("The Asset changed during extraction. Reload it and retry.")
         document = json.loads(data.decode("utf-8-sig"))
         changed = False
-        for ordinal, textures, labels in items:
+        for ordinal, index, textures, labels in items:
             component = document["components"][ordinal]
             ranges = component.get("texture_hashes")
             ranges = ranges if isinstance(ranges, list) and ranges else [[]]
@@ -223,20 +260,25 @@ def stage(asset, captured, fingerprints, roles, output, *, slot_labels=None, lab
                         component["portrait"] = portrait
                     changed = True
             protected = set()
+            reserved = set()
+            outcomes = {}
             for parameter, (name, data) in (textures.get("surface") or {}).items():
                 label = (label_names or {}).get(parameter, parameter)
-                wanted = _pixels(data, name)
-                free = [row for row in rows if len(row) <= 4 or row[4:] == [label]]
-                target = _matching_row(free, asset, folder, wanted) if wanted is not None else None
+                reserved.add(label)
+                free = [row for row in rows if len(row) <= 4 or row[4:] in ([label], [parameter])]
+                target, quality = _surface_row(free, asset, folder, name, data, parameter in legacy_srgb)
+                outcomes[parameter] = dict(status="matched" if target else "staged", comparison=quality)
                 if target is None:
                     name = map_filename(data)
                     relative_map = posixpath.normpath(posixpath.join(folder, name))
                     if relative_map not in written:
                         put(relative_map, data)
-                    target = [next_extra_label(rows), ".dds", "", name]
-                    rows.append(target)
+                    target = next((r for r in free if r[3] == name), None)
+                    if target is None:
+                        target = [next_extra_label(rows), ".dds", "", name]
+                        rows.append(target)
                 for row in rows:
-                    if row is not target and row[4:] == [label]:
+                    if row is not target and row[4:] in ([label], [parameter]):
                         del row[4:]
                 target[4:] = [label]
                 protected.add(id(target))
@@ -247,7 +289,7 @@ def stage(asset, captured, fingerprints, roles, output, *, slot_labels=None, lab
                     continue
                 name = next(iter(names))
                 # A pixel match cannot displace or duplicate a staged game binding.
-                if texture_role(name) in textures:
+                if name in reserved or texture_role(name) in textures:
                     continue
                 for row in rows:
                     if id(row) in protected:
@@ -260,6 +302,15 @@ def stage(asset, captured, fingerprints, roles, output, *, slot_labels=None, lab
                         continue
                     row[4:] = [name]
                     tagged = True
+            for record in reports.get(index, ()):
+                parameter = record["parameter"]
+                if parameter in outcomes:
+                    record.update(outcomes[parameter])
+                else:
+                    label = (label_names or {}).get(parameter, parameter)
+                    files = {r[3] for r in rows if r[4:] == [label] and isinstance(r[3], str)}
+                    if files:
+                        record["status"] = "matched" if len(files) == 1 else "ambiguous"
             if labels is not None and "game_texture_labels" in component:
                 component.pop("game_texture_labels")
                 changed = True

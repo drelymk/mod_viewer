@@ -17,7 +17,13 @@ function triangleRange(mesh) {
   const index = geometry.index;
   const start = Math.max(0, geometry.drawRange.start);
   const end = Math.min(index ? index.count : uv?.count || 0, start + geometry.drawRange.count);
-  return { uv, index, start, end, membership: mesh.userData.loosePartTriangles };
+  return {
+    uv,
+    index,
+    start,
+    end,
+    membership: mesh.userData.loosePartTriangles,
+  };
 }
 
 function visitTriangle(range, offset, visit) {
@@ -82,7 +88,14 @@ function buildDisplay(mesh) {
     bounds.maxV = Math.max(bounds.maxV, vA, vB, vC);
   });
   if (commands) path.addPath(new Path2D(commands));
-  return { ...range, path, offsets, bounds, uvVersion: range.uv.version, indexVersion: range.index?.version };
+  return {
+    ...range,
+    path,
+    offsets,
+    bounds,
+    uvVersion: range.uv.version,
+    indexVersion: range.index?.version,
+  };
 }
 
 export function createUVView(mesh, { expanded = false, onExpanded = () => {}, getFaceSelection }) {
@@ -151,6 +164,7 @@ export function createUVView(mesh, { expanded = false, onExpanded = () => {}, ge
     if (zoomStatus) {
       zoomStatus.textContent = [status.textContent, warning.textContent].filter(Boolean).join(' ');
       zoomStatus.hidden = !zoomStatus.textContent;
+      layout();
     }
   }
 
@@ -225,9 +239,36 @@ export function createUVView(mesh, { expanded = false, onExpanded = () => {}, ge
 
   function layout() {
     if (disposed || !section.open || !display || (!section.isConnected && !overlay?.isConnected)) return false;
-    const host = overlayBody || inline;
-    const availableWidth = host.clientWidth || 280;
-    const availableHeight = overlayBody ? host.clientHeight : Infinity;
+    let availableWidth = inline.clientWidth || 280;
+    let availableHeight = Infinity;
+    if (overlay) {
+      // Measure the panel's limits independently of its current image size.
+      const style = getComputedStyle(overlay);
+      const horizontalChrome =
+        parseFloat(style.paddingLeft) +
+        parseFloat(style.paddingRight) +
+        parseFloat(style.borderLeftWidth) +
+        parseFloat(style.borderRightWidth);
+      const verticalChrome =
+        parseFloat(style.paddingTop) +
+        parseFloat(style.paddingBottom) +
+        parseFloat(style.borderTopWidth) +
+        parseFloat(style.borderBottomWidth);
+      const controls = [...overlay.children].filter((child) => child !== overlayBody && !child.hidden);
+      const viewport = overlay.parentElement;
+      availableWidth = Math.max(
+        17,
+        viewport.clientWidth - parseFloat(style.left) - parseFloat(style.right) - horizontalChrome,
+      );
+      availableHeight = Math.max(
+        17,
+        viewport.clientHeight -
+          parseFloat(style.top) -
+          parseFloat(style.bottom) -
+          verticalChrome -
+          controls.reduce((height, child) => height + child.offsetHeight + parseFloat(style.rowGap), 0),
+      );
+    }
     const textureImage = image || getReadyTextureForPreview(source.userData.texKey)?.image;
     const aspect = textureImage
       ? (textureImage.naturalWidth || textureImage.width) / (textureImage.naturalHeight || textureImage.height)
@@ -247,7 +288,13 @@ export function createUVView(mesh, { expanded = false, onExpanded = () => {}, ge
     stage.style.width = `${outputWidth / dpr}px`;
     stage.style.height = `${outputHeight / dpr}px`;
     if (transform?.display === display && transform.width === width && transform.height === height) return false;
-    transform = { display, x: 8 * dpr - minU * width, y: 8 * dpr + (maxV - 1) * height, width, height };
+    transform = {
+      display,
+      x: 8 * dpr - minU * width,
+      y: 8 * dpr + (maxV - 1) * height,
+      width,
+      height,
+    };
     layers.forEach((canvas) => {
       canvas.width = outputWidth;
       canvas.height = outputHeight;
@@ -350,7 +397,8 @@ export function createUVView(mesh, { expanded = false, onExpanded = () => {}, ge
 
   function closeOverlay() {
     if (!overlay) return;
-    observer.unobserve(overlayBody);
+    observer.disconnect();
+    if (!disposed) observer.observe(inline);
     inline.append(stage);
     inline.hidden = false;
     overlay.remove();
@@ -385,9 +433,13 @@ export function createUVView(mesh, { expanded = false, onExpanded = () => {}, ge
     overlay.append(close, zoomStatus, overlayBody);
     document.getElementById('canvas-container').append(overlay);
     inline.hidden = true;
-    // The overlay fills the viewport, so the ResizeObserver also covers window resizes.
+    // Watch the available space as the window or dock widths change.
     observer.observe(overlayBody);
-    layout();
+    observer.observe(document.getElementById('canvas-container'));
+    for (const id of ['left-dock', 'right-dock']) {
+      const dock = document.getElementById(id);
+      if (dock) observer.observe(dock);
+    }
     syncLabels();
     void sync();
     close.focus();

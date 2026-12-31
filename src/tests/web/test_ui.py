@@ -2494,9 +2494,12 @@ def test_uv_inspector_tracks_textures_faces_and_parts_without_edit_gate(viewer):
     assert page.evaluate('''() => {
       const bounds = document.querySelector('.uv-viewport').getBoundingClientRect();
       const viewport = document.getElementById('canvas-container').getBoundingClientRect();
-      // The overlay fills the whole viewport; auto-hiding docks float over it.
-      return bounds.left === viewport.left && bounds.right === viewport.right
-        && bounds.top === viewport.top && bounds.bottom === viewport.bottom;
+      const rightDock = document.querySelector('#right-dock.ui-visible')?.getBoundingClientRect();
+      const image = document.querySelector('.uv-viewport .inspector-uv-stage').getBoundingClientRect();
+      return bounds.left >= viewport.left && bounds.right <= viewport.right
+        && bounds.top >= viewport.top && bounds.bottom <= viewport.bottom
+        && (!rightDock || bounds.right <= rightDock.left)
+        && bounds.width - image.width <= 28 && bounds.height - image.height <= 80;
     }''')
     assert page.evaluate(highlighted)
     page.keyboard.press('Escape')
@@ -2536,7 +2539,7 @@ def test_uv_inspector_tracks_textures_faces_and_parts_without_edit_gate(viewer):
     uv.locator('.inspector-uv-expand').click()
     assert overlay.is_visible()
     assert page.evaluate("window.uvCanvas === document.querySelector('.inspector-uv-outlines')")
-    page.locator('.uv-viewport-close').dispatch_event('click')  # the pinned-open right dock covers it
+    page.locator('.uv-viewport-close').click()
     assert overlay.count() == 0
     page.locator('[data-mesh-edit-action="separateSelection"]').click()
     page.mouse.click(*point)
@@ -2571,7 +2574,7 @@ def test_uv_inspector_tracks_textures_faces_and_parts_without_edit_gate(viewer):
     assert overlay.is_visible()
     rows.nth(3).click()
     assert overlay.is_visible()
-    page.locator('.uv-viewport-close').dispatch_event('click')  # the pinned-open right dock covers it
+    page.locator('.uv-viewport-close').click()
     assert overlay.count() == 0
     old = page.locator('.inspector-uv-outlines').element_handle()
     uv.locator('summary').click()

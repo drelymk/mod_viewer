@@ -29,7 +29,7 @@ import {
 } from './color-adjustment.js';
 import { lighting, studioRoughness } from './character-lighting.js';
 import { bindPortrait, portraitOutput, portraitShade, updatePortrait } from './portrait.js';
-import { bindSurface, surfaceSpecular } from './surface-effects.js';
+import { bindSurface, hairResponse, surfaceSpecular } from './surface-effects.js';
 import { bindIris, irisLighting } from './iris.js';
 import { headLightDirection, prepareFaceCoordinates } from './face-frame.js';
 import { SOLID_ALPHA, blendPlan, normalizeBlend } from './blend-state.js';
@@ -106,6 +106,12 @@ const PACKED_PLACEHOLDER = createPlaceholder('packed', [0, 0, 0, 255], NoColorSp
 
 const PLACEHOLDERS = Object.freeze({
   glint: createPlaceholder('glint', [0, 0, 0, 255], NoColorSpace),
+  hair_uv: PACKED_PLACEHOLDER,
+  hair_ramp: PACKED_PLACEHOLDER,
+  hair_noise: PACKED_PLACEHOLDER,
+  flow_map: PACKED_PLACEHOLDER,
+  height_map: PACKED_PLACEHOLDER,
+  coverage: PACKED_PLACEHOLDER,
   eye_mask: createPlaceholder('eye-mask', [0, 0, 0, 0], NoColorSpace),
   specular: PACKED_PLACEHOLDER,
   transition: PACKED_PLACEHOLDER,
@@ -871,7 +877,8 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
       };
       direct = direct.mul(lighting.studioShading.mul(0.2).add(1));
     }
-    const diffuse = direct.mul(BRDF_Lambert({ diffuseColor: diffuseContribution }));
+    let diffuse = direct.mul(BRDF_Lambert({ diffuseColor: diffuseContribution }));
+    if (isKey && state.surface?.hair) diffuse = hairResponse(state, diffuse, lightDirection, lightColor);
     reflectedLight.directDiffuse.assign(diffuseBefore.add(diffuse));
 
     if (packed) {
