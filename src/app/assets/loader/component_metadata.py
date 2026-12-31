@@ -197,6 +197,18 @@ def _decode_uvs(data, count, stride, element, *, vertices=None):
     return canonicalize_uvs(result)
 
 
+def _vertex_colors(data, stride, element, vertices):
+    if not element or _format(element.format) != "R8G8B8A8_UNORM" or not 0 <= element.offset <= stride - 4:
+        return None
+    result = bytearray()
+    for vertex in vertices:
+        start = vertex * stride + element.offset
+        if vertex < 0 or start + 4 > len(data):
+            return None
+        result.extend(data[start:start + 4])
+    return bytes(result)
+
+
 def _decode_indices(data, index_format):
     fmt = _format(index_format)
     if fmt == "R16_UINT":
@@ -404,6 +416,11 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                                                ranges[0] if isinstance(ranges, list) and ranges else [], spec, unreal)
                        if section in surface_sections else None)
             extra_uvs = {}
+            colors = None
+            if surface and "vertex_gradient" in surface.get("previews", {}):
+                colors = _vertex_colors(vertex_data, stride, layout.semantic("COLOR", 0), used_vertices)
+                if not colors:
+                    surface["previews"].pop("vertex_gradient")
             for kind, settings in list((surface or {}).get("previews", {}).items()):
                 channel = settings["uv"]
                 if not channel or channel in extra_uvs:
@@ -441,7 +458,8 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                 uvs=uv, normals=normal, textures=textures, texture_candidates=candidates,
                 metadata_path=metadata_relative, metadata_entry=ordinal,
                 skinning=capture_skinning(root, files["vb"], layout, used_vertices),
-                portrait=component.get("portrait"), surface_effects=surface, extra_uvs=extra_uvs, body_skin=skin, unreal=unreal,
+                portrait=component.get("portrait"), surface_effects=surface, extra_uvs=extra_uvs,
+                vertex_colors=colors, body_skin=skin, unreal=unreal,
                 **authored_row.part_fields()))
     if not parts:
         raise AssetLoadError("Component-metadata Asset contains no renderable components.")

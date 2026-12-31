@@ -18,7 +18,7 @@
   sharing), existing metalness and Glossy. Reuse the key shadow for indirect
   contact and keep verified AO indirect. Preserve authored highlight gates,
   emission, diagnostic views and the environment.
-  Only emission bloom needs a viewport postprocessing pass.
+  See [appearance](appearance.md) for optional material and depth models.
   Character fill follows the camera in view space and enters indirect irradiance
   before texture-based contact shading. Wrap direct diffuse and soften cast shadows on characters only.
   Keep floor projection independent and compress direct highlights after authored

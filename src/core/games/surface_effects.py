@@ -15,7 +15,7 @@ def parse_surface_effects(asset, source):
     if asset.get("layout") != "component_metadata":
         _fail(source, path, "requires the component_metadata layout")
     config = _object(value, source, path, ("matcap", "eye", "face_parents", "scalars", "vectors",
-                                            "auxiliary_textures", "limits", "previews", "masked_band"))
+                                            "auxiliary_textures", "limits", "previews", "masked_band", "appearance"))
     result = {}
 
     def name(value, field):
@@ -171,6 +171,10 @@ def parse_surface_effects(asset, source):
         for key in preview["controls"]:
             if key not in result["scalars"]:
                 _fail(source, f"{path}.previews.{kind}", f"missing scalar mapping {key}")
+    if "appearance" in config:
+        from .appearance import parse_appearance
+
+        result["appearance"] = parse_appearance(config["appearance"], source, result)
     return MappingProxyType(result)
 
 
@@ -185,6 +189,10 @@ def surface_parameters(spec):
         textures[binding["parameter"]] = binding["parameter"]
         if "switch" in binding:
             switches[binding["switch"]] = binding["switch"]
+    for item in effects.get("appearance", {}).values():
+        for key in ("switch", "alpha_switch", "rotation_switch", "mask_switch", "fabric_switch", "region_switch"):
+            if key in item:
+                switches[item[key]] = item[key]
     if matcap := effects.get("matcap"):
         scalars["matcap_strength"] = matcap["strength"]
         textures[matcap["texture"]] = matcap["texture"]

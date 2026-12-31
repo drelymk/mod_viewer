@@ -60,6 +60,7 @@ class AssetMeshPart:
     portrait: dict | None = None
     surface_effects: dict | None = None
     extra_uvs: dict | None = None
+    vertex_colors: bytes | None = None
     body_skin: bool = False
     unreal: dict | None = None
     alpha_cutoff: float | None = None
@@ -237,8 +238,13 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
             portrait.register(spec, part, entry, root, textures, texture_source, make_texture)
         if part.surface_effects:
             surface_effects.register(part, entry, root, textures, texture_source, make_texture)
+            published = (entry.get("material_features") or {}).get("surface", {})
+            if part.vertex_colors and "vertex_gradient" in published:
+                entry["vertex_colors"] = geometry.add(part.vertex_colors)
             if part.extra_uvs:
-                entry["extra_uvs"] = {str(i): geometry.add(data) for i, data in part.extra_uvs.items()}
+                needed = {config.get("uv") for config in published.values() if isinstance(config, dict)}
+                if needed.intersection(part.extra_uvs):
+                    entry["extra_uvs"] = {str(i): geometry.add(data) for i, data in part.extra_uvs.items() if i in needed}
         if resolver:
             resolver.asset(root, part, entry, geometry, textures, texture_source)
             if entry["material_kind_reliable"]:

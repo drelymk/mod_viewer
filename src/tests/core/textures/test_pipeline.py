@@ -152,6 +152,21 @@ def test_legacy_byte_dds_uses_native_decode_with_identical_pixels(
     assert path.read_bytes() == data
 
 
+def test_packed_preview_resizes_color_independently_of_alpha():
+    from PIL import Image
+
+    # Opaque paint can store an unrelated material mask in alpha.
+    pixels = bytes(value for y in range(4) for x in range(16)
+                   for value in (180 + x, 120, 60, 0 if x < 8 else 60 + y))
+    data = uncompressed_dds(pixels, width=16, height=4, alpha=True)
+    preview = textures.load_texture_image(data, max_size=8, preserve_alpha=True)
+    source = Image.frombytes("RGBA", (16, 4), pixels)
+    assert preview.size == (8, 2)
+    for channel in "RGBA":
+        expected = source.getchannel(channel).resize(preview.size, Image.Resampling.LANCZOS)
+        assert preview.getchannel(channel).tobytes() == expected.tobytes()
+
+
 def test_nonstandard_dds_masks_retain_pillow_decoder(tmp_path):
     from PIL import Image
 

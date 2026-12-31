@@ -45,11 +45,25 @@ function createOutlineMaterial(color, width = outlineWidthView) {
   return material;
 }
 
-const outlineMaterial = createOutlineMaterial(0x111318);
+function authoredOutline({ object }) {
+  const state = object.parent?.material?.userData?.gameMaterial;
+  return state?.appearanceEnabled?.value && state.bindings.diffuse.enabledNode.value
+    ? state.surface.material_outline
+    : null;
+}
+
+const widthMultiplier = uniform(1).onObjectUpdate((frame) => authoredOutline(frame)?.width ?? 1);
+const outlineMaterial = createOutlineMaterial(0x111318, outlineWidthView.mul(widthMultiplier));
 const keyView = uniform(new THREE.Vector3());
 const keyTint = uniform(new THREE.Color(0));
 const litEdge = smoothstep(-0.25, 0.85, normalViewGeometry.dot(keyView));
-const ink = vec3(...outlineMaterial.color.toArray());
+const authoredInk = new THREE.Color();
+const ink = uniform(new THREE.Color()).onObjectUpdate((frame, node) => {
+  const config = authoredOutline(frame);
+  const value = node.value.copy(outlineMaterial.color);
+  if (config) value.lerp(authoredInk.fromArray(config.tint), config.intensity);
+  return value;
+});
 outlineMaterial.colorNode = mix(ink, ink.mul(0.5).add(keyTint.mul(litEdge)), lighting.studioShading);
 
 export function updateOutlineLight(light, camera) {

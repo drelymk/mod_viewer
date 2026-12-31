@@ -8,7 +8,7 @@ import re
 from core.textures.dds import inspect_dds_header
 from core.games.surface_effects import surface_parameters
 
-from . import paths, texture_match, textures as asset_textures, verified_files
+from . import appearance, paths, texture_match, textures as asset_textures, verified_files
 from .material_evidence import material_id
 from .texture_rows import canonical_rows
 
@@ -179,7 +179,9 @@ def resolve(section, geometry, vertices, indices, rows, spec, unreal=None):
         if len(required) == len(slots):
             maps.update(required)
             previews[kind] = dict(config, slots=slots, controls=controls)
-    if not maps:
+    if native.get("complete_chain") is not False:
+        appearance.resolve(effects, parent, face, switches, scalars, vectors, maps, previews, file)
+    if not maps and not previews:
         return None
     limits = effects.get("limits", {})
     legacy = tuple(key for key, item in effects.get("auxiliary_textures", {}).items() if item.get("legacy_srgb"))
@@ -244,6 +246,8 @@ def register(part, entry, root, textures, texture_source, make_texture):
                                                    directory=directory, asset_dir=asset_dir)
         legacy = slot in data.get("legacy_srgb", ())
         role = auxiliary_role(path, legacy) if path else "light_map"
+        if slot in ("decal", "body_mask", "type_mask") and role != "light_map":
+            continue
         if path and (other := data.get("conflicts", {}).get(slot)):
             relative = os.path.normpath(os.path.join(os.path.dirname(part.metadata_path), other))
             captured = asset_textures.metadata_texture_file(
@@ -262,11 +266,22 @@ def register(part, entry, root, textures, texture_source, make_texture):
         else:
             for slot in config["slots"]:
                 maps.pop(slot, None)
-    if not maps:
+    if "masked_band" not in previews:
+        if previews.get("depth_rim", {}).get("require_band"):
+            previews.pop("depth_rim")
+        if previews.get("projected_hair_shadow", {}).get("role") == "caster":
+            previews.pop("projected_hair_shadow")
+    if "material_regions" not in previews:
+        if previews.get("directional_specular", {}).get("masked"):
+            previews.pop("directional_specular")
+        for kind in ("shadow_palette", "uv_gradient"):
+            if kind in previews and "skin" in previews[kind]:
+                previews[kind] = {k: v for k, v in previews[kind].items() if k != "skin"}
+    if not maps and not previews:
         return
     proof = entry.get("material_features") or {}
     proof.update(textures={**proof.get("textures", {}), **maps}, bindings={field: entry.get(field) for field in
-                                        ("tex_key", "normal_map_key", "light_map_key")})
+                                        ("tex_key", "normal_map_key", "normal_data_key", "light_map_key")})
     if "face_sdf" in maps or "glint" in maps:
         layer = "eye" if data["eye"] else "face"
         settings = data["portrait"]

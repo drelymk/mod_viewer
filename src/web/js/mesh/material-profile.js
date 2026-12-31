@@ -30,6 +30,8 @@ import {
 import { lighting, studioRoughness } from './character-lighting.js';
 import { bindPortrait, portraitOutput, portraitShade, updatePortrait } from './portrait.js';
 import { unityReflection } from './unity-reflection.js';
+import { depthRim, projectedShadow } from '../scene/character-depth.js';
+import { authoredColor, fabric, shadowPalette, shadowResponse } from './appearance.js';
 import { archiveResponse, regionDiffuse, bindSurface, hairResponse, surfaceSpecular } from './surface-effects.js';
 import { bindIris, irisLighting } from './iris.js';
 import { headLightDirection, prepareFaceCoordinates } from './face-frame.js';
@@ -103,7 +105,6 @@ function createPlaceholder(name, bytes, colorSpace) {
 // force a material/pipeline rebuild.
 const DIFFUSE_PLACEHOLDER = createPlaceholder('diffuse', [255, 255, 255, 255], SRGBColorSpace);
 const NORMAL_PLACEHOLDER = createPlaceholder('normal', [128, 128, 255, 255], NoColorSpace);
-const PACKED_PLACEHOLDER = createPlaceholder('packed', [0, 0, 0, 255], NoColorSpace);
 
 const PLACEHOLDERS = Object.freeze({
   glint: createPlaceholder('glint', [0, 0, 0, 255], NoColorSpace),
@@ -113,6 +114,9 @@ const PLACEHOLDERS = Object.freeze({
       'hair_ramp',
       'hair_noise',
       'band_mask',
+      'type_mask',
+      'body_mask',
+      'decal',
       'region',
       'atlas',
       'cap_two',
@@ -128,15 +132,15 @@ const PLACEHOLDERS = Object.freeze({
     ].map((slot) => [slot, createPlaceholder(slot, [0, 0, 0, 0], NoColorSpace)]),
   ),
   reflection: createPlaceholder('reflection', [0, 0, 0, 0], SRGBColorSpace),
-  flow_map: PACKED_PLACEHOLDER,
-  height_map: PACKED_PLACEHOLDER,
-  coverage: PACKED_PLACEHOLDER,
+  flow_map: createPlaceholder('flow_map', [0, 0, 0, 255], NoColorSpace),
+  height_map: createPlaceholder('height_map', [0, 0, 0, 255], NoColorSpace),
+  coverage: createPlaceholder('coverage', [0, 0, 0, 255], NoColorSpace),
   eye_mask: createPlaceholder('eye-mask', [0, 0, 0, 0], NoColorSpace),
-  specular: PACKED_PLACEHOLDER,
-  transition: PACKED_PLACEHOLDER,
-  expression: PACKED_PLACEHOLDER,
-  occlusion: PACKED_PLACEHOLDER,
-  glow: DIFFUSE_PLACEHOLDER,
+  specular: createPlaceholder('specular', [0, 0, 0, 255], NoColorSpace),
+  transition: createPlaceholder('transition', [0, 0, 0, 255], NoColorSpace),
+  expression: createPlaceholder('expression', [0, 0, 0, 255], NoColorSpace),
+  occlusion: createPlaceholder('occlusion', [0, 0, 0, 255], NoColorSpace),
+  glow: createPlaceholder('glow', [255, 255, 255, 255], SRGBColorSpace),
   unity_metal: createPlaceholder('unity_metal', [0, 0, 0, 0], NoColorSpace),
   unity_shadow: createPlaceholder('unity_shadow', [255, 255, 255, 255], SRGBColorSpace),
   unity_stockings: createPlaceholder('unity_stockings', [128, 128, 128, 255], SRGBColorSpace),
@@ -156,12 +160,12 @@ const PLACEHOLDERS = Object.freeze({
   ),
   diffuse: DIFFUSE_PLACEHOLDER,
   normal_map: NORMAL_PLACEHOLDER,
-  normal_data: PACKED_PLACEHOLDER,
-  light_map: PACKED_PLACEHOLDER,
+  normal_data: createPlaceholder('normal_data', [0, 0, 0, 255], NoColorSpace),
+  light_map: createPlaceholder('light_map', [0, 0, 0, 255], NoColorSpace),
   // ZZZ IDs and coverage arrive independently after shader compilation.
   material_map: createPlaceholder('material-map', [0, 0, 0, 255], NoColorSpace),
-  emission_map: PACKED_PLACEHOLDER,
-  opacity_map: PACKED_PLACEHOLDER,
+  emission_map: createPlaceholder('emission_map', [0, 0, 0, 255], NoColorSpace),
+  opacity_map: createPlaceholder('opacity_map', [0, 0, 0, 255], NoColorSpace),
   // Keep the mirrored sampler distinct from other packed inputs even
   // when the first shader build precedes the lazy texture request.
   face_sdf: createPlaceholder('face-sdf', [0, 0, 0, 0], NoColorSpace),
@@ -541,7 +545,7 @@ function setStableMaterialNodes(material, state, fallbackColor) {
     // Apply adjustments only to an active diffuse sample. A loading, failed,
     // disabled or no-texture state must retain the viewer's flat fallback.
     const adjustedDiffuse = createColorAdjustmentNode(state, bindings.diffuse.textureNode.rgb);
-    baseColor = bindings.diffuse.enabledNode.select(adjustedDiffuse, color(fallbackColor));
+    baseColor = bindings.diffuse.enabledNode.select(authoredColor(state, adjustedDiffuse), color(fallbackColor));
     material.normalNode = createProfileNormalNode(
       profile,
       bindings,
@@ -643,7 +647,12 @@ function applyViewerRim(state, result) {
     .mul(mix(float(RIM_UNDER), float(1), upward))
     .mul(calm);
   const tint = mix(diffuseColor.rgb, viewerRimTintNode, float(RIM_TINT_MIX));
-  return vec4(result.rgb.add(tint.mul(amount)), result.a);
+  let rgb = result.rgb.add(tint.mul(amount));
+  if (state.surface?.depth_rim) {
+    const weight = viewerRimScaleNode.mul(lighting.rimStrength).mul(lit).mul(calm);
+    rgb = rgb.add(depthRim(state, tint, weight));
+  }
+  return vec4(rgb, result.a);
 }
 
 const faceKey = new Vector3(0, 0, 1);
@@ -689,7 +698,10 @@ function faceIrradiance(state, lightData, factor, falloff) {
     state.portrait?.layer === 'face'
       ? portraitShade(state, authored, band, key, lightData.reflectedLight.directSpecular, active, falloff)
       : authored;
-  return active.select(mix(ordinary, shaded, falloff.mul(0.84)), ordinary);
+  const result = active.select(mix(ordinary, shaded, falloff.mul(0.84)), ordinary);
+  if (!state.surface?.shadow_palette) return result;
+  const coverage = active.select(mix(factor, vec3(band), falloff.mul(0.84)), factor);
+  return shadowPalette(state, result, coverage, lighting.shadowTint);
 }
 
 function applyViewerOutput(state, result) {
@@ -893,12 +905,20 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
       const alignment = normalView.dot(lightDirection.add(positionViewDirection).normalize()).clamp(0, 1);
       factor = maskedBand(state, lightDirection, factor, alignment, reflectedLight.directSpecular, lightColor);
     }
+    if (isKey && state.surface?.shadow_response) {
+      factor = shadowResponse(state, lightDirection, factor, diffuseShade(0.08, vec3(0.06, 0.08, 0.13)), lightBand);
+    }
     const falloff = isKey && state.portrait?.layer !== 'iris' ? faceFalloff : float(1);
     let direct =
       bindings.face_sdf && isKey
         ? faceIrradiance(state, lightData, factor, falloff)
         : characterLight(lightData).mul(factor);
     if (isKey) {
+      if (state.surface?.shadow_palette && !bindings.face_sdf)
+        direct = shadowPalette(state, direct, factor, lighting.shadowTint);
+      if (state.surface?.directional_specular) {
+        reflectedLight.directSpecular.addAssign(lightColor.mul(fabric(state, lightDirection)));
+      }
       if (state.ramp) {
         const { map, enabled, strength } = state.ramp;
         const facing = normalView.dot(lightDirection).mul(0.5).add(0.5).clamp(0, 1);
@@ -919,6 +939,7 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
         .sub(lightColor)
         .dot(vec3(1 / 3))
         .clamp(0, 1);
+      direct = projectedShadow(state, lightDirection, blocked, direct);
       builder.context.characterKey = {
         power,
         blocked,
@@ -1150,6 +1171,7 @@ export function copyGameMaterialTextures(source, target) {
       binding.textureNode.value === binding.placeholder ? next.placeholder : binding.textureNode.value;
     next.enabledNode.value = binding.enabledNode.value;
   }
+  if (to.appearanceEnabled && from.appearanceEnabled) to.appearanceEnabled.value = from.appearanceEnabled.value;
   if (to.portrait && from.portrait) updatePortrait(target, to, { portraitEnabled: from.portraitEnabled.value });
   if (to.ramp && from.ramp) to.ramp.enabled.value = from.ramp.enabled.value;
   to.normalScaleNode.value.copy(from.normalScaleNode.value);
@@ -1333,6 +1355,10 @@ export function updateGameMaterialTextures(mesh, maps = {}, options = {}) {
     const value = maps[role];
     const pending = options.pending?.[role] === true;
     changed = updateBinding(binding, value, !pending) || changed;
+  }
+  if (state.appearanceEnabled && Object.hasOwn(maps, 'appearanceEnabled')) {
+    changed ||= state.appearanceEnabled.value !== maps.appearanceEnabled;
+    state.appearanceEnabled.value = maps.appearanceEnabled;
   }
   if (state.ramp && Object.hasOwn(maps, 'rampEnabled')) {
     const enabled = maps.rampEnabled && state.bindings.diffuse.enabledNode.value;

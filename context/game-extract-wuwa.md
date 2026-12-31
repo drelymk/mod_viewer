@@ -189,3 +189,27 @@ Shared rules: [game-extract.md](game-extract.md). Playback contracts:
   scale are preview assumptions pending a matching shader draw. No shells.
 - Normalize uncompressed Unreal BGRA8 top mips to RGBA8 for DDS delivery,
   preserving alpha and sRGB mode. A staged texture must be decodable.
+
+## Appearance evidence
+
+[HoyoToon common](https://github.com/Hoyotoon/HoyoToon/blob/main/Shaders/Wuthering%20Waves/Include/HoyoToonWutheringWaves-common.hlsl)
+and its [caller](https://github.com/Hoyotoon/HoyoToon/blob/main/Shaders/Wuthering%20Waves/Include/HoyoToonWutheringWaves-program.hlsl)
+are reconstruction references. See [composition](appearance.md).
+
+- coord1.zw carries UV3. Restore authored V from canonical coordinates.
+  Require UseUVGradient, its dynamic flag, process, positive UVGradientIn
+  and saturation. White tint and unit scale are reference defaults. Apply
+  bounded albedo variation instead of grading lit output after the LUT.
+- Use SubsurfaceColor for body or hair, SkinSubsurfaceColor for faces and
+  proven skin. ExtraShadowColor and SkinShadowColor1 have no proven slot
+  here. Keep the existing ramp layout. Hair MaskTex G offset can use the
+  complete solid process, strength, power and offset tuple. Body UseToonMask
+  needs explicit UseMainTexA to choose alpha versus MaskTex G. Skip ID widths.
+- Legacy TypeMask R requires both mask switches and the declared parent.
+  UseStocking and intensity gate the fabric interval. Avoid mapping V2
+  RegionID or anisotropy bounds onto this encoding. OutlineWidth is a
+  multiplier approximation. Screen coverage replaces stencil projection.
+- UseXingHen alone cannot prove a decal. Limit D blue to enabled static,
+  unrotated transforms with SDFColor. No animated noise or emission proof.
+  The sphere coordinate frame and hair vertex mask semantics remain unknown.
+  Keep both inactive. Never substitute packed tangent or normal bytes.

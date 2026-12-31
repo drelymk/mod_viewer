@@ -105,6 +105,8 @@ class MaterialExport:
                     elif semantic != name or name not in local or local[name] != values[name]:
                         selected[field][semantic] = values[name]
             native = dict(native, surface_parameters=selected)
+            if facts.get("complete_chain") is False:
+                native["complete_chain"] = False
         if facts.get("archive"):
             native = dict(native, archive=facts["archive"])
         key = material_evidence.material_id(native)

@@ -189,6 +189,8 @@
 
 ## Texture publication and DDS
 
+- Bounded CPU texture previews filter RGB and alpha independently. Packed
+  masks can be zero over visible paint. Keep original DDS levels for WebGPU.
 - Never eagerly decode/render in pools or backend loading. Publish supported files
   as lazy URLs serving original bytes; never encode PNG copies or embed converted
   data. Detached analysis needs a publisher for image URLs.
@@ -213,3 +215,13 @@
 - 3DMigoto text dump readers take a single-match fast path only for canonical
   rows (`vb0[i]+off NAME: a, b, c`, unsigned `i j k`); every other spelling falls
   back to the tolerant reader, and both must yield identical results and errors.
+
+### Optional authored attributes
+
+Decode secondary UVs only for active surface settings and publish used
+channels on the shared blob. Canonical UVs already invert V. Gradient
+coordinates have no texture matrix. The optional vertex gradient accepts
+only explicit COLOR0 R8G8B8A8_UNORM, stride-checked and remapped by the
+same first-use list as positions. Transport four bytes per used vertex and
+bind a normalized custom attribute without enabling Three vertex colors.
+Missing data drops only the dependent preview.

@@ -33,7 +33,30 @@
       "MaskTex": "ShadowMask"
     },
     "surface_effects": {
+      "appearance": {
+        "uv_gradient": {"switch": "UseUVGradient", "uv": 3, "channel": "y", "invert": true,
+                        "scale": 1, "strength": 0.35, "tint": [1, 1, 1]},
+        "material_regions": {"body": "Client/Content/Aki/Character/MaterialInstance/Material/MI_Char_Body",
+                             "switch": "UseTypeMask", "mask_switch": "UseSkinMask", "fabric_switch": "UseStocking",
+                             "channel": "r", "fabric_min": 0.5, "skin_min": 0.9, "u": 0.4, "v": 4, "strength": 0.18},
+        "shadow_palette": {"body": "Client/Content/Aki/Character/MaterialInstance/Material/MI_CharV2_Body",
+                           "strength": 0.42, "saturation": 1},
+        "shadow_response": {"body": "Client/Content/Aki/Character/MaterialInstance/Material/MI_CharV2_Body",
+                            "switch": "UseToonMask", "alpha_switch": "UseMainTexA", "channel": "g",
+                            "strength": 0.22, "padding": 0.25, "offset": 0},
+        "material_outline": {"width": 1, "intensity": 0.65},
+        "depth_rim": {"switch": "UseHairHighlight", "require_band": true, "width": 1.5, "threshold": 5,
+                      "strength": 0.09, "tint": [1, 0.93, 0.9]},
+        "projected_hair_shadow": {"caster": "Client/Content/Aki/Character/MaterialInstance/Material/MI_Charv2_HairBangs",
+                                  "offset": 5, "softness": 1, "strength": 0.28, "tint": [0.52, 0.32, 0.42]},
+        "directional_specular": {"switch": "UseHQAnisotropy", "region_switch": "UseRegionID", "uv": 0, "strength": 0.18},
+        "surface_decal": {"switch": "UseXingHen", "rotation_switch": "UseRotate180UV",
+                          "uv": 0, "channel": "b", "softness": 0.03}
+      },
       "auxiliary_textures": {
+        "type_mask": {"parameter": "TypeMask", "switch": "UseTypeMask"},
+        "body_mask": {"parameter": "MaskTex", "switch": "UseToonMask"},
+        "decal": {"parameter": "D", "switch": "UseXingHen"},
         "matcap": {"parameter": "MatCapTex", "switch": "UseMatCap", "stage_if_missing": true, "legacy_srgb": true},
         "glint": {"parameter": "HeightLightMap", "switch": "UseHeightLightShape"},
         "eye_mask": {"parameter": "EM", "switch": "UseHeightLightShape"},
@@ -76,6 +99,16 @@
         "eye_color": 16
       },
       "scalars": {
+        "fabric_gain": "StockingIntensity", "gradient_skin": "UVGradientSkinInt",
+        "gradient_enabled": "UseUVGradient_DYN", "gradient_process": "UvGradientProcess",
+        "gradient_scale": "UvGradientScale", "gradient_intensity": "UVGradientIn",
+        "gradient_saturation": "UVSaturationIntensity", "shadow_saturation": "SolidShadowSaturation",
+        "shadow_process": "ShadowProcess", "shadow_width": "ShadowWidth", "shadow_by_id": "ShadowWidthUseID",
+        "band_start": "SolidShadowProcess", "band_strength": "SolidShadowStrength",
+        "band_power": "ShadowOffsetPower", "band_offset": "MaskShadowOffsetStrength",
+        "outline_width": "OutlineWidth", "anisotropy_u": "PBRAnisotropyU", "anisotropy_v": "PBRAnisotropyV",
+        "decal_enabled": "XingHenControl", "decal_x": "UVpositionX", "decal_y": "UVpositionY",
+        "decal_scale_x": "UVScaleX", "decal_scale_y": "UVScaleY", "decal_threshold": "SDFStart",
         "hair_center": "0_Position",
         "hair_width": "0_Width",
         "hair_gain": "0_HighlightColorIntensity",
@@ -93,6 +126,8 @@
         "eye_position_y": "HeightLight_PositionY"
       },
       "vectors": {
+        "gradient_color": "UVGradientColor", "shadow_color": "SubsurfaceColor",
+        "skin_shadow": "SkinSubsurfaceColor", "outline_color": "OutLineColor", "decal_color": "SDFColor",
         "eye_color": "HeightLight_Color"
       },
       "matcap": {

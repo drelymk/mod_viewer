@@ -109,3 +109,16 @@ See [Frontend ownership](frontend.md).
 - Child inverted hulls share geometry and use slope- and pixel-density-aware
   depth bias. Wireframe/debug keep outline preferences. The key tints Studio
   outlines. Selection stays yellow with a width floor.
+
+## Character depth
+
+For eligible [appearance models](appearance.md), the viewport shares one
+non-recursive half-float pass. Render only visible opaque character geometry
+into a separate target. Red is positive view depth and green identifies a
+verified hair caster. Borrow current geometry and transforms. Dispose proxy
+render objects and target when inactive. No floor, backdrop or hull belongs
+in the field. Gate sampling by the active beauty camera and suppress the
+pass for wireframe and debug. Use CSS pixels, projection scale and positive
+depth gaps for the normal-offset rim. Three taps toward the key approximate
+visible bangs on proven receivers. Reduce the response by cast occlusion.
+Screen-space coverage cannot recover offscreen or hidden strands.

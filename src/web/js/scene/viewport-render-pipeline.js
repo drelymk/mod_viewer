@@ -1,4 +1,4 @@
-// Only emission bloom needs a second pass. All other modes render directly.
+import { createCharacterDepth } from './character-depth.js';
 import * as THREE from 'three/webgpu';
 import { emissive, mrt, output, pass } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
@@ -11,6 +11,8 @@ let nextPipelineId = 0;
 
 /** Create the one viewport render pipeline used by the scene renderer. */
 export function createViewportRenderPipeline({ renderer, scene, camera }) {
+  const characterDepth = createCharacterDepth(renderer, scene, camera);
+  let depthPassCount = 0;
   const renderPipeline = new THREE.RenderPipeline(renderer);
   const pipelineId = ++nextPipelineId;
   const syncCameraCoordinateSystem = () => {
@@ -60,6 +62,7 @@ export function createViewportRenderPipeline({ renderer, scene, camera }) {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.NoToneMapping;
     try {
+      if (characterDepth.prepare(bloomSuppressedByDebug || bloomSuppressedByWireframe)) depthPassCount++;
       if (mode === 'direct') {
         renderer.render(scene, camera);
         directRenderCount += 1;
@@ -68,6 +71,7 @@ export function createViewportRenderPipeline({ renderer, scene, camera }) {
         bloomOnlyRenderCount += 1;
       }
     } finally {
+      characterDepth.finish();
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.NoToneMapping;
     }
@@ -86,6 +90,7 @@ export function createViewportRenderPipeline({ renderer, scene, camera }) {
       bloomResolutionScale: bloomPass.getResolutionScale(),
       activeRenderMode: renderMode(),
       pipelineId,
+      depthPassCount,
       renderCount,
       directRenderCount,
       bloomOnlyRenderCount,
@@ -98,6 +103,7 @@ export function createViewportRenderPipeline({ renderer, scene, camera }) {
     };
   }
   function dispose() {
+    characterDepth.dispose();
     bloomPass.dispose?.();
     renderPipeline.dispose?.();
     bloomScenePass.renderTarget?.dispose?.();

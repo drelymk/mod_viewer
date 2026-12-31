@@ -1,9 +1,11 @@
+import { bindAppearance } from './appearance.js';
 import { TSL } from 'three/webgpu';
 
 // Auxiliary maps use the same stable bindings as portrait materials.
 // Matcaps are sampled in view space.
 export function bindSurface(state, settings, bind) {
   state.surface = settings;
+  bindAppearance(state, settings, bind);
   for (const config of [settings.hair, settings.masked_band, settings.relief, settings.archive]) {
     if (!config) continue;
     for (const slot of config.slots) state.bindings[slot] = bind(slot, TSL.uv(config.uv));

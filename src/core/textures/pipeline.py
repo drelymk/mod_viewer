@@ -172,7 +172,15 @@ def _decode_texture_image(path, max_size=None, preserve_alpha=False,
                 return None
         image = image.convert("RGBA" if preserve_alpha else "RGB")
         if max_size is not None and max(image.size) > max_size:
-            image.thumbnail((max_size, max_size), Image.LANCZOS)
+            # RGBA resampling premultiplies color by opacity. Game textures
+            # can store a separate mask in alpha, including zero over paint.
+            alpha = image.getchannel("A") if preserve_alpha else None
+            if alpha is not None:
+                image = image.convert("RGB")
+            image.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+            if alpha is not None:
+                alpha.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+                image.putalpha(alpha)
         return image
     except Exception:
         return None

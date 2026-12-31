@@ -33,6 +33,7 @@ sections in each affected file. For a known symbol, search directly with
 - [Environment](context/environment.md) — presets, lawn, model fit, lights, floor, shadows
 - [Geometry and textures](context/geometry-textures.md) — decode, draw merging, shapes, texture roles, candidates, DDS delivery
 - [Materials](context/materials.md) — Three.js/WebGPU, TSL, lighting, channel interpretation
+- [Authored appearance](context/appearance.md) — verified gradients, shadows, highlights and outlines
 - [Save to Texture](context/texture-save.md) — color preview, UV coverage, BC7 writes
 - [Assets](context/assets.md) — index, preview, saved texture choices, Asset Fill, legacy face alignment
 - [Frame capture](context/asset-capture.md) — Add/Update Asset, texture roles, GIMI face placement, Manager

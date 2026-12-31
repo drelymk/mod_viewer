@@ -456,6 +456,8 @@ export function syncMaterialFeatures(mesh) {
     (bindings.tex_key ?? null) === (mesh.userData.texKey ?? null) &&
     (bindings.light_map_key ?? null) === (mesh.userData.lightMapKey ?? null) &&
     (!Object.hasOwn(bindings, 'material_map_key') || bindings.material_map_key === mesh.userData.materialMapKey) &&
+    (!Object.hasOwn(bindings, 'normal_data_key') ||
+      (bindings.normal_data_key ?? null) === (mesh.userData.normalDataKey ?? null)) &&
     (bindings.normal_map_key ?? null) === (mesh.userData.normalMapKey ?? null)
       ? evidence
       : null;
@@ -539,6 +541,15 @@ export function refreshMeshTexture(mesh, { render = true } = {}) {
     const proof = mesh.userData.materialFeatures;
     const allowed = requestTextures && showMaterialMaps && map && proof?.surface;
     const slots = [...(surface.hair?.slots || []), ...(surface.relief?.slots || [])];
+    auxiliary.appearanceEnabled =
+      !!allowed &&
+      (!mesh.userData.materialKindOverride || mesh.userData.materialKindOverride === mesh.userData.materialKind);
+    for (const config of [surface.material_regions, surface.shadow_response, surface.surface_decal]) {
+      for (const slot of config?.slots || []) {
+        if (auxiliary.appearanceEnabled) slots.push(slot);
+        else auxiliary[slot] = null;
+      }
+    }
     if (surface.masked_band) slots.push(...surface.masked_band.slots);
     if (surface.archive) slots.push(...surface.archive.slots);
     if (surface.unity) slots.push(...surface.unity.slots);
@@ -680,6 +691,12 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
       const values = decodeF32(reference);
       if (values.length === uv.array.length) geo.setAttribute('uv' + index, new THREE.BufferAttribute(values, 2));
     }
+  }
+  if (data.vertex_colors) {
+    const packed = decodeU32(data.vertex_colors);
+    if (packed.length !== geo.attributes.position.count) throw new Error('Invalid vertex color count.');
+    const colors = new Uint8Array(packed.buffer, packed.byteOffset, packed.byteLength);
+    geo.setAttribute('authoredColor', new THREE.BufferAttribute(colors, 4, true));
   }
   geo.setIndex(new THREE.BufferAttribute(decodeU32(data.idx), 1));
 
