@@ -34,8 +34,9 @@
 
 ## Mesh editing UI
 
-- Loose-part separation is transient: connected islands from exact positions or a
-  bounded tolerance, keeping triangle ordinals and sharing the source's
+- Loose-part separation defaults to shared vertex indices, like Blender. An
+  optional position mode joins exact or tolerance-close positions. Separation
+  is transient, keeping triangle ordinals and sharing the source's
   attributes/material/state, with no authored draw or metadata identity. Merge only
   selected siblings of one source in stable order. Clearing/disposal restores the
   source range and selection; only explicit Apply enters the staged mesh-edit path.

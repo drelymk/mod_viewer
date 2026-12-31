@@ -2,10 +2,12 @@
 
 import dataclasses
 import re
+from types import MappingProxyType
 from typing import Mapping
 
 from .archive_extraction import VIRTUAL_CONTENT, SurfaceMap, parse_surface, ArchiveSpec, parse_archive, parse_engine, _archive_folder
 from .extraction import ASSET_EXTRACTION_BACKENDS, parse_extraction_materials, parse_extraction_paths
+from .surface_effects import parse_surface_effects
 from .formats import RESERVED_IDS, _ID_RE, _check_notes, _fail, _object, _required
 
 
@@ -30,7 +32,7 @@ GAME_SETTINGS_FIELDS = frozenset({"default_animation", "aes_key", "mappings", "k
 OPTIONAL_FIELDS = frozenset({"mappings"})
 _ASSET_KEYS = frozenset({
     "type", "layout", "index_dialect", "texture_api", "clip_label_pattern",
-    "extraction", "extraction_paths", "extraction_materials", "unreal_archive", "surface_map", "portrait", "solid_mask_master",
+    "extraction", "extraction_paths", "extraction_materials", "texture_slot_labels", "surface_effects", "unreal_archive", "surface_map", "portrait", "solid_mask_master",
     "capture", "add_fields", "folder_fields", "settings_fields", "optional_fields", "package_mods", "notes",
     *ASSET_CAPABILITIES})
 _PACKAGE_MOD_KEYS = frozenset({"content_root", "engine", "notes", "preview_limits"})
@@ -87,6 +89,8 @@ class AssetSpec:
     extraction: str | None = None
     extraction_paths: Mapping[str, str | tuple[str, ...]] | None = None
     extraction_materials: Mapping[str, str] | None = None
+    texture_slot_labels: Mapping[str, str] | None = None
+    surface_effects: Mapping | None = None
     portrait: tuple = ()
     surface_map: SurfaceMap | None = None
     solid_mask_master: str | None = None
@@ -213,6 +217,14 @@ def parse_asset(value, source):
             _fail(source, "asset.solid_mask_master", "requires an NTE master material package")
     package_mods = _parse_package_mods(asset.get("package_mods"), source, layout, asset.get("extraction"), archive)
     paths = None if archive is not None else parse_extraction_paths(asset, source)
+    slot_labels = asset.get("texture_slot_labels")
+    if slot_labels is not None:
+        if (layout != "component_metadata" or not isinstance(slot_labels, dict)
+                or any(not isinstance(k, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", k)
+                       or not isinstance(v, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", v)
+                       for k, v in slot_labels.items())):
+            _fail(source, "asset.texture_slot_labels", "expected parameter-to-label names for component metadata")
+        slot_labels = MappingProxyType(slot_labels)
     if package_mods and paths:
         package_mods = dataclasses.replace(package_mods, relative_roots=paths.get("player_roots", ()))
 
@@ -225,6 +237,8 @@ def parse_asset(value, source):
         extraction=asset.get("extraction"),
         extraction_paths=paths,
         extraction_materials=None if archive is not None else parse_extraction_materials(asset, source),
+        texture_slot_labels=slot_labels,
+        surface_effects=parse_surface_effects(asset, source),
         portrait=_portrait(asset, source),
         surface_map=parse_surface(asset, source),
         solid_mask_master=master,

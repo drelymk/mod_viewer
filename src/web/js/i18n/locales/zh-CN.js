@@ -863,6 +863,7 @@ export default {
   'mesh.applyMeshChangesHint': '应用此组件的网格更改',
   'mesh.unappliedChangesDetail': '存在未应用的网格更改',
   'mesh.separate': '分离',
+  'mesh.joinByPosition': '按位置连接',
   'mesh.connectionTolerance': '连接容差',
   'mesh.connectionToleranceRange': '范围：0 – 0.01',
 };

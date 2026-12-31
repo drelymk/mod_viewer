@@ -6,6 +6,17 @@ from collections import Counter
 import pytest
 
 from core.geometry import import_parts
+from core.geometry.loose_parts import find_loose_part_groups
+
+
+@pytest.mark.parametrize("by_position,expected", [
+    (False, [[0, 2], [1]]),
+    (True, [[0, 1, 2]]),
+])
+def test_loose_parts_only_join_coincident_vertices_when_requested(by_position, expected):
+    triangles = [(0, 1, 2), (3, 4, 5), (2, 6, 7)]
+    positions = [0, 1, 2, 0, 4, 5, 6, 7]
+    assert find_loose_part_groups(triangles, positions, by_position=by_position) == expected
 
 
 def _indices(*triangles):

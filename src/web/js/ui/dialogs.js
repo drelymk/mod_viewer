@@ -21,6 +21,7 @@ function syncActiveLabels() {
   setLabel('dialog-ok', activeChoice?.okKey || okKey);
   setLabel('dialog-cancel', activeChoice?.cancelKey || 'dialog.cancel');
   if (activeChoice) setLabel('dialog-extra', activeChoice.extraKey);
+  if (activeRange?.checkboxKey) setLabel('dialog-range-option-label', activeRange.checkboxKey);
 }
 
 function close(result) {
@@ -28,6 +29,7 @@ function close(result) {
   $('dialog-backdrop').classList.remove('has-choice');
   $('dialog-input').style.display = 'none';
   $('dialog-range-field').style.display = 'none';
+  $('dialog-range-option').style.display = 'none';
   $('dialog-extra').style.display = 'none';
   const resolve = resolveActive;
   resolveActive = null;
@@ -55,6 +57,12 @@ function open(message, { cancelable, inputValue, range, choice } = {}) {
     const rangeInput = $('dialog-range-input');
     rangeField.style.display = activeRange ? 'flex' : 'none';
     if (activeRange) {
+      const option = $('dialog-range-option');
+      const checkbox = $('dialog-range-checkbox');
+      option.style.display = activeRange.checkboxKey ? 'flex' : 'none';
+      checkbox.checked = false;
+      if (activeRange.checkboxKey) setLabel('dialog-range-option-label', activeRange.checkboxKey);
+      rangeInput.disabled = Boolean(activeRange.checkboxKey);
       $('dialog-range-label').textContent = activeRange.label;
       $('dialog-range-hint').textContent = activeRange.rangeText || '';
       rangeInput.min = String(activeRange.min);
@@ -66,7 +74,14 @@ function open(message, { cancelable, inputValue, range, choice } = {}) {
     }
     $('dialog-backdrop').classList.add('show');
     syncActiveLabels();
-    (activeRange ? rangeInput : hasInput ? input : $('dialog-ok')).focus();
+    (activeRange?.checkboxKey
+      ? $('dialog-range-checkbox')
+      : activeRange
+        ? rangeInput
+        : hasInput
+          ? input
+          : $('dialog-ok')
+    ).focus();
     if (hasInput) input.select();
   });
 }
@@ -77,12 +92,16 @@ function confirmActive() {
     return;
   }
   const input = $('dialog-range-input');
+  if (activeRange.checkboxKey && !$('dialog-range-checkbox').checked) {
+    close({ value: 0, checked: false });
+    return;
+  }
   const raw = input.value.trim();
   if (!raw || !input.checkValidity()) {
     input.focus();
     return;
   }
-  close(Number(raw));
+  close(activeRange.checkboxKey ? { value: Number(raw), checked: true } : Number(raw));
 }
 
 /** Drop-in replacement for window.alert() — resolves once dismissed. */
@@ -115,17 +134,22 @@ export function inputConfirmDialog(message, value) {
 /** Confirm with a bounded numeric range; resolves the number or null. */
 export function rangeInputDialog(
   message,
-  { label, rangeText = '', value = 0, min = 0, max = 1, step = 1, okKey = 'common.ok' } = {},
+  { label, rangeText = '', value = 0, min = 0, max = 1, step = 1, okKey = 'common.ok', checkboxKey = null } = {},
 ) {
   return open(message, {
     cancelable: true,
-    range: { label, rangeText, value, min, max, step, okKey },
-  }).then((result) => (typeof result === 'number' ? result : null));
+    range: { label, rangeText, value, min, max, step, okKey, checkboxKey },
+  }).then((result) =>
+    typeof result === 'number' || (checkboxKey && result && typeof result === 'object') ? result : null,
+  );
 }
 
 $('dialog-ok').addEventListener('click', confirmActive);
 $('dialog-cancel').addEventListener('click', () => close(false));
 $('dialog-extra').addEventListener('click', () => close('extra'));
+$('dialog-range-checkbox').addEventListener('change', () => {
+  $('dialog-range-input').disabled = !$('dialog-range-checkbox').checked;
+});
 $('dialog-range-input').addEventListener('keydown', (event) => {
   if (event.key !== 'Enter') return;
   event.preventDefault();

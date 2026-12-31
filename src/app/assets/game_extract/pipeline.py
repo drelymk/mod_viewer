@@ -716,6 +716,10 @@ class Layout:
     ramp: Optional[Callable] = None
     # The material texture parameter holding a translucent section's base color, extracted from the game as its Diffuse.
     diffuse_parameter: Optional[str] = None
+    # Optional packed normal texture parameter, resolved through the section's material parents.
+    normal_parameter: Optional[str] = None
+    # Compare captured slots with the section's game texture parameters during extraction.
+    texture_slot_labels: Optional[dict] = None
     # The game's own static switch for a see-through garment: a masked section with it on records its see-through mask.
     translucent_switch: Optional[str] = None
     # The TypeMask texture whose red channel is a switched garment's see-through mask.
@@ -916,7 +920,8 @@ MAX_GAME_TEXTURE_BYTES = 64 * 1024 * 1024
 
 
 def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, diffuse=None, read_texture=None, switch=None,
-                      mask_parameter=None, mask_range=(0.0, 1.0), has_diffuse=frozenset(), materials=None, ramp=None, portrait=None):
+                      mask_parameter=None, mask_range=(0.0, 1.0), has_diffuse=frozenset(), materials=None, ramp=None, portrait=None,
+                      normal_parameter=None, slot_label_inputs=None):
     """The blend mode and opacity of each proven captured component, read from its game section's material.
 
     *sources* maps a captured component index to ``(mesh package, native first index)`` and *mesh_rows* holds
@@ -939,7 +944,10 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
             raise ValueError("The game metadata is incomplete.")
         return value
 
-    reader = MaterialReader(rows, work, scalar, switch)
+    # The switch and its texture parameters can be supplied by different
+    # instances in the same material chain.
+    reader = MaterialReader(rows, work, scalar, switch, inherit_textures=True,
+                            surface_parameters=materials.surface_parameters if materials else None)
     meshes, objects, unread, roles, stored, total = {}, {}, [], {}, {}, 0
 
     def stored_name(texture):
@@ -968,6 +976,7 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
 
     pending_ramps = []
     pending_portraits = []
+    pending_normals = []
     for index in sorted(sources):
         package, first = sources[index]
         component = captured[index]
@@ -987,6 +996,8 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
             continue
         if materials is not None:
             materials.add(component, package, first, facts)
+        if slot_label_inputs is not None:
+            slot_label_inputs[index] = facts["params"]
         mode = blend_mode(facts["blend"])
         texture = (facts["params"].get(diffuse)
                    if diffuse and mode == "translucent" and index not in has_diffuse else None)
@@ -1013,6 +1024,13 @@ def component_opacity(client, captured, sources, mesh_rows, scalar, cancel, *, d
             pending_portraits.append((index, component, facts))
         if ramp:
             pending_ramps.append((component, facts, row))
+        if normal_parameter:
+            pending_normals.append((index, component, facts["params"].get(normal_parameter)))
+    # Preserve priority for coverage and base color under the shared texture budget.
+    for index, component, package in pending_normals:
+        normal = stored_texture(component, package, "The normal texture could not be read.")
+        if normal:
+            roles.setdefault(index, {})["normal_map"] = normal
     # Give masks and missing base colors first use of the shared texture budget.
     for component, facts, row in pending_ramps:
         curve = ramp(facts, lambda package: stored_texture(component, package, "The shading ramp could not be read."))
@@ -1563,10 +1581,18 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
             head["physics_settings"] = settings is not None
         head["physics_bones"] = len(physics[0]) if physics else 0
     opacity_objects, opacity_unread, opacity_roles, opacity_error = {}, [], {}, None
-    materials = MaterialExport()
+    from core.games.registry import extraction_profile
+    from core.games.surface_effects import surface_parameters
+
+    try:
+        surface = surface_parameters(extraction_profile(layout.game).asset)
+    except LookupError:
+        surface = None
+    materials = MaterialExport(surface)
     if layout.opacity_scalar:
         from app.assets.portrait import extraction_settings
 
+        slot_label_inputs = {} if layout.texture_slot_labels is not None else None
         # A failed material read never blocks clips: the viewer then draws every component as opaque.
         try:
             sources = {index: (companions[index][0] if index in companions else mesh_package,
@@ -1574,6 +1600,8 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
             opacity_objects, opacity_unread, opacity_roles = component_opacity(
                 client, captured, sources, {mesh_package: mesh_document}, layout.opacity_scalar, cancel,
                 diffuse=layout.diffuse_parameter, read_texture=_game_texture_reader(client, cancel),
+                normal_parameter=layout.normal_parameter,
+                slot_label_inputs=slot_label_inputs,
                 switch=layout.translucent_switch, mask_parameter=layout.translucent_mask_parameter,
                 mask_range=layout.translucent_mask_range,
                 has_diffuse=component_textures.with_role(asset, captured, "diffuse"), materials=materials, ramp=layout.ramp,
@@ -1587,7 +1615,22 @@ def build(client, root, record, output, query, progress, cancel, index=None, *, 
         if opacity_objects:
             output.mkdir(parents=True, exist_ok=True)
             head.update(materials.write(output, opacity_objects, layout.game))
-            game_textures = component_textures.stage(asset, captured, fingerprints, opacity_roles, output)
+            slot_labels = None
+            if slot_label_inputs:
+                from . import wuwa_slot_labels
+
+                try:
+                    slot_labels, label_warnings = wuwa_slot_labels.collect(
+                        client, asset, captured, fingerprints, slot_label_inputs, cancel)
+                    head.update(texture_slot_labels=sum(len(rows) for rows in slot_labels.values()),
+                                texture_slot_label_warnings=label_warnings)
+                except ExtractionCancelled:
+                    raise
+                except (ValueError, KeyError, TypeError, OSError) as error:
+                    head["texture_slot_label_warnings"] = [str(error) if isinstance(error, ValueError)
+                                                           else "Texture slot labels could not be read."]
+            game_textures = component_textures.stage(asset, captured, fingerprints, opacity_roles, output,
+                                                      slot_labels=slot_labels, label_names=layout.texture_slot_labels)
         head.update(opacity_components=sum(len(rows) for rows in opacity_objects.values()), unread_opacity=opacity_unread,
                     game_textures=sorted(game_textures), **({"opacity_error": opacity_error} if opacity_error else {}))
     progress("animations", 0, 0)

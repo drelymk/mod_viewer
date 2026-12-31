@@ -888,6 +888,7 @@ export default {
   'mesh.applyMeshChangesHint': '이 구성 요소의 메시 변경 적용',
   'mesh.unappliedChangesDetail': '적용되지 않은 메시 변경 사항이 있습니다',
   'mesh.separate': '분리',
+  'mesh.joinByPosition': '위치로 연결',
   'mesh.connectionTolerance': '연결 허용 오차',
   'mesh.connectionToleranceRange': '범위: 0 – 0.01',
 };

@@ -22,9 +22,53 @@
       "glintSwitch": "UseHeightLightShape",
       "glintPower": "HeightLightMax"
     },
+    "texture_slot_labels": {
+      "MainTex": "Diffuse",
+      "TypeMask": "LightMap",
+      "Normal_Roughness_Metallic": "NormalMap",
+      "MatCapTex": "MatCap",
+      "HeightLightMap": "EyeHighlight",
+      "EM": "EyeMask",
+      "MaskTex": "ShadowMask"
+    },
+    "surface_effects": {
+      "scalars": {
+        "matcap_metal_strength": "MetalMatCapInt",
+        "eye_scale": "EyeScale",
+        "eye_position_x": "HeightLight_PositionX",
+        "eye_position_y": "HeightLight_PositionY"
+      },
+      "vectors": {
+        "eye_color": "HeightLight_Color"
+      },
+      "matcap": {
+        "texture": "MatCapTex",
+        "switch": "UseMatCap",
+        "strength": "NonMetallicMatCapInt",
+        "strength_default": 1.0,
+        "strength_max": 5.0
+      },
+      "eye": {
+        "mask": "EM",
+        "width_x": "HeightLight_WidthX",
+        "width_y": "HeightLight_WidthY",
+        "width_default": 1.0,
+        "width_min": 0.1,
+        "width_max": 8.0,
+        "glint_channel": "b",
+        "mask_channel": "r",
+        "cutout_channel": "a",
+        "power_default": 0.35,
+        "power_max": 16.0
+      },
+      "face_parents": [
+        "Client/Content/Aki/Character/MaterialInstance/Material/MI_CharV2_Face"
+      ]
+    },
     "extraction_materials": {
       "opacity_scalar": "OpacityIntensity",
       "diffuse_parameter": "MainTex",
+      "normal_parameter": "Normal_Roughness_Metallic",
       "translucent_switch": "UseTranslucent",
       "translucent_mask_parameter": "TypeMask",
       "ramp_texture": "Ramp",

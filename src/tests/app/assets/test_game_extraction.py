@@ -1261,6 +1261,8 @@ def test_fixed_ramp_exports_only_the_selected_uniform_srgb_band(tmp_path):
     props["ScalarParameterValues"] = [dict(ParameterInfo=dict(Name=k), ParameterValue=v)
                                       for k, v in dict(RampIndex=0.3, RampInt=0.5, CurveRamp=1).items()]
     props["TextureParameterValues"] = [dict(ParameterInfo=dict(Name="Ramp"), ParameterValue=dict(ObjectPath=ramp + ".0"))]
+    parent = CHARACTER + "/Model/Parent01"
+    documents = {material: rows}
     data = bytearray(512 * 25 * 4)
     data[512 * 5 * 4:512 * 10 * 4] = bytes([1, 2, 3, 255]) * 512 * 5
 
@@ -1268,9 +1270,8 @@ def test_fixed_ramp_exports_only_the_selected_uniform_srgb_band(tmp_path):
         work = tmp_path
 
         def export(self, kind, package, destination):
-            assert package == material
             path = tmp_path / "rows.json"
-            path.write_text(json.dumps(rows))
+            path.write_text(json.dumps(documents[package]))
             return [path]
 
     def read(package):
@@ -1291,6 +1292,14 @@ def test_fixed_ramp_exports_only_the_selected_uniform_srgb_band(tmp_path):
     assert extract() is None
     data[512 * 5 * 4] = 1
     props.update(_switches(UseRampColor=True, UseRampIDMask=True))
+    assert extract() is None
+    # A child can inherit the texture and controls from its parent, while an explicit
+    # child switch still disables the route.
+    props.update(_switches(UseRampColor=True, UseRampIDMask=False))
+    documents[parent] = rows
+    documents[material] = _material_rows(None, parent=parent)
+    assert extract() == dict(rgb="030201" * 512, strength=0.5)
+    documents[material][0]["Properties"].update(_switches(UseRampColor=False))
     assert extract() is None
 
 
@@ -1339,20 +1348,24 @@ def test_translucent_sections_take_their_diffuse_from_the_game_material(tmp_path
 
 def test_a_masked_section_with_the_translucent_switch_records_its_see_through_mask(tmp_path):
     prop = CHARACTER + "/Model/Prop01"
-    names = ("Sheer", "Inherited", "Off", "Opaque", "Unset")
+    names = ("Sheer", "Inherited", "Off", "Opaque", "Unset", "InheritedMask", "ClearedMask")
     materials = {name: CHARACTER + "/Model/MI_" + name for name in names}
     base = CHARACTER + "/Model/MI_Base"
     mask = CHARACTER + "/Texture/T_Sheer_FTM"
     exports = {
-        prop: _mesh_rows(list(materials.values()), [dict(BaseIndex=3 * slot, MaterialIndex=slot, NumTriangles=1) for slot in range(5)]),
+        prop: _mesh_rows(list(materials.values()), [dict(BaseIndex=3 * slot, MaterialIndex=slot, NumTriangles=1) for slot in range(len(names))]),
         materials["Sheer"]: _material_rows("BLEND_Masked", opacity=0.65, switches=_switches(UseTranslucent=True), mask=mask),
         # The switch comes from a parent; the child's own override wins over it.
         materials["Inherited"]: _material_rows(None, opacity=0.65, parent=base),
         materials["Off"]: _material_rows("BLEND_Masked", opacity=0.4, switches=_switches(UseTranslucent=False), parent=base),
         materials["Opaque"]: _material_rows("BLEND_Opaque", switches=_switches(UseTranslucent=True)),
         materials["Unset"]: _material_rows("BLEND_Masked", switches=_switches(UseOther=True)),
+        materials["InheritedMask"]: _material_rows(None, parent=materials["Sheer"]),
+        materials["ClearedMask"]: _material_rows(None, parent=materials["Sheer"]),
         base: _material_rows("BLEND_Masked", switches=_switches(UseTranslucent=True)),
     }
+    exports[materials["ClearedMask"]][0]["Properties"]["TextureParameterValues"].append(
+        dict(ParameterInfo=dict(Name="TypeMask"), ParameterValue=None))
 
     class Client:
         work = tmp_path / "work"
@@ -1363,31 +1376,33 @@ def test_a_masked_section_with_the_translucent_switch_records_its_see_through_ma
             file.write_text(json.dumps(exports[package]))
             return [file]
 
-    captured = [dict(object="ObjectA", first_index=3 * number, index_count=3) for number in range(5)]
-    sources = {number: (prop, 3 * number) for number in range(5)}
+    captured = [dict(object="ObjectA", first_index=3 * number, index_count=3) for number in range(len(names))]
+    sources = {number: (prop, 3 * number) for number in range(len(names))}
     objects, unread, roles = pipeline.component_opacity(
         Client(), captured, sources, {}, "OpacityIntensity", threading.Event(), switch="UseTranslucent",
         mask_parameter="TypeMask", mask_range=(0.0, 1.0), read_texture=lambda package: b"mask:" + package.encode("utf-8"))
     # A switched masked section keeps its blend family and records the mask's red channel with the shader's remap.
-    assert unread == [] and [row["blend_mode"] for row in objects["ObjectA"]] == ["masked", "masked", "masked", "opaque", "masked"]
+    assert unread == [] and [row["blend_mode"] for row in objects["ObjectA"]] == ["masked", "masked", "masked", "opaque", "masked", "masked", "masked"]
     sheer, inherited = objects["ObjectA"][0], objects["ObjectA"][1]
     # The mask texture is offered as the component's light map, which the entry names as its mask.
-    assert list(roles) == [0] and list(roles[0]) == ["light_map"]
+    assert list(roles) == [0, 5] and list(roles[0]) == ["light_map"]
     name, data = roles[0]["light_map"]
     assert name.startswith("T_Sheer_FTM-") and name.endswith(".dds") and data == b"mask:" + mask.encode("utf-8")
     assert sheer["light_map_mask"] is True and (sheer["mask_offset"], sheer["mask_width"]) == (0.0, 1.0)
     assert "diffuse_alpha_mask" not in sheer
+    assert objects["ObjectA"][5]["light_map_mask"] is True and roles[5]["light_map"] == roles[0]["light_map"]
+    assert objects["ObjectA"][6]["diffuse_alpha_mask"] is True
     # The switched section without its own mask texture (the base default is black) takes its see-through from
     # the diffuse alpha with the same remap; no other component records a mask.
     assert "light_map_mask" not in inherited and inherited["diffuse_alpha_mask"] is True
     assert (inherited["mask_offset"], inherited["mask_width"]) == (0.0, 1.0)
-    assert not any({"light_map_mask", "diffuse_alpha_mask"} & set(row) for row in objects["ObjectA"][2:])
+    assert not any({"light_map_mask", "diffuse_alpha_mask"} & set(row) for row in objects["ObjectA"][2:5])
     # The mask controls the intensity, so a masked component records no opacity scalar; an unmasked one keeps it.
     assert "opacity" not in sheer and "opacity" not in inherited and objects["ObjectA"][2]["opacity"] == 0.4
 
     # Without a configured switch (NTE) the blend family alone decides, and no row records a mask.
     objects, _, _ = pipeline.component_opacity(Client(), captured, sources, {}, "OpacityIntensity", threading.Event())
-    assert [row["blend_mode"] for row in objects["ObjectA"]] == ["masked", "masked", "masked", "opaque", "masked"]
+    assert [row["blend_mode"] for row in objects["ObjectA"]] == ["masked", "masked", "masked", "opaque", "masked", "masked", "masked"]
     assert not any({"light_map_mask", "diffuse_alpha_mask", "mask_offset", "mask_width"} & set(row) for row in objects["ObjectA"])
 
 
@@ -1501,6 +1516,60 @@ def test_game_textures_become_component_roles_keeping_matching_captured_hashes(t
     metadata.write_text(json.dumps(dict(format="mod-viewer", vb0_hash="11111111", components=components[:1])))
     with pytest.raises(ValueError, match="changed during extraction"):
         component_textures.stage(asset, captured, fingerprints, {0: roles[0]}, tmp_path / "output2")
+
+
+def test_wuwa_normal_texture_uses_inherited_material_binding(tmp_path):
+    mesh, material, parent = ("Client/Content/" + name for name in ("Mesh", "Material", "Parent"))
+    normal = "Client/Content/NormalTexture"
+    exports = {
+        material: _material_rows("BLEND_Opaque", parent=parent),
+        parent: _material_rows("BLEND_Opaque", texture=normal),
+    }
+    exports[parent][0]["Properties"]["TextureParameterValues"][0]["ParameterInfo"]["Name"] = "Normal_Roughness_Metallic"
+
+    class Client:
+        work = tmp_path / "work"
+
+        def export(self, kind, package, destination, format=None):
+            destination.mkdir(parents=True, exist_ok=True)
+            file = destination / "rows.json"
+            file.write_text(json.dumps(exports[package]))
+            return [file]
+
+    captured = [dict(object="ObjectA", first_index=0, index_count=3)]
+    meshes = {mesh: _mesh_rows([material], [dict(BaseIndex=0, MaterialIndex=0, NumTriangles=1)])}
+    objects, unread, roles = pipeline.component_opacity(
+        Client(), captured, {0: (mesh, 0)}, meshes, "OpacityIntensity", threading.Event(),
+        normal_parameter=wuwa_layout.LAYOUT.normal_parameter, read_texture=lambda package: package.encode())
+    assert objects and not unread
+    assert roles[0]["normal_map"][1] == normal.encode()
+
+
+def test_normal_texture_relabels_matching_slot_or_adds_missing_file(tmp_path):
+    asset = tmp_path / "Asset"
+    folder = asset / "ObjectA"
+    folder.mkdir(parents=True)
+    normal = unity_dds.wrap(4, 4, 28, bytes(range(64)))
+    other = unity_dds.wrap(4, 4, 28, bytes(64))
+    (folder / "slot.dds").write_bytes(normal)
+    (folder / "old.dds").write_bytes(other)
+    slot = ["TextureSlot02", ".dds", "aaaa1111", "slot.dds"]
+    old = ["TextureSlot03", ".dds", "bbbb2222", "old.dds", "NormalMap"]
+    components = [dict(texture_hashes=[[slot, old]]), dict(texture_hashes=[[old]])]
+    metadata = folder / "Metadata.json"
+    metadata.write_text(json.dumps(dict(components=components)))
+    fingerprints = {str(metadata): hashlib.sha256(metadata.read_bytes()).hexdigest()}
+    captured = [dict(object="ObjectA", component_ordinal=i) for i in range(2)]
+    output = tmp_path / "output"
+    written = component_textures.stage(asset, captured, fingerprints,
+                                       {i: {"normal_map": ("game.dds", normal)} for i in range(2)}, output)
+    staged = json.loads((output / "AssetFiles/ObjectA/Metadata.json").read_text())["components"]
+    assert staged[0]["texture_hashes"][0] == [[*slot, "NormalMap"], old[:4]]
+    assert "texture_assignment_roles" not in staged[0]
+    assert staged[1]["texture_hashes"][0][-1] == ["TextureExtra01", ".dds", "", "game.dds", "NormalMap"]
+    assert staged[1]["texture_assignment_roles"] == {"0": ["normal_map"]}
+    assert "ObjectA/game.dds" in written
+    assert (output / "AssetFiles/ObjectA/game.dds").read_bytes() == normal
 
 
 def test_install_transaction_rolls_back_every_sidecar(tmp_path, monkeypatch):

@@ -55,7 +55,7 @@ export function normalizeLoosePartTolerance(value) {
 }
 
 /** Find triangle ordinals for each connected island. */
-export function findLoosePartGroups(mesh, { tolerance = 0 } = {}) {
+export function findLoosePartGroups(mesh, { byPosition = false, tolerance = 0 } = {}) {
   const geometry = mesh?.geometry;
   const index = geometry?.index;
   const position = geometry?.getAttribute?.('position') || geometry?.attributes?.position;
@@ -64,7 +64,18 @@ export function findLoosePartGroups(mesh, { tolerance = 0 } = {}) {
   if (!position || !index || triangleCount < 2 || normalizedTolerance === null) return [];
 
   const components = unionFind(triangleCount);
-  if (normalizedTolerance === 0) {
+  if (!byPosition) {
+    const firstTriangleByVertex = new Map();
+    for (let triangle = 0; triangle < triangleCount; triangle += 1) {
+      for (let corner = 0; corner < 3; corner += 1) {
+        const vertex = index.getX(triangle * 3 + corner);
+        if (!Number.isInteger(vertex) || vertex < 0 || vertex >= position.count) return [];
+        const previous = firstTriangleByVertex.get(vertex);
+        if (previous === undefined) firstTriangleByVertex.set(vertex, triangle);
+        else components.union(triangle, previous);
+      }
+    }
+  } else if (normalizedTolerance === 0) {
     const firstTriangleByPosition = new Map();
     for (let triangle = 0; triangle < triangleCount; triangle += 1) {
       const offset = triangle * 3;
@@ -214,11 +225,11 @@ function createLoosePart(source, triangles, { index = 0, template = null, copyTr
 }
 
 /** Create viewer children while retaining the source mesh as semantic owner. */
-export function separateLooseParts(source, { label = null, tolerance = 0 } = {}) {
+export function separateLooseParts(source, { label = null, byPosition = false, tolerance = 0 } = {}) {
   if (!source?.geometry || source.userData?.looseParts?.length) {
     return source?.userData?.looseParts || [];
   }
-  const groups = findLoosePartGroups(source, { tolerance });
+  const groups = findLoosePartGroups(source, { byPosition, tolerance });
   if (groups.length <= 1) return [];
   topologyCleanup?.();
 

@@ -152,10 +152,10 @@ def _stage_portrait(asset, folder, rows, item, put, written):
     return dict(descriptor, paint=Path(path).name, maps=files)
 
 
-def stage(asset, captured, fingerprints, roles, output):
+def stage(asset, captured, fingerprints, roles, output, *, slot_labels=None, label_names=None):
     """Stage the files and ``Metadata.json`` rewrites that give components the game *roles*; returns their paths.
 
-    *roles* is ``{captured index: {role: (file name, DDS bytes)}}`` with ``light_map`` and ``diffuse`` roles.
+    *roles* is ``{captured index: {role: (file name, DDS bytes)}}`` with ``light_map``, ``diffuse`` or ``normal_map`` roles.
     *fingerprints* holds the sha256 the capture recorded for each ``Metadata.json``; a file that no longer
     matches raises ValueError. Returned paths are relative to the Asset folder."""
     asset, staged = Path(asset), Path(output) / ASSET_FILES
@@ -170,8 +170,10 @@ def stage(asset, captured, fingerprints, roles, output):
         return target
 
     by_object = {}
-    for index, textures in roles.items():
-        by_object.setdefault(captured[index]["object"], []).append((captured[index]["component_ordinal"], textures))
+    slot_labels = slot_labels or {}
+    for index in sorted(set(roles) | set(slot_labels)):
+        by_object.setdefault(captured[index]["object"], []).append(
+            (captured[index]["component_ordinal"], roles.get(index, {}), slot_labels.get(index)))
     for folder, items in by_object.items():
         relative = posixpath.normpath(posixpath.join(folder, "Metadata.json"))
         file = asset / relative
@@ -180,21 +182,21 @@ def stage(asset, captured, fingerprints, roles, output):
             raise ValueError("The Asset changed during extraction. Reload it and retry.")
         document = json.loads(data.decode("utf-8-sig"))
         changed = False
-        for ordinal, textures in items:
+        for ordinal, textures, labels in items:
             component = document["components"][ordinal]
             ranges = component.get("texture_hashes")
             ranges = ranges if isinstance(ranges, list) and ranges else [[]]
             rows = canonical_rows(ranges[_RANGE])
             tagged, added = False, []
-            # The mask is proven by the game material, so it goes first and replaces a different light map.
-            for role in ("light_map", "diffuse"):
+            # Masks and normals replace a different captured role when the game proves the binding.
+            for role in ("light_map", "diffuse", "normal_map"):
                 if role not in textures:
                     continue
                 name, texture = textures[role]
                 wanted = _pixels(texture, name)
                 held = next((row for row in rows if row_role(row) == role), None)
                 target = extra = None
-                if held is None or (role == "light_map" and (
+                if held is None or (role in ("light_map", "normal_map") and (
                         (path := _row_file(asset, folder, held)) is None or _pixels(path) != wanted)):
                     free = [row for row in rows if row_role(row) in (None, role)]
                     target = _matching_row(free, asset, folder, wanted) if wanted is not None else None
@@ -219,6 +221,21 @@ def stage(asset, captured, fingerprints, roles, output):
                     if portrait:
                         component["portrait"] = portrait
                     changed = True
+            for label in labels or ():
+                names = {(label_names or {}).get(p["name"], p["name"]) for p in label["parameters"]}
+                if len(names) != 1:
+                    continue
+                name = next(iter(names))
+                for row in rows:
+                    if (row[0], row[3], row[2]) != (label["slot"], label["file"], label["hash"]):
+                        continue
+                    if row[4:] == [name]:
+                        continue
+                    row[4:] = [name]
+                    tagged = True
+            if labels is not None and "game_texture_labels" in component:
+                component.pop("game_texture_labels")
+                changed = True
             if not tagged:
                 continue
             ranges[_RANGE] = rows

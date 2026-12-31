@@ -901,6 +901,7 @@ export default {
   'mesh.applyMeshChangesHint': 'Aplicar los cambios de malla de este componente',
   'mesh.unappliedChangesDetail': 'Hay cambios de malla sin aplicar',
   'mesh.separate': 'Separar',
+  'mesh.joinByPosition': 'Unir por posición',
   'mesh.connectionTolerance': 'Tolerancia de conexión',
   'mesh.connectionToleranceRange': 'Rango: 0 – 0.01',
 };

@@ -341,7 +341,8 @@ async function separateMeshRow(source) {
   const context = meshPanelContexts.get(source);
   const sourceWrap = meshRowWrap(source);
   if (!context || !sourceWrap?.isConnected) return false;
-  const tolerance = await rangeInputDialog(t('mesh.separateLooseParts'), {
+  const options = await rangeInputDialog(t('mesh.separateLooseParts'), {
+    checkboxKey: 'mesh.joinByPosition',
     label: t('mesh.connectionTolerance'),
     rangeText: t('mesh.connectionToleranceRange'),
     value: 0,
@@ -350,12 +351,13 @@ async function separateMeshRow(source) {
     step: 0.0001,
     okKey: 'mesh.separate',
   });
-  if (tolerance === null || isRecording()) return false;
+  if (options === null || isRecording()) return false;
   if (!canEditMesh(source) || descriptor?.meshEditApplying) return false;
   const previous = captureMeshPreview(source);
   const parts = separateLooseParts(source, {
     label: meshRowLabel(source, context),
-    tolerance,
+    byPosition: options.checked,
+    tolerance: options.value,
   });
   if (parts.length <= 1) return false;
   if (getActiveMeshEditSource() && getActiveMeshEditSource() !== source) {

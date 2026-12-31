@@ -76,6 +76,7 @@ export function replaceMeshMaterial(mesh, profile, metadata = {}, { render = tru
     blend: mesh.userData.blend,
     ramp: mesh.userData.shadingRamp,
     portrait: evidence?.portrait,
+    surface: evidence?.surface,
     iris: evidence?.iris,
     faceSdf: evidence?.features?.includes('face_sdf'),
   });

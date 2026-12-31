@@ -60,7 +60,10 @@ def f32(value):
     """Round to the float32 3DMigoto stores; non-finite values are unknown."""
     if value is UNKNOWN or not math.isfinite(value):
         return UNKNOWN
-    rounded = struct.unpack("f", struct.pack("f", value))[0]
+    try:
+        rounded = struct.unpack("f", struct.pack("f", value))[0]
+    except OverflowError:
+        return UNKNOWN
     return rounded if math.isfinite(rounded) else UNKNOWN
 
 
@@ -128,6 +131,7 @@ def _operand(node, reads):
             name = "@" + text.casefold()     # ini parameter or runtime word (time, ...)
         else:
             value = -value if negative else value
+            value = f32(value)
             return lambda st: value
     reads.add(name)
     if negative:

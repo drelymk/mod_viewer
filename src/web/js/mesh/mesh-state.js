@@ -364,6 +364,8 @@ export function updateMeshSemantics(semantics, { materialProfiles = {} } = {}) {
           (Object.hasOwn(semantic, 'material_features') &&
             (JSON.stringify(semantic.material_features?.portrait) !==
               JSON.stringify(mesh.userData.materialEvidence?.portrait) ||
+              JSON.stringify(semantic.material_features?.surface) !==
+                JSON.stringify(mesh.userData.materialEvidence?.surface) ||
               JSON.stringify(semantic.material_features?.iris) !==
                 JSON.stringify(mesh.userData.materialEvidence?.iris) ||
               !!semantic.material_features?.features?.includes('face_sdf') !==

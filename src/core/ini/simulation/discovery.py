@@ -236,6 +236,7 @@ class _SimulatedToggles(dict):
         super().__init__()
         self.helper_gates = {}
         self.frame_flags = set()
+        self.frame_values = {}
         self.draw_rules = []
 
 
@@ -257,12 +258,13 @@ def _helper_gates(machine, helpers, draw_vars, base):
             yield helper, (gates, wrapper)
 
 
-def simulate_keys(sections, mod_globals=None, *, helper_gates=None, frame_flags=None,
+def simulate_keys(sections, mod_globals=None, *, helper_gates=None, frame_flags=None, frame_values=None,
                   derived=None, actions=None, recovered=None):
     """Retry unresolved keys with consistent resource inputs, sharing the INI budget."""
     assume = _assumptions(sections, mod_globals)
     work = [0]
-    outcomes = _simulate(sections, assume, work, helper_gates, frame_flags, derived, actions)
+    outcomes = _simulate(sections, assume, work, helper_gates, frame_flags, derived, actions,
+                         frame_values)
     pending = {key for key, result in outcomes.items() if result[0] in ("inert", "undecided")}
     if not pending:
         return outcomes
@@ -287,7 +289,7 @@ def simulate_keys(sections, mod_globals=None, *, helper_gates=None, frame_flags=
 
 
 def _simulate(sections, assume, work, helper_gates=None, frame_flags=None,
-              derived=None, actions=None):
+              derived=None, actions=None, frame_values=None):
     """Return ``{key section: outcome}``.
 
     Outcomes: ``("cycle", vars, tuples)``, ``("fixed",)`` for a key that only
@@ -297,7 +299,12 @@ def _simulate(sections, assume, work, helper_gates=None, frame_flags=None,
     keys = [name for name in sections if name.casefold().startswith("key")
             and name.casefold() != _RESERVED]
     if not keys:
-        return {}
+        has_filter = any(name.casefold().startswith("textureoverride")
+                         and any(str(line).strip().casefold().startswith("filter_index")
+                                 for line in lines)
+                         for name, lines in sections.items())
+        if not has_filter or (frame_flags is None and frame_values is None):
+            return {}
     machine = Machine(sections, draw_sections=_firing_overrides(sections),
                       draw_types=_draw_types(sections),
                       assume=assume,
@@ -335,7 +342,13 @@ def _simulate(sections, assume, work, helper_gates=None, frame_flags=None,
 
     work[0] += machine.work
     if frame_flags is not None:
-        frame_flags.update(name for name in machine.frame_flags if base.get(name) == 1)
+        frame_flags.update(name for name in machine.independent_frame_vars(machine.frame_flags)
+                           if base.get(name) == 1)
+    if frame_values is not None:
+        settled = machine.settled_filter_values(draw_vars, base)
+        frame_values.update(settled)
+        if frame_flags is not None:
+            frame_flags.update(name for name, value in settled.items() if value == "1")
     if helper_gates is not None:
         helper_gates.update(_helper_gates(machine, helpers, draw_vars, base))
     if derived is not None:
@@ -503,13 +516,14 @@ def discover_toggles(sections, var_prefix=None, source=None, canonical_vars=None
         result = _SimulatedToggles()
         recovered = set()
         outcomes = simulate_keys(sections, mod_globals, helper_gates=result.helper_gates,
-                                 frame_flags=result.frame_flags, derived=derived, actions=actions,
+                                 frame_flags=result.frame_flags, frame_values=result.frame_values,
+                                 derived=derived, actions=actions,
                                  recovered=recovered)
         result.outcomes = outcomes
     except (RecursionError, ArithmeticError):
         # Excessive nesting or an unrepresentable expression proves no cycle.
         return static
-    if not outcomes:
+    if not outcomes and not result.frame_flags and not result.frame_values:
         return static
     canon = {str(key).casefold(): value for key, value in (canonical_vars or {}).items()}
 

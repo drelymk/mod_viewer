@@ -120,7 +120,7 @@
   guards and material state, disabled components disabled and helper-bearing
   selector chains unchanged; update only proven Blend processing draws; open only
   pure disjoint equality selectors with compatible layouts.
-- Mixed outfits partition into complete zero-tolerance loose parts, keeping each
+- Mixed outfits partition into complete vertex-connected loose parts, keeping each
   part's triangle order, winding and multiplicity. Share ranges only when complete
   consolidated records match; a position-only match never proves render
   equivalence or authorizes welding. MESHES lists imported meshes directly under

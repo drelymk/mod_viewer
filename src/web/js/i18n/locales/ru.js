@@ -893,6 +893,7 @@ export default {
   'mesh.applyMeshChangesHint': 'Применить изменения меша для этого компонента',
   'mesh.unappliedChangesDetail': 'Есть неприменённые изменения меша',
   'mesh.separate': 'Отделить',
+  'mesh.joinByPosition': 'Соединять по позиции',
   'mesh.connectionTolerance': 'Допуск соединения',
   'mesh.connectionToleranceRange': 'Диапазон: 0 – 0.01',
 };

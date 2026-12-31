@@ -885,6 +885,7 @@ export default {
   'mesh.applyMeshChangesHint': 'Apply mesh changes for this component',
   'mesh.unappliedChangesDetail': 'There are unapplied mesh changes',
   'mesh.separate': 'Separate',
+  'mesh.joinByPosition': 'Join by position',
   'mesh.connectionTolerance': 'Connection tolerance',
   'mesh.connectionToleranceRange': 'Range: 0 – 0.01',
 };

@@ -6,7 +6,18 @@ export function bindPortrait(state, settings, bind) {
   state.portrait = settings;
   state.portraitEnabled = TSL.uniform(false);
   const bindings = state.bindings;
-  if (settings.layer === 'iris') bindings.glint = bind('glint', uv());
+  if (settings.layer === 'iris') {
+    const glintUv = settings.eyePosition
+      ? uv()
+          .sub(TSL.vec2(...settings.eyePosition))
+          .add(0.5)
+          .clamp(0, 1)
+      : settings.glintChannel
+        ? uv().clamp(0, 1)
+        : uv();
+    bindings.glint = bind('glint', glintUv);
+    if (settings.eyeMask) bindings.eye_mask = bind('eye_mask', uv());
+  }
   if (settings.layer === 'face') {
     for (const slot of ['specular', 'transition', 'expression', 'occlusion']) bindings[slot] = bind(slot, uv());
   }
@@ -48,7 +59,20 @@ export function portraitOutput(state, lit) {
   if (portrait.layer === 'iris') {
     const mask = bindings.glint;
     const facing = smoothstep(-0.5, 0.8, state.faceLight.z);
-    const shine = mask.textureNode.r.mul(portrait.glintPower ?? 0.35).mul(facing.mul(0.7).add(0.3));
+    const channel = mask.textureNode[portrait.glintChannel || 'r'];
+    let shine = channel.mul(portrait.glintPower ?? 0.35).mul(facing.mul(0.7).add(0.3));
+    if (portrait.eyeScale != null) shine = shine.mul(portrait.eyeScale);
+    if (portrait.eyeColor) shine = TSL.vec3(...portrait.eyeColor).mul(shine);
+    const eyeMask = bindings.eye_mask;
+    if (eyeMask) {
+      const width = portrait.eyeWidth || [1, 1];
+      const secondaryUv = uv().sub(0.5).div(TSL.vec2(width[0], width[1])).add(0.5).clamp(0, 1);
+      const sampled = eyeMask.textureNode.sample(secondaryUv);
+      const secondary = sampled[portrait.eyeMaskChannel].mul(
+        eyeMask.textureNode[portrait.eyeMaskCutoutChannel].oneMinus(),
+      );
+      shine = shine.add(eyeMask.enabledNode.select(secondary.mul(portrait.glintPower ?? 0.35), float(0)));
+    }
     return active.and(mask.enabledNode).select(vec4(lit.rgb.add(shine), lit.a), lit);
   }
   if (portrait.layer === 'lash') {
