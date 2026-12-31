@@ -127,10 +127,10 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
         config = dict(kind=kind, slots=["unity_metal"], scale=1, brightness=2, dark=[0.5] * 3, light=[2] * 3)
     elif kind == "shadow":
         game, api = "genshin", "gimi"
-        config = dict(kind=kind, slots=["unity_shadow"], area=0.55, width=1, ramp="_PackedShadowRampTex")
+        config = dict(kind=kind, slots=["unity_shadow"], area=0.55, width=1)
     elif kind == "stockings":
         game, api = "genshin", "gimi"
-        config = dict(kind=kind, slots=["unity_stockings"], scale=2, strength=1.25, detail="_StockingsDetailTex")
+        config = dict(kind=kind, slots=["unity_stockings"], scale=2, strength=1.25)
     elif kind == "caps":
         game, api = "zzz", "zzmi"
         config = dict(kind="regions", slots=["unity_cap0", "unity_cap1", "unity_cap2"],
@@ -211,10 +211,14 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
       if (surface.unity) {
         const off = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
         off.needsUpdate = true;
-        for (const [mask, coverage] of [[off, coverageMap], ...(surface.unity.layers ? [[idMap, off]] : [])]) {
+        // Only metals and region layers use the red channel as an activation mask.
+        const inactive = [[null, coverageMap]];
+        if (surface.unity.kind === 'metal' || surface.unity.layers) inactive.push([off, coverageMap]);
+        if (surface.unity.layers) inactive.push([idMap, off]);
+        for (const [mask, coverage] of inactive) {
           const before = await sample(0, mask, coverage);
           const after = await sample(slots.length, mask, coverage);
-          if (!before.every((v,i)=>v===after[i])) throw Error(mask === off ? 'Inactive band changed' : 'Zero coverage changed');
+          if (!before.every((v,i)=>v===after[i])) throw Error('Inactive Unity preview changed pixels');
         }
         if (surface.unity.layers) {
           for (const code of [180, 130]) {

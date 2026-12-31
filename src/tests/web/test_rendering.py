@@ -2596,6 +2596,7 @@ def test_uncompressed_dds_mips_keep_orientation_across_roles_and_reload(
       const camera = new T.OrthographicCamera(-1,1,1,-1,0,2);camera.position.z=1;
       const quad = new T.Mesh(new T.PlaneGeometry(2,2));scene.add(quad);
       const gameMaterial = createGameMaterial(null,0xffffff);
+      const mesh = new T.Mesh(quad.geometry, gameMaterial);
       const nodes = gameMaterial.userData.gameMaterial.bindings;
       const results = [];
       for(const role of ['diffuse','normal_map','normal_data','light_map','material_map','emission_map']) {
@@ -2615,7 +2616,6 @@ def test_uncompressed_dds_mips_keep_orientation_across_roles_and_reload(
         await sample();
         const source = await new Promise((resolve,reject)=>loadDDSTexture('/mips-initial.dds',resolve,reject));
         source.colorSpace = colorSpace;
-        const mesh = {material:gameMaterial};
         updateGameMaterialTextures(mesh,{[role]:source});
         const levels = [];
         for(let level=0;level<mipCount;level++) {mipLevel.value=level;levels.push(await sample());}

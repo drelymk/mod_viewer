@@ -4,7 +4,8 @@ DDS files can contain different valid BC encodings of the same source image;
 the relaxed matcher is kept separate from the original strict matcher.
 """
 
-import numpy as np
+from math import log10
+
 from PIL import ImageChops
 
 from core.textures.pipeline import load_texture_image_full
@@ -46,17 +47,19 @@ def match_reencoded(left, right):
     # same visual source. A single worst texel is therefore too strict, but a
     # permissive average alone could hide a damaged patch. Require all three:
     # a bounded outlier, high per-pixel coverage, and a high full-image PSNR.
-    pixels = np.asarray(delta, dtype=np.uint16).reshape(-1, 4)
-    per_pixel = pixels.max(axis=1)
-    if int(per_pixel.max()) > NEAR_MAX_LEVELS:
+    if peak > NEAR_MAX_LEVELS:
         return None
-    coverage = np.count_nonzero(per_pixel <= NEAR_LEVELS) / per_pixel.size
+    # Histograms avoid allocating full-resolution floating-point RGBA arrays.
+    r, g, b, a = delta.split()
+    worst = ImageChops.lighter(ImageChops.lighter(r, g), ImageChops.lighter(b, a))
+    count = delta.width * delta.height
+    coverage = sum(worst.histogram()[:NEAR_LEVELS + 1]) / count
     if peak < NEAR_MIN_REENCODED_OUTLIER and coverage < NEAR_SINGLE_OUTLIER_COVERAGE:
         return None
     if coverage < NEAR_PIXEL_COVERAGE:
         return None
-    mse = np.square(pixels.astype(np.float64)).mean() / (255.0 * 255.0)
-    psnr = float("inf") if not mse else 10.0 * np.log10(1.0 / mse)
+    squared_error = sum((i % 256) ** 2 * n for i, n in enumerate(delta.histogram()))
+    psnr = 10 * log10(4 * count * 255 ** 2 / squared_error)
     return "near" if psnr >= NEAR_PSNR_DB else None
 
 

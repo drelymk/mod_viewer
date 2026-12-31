@@ -178,7 +178,8 @@ def test_uhd_capture_prevents_generated_normal_and_surface_duplicates(tmp_path, 
     assert result["components"][0]["texture_hashes"][0] == [rows[0] + ["NormalMap"], rows[1] + ["MatCap"]]
 
 
-def test_slot_matching_reuses_stored_package_at_read_limit(tmp_path):
+@pytest.mark.parametrize("tier", ["HD", "UHD", "unavailable"])
+def test_slot_matching_reuses_stored_package_at_read_limit(tmp_path, tier):
     pixels = bytes(range(64))
     (tmp_path / "map.dds").write_bytes(unity_dds.wrap(4, 4, 28, pixels))
     rows = [["TextureSlot01", ".dds", "abcd", "map.dds"]]
@@ -186,9 +187,20 @@ def test_slot_matching_reuses_stored_package_at_read_limit(tmp_path):
     meta.write_text(json.dumps(dict(components=[dict(texture_hashes=[rows])])))
     reader = unreal_slot_labels.unreal_textures.TextureReader(None, threading.Event())
     reader.reads = unreal_slot_labels.unreal_textures.MAX_TEXTURE_READS
-    reader.cache["HD", "package"] = dict(width=4, height=4, format="PF_R8G8B8A8", data=pixels)
+    image = dict(width=4, height=4, format="PF_R8G8B8A8", data=pixels)
+    reader.cache["HD", "a"] = image
+    params = {"Reflection": "a"}
+    if tier != "HD":
+        params["Other"] = "b"
+        reader.cache["HD", "b"] = dict(image, data=bytes(64))
+    if tier == "UHD":
+        reader.cache["UHD", "b"] = image
     labels, warnings = unreal_slot_labels.collect(
         None, tmp_path, [dict(object="", component_ordinal=0)], {str(meta): hashlib.sha256(meta.read_bytes()).hexdigest()},
-        {0: {"Reflection": "package"}}, threading.Event(), reader=reader)
-    assert not warnings and not reader.cache
-    assert labels[0][0]["parameters"] == [dict(name="Reflection", match="exact")]
+        {0: params}, threading.Event(), reader=reader, compare_uhd=True)
+    assert not reader.cache
+    if tier != "unavailable":
+        assert not warnings
+        assert labels[0][0]["parameters"] == [dict(name=name, match="exact") for name in sorted(params)]
+    else:
+        assert warnings and not labels[0]

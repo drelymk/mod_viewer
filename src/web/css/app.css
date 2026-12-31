@@ -2049,8 +2049,10 @@ html.app-fullscreen #footer:not(.dock-revealed) { transform: translateY(100%); }
 .uv-viewport {
   --uv-left: 12px;
   --uv-right: 12px;
+  /* Leave the close button below the environment tabs, including when they slide in. */
+  --uv-top: calc(56px + var(--toolbar-size) - var(--toolbar-height));
   position: absolute;
-  top: 12px;
+  top: var(--uv-top);
   bottom: 12px;
   left: var(--uv-left);
   right: var(--uv-right);
@@ -2058,7 +2060,7 @@ html.app-fullscreen #footer:not(.dock-revealed) { transform: translateY(100%); }
   width: max-content;
   height: max-content;
   max-width: calc(100% - var(--uv-left) - var(--uv-right));
-  max-height: calc(100% - 24px);
+  max-height: calc(100% - var(--uv-top) - 12px);
   z-index: 90;
   display: flex;
   flex-direction: column;

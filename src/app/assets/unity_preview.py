@@ -65,8 +65,7 @@ def _shadow(facts):
     # The ramp is authored in sRGB and is sampled on the key light only.  The
     # controls are retained in the proof so later code cannot silently turn an
     # unsupported material into a generic ramp.
-    return dict(kind="shadow", slots=["unity_shadow"], area=area, width=width,
-                ramp="_PackedShadowRampTex")
+    return dict(kind="shadow", slots=["unity_shadow"], area=area, width=width)
 
 
 def _stockings(facts):
@@ -79,7 +78,7 @@ def _stockings(facts):
     if not (0.05 <= tiling <= 32 and 0 <= strength <= 4):
         return
     return dict(kind="stockings", slots=["unity_stockings"], scale=tiling,
-                strength=strength, detail="_StockingsDetailTex")
+                strength=strength)
 
 
 def _configs(facts, *, atlas):
@@ -89,21 +88,12 @@ def _configs(facts, *, atlas):
     return [config for config in (_metal(facts), _shadow(facts), _stockings(facts)) if config]
 
 
-def _config_slots(config):
-    if config.get("kind") == "composite":
-        return [slot for item in config["effects"] for slot in item["slots"]]
-    return list(config["slots"])
-
-
-def _config_native_slot(config, slot):
-    if config.get("kind") == "composite":
-        for item in config["effects"]:
-            if slot in item["slots"]:
-                return _config_native_slot(item, slot)
-    return {
-        "unity_metal": "_MTMap", "unity_shadow": "_PackedShadowRampTex",
-        "unity_stockings": "_StockingsDetailTex",
-    }.get(slot, CAPS[int(slot[-1])] if slot.startswith("unity_cap") else slot)
+_NATIVE_SLOTS = {
+    "unity_metal": "_MTMap",
+    "unity_shadow": "_PackedShadowRampTex",
+    "unity_stockings": "_StockingsDetailTex",
+    **{f"unity_cap{i}": name for i, name in enumerate(CAPS)},
+}
 
 
 def _image(root, asset, row, name, expected, files, lookup):
@@ -147,15 +137,15 @@ def register(entry, row, facts, root, asset, files, textures, source, lookup, *,
                 or not matches_capture(row, prop, fingerprint(native[prop]), lookup(path, None))):
             return
     keys, auxiliary = {}, {}
-    config_slots = [slot for config in configs for slot in _config_slots(config)]
+    config_slots = [slot for config in configs for slot in config["slots"]]
     for slot in config_slots:
-        name = _config_native_slot(next(config for config in configs if slot in _config_slots(config)), slot)
+        name = _NATIVE_SLOTS[slot]
         if not native.get(name):
             return
         image = _image(root, asset, row, name, fingerprint(native[name]), files, lookup)
         if not image:
             return
-        role = "diffuse" if atlas else "light_map"
+        role = "light_map" if slot == "unity_metal" else "diffuse"
         key = asset_texture_key(root, image, role)
         uri = textures.get(key) or (source(image, role) if source else key)
         if not uri:

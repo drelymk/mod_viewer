@@ -3,7 +3,7 @@
 A see-through garment's mask (the game's TypeMask) becomes the component's ``light_map``: WWMI captures that
 texture in its light-map slot, so a mod's light map (by hash, shader slot or RabbitFX) replaces it like any role.
 A translucent component's game base color becomes its ``diffuse`` only when its ``Metadata.json`` names none.
-A captured texture with exactly the game texture's pixels takes the role (keeping its native hash for mod
+A uniquely matching captured texture takes the role (keeping its native hash for mod
 replacements); otherwise the game file is written beside the component's textures as a ``TextureExtra`` row.
 Only a role on such a new file is recorded as authored: the loader accepts a file outside the captured naming
 only then, while a captured file's role label already loads it.
@@ -41,11 +41,11 @@ def _existing_texture(asset, relative, data, name):
     if not path:
         return False
     try:
-        existing = Path(path).read_bytes()
+        with open(path, "rb") as stream:
+            if stream.read(len(data) + 1) == data:
+                return True
     except OSError:
         return False
-    if existing == data:
-        return True
     return texture_match.match_reencoded(_image(data, name), _image(path)) is not None
 
 
@@ -85,7 +85,7 @@ def _surface_row(rows, asset, folder, name, data, legacy_srgb):
     candidates = {}
     for row in rows:
         path = _row_file(asset, folder, row)
-        if path and (row[0].startswith("TextureSlot") or row[0].startswith("TextureExtra")):
+        if path and row[0].startswith(("TextureSlot", "TextureExtra")):
             candidates.setdefault(path, row)
     matches = {"exact": [], "near": []}
     role = auxiliary_role(data, legacy_srgb)

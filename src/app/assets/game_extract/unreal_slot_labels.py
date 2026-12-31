@@ -167,29 +167,36 @@ def collect(client, asset, captured, fingerprints, parameters, cancel, *, reader
                     continue
                 reader.cache.pop((tier, package), None)
     # Spend only the remaining budget on alternate encodings of unmatched captures.
+    incomplete = {index for package, uses in requests.items() if package not in compared for index, _ in uses}
+    skipped = False
     for package, uses in retries.items():
         runtime.check_cancelled(cancel)
-        if reader.reads >= unreal_textures.MAX_TEXTURE_READS or count >= MAX_TEXTURES or total >= MAX_BYTES:
-            warnings.append("Texture slot matching reached its alternate tier budget.")
-            break
-        count += 1
         try:
+            if (count >= MAX_TEXTURES or total >= MAX_BYTES
+                    or ("UHD", package) not in reader.cache and reader.reads >= unreal_textures.MAX_TEXTURE_READS):
+                skipped = True
+                incomplete.update(index for index, _ in uses)
+                continue
+            count += 1
             alternate = reader.read("UHD", package)
             if alternate:
                 total += len(alternate["data"])
                 if total > MAX_BYTES:
-                    warnings.append("Texture slot matching reached its byte budget.")
-                    break
+                    skipped = True
+                    incomplete.update(index for index, _ in uses)
+                    continue
                 _compare(alternate, uses, slots, signatures, matches)
         except runtime.ExtractionCancelled:
             raise
         except (ValueError, OSError, NotImplementedError, OverflowError, Image.DecompressionBombError):
+            incomplete.update(index for index, _ in uses)
             unread += 1
         finally:
             reader.cache.pop(("UHD", package), None)
+    if skipped:
+        warnings.append("Texture slot matching reached its alternate tier budget.")
     # An unread candidate could match the same slot. Never publish a partial
     # comparison as a unique binding, including when the read budget is hit.
-    incomplete = {index for package, uses in requests.items() if package not in compared for index, _ in uses}
     for (index, slot, file, digest), found in matches.items():
         if index in incomplete:
             continue

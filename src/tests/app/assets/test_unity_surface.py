@@ -143,11 +143,11 @@ def test_genshin_shadow_ramp_and_stockings_require_enabled_native_maps(tmp_path)
     stage.publish()
 
     entry = dict(tex_key="main", light_map_key="light")
-    proof = unity_preview.register(
+    unity_preview.register(
         entry, row, facts, str(tmp_path), asset.name, files, {}, None,
         material_evidence.Resolver()._image, atlas=False,
     )
-    assert proof is None
+    assert "material_features" not in entry
     # The primary bindings must match the native fingerprints too; this keeps
     # the test on the same proof path as a real Asset draw.
     entry.update(tex_key="_MainTex", light_map_key="_LightMapTex")
@@ -156,6 +156,8 @@ def test_genshin_shadow_ramp_and_stockings_require_enabled_native_maps(tmp_path)
         material_evidence.Resolver()._image, atlas=False,
     )
     surface = entry["material_features"]["surface"]["unity"]
+    for slot in surface["slots"]:
+        assert entry["material_features"]["textures"][slot].startswith("diffuse::")
     assert surface["kind"] == "composite"
     assert surface["slots"] == ["unity_shadow", "unity_stockings"]
     assert set(entry["material_features"]["textures"]) >= {
