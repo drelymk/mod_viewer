@@ -155,6 +155,11 @@ unchanged. `set_game_settings` rejects unlisted settings.
   profiles only through `get_game_profiles`; Game Folder rows and Asset types come from
   profiles.
 
+- Optional asset.archive_effects selects exact parent packages, texture names, scalar controls,
+  switch names and the cooked master switch table (runtime entry 7 or 8). For paired_floats,
+  declare the exact second-layer name ending in 2. The first layer uses its unsuffixed name.
+  Both values must be resolved independently. This is independent
+  of the capture-oriented surface_effects profile.
 - Component-metadata profiles map native texture parameters to shared labels in
   `asset.texture_slot_labels` during extraction. Optional `asset.surface_effects`
   declares matcap and eye map parameters, switches, scalar bounds, preview

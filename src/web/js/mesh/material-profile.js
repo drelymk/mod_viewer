@@ -29,7 +29,7 @@ import {
 } from './color-adjustment.js';
 import { lighting, studioRoughness } from './character-lighting.js';
 import { bindPortrait, portraitOutput, portraitShade, updatePortrait } from './portrait.js';
-import { bindSurface, hairResponse, surfaceSpecular } from './surface-effects.js';
+import { archiveResponse, regionDiffuse, bindSurface, hairResponse, surfaceSpecular } from './surface-effects.js';
 import { bindIris, irisLighting } from './iris.js';
 import { headLightDirection, prepareFaceCoordinates } from './face-frame.js';
 import { SOLID_ALPHA, blendPlan, normalizeBlend } from './blend-state.js';
@@ -107,6 +107,23 @@ const PACKED_PLACEHOLDER = createPlaceholder('packed', [0, 0, 0, 255], NoColorSp
 const PLACEHOLDERS = Object.freeze({
   glint: createPlaceholder('glint', [0, 0, 0, 255], NoColorSpace),
   hair_uv: PACKED_PLACEHOLDER,
+  ...Object.fromEntries(
+    [
+      'region',
+      'atlas',
+      'cap_two',
+      'cap_three',
+      'cap_four',
+      'anisotropy',
+      'glitter',
+      'crystal',
+      'sparkle',
+      'single',
+      'strand',
+      'coat',
+    ].map((slot) => [slot, createPlaceholder(slot, [0, 0, 0, 0], NoColorSpace)]),
+  ),
+  reflection: createPlaceholder('reflection', [0, 0, 0, 0], SRGBColorSpace),
   hair_ramp: PACKED_PLACEHOLDER,
   hair_noise: PACKED_PLACEHOLDER,
   flow_map: PACKED_PLACEHOLDER,
@@ -878,6 +895,10 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
       direct = direct.mul(lighting.studioShading.mul(0.2).add(1));
     }
     let diffuse = direct.mul(BRDF_Lambert({ diffuseColor: diffuseContribution }));
+    if (isKey && state.surface?.archive) {
+      if (state.surface.archive.kind === 'regions') diffuse = regionDiffuse(state, diffuse, lightDirection);
+      reflectedLight.directSpecular.addAssign(archiveResponse(state, lightDirection, lightColor));
+    }
     if (isKey && state.surface?.hair) diffuse = hairResponse(state, diffuse, lightDirection, lightColor);
     reflectedLight.directDiffuse.assign(diffuseBefore.add(diffuse));
 

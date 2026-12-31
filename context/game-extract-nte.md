@@ -40,7 +40,7 @@ See [shared extraction rules](game-extract.md). NTE reads game archives directly
   These synthetic IDs never represent 3DMigoto hashes.
 - Write each texture once per object as `Components-<ordinals> t=<sha256 of mip bytes>.dds`
   listing exactly its users. Bind BaseColor and linear BC5 `TC_Normalmap` from `NomralMap`.
-  Assign packed surface channels only under the verified profile rules. Leave anisotropic masks unassigned.
+  Assign packed surface channels only under the verified profile rules. Keep auxiliary effect maps outside paint roles (game-extract-archive.md).
 - `extraction_report.json` in the Asset root lists meshes, skipped sections and texture
   warnings with package paths only.
 

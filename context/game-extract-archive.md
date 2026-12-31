@@ -67,6 +67,29 @@
 - Bind `surface_map` only for verified parent packages, scalar defaults and linear export
   formats. Preserve distinct MaterialMap and EmissionMap roles for a shared export.
 
+## Optional archive effects
+
+- Read cooked StaticParametersRuntime switches (legacy StaticParameters when absent).
+  Resolve explicit child values before inherited settings and global, aligned master defaults.
+  Keep optional controls, export identities and unanimous compiled roles in the native record's
+  archive field. Never promote defaults to instance texture overrides. Unknown local permutations
+  block parent shader fallback. Keep the nearest compiled evidence separate from package hints.
+- Stage auxiliary surface DDS files only for exact parent, switch and compiled-role matches.
+  Require the material digest, original geometry, paint digest and all auxiliary digests on load.
+  Retain typed color spaces and export selection. Missing evidence disables the preview.
+- SVP pupil and cornea glow requires a compiled binding on new extracts. Preserve older portrait
+  data. Apply the cornea's authored additive gain where available.
+
+- NTE regional previews use the base curve rows only. Require a unique CurveLinearColorAtlas,
+  128-square half-float samples and exact RampID2/3/4 row references to curves labeled
+  50/100/150. Encode linear RGB divided by four in a linear DDS. Compensate for DDS vertical
+  orientation at row centers. Match ID_Tex red within four byte levels, leaving other codes alone.
+  Each reflection needs its own switch and compiled slot. Do not infer time-of-day blends.
+- SVP directional highlights, glitter and crystal sparkle need the profile parent, switches,
+  unanimous compiled maps and instance export identities. Exclude constant 1x1 anisotropy
+  fallbacks. Expand linear G8 glitter masks without gamma conversion. The red mask channels,
+  two directional lobes, view-dependent sparkle and glitter are preview approximations.
+
 ## Registration and selective mounts
 
 - Registration and Settings share a persistent character catalog per extraction adapter and canonical install.

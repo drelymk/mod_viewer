@@ -47,6 +47,61 @@
       "reflection": "Matcap Intensity Light",
       "reflectionShade": "Matcap Intensity Shade"
     },
+    "archive_effects": {
+      "switch_table": "RuntimeEntries[7]",
+      "parents": {
+        "coat": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_ClearCoat",
+        "offset_coat": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_OffsetShadow_ClearCoat",
+        "fabric": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR",
+        "fabric_both": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_TwoSide",
+        "fabric_shadow": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_TwoSide_OffsetShadow",
+        "fabric_fire": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_Emissive",
+        "fabric_fire_shadow": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_Emissive_OffsetShadow",
+        "fabric_fire_both": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_Emissive_Twoside",
+        "fabric_fire_solid": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_Emissive_TwoSide_NoCastSolidShadow",
+        "fabric_vertical": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_TwoSide_NoCastSolidShdow_VerticalRamp",
+        "glitter": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_EmissiveFire_MaskShadow_Glitter",
+        "gem": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_CharacterGems",
+        "weapon_gem": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_Weapon_CharacterGems"
+      },
+      "textures": {
+        "coat": "ClearCoat Map",
+        "reflection": "ClearCoat Reflection MatcapMap",
+        "glow": "EmissiveMap",
+        "anisotropy": "Anisotropy Mask",
+        "glitter": "Glitter Mask",
+        "crystal": "Crystal Mask",
+        "sparkle": "Crystal Sparkle Map"
+      },
+      "switches": {
+        "coat": "ClearCoat Enable",
+        "anisotropy": "AnisotropyLight Enable",
+        "second": "AnisotropyHighLight02 Enable",
+        "glitter": "Enable Glitter",
+        "gem": "Enable CharacterGems"
+      },
+      "paired_floats": {
+        "direction": "Aniso Dirction2",
+        "roughness": "Aniso Roughness2"
+      },
+      "floats": {
+        "thickness": "ClearCoat Thickness",
+        "normal": "ClearCoat Normal Intensity",
+        "scale": "ClearCoat Matcap Scale",
+        "lit": "ClearCoat Macap in Light",
+        "shade": "ClearCoat Macap in Shade",
+        "glow_gain": "Emissive Add Value",
+        "offset_two": "AnisotropyHighLight02 Offset",
+        "power_two": "AnisotropyHighLight02 Intensity",
+        "blend": "Aniso BaseColor Blend",
+        "glitter_gain": "Glitter Strength",
+        "seed": "Glitter1 Seed",
+        "scale_one": "Glitter1 Scale",
+        "camera_speed": "Glitter1 Camera Speed",
+        "scatter": "Scatter Strength",
+        "distortion": "Crystal  Scatter Distort By Normal"
+      }
+    },
     "surface_map": {
       "parameter": "MRA Map",
       "encoding": "masks",

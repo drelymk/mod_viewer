@@ -120,6 +120,9 @@ def register(spec, part, entry, root, textures, texture_source, make_texture):
         value = data.get(key)
         if key in profile and type(value) in (int, float) and 0 <= value <= 16 and math.isfinite(value):
             settings[key] = value
+    gain = data.get("glowGain")
+    if layer == "cornea" and type(gain) in (int, float) and 0 <= gain <= 16:
+        settings["glowGain"] = gain
     bindings = {key: entry[key] for key in ("tex_key", "light_map_key", "normal_map_key")}
     entry.update(material_kind="face" if layer == "face" else "eye", material_kind_reliable=True,
                  material_kind_reason="Profile material parent and component texture bindings.",

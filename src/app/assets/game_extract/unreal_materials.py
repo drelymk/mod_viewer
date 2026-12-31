@@ -42,6 +42,12 @@ def cached_parameters(material, requested):
     return result
 
 
+def switch_entries(props):
+    """Runtime tables are authoritative where present, including an empty override list."""
+    source = props.get("StaticParametersRuntime", props.get("StaticParameters"))
+    return (source.get("StaticSwitchParameters") or []) if isinstance(source, dict) else []
+
+
 def describe(package, props, facts):
     """Keep instance overrides separate from resolved blend settings. Reject ambiguous parameters."""
     from .pipeline import package_name
@@ -50,9 +56,8 @@ def describe(package, props, facts):
                   parent=package_name((props.get("Parent") or {}).get("ObjectPath")) or None)
     for kind, field in (("Scalar", "floats"), ("Vector", "vectors"), ("Texture", "textures"), ("StaticSwitch", "switches")):
         parameters = result[field] = {}
-        source = (props.get("StaticParameters") or {}) if kind == "StaticSwitch" else props
-        key = "StaticSwitchParameters" if kind == "StaticSwitch" else kind + "ParameterValues"
-        for entry in source.get(key) or []:
+        entries = switch_entries(props) if kind == "StaticSwitch" else props.get(kind + "ParameterValues")
+        for entry in entries or []:
             name = entry["ParameterInfo"]["Name"]
             if not isinstance(name, str) or not name or name in parameters:
                 return None
@@ -100,6 +105,8 @@ class MaterialExport:
                     elif semantic != name or name not in local or local[name] != values[name]:
                         selected[field][semantic] = values[name]
             native = dict(native, surface_parameters=selected)
+        if facts.get("archive"):
+            native = dict(native, archive=facts["archive"])
         key = material_evidence.material_id(native)
         self.materials[key] = native
         self.components.append(dict(row, material=key, mesh=mesh, native_first_index=first,

@@ -80,7 +80,7 @@ export function portraitOutput(state, lit) {
     return active.select(vec4(mix(vec3(1), base.rgb, lit.a), 1), lit);
   }
   if (portrait.layer === 'ring') return active.select(vec4(base.rgb, lit.a), lit);
-  const glow = bindings.glow.enabledNode.select(bindings.glow.textureNode.rgb, vec3(0));
+  const glow = bindings.glow.enabledNode.select(bindings.glow.textureNode.rgb.mul(portrait.glowGain ?? 1), vec3(0));
   if (portrait.layer === 'pupil') return active.select(vec4(lit.rgb.add(glow), lit.a), lit);
   const reflection = bindings.matcap.textureNode;
   const facing = smoothstep(-0.4, 0.7, state.faceLight.z);

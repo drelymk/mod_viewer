@@ -1,0 +1,198 @@
+"""Profile-selected Unreal archive effects, separate from paint and package overrides."""
+
+import math
+import re
+
+from core.games.archive_extraction import unique_parameters
+
+from . import shader_evidence
+
+
+def defaults(row, profile):
+    """Only join global master parameters with aligned cooked value tables."""
+    data = row.get("CachedExpressionData")
+    result = {}
+    if not isinstance(data, dict):
+        return result
+    for key, field, table in (("floats", "ScalarValues", "RuntimeEntries"),
+                              ("switches", "StaticSwitchValues", profile["switch_table"])):
+        group = data.get(table)
+        infos = group.get("ParameterInfoSet") if isinstance(group, dict) else None
+        values = data.get(field)
+        if not isinstance(infos, list) or not isinstance(values, list) or not 0 < len(infos) == len(values) <= 4096:
+            continue
+        for role, name in profile[key].items():
+            matches = [value for info, value in zip(infos, values)
+                       if isinstance(info, dict) and str(info.get("Name")).casefold() == name.casefold() and info.get("Index") == -1
+                       and info.get("Association") in ("GlobalParameter", "EMaterialParameterAssociation::GlobalParameter")]
+            if len(matches) == 1:
+                value = matches[0]
+                if (key == "switches" and type(value) is bool) or (key == "floats" and _number(value)):
+                    result[role] = value
+    return result
+
+
+def _number(value):
+    return type(value) in (int, float) and abs(value) <= 1e6 and math.isfinite(value)
+
+
+def _scoped_names(chain):
+    """Layered parameters cannot establish a global binding or inherit its default."""
+    from .game_extract.unreal_materials import switch_entries
+
+    names = set()
+    for row, _ in chain.values():
+        props = row["Properties"]
+        for group in (switch_entries(props), props.get("TextureParameterValues"), props.get("ScalarParameterValues")):
+            for entry in group or ():
+                info = entry["ParameterInfo"]
+                if info.get("Index", -1) != -1 or info.get("Association", "GlobalParameter") not in (
+                        "GlobalParameter", "EMaterialParameterAssociation::GlobalParameter"):
+                    names.add(info["Name"].casefold())
+    return names
+
+
+def evidence(chain, facts, profile):
+    if not facts.get("complete_chain") or not facts.get("native"):
+        return None
+    master = next(reversed(chain.values()))[1]
+    compiled = next((values["compiled"] for _, values in chain.values() if "compiled" in values), {})
+    result = dict(compiled={k: compiled[k] for k in profile["textures"] if k in compiled},
+                  controls=dict(master.get("archive_defaults", {})), textures={})
+    effective = facts["effective"]
+    invalid = _scoped_names(chain).union(facts.get("ambiguous", ()))
+    for group in ("switches", "floats", "textures"):
+        for role, name in profile[group].items():
+            dest = result["textures" if group == "textures" else "controls"]
+            if name.casefold() in invalid:
+                dest.pop(role, None)
+                continue
+            match = next((k for k in effective[group] if k.casefold() == name.casefold()), None)
+            if match:
+                dest[role] = effective[group][match]
+            elif group == "textures" and (package := master["shader"][1].get(role)):
+                dest[role] = dict(package=package, export_index=None, export_name=None)
+    return result
+
+
+REGIONS = (("cap_two", 50), ("cap_three", 100), ("cap_four", 150))
+
+
+def _regions(c, used):
+    if not all(used.get(k) is True for k in ("region", "atlas")):
+        return None
+    layers = []
+    for slot, code in REGIONS:
+        row = c.get(slot + "_row")
+        if not _number(row) or not 0 <= row < 128 or int(row) != row:
+            continue
+        layer = dict(code=code, row=int(row))
+        values = {k: c.get(slot + "_" + k) for k in ("low", "high", "gain")}
+        if (used.get(slot) is True and c.get(slot) is True and values["gain"]
+                and all(_number(v) and abs(v) <= 16 for v in values.values())):
+            layer.update(slot=slot, **values)
+        layers.append(layer)
+    if not layers or len({layer["row"] for layer in layers}) != len(layers):
+        return None
+    slots = ["region", "atlas"] + [layer["slot"] for layer in layers if "slot" in layer]
+    return dict(kind="regions", slots=slots, uv=0, layers=layers)
+
+
+def _luster(family, c, used, refs):
+    slots, controls = [], {}
+
+    def include(maps, fields):
+        if not all(used.get(k) is True and isinstance(refs.get(k), dict)
+                   and type(refs[k].get("export_index")) is int and refs[k]["export_index"] >= 0 for k in maps):
+            return
+        if not all(_number(c.get(k)) for k in fields):
+            return
+        slots.extend(maps)
+        controls.update({k: max(-16, min(16, c[k])) for k in fields})
+
+    if c.get("anisotropy") is True:
+        include(["anisotropy"], ["direction", "roughness", "blend"])
+        if slots and c.get("second") is True:
+            include([], ["direction_two", "roughness_two", "offset_two", "power_two"])
+    if family == "glitter" and c.get("glitter") is True:
+        include(["glitter"], ["glitter_gain", "seed", "scale_one", "camera_speed"])
+    if family in ("gem", "weapon_gem") and c.get("gem") is True:
+        include(["crystal", "sparkle"], ["scatter", "distortion"])
+    if slots:
+        return dict(kind="luster", slots=slots, uv=0, controls=controls)
+    return None
+
+
+def preview(profile, parent, data):
+    """Require the exact parent and unanimous names in the nearest permutation."""
+    if not profile or not parent or not isinstance(data, dict):
+        return None
+    c, used = data.get("controls"), data.get("compiled")
+    if not isinstance(c, dict) or not isinstance(used, dict):
+        return None
+    parents = profile["parents"]
+    families = [key for key, value in parents.items() if value == parent]
+    if len(families) != 1:
+        return None
+    family = families[0]
+    if family.startswith("regional"):
+        return _regions(c, used)
+    if family.startswith("fabric") or family in ("glitter", "gem", "weapon_gem"):
+        refs = data.get("textures")
+        if data.get("constant_anisotropy") is True and isinstance(refs, dict):
+            refs = dict(refs, anisotropy=None)
+        return _luster(family, c, used, refs) if isinstance(refs, dict) else None
+    if family == "single" and c.get("single") is True:
+        if not all(used.get(k) is False for k in ("region", "cap_two", "cap_three", "cap_four", "cap_five", "cap_six")):
+            return None
+        kind, slots, fields = "single", ["single"], ("gain", "low", "high")
+    elif family == "strand" and c.get("strand") is True and c.get("red") is True:
+        kind, slots, fields = "strand", ["strand"], ("power", "offset")
+    elif family in ("coat", "offset_coat") and c.get("coat") is True:
+        kind, slots, fields = "coat", ["coat", "reflection"], ("thickness", "normal", "scale", "lit", "shade")
+    else:
+        return None
+    if not all(used.get(k) is True for k in slots) or not all(_number(c.get(k)) for k in fields):
+        return None
+    if kind == "coat" and any(c[k] < 0 for k in fields):
+        return None
+    if kind == "strand":
+        if c["power"] <= 0:
+            return None
+        if _number(c.get("stretch")):
+            fields += ("stretch",)
+    if kind == "single" and (not c["gain"] or c["high"] == c["low"]):
+        return None
+    return dict(kind=kind, slots=slots, uv=0, controls={k: max(-16, min(16, c[k])) for k in fields})
+
+
+def curve_rows(config):
+    return {str(layer["row"]): layer["code"] for layer in config["layers"]}
+
+
+def resolve(profile, native, unreal):
+    data = native.get("archive")
+    if not unreal or unreal.get("material") != native.get("package"):
+        return None
+    config = preview(profile, native.get("parent"), data)
+    if not config or not isinstance(data.get("maps"), dict):
+        return None
+    if config["kind"] == "regions" and data.get("curve_rows") != curve_rows(config):
+        return None
+    maps = {k: data["maps"].get(k) for k in config["slots"]}
+    if not all(isinstance(v, str) and re.fullmatch(r"Surface-[0-9a-f]{64}\.dds", v) for v in maps.values()):
+        return None
+    refs = data.get("textures")
+    if not isinstance(refs, dict):
+        return None
+    bindings = unique_parameters(unreal.get("textures", {}).items())
+    for slot in maps:
+        ref = refs.get(slot)
+        if not isinstance(ref, dict) or not shader_evidence.valid_unreal_package(ref.get("package")):
+            return None
+        if slot not in profile["textures"]:
+            return None
+        name = profile["textures"][slot].casefold()
+        if name in bindings and bindings[name] != ref["package"]:
+            return None
+    return dict(maps=maps, previews=dict(archive=config), paint=data.get("paint"))

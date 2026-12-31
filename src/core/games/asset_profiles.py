@@ -32,7 +32,8 @@ GAME_SETTINGS_FIELDS = frozenset({"default_animation", "aes_key", "mappings", "k
 OPTIONAL_FIELDS = frozenset({"mappings"})
 _ASSET_KEYS = frozenset({
     "type", "layout", "index_dialect", "texture_api", "clip_label_pattern",
-    "extraction", "extraction_paths", "extraction_materials", "texture_slot_labels", "surface_effects", "unreal_archive", "surface_map", "portrait", "solid_mask_master",
+    "extraction", "extraction_paths", "extraction_materials", "texture_slot_labels", "surface_effects",
+    "archive_effects", "unreal_archive", "surface_map", "portrait", "solid_mask_master",
     "capture", "add_fields", "folder_fields", "settings_fields", "optional_fields", "package_mods", "notes",
     *ASSET_CAPABILITIES})
 _PACKAGE_MOD_KEYS = frozenset({"content_root", "engine", "notes", "preview_limits"})
@@ -92,6 +93,7 @@ class AssetSpec:
     texture_slot_labels: Mapping[str, str] | None = None
     surface_effects: Mapping | None = None
     portrait: tuple = ()
+    archive_effects: Mapping | None = None
     surface_map: SurfaceMap | None = None
     solid_mask_master: str | None = None
     unreal_archive: ArchiveSpec | None = None
@@ -240,6 +242,7 @@ def parse_asset(value, source):
         texture_slot_labels=slot_labels,
         surface_effects=parse_surface_effects(asset, source),
         portrait=_portrait(asset, source),
+        archive_effects=_archive_effects(asset, source),
         surface_map=parse_surface(asset, source),
         solid_mask_master=master,
         unreal_archive=archive,
@@ -268,3 +271,35 @@ def _portrait(asset, source):
                               or not asset.get("native_material_evidence")):
         _fail(source, "asset.portrait", "atlas layers require native evidence and complete property names")
     return tuple(config.items())
+
+
+def _archive_effects(asset, source):
+    if "archive_effects" not in asset:
+        return None
+    groups = {"textures", "switches", "floats", "parents"}
+    if "surface_effects" in asset or asset.get("layout") != "component_metadata":
+        _fail(source, "asset.archive_effects", "requires a dedicated component metadata profile")
+    data = _object(asset["archive_effects"], source, "asset.archive_effects", groups | {"switch_table", "paired_floats"})
+    if data.get("switch_table") not in ("RuntimeEntries[7]", "RuntimeEntries[8]"):
+        _fail(source, "asset.archive_effects", "expected cooked switch table")
+    result = {"switch_table": data["switch_table"]}
+    for group in groups:
+        names = data.get(group)
+        if not isinstance(names, dict) or len(names) > 32 or not all(
+                _ID_RE.fullmatch(k) and isinstance(v, str) and v.strip() for k, v in names.items()):
+            _fail(source, "asset.archive_effects", "expected parameter and parent names")
+        result[group] = MappingProxyType(dict(names))
+    # Paired highlight controls use an unsuffixed first layer and a literal 2
+    # on the second. Preserve the cooked spelling of both names.
+    pairs = _object(data.get("paired_floats", {}), source, "asset.archive_effects.paired_floats",
+                    {"direction", "roughness"})
+    if pairs:
+        floats = dict(result["floats"])
+        for key, second in pairs.items():
+            if (not isinstance(second, str) or not second.endswith("2") or not second[:-1].strip()
+                    or key in floats or key + "_two" in floats):
+                _fail(source, "asset.archive_effects.paired_floats", "expected distinct second-layer controls")
+            floats[key] = second[:-1]
+            floats[key + "_two"] = second
+        result["floats"] = MappingProxyType(floats)
+    return MappingProxyType(result)

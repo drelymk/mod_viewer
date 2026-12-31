@@ -71,7 +71,7 @@ def sections(document, game):
     return result
 
 
-def resolve(section, geometry, vertices, indices, rows, spec):
+def resolve(section, geometry, vertices, indices, rows, spec, unreal=None):
     """Return unique labelled map paths only for the original, proven geometry."""
     if not section:
         return None
@@ -82,6 +82,10 @@ def resolve(section, geometry, vertices, indices, rows, spec):
         return None
     if not all(isinstance(native.get(k), dict) for k in ("textures", "switches", "floats")):
         return None
+    if getattr(spec, "archive_effects", None):
+        from . import archive_effects
+
+        return archive_effects.resolve(spec.archive_effects, native, unreal)
     rows = canonical_rows(rows)
 
     effects = spec.surface_effects
@@ -208,6 +212,16 @@ def register(part, entry, root, textures, texture_source, make_texture):
     data = part.surface_effects
     if not data or not part.uvs or not entry.get("tex_key"):
         return
+    if "paint" in data:
+        paint = part.textures.get("diffuse")
+        digest = data["paint"]
+        if not paint or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            return
+        try:
+            if not verified_files.sha256_matches(paint.path, digest, _MAX_STAGED_MAP_BYTES):
+                return
+        except OSError:
+            return
     maps, pending = {}, {}
     directory = os.path.dirname(os.path.join(root, part.metadata_path))
     asset_dir = paths.safe_asset_dir(root, part.asset_path)

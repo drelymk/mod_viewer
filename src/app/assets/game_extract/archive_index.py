@@ -17,7 +17,7 @@ from .archive_assets import MAX_CHARACTERS, MAX_CHARACTER_MESHES
 MAX_CHARACTER_ID = 200
 FORMAT = 4
 # Selective plans also bind the extracted bytes, including material-selected texture exports.
-SELECTIVE_FORMAT = 13
+SELECTIVE_FORMAT = 14
 MAX_BYTES = 16 * 1024 * 1024
 SEGMENT = r"[A-Za-z0-9_-]{1,256}"
 _BUILD_LOCK = Lock()
