@@ -742,8 +742,8 @@ class AnimationSessions:
                     raw["morph_targets"] = {"components": morphs["components"]}
                     origin["native_morph_bytes"] = morphs["data"]
             runtime = animation_keys.bone_list(raw.get("runtime_bones"), len(rig["bones"])) if raw else None
-            # The game's own physics chains (NTE physics layers) replace the key-statistics guess and
-            # simulate over the clip pose even where a clip keys them, as the game's layer does.
+            # Game physics chains replace the key-statistics guess. Playback also checks
+            # the clip's sampled tracks before applying them.
             physics = (animation_keys.bone_list(raw.get("physics_bones"), len(rig["bones"])) or []) if raw else []
             if physics:
                 runtime = physics
@@ -912,7 +912,7 @@ class AnimationSessions:
                 raw, data, morph_data = _read_shared_clip(shared, entry, session["rig"], session["directory"])
             else:
                 raw, data, morph_data = _read_clip(session["directory"], entry, session["rig"], full_validation=False)
-            # Bones the game leaves to runtime physics that this clip does not key.
+            # Keyed tracks can be held constant, so physics eligibility also uses samples.
             keyed = animation_keys.bone_list(raw.get("keyed_bones"), raw["bone_count"])
             if facial and (raw.get("additive") != facial["additive"] or raw["version"] != 2
                            or raw.get("root_motion") or keyed is None):
@@ -953,7 +953,13 @@ class AnimationSessions:
                 clip["keyed_bones"] = keyed
             pool = shared["secondary_pool"] if shared else session["runtime"]
             if not facial and keyed is not None:
-                secondary = set(pool or ()) - (set(keyed) - set(session["physics"]))
+                secondary = set(pool or ()) - set(keyed)
+                if session["physics"]:
+                    # Preserve authored motion, including moving descendants of a
+                    # physics joint. Held game joints can still respond to springs.
+                    width = 7 if raw["version"] == 1 else 10
+                    secondary = set(animation_hair.stationary_branches(
+                        data, raw["frame_count"], session["rig"], width, session["physics"]))
                 if not shared and not session["physics"]:
                     width = 7 if raw["version"] == 1 else 10
                     candidates = sorted(set(session["hair"]) | set(session["dynamic"]))

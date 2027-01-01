@@ -97,8 +97,8 @@ See `game-extract-*.md` for clip production.
   requested textures settle; Animation also plays the default clip once the library
   is ready, detached from the model transition and cancelled on every source
   replacement.
-- Settings hold expression, motion and visibility controls. Keep transport
-  targets stable across playback frames.
+- Settings expand below transport in the same bar. Keep transport targets
+  stable across playback frames.
 - Rig clips share the viewport playback bar (clip selector, previous/next, Play/
   Pause, seeking) synchronized with the Weight/Rig panel; models without clips keep
   ordinary mod playback controls.
@@ -148,8 +148,10 @@ See `game-extract-*.md` for clip production.
   bend limits to reduce accumulated rotation along long chains. Names tune
   already selected joints and never authorize simulation by themselves.
 - A manifest's `physics_bones` (the game's own chains, see game-extract-nte.md) replaces runtime
-  bones for its clips and an original's clips on a skin, and they simulate even where a clip keys them.
-  Valid `physics_settings` reach clips as `secondary_chains`; any invalid entry drops all settings.
+  bones for its clips and an original's clips on a skin. Simulate only joints with
+  constant local tracks and no moving descendants, even if keyed. Valid
+  `physics_settings` reach clips as
+  `secondary_chains`; any invalid entry drops all settings.
 - All clip secondary motion runs through the locally bundled MIT-licensed
   `@pixiv/three-vrm-springbone` 3.7.0 runtime in `web/lib/pixiv-springbone/`.
   The adapter simulates a separate transform tree at 120 Hz, interpolates

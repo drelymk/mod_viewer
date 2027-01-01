@@ -683,10 +683,10 @@ def test_runtime_and_keyed_evidence_gate_secondary_bones_per_clip(tmp_path, monk
 
     # Runtime bones the clip does not key are simulated; the keyed bones reach the viewer.
     assert load_clip()["secondary_bones"] == [1] and load_clip()["keyed_bones"] == [0]
-    # The game's own physics chains replace the runtime guess and simulate even where the clip keys them.
+    # The game's physics root has authored motion and a moving descendant.
     manifest["physics_bones"] = [0]
     write()
-    assert load_clip()["secondary_bones"] == [0]
+    assert "secondary_bones" not in load_clip()
     # An invalid physics list falls back to the runtime bones.
     manifest["physics_bones"] = [5]
     write()

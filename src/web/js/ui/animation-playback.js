@@ -94,7 +94,7 @@ export function initAnimationPlayback() {
   const facePicker = createAnimationPicker({
     id: 'animation-face',
     trigger: faceTrigger,
-    anchor: settings,
+    anchor: bar,
     labels: {
       search: 'animation.searchFaces',
       list: 'animation.face',
@@ -138,16 +138,14 @@ export function initAnimationPlayback() {
     settings.hidden = false;
     settingsToggle.setAttribute('aria-expanded', 'true');
   });
-  const outsideSettings = (target) =>
-    !settings.contains(target) && !settingsToggle.contains(target) && !target.closest('#animation-face-picker');
-  document.addEventListener('pointerdown', (event) => {
-    if (!settings.hidden && outsideSettings(event.target)) closeSettings();
-  });
-  document.addEventListener('focusin', (event) => {
-    if (!settings.hidden && outsideSettings(event.target)) closeSettings();
-  });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !event.defaultPrevented && !settings.hidden && !facePicker.isOpen) {
+    if (
+      event.key === 'Escape' &&
+      !event.defaultPrevented &&
+      !settings.hidden &&
+      !facePicker.isOpen &&
+      bar.contains(event.target)
+    ) {
       event.preventDefault();
       closeSettings({ focus: true });
     }

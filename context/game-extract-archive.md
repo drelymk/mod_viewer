@@ -139,6 +139,17 @@
   rig subset and package digest atomically into the unchanged character plan. Verify sorted package identities
   by type on the selective rig mount before conversion. Without an Asset plan, use the full rig session.
 
+### Separate animated props
+
+- Silver Palace stores some prop meshes outside the character's Role mesh folder and their clips on separate
+  prop Skeletons under `PropAnim`. The body clip and prop clip can share a name prefix, frame count and
+  duration. Resolve the prop mesh by its declared Skeleton and require a unique pairing. Name and timing
+  alone do not establish a runtime attachment or visibility rule.
+- Sampled paired clips can already move the prop in character component space, including positions away
+  from the hand before it is held. Verify space against the body's socket motion and the prop's grip before
+  applying any socket transform. Applying both motions would move the prop twice. The archive adapter
+  currently has no prop extraction hook, so these clips are omitted from the prop library.
+
 ## Companions and container access
 
 - Extraction stores optional version 1 local material rows in `Materials.json.unreal.packages`.
