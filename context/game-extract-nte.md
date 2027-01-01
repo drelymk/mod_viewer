@@ -43,6 +43,10 @@ See [shared extraction rules](game-extract.md). NTE reads game archives directly
   Assign packed surface channels only under the verified profile rules. Keep auxiliary effect maps outside paint roles (game-extract-archive.md).
 - `extraction_report.json` in the Asset root lists meshes, skipped sections and texture
   warnings with package paths only.
+- Stage regional LightMap as a linear BC7 material map for declared parent
+  families with unanimous compiled texture binding evidence. Its red channel
+  controls specular strength. Preserve the other channels and keep regional
+  ID, atlas and matcaps separate.
 
 ## Section exclusion (evidence, not names)
 

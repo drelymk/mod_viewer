@@ -11,7 +11,7 @@ import numpy as np
 
 from core.games.registry import asset_spec
 from app.runtime import server
-from . import animation_keys, paths, shared_animations, verified_files
+from . import animation_hair, animation_keys, paths, shared_animations, verified_files
 from .animation_morphs import authored_blink, bounded, idle_blink, morph_names, read_morphs, static_face_blink
 
 
@@ -742,8 +742,8 @@ class AnimationSessions:
                     raw["morph_targets"] = {"components": morphs["components"]}
                     origin["native_morph_bytes"] = morphs["data"]
             runtime = animation_keys.bone_list(raw.get("runtime_bones"), len(rig["bones"])) if raw else None
-            # The game's own physics chains (NTE physics layers) replace the key-statistics guess and
-            # simulate over the clip pose even where a clip keys them, as the game's layer does.
+            # Game physics chains replace the key-statistics guess. Playback also checks
+            # the clip's sampled tracks before applying them.
             physics = (animation_keys.bone_list(raw.get("physics_bones"), len(rig["bones"])) or []) if raw else []
             if physics:
                 runtime = physics
@@ -787,6 +787,17 @@ class AnimationSessions:
             if not entries or not is_current():
                 return empty
             facial = _facial_layers(raw, animation_dir, entries)
+            # Some archive games key every hair bone even when the entire local
+            # track is held. Prove hair ownership from the captured material
+            # ancestry before considering those tracks for procedural motion.
+            archive_candidates = set()
+            spec = asset_spec(asset_type) if direct is None and isinstance(asset_type, str) else None
+            effects = spec.archive_effects if spec else None
+            if effects and not physics:
+                directory = paths.safe_asset_dir(root, asset)
+                hair, dynamic = animation_hair.asset_motion_candidates(
+                    directory, rig, effects["parents"].get("hair"), spec.extraction)
+                archive_candidates.update(hair, dynamic)
             token = uuid.uuid4().hex
             with self._lock:
                 if len(self._sessions) >= 32:
@@ -794,6 +805,7 @@ class AnimationSessions:
                 self._sessions[token] = dict(directory=animation_dir, entries=entries, rig=rig,
                                               is_current=is_current, urls=set(), face_urls=set(), facial=facial,
                                               runtime=runtime, physics=physics, chains=chains,
+                                              archive_candidates=archive_candidates,
                                               props=props, prop_urls=[], prop_textures=None,
                                               idle_face=raw.get("idle_face") if raw else None)
             return {"animation_session": token,
@@ -900,7 +912,7 @@ class AnimationSessions:
                 raw, data, morph_data = _read_shared_clip(shared, entry, session["rig"], session["directory"])
             else:
                 raw, data, morph_data = _read_clip(session["directory"], entry, session["rig"], full_validation=False)
-            # Bones the game leaves to runtime physics that this clip does not key.
+            # Keyed tracks can be held constant, so physics eligibility also uses samples.
             keyed = animation_keys.bone_list(raw.get("keyed_bones"), raw["bone_count"])
             if facial and (raw.get("additive") != facial["additive"] or raw["version"] != 2
                            or raw.get("root_motion") or keyed is None):
@@ -940,8 +952,16 @@ class AnimationSessions:
                 # The viewer hides the characters whose skeleton the clip never moves.
                 clip["keyed_bones"] = keyed
             pool = shared["secondary_pool"] if shared else session["runtime"]
-            if not facial and pool and keyed is not None:
-                secondary = sorted(set(pool) - (set(keyed) - set(session["physics"])))
+            if not facial and keyed is not None:
+                candidates = session["physics"] or (None if shared else session["archive_candidates"])
+                secondary = set() if session["physics"] else set(pool or ()) - set(keyed)
+                if candidates:
+                    # A runtime candidate can still have an authored moving descendant.
+                    secondary.difference_update(candidates)
+                    width = 7 if raw["version"] == 1 else 10
+                    secondary.update(animation_hair.stationary_branches(
+                        data, raw["frame_count"], session["rig"], width, candidates))
+                secondary = sorted(secondary)
                 if secondary:
                     clip["secondary_bones"] = secondary
                     chains = session["chains"]

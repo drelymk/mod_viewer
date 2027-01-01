@@ -97,6 +97,8 @@ See `game-extract-*.md` for clip production.
   requested textures settle; Animation also plays the default clip once the library
   is ready, detached from the model transition and cancelled on every source
   replacement.
+- Settings expand below transport in the same bar. Keep transport targets
+  stable across playback frames.
 - Rig clips share the viewport playback bar (clip selector, previous/next, Play/
   Pause, seeking) synchronized with the Weight/Rig panel; models without clips keep
   ordinary mod playback controls.
@@ -127,23 +129,53 @@ See `game-extract-*.md` for clip production.
   descendants are skinned). A clip's `secondary_bones` = runtime minus its keys;
   `secondary-motion.js` simulates exactly those, rewriting only their local
   rotations. Never select by name; libraries without this evidence get none.
+- Archive profiles with a proven hair material ancestor may also simulate hair
+  tracks held constant throughout a clip. Match exact
+  component ranges and material ancestry, protect every bone used by other
+  components and its ancestors, and exclude moving local tracks and their
+  ancestors. Compare translation, quaternion orientation and scale across all
+  frames, even for candidates also in the runtime pool. Shared clips are unchanged.
+- Playback rigs omit palette evidence. Read the contained Asset rig through
+  normal rig validation and require its skeleton ID to match the playback rig
+  before using its palettes.
+- Archive dynamic joints may also simulate when they have verified skin palette
+  membership, a dynamic chain attached to a non-dynamic joint, and constant
+  local tracks throughout the clip. Protect humanoid controls and their ancestors.
+  Exclude any joint with an authored moving descendant, including descendants
+  outside the dynamic chain. The generic SpringBone settings apply to all
+  secondary chains; game-provided settings retain their own parameters.
+- Generic joints identified as ribbon, tail or hip by their names use tighter
+  bend limits to reduce accumulated rotation along long chains. Names tune
+  selected joints and never authorize simulation.
 - A manifest's `physics_bones` (the game's own chains, see game-extract-nte.md) replaces runtime
-  bones for its clips and an original's clips on a skin, and they simulate even where a clip keys them.
-  Valid `physics_settings` reach clips as `secondary_chains`; a particle (aimed child or leaf `tip`)
-  with settings runs the game's chain update in the rig top bone's frame: Verlet motion kept by
-  (1 - damping) per game frame, the frame's travel/turn felt by (1 - world damping), half gravity,
-  soft leg contact, pull to the pose tail by stiffness per game frame, limit angle from the pose
-  direction, bone length. Other bones keep the spring; any invalid entry drops all settings.
-- A bone aims at the child with the most simulated descendants; chain ends follow
-  rigidly. Tails spring toward their clip pose under the simulated parent, damped
-  relative to that moving target, feel only part of the anchor's travel and keep
-  link length plus per-joint and whole-chain bend cones. Gravity and leg capsules
-  come only from authored humanoid controls.
-- A held pose never moves by itself: gravity acts only as the anchor turns from its
-  (re)start orientation, restarted chains settle before display, leg contact is a
-  soft force against capsules no larger than each tail's bind-pose distance.
-  Anchor jumps faster than a body can move reseed chains. Seeking, selecting and
-  stopping reset; paused poses never step.
+  bones for its clips and an original's clips on a skin. Simulate only joints with
+  constant local tracks and no moving descendants, even if keyed. Valid
+  `physics_settings` reach clips as
+  `secondary_chains`; any invalid entry drops all settings.
+- All clip secondary motion runs through the locally bundled MIT-licensed
+  `@pixiv/three-vrm-springbone` 3.7.0 runtime in `web/lib/pixiv-springbone/`.
+  The adapter simulates a separate transform tree at 120 Hz, interpolates
+  authored poses, and composes only listed joint rotations back into the pose.
+  It aims at the child with the most simulated descendants; chain ends follow
+  rigidly unless a game tip is supplied or the bone is isolated. Reset or a
+  changed mask rebuilds the springs. Paused poses do not step.
+  Live strength defaults to 50% (solver offset); 100% doubles it. Zero or
+  disabling clears history; re-enabling rebuilds from the current pose.
+  Settings persist across clips.
+- Generic joints inherit more anchor translation and damp more velocity with
+  chain depth. Scale isolated tips by validated head-to-foot height or median
+  nonzero segment length and account for bind scale. To avoid startup kicks,
+  generic joints skip capsules enclosing the tail in the initial sampled pose.
+  Hair and head chains retain bind-clear contacts even when the opening pose
+  intersects the body so strands can separate from the torso and arms.
+- Game stiffness, damping, gravity, limits and world damping are translated to
+  SpringBone settings and centers. This is an approximation of the game's solver.
+  SpringBone checks body capsules following humanoid joints. Use explicit controls
+  where available, otherwise require unique canonical names, matching ancestry
+  and plausible proportions. Select relevant body regions per chain, excluding
+  simulated ancestors and capsules containing the bind tail. Rigs without
+  sufficient evidence have no inferred colliders. Playback suspends the separate
+  opt-in Weight Physics editor solver.
 
 ## Sequences and root motion
 

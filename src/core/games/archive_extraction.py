@@ -124,6 +124,7 @@ class SurfaceMap:
     parents: tuple[str, ...]
     emissive_parent: str | None
     defaults: tuple[tuple[str, float], ...]
+    require_compiled: bool = False
 
 
 def _parent_packages(data, source, path):
@@ -140,7 +141,7 @@ def parse_surface(asset, source):
     parameters = asset.get("unreal_archive", asset.get("extraction_materials", {}))
     if not parameters.get("normal_parameter"):
         _fail(source, path, "requires a normal_parameter")
-    data = _object(asset["surface_map"], source, path, {"parameter", "encoding", "parents", "emissive_parent", "defaults"})
+    data = _object(asset["surface_map"], source, path, {"parameter", "encoding", "parents", "emissive_parent", "defaults", "require_compiled"})
     parents = _parent_packages(data, source, path)
     emissive = data.get("emissive_parent")
     if data.get("encoding") not in ("masks", "bc7") or (emissive is not None and
@@ -152,7 +153,10 @@ def parse_surface(asset, source):
     for name in [data.get("parameter"), *defaults]:
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_ ]{0,127}", name):
             _fail(source, path, "expected material parameter names")
-    return SurfaceMap(data["parameter"], data["encoding"], parents, emissive, tuple(defaults.items()))
+    if type(data.get("require_compiled", False)) is not bool:
+        _fail(source, path, "expected a boolean compiled binding requirement")
+    return SurfaceMap(data["parameter"], data["encoding"], parents, emissive, tuple(defaults.items()),
+                      data.get("require_compiled", False))
 
 
 def _archive_pattern(value):

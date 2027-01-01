@@ -176,12 +176,16 @@ function panelRowsInRange(list, startY, currentY) {
 }
 
 function isPanelSelectionInteractiveTarget(target) {
-  return target instanceof Element && !!target.closest('button, input, select, textarea, a, [contenteditable="true"]');
+  if (!(target instanceof Element)) return false;
+  const control = target.closest('button, input, select, textarea, a, [contenteditable="true"]');
+  return !!control && !control.matches('button.mesh-name');
 }
 
 function onPanelPointerDown(event) {
   if (event.button !== 0 || event.defaultPrevented || isPanelSelectionInteractiveTarget(event.target)) return;
-  event.currentTarget.focus({ preventScroll: true });
+  // Let the native selection button take focus on an ordinary click.
+  if (!event.target.closest?.('button.mesh-name') || event.ctrlKey || event.shiftKey)
+    event.currentTarget.focus({ preventScroll: true });
   if (event.shiftKey) {
     event.preventDefault();
     return;
@@ -240,16 +244,16 @@ export function installPanelSelectionDrag(list) {
   panelSelectionListenersInstalled = true;
 }
 
-function selectPanelRow(event, mesh) {
+function selectPanelRow(event, mesh, row = event.currentTarget) {
   if (isPanelSelectionInteractiveTarget(event.target)) return;
   if (event.shiftKey) {
     event.preventDefault();
-    const rows = [...event.currentTarget.closest('#mesh-list').querySelectorAll('.draw-item')].filter(
+    const rows = [...row.closest('#mesh-list').querySelectorAll('.draw-item')].filter(
       (row) => row.getBoundingClientRect().height > 0,
     );
     const anchor = isMeshSelected(panelSelectionAnchor) ? panelSelectionAnchor : getSelectedMeshes().at(-1);
     const start = rows.findIndex((row) => meshByRow.get(row) === anchor);
-    const end = rows.indexOf(event.currentTarget);
+    const end = rows.indexOf(row);
     if (start !== -1 && end !== -1) {
       const range = rows.slice(Math.min(start, end), Math.max(start, end) + 1).map((row) => meshByRow.get(row));
       panelSelectionAnchor = anchor;
@@ -566,15 +570,14 @@ export function buildGroupHeader(groupName, itemsWrap, componentDescriptor) {
 
 function renameMesh(mesh) {
   const labelSpan = getMeshView(mesh)?.row?.querySelector('.mesh-name');
-  if (!labelSpan || labelSpan.querySelector('input')) return;
+  if (!labelSpan) return;
   const loosePart = isLoosePart(mesh);
   const original = labelSpan.textContent;
   const input = document.createElement('input');
   input.type = 'text';
   input.className = 'mesh-name-input';
   input.value = original;
-  labelSpan.textContent = '';
-  labelSpan.append(input);
+  labelSpan.replaceWith(input);
 
   let finished = false;
   const finish = (apply) => {
@@ -582,7 +585,12 @@ function renameMesh(mesh) {
     const next = input.value.trim();
     if (apply && !next) return;
     finished = true;
+    const restoreFocus = document.activeElement === input;
     labelSpan.textContent = apply ? next : original;
+    input.replaceWith(labelSpan);
+    labelSpan.setAttribute('aria-pressed', String(isMeshSelected(mesh)));
+    getMeshView(mesh)?.syncStateIndicator();
+    if (restoreFocus) labelSpan.focus({ preventScroll: true });
     if (!apply || next === original) return;
     if (loosePart) {
       mesh.userData.loosePartLabel = next;
@@ -638,6 +646,7 @@ export function buildDrawRow(
   const cb = document.createElement('button');
   cb.type = 'button';
   cb.className = 'mesh-state-btn';
+  const meshContext = [entry.identity?.source, groupName].filter(Boolean).join(' / ');
   cb.appendChild(createIcon('visibility'));
   cb.checked = true;
   cb.addEventListener('click', (e) => {
@@ -648,8 +657,10 @@ export function buildDrawRow(
   if (!loosePart && includeInGroup) itemCbs.push(cb);
 
   const label = entry.drawindexed ? entry.drawindexed.join(', ') : '#' + name.slice(groupName.length + 1);
-  const labelSpan = document.createElement('span');
+  const labelSpan = document.createElement('button');
+  labelSpan.type = 'button';
   labelSpan.className = 'mesh-name';
+  labelSpan.setAttribute('aria-pressed', String(isMeshSelected(mesh)));
   const displayLabel = labelOverride || mesh.userData.loosePartLabel || mesh.userData.displayName || label;
   labelSpan.textContent = displayLabel;
   row.append(cb, labelSpan);
@@ -669,6 +680,9 @@ export function buildDrawRow(
     } else {
       cb.dataset.tip = t(visible ? 'mesh.visibleAutomatic' : 'mesh.hiddenAutomatic');
     }
+    const identity = [meshContext, labelSpan.textContent.trim()].filter(Boolean).join(' / ');
+    labelSpan.setAttribute('aria-label', identity);
+    cb.setAttribute('aria-label', `${identity}: ${cb.dataset.tip}`);
   };
   updateStateIndicator(mesh);
   bindMeshView(mesh, {
@@ -678,6 +692,13 @@ export function buildDrawRow(
     syncEditActions: editActions.sync,
   });
   meshByRow.set(row, mesh);
+  // Native button clicks do not consistently retain Ctrl/Shift from keyboard activation.
+  labelSpan.addEventListener('keydown', (event) => {
+    if (!['Enter', ' '].includes(event.key) || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) selectPanelRow(event, mesh, row);
+  });
   row.addEventListener('click', (event) => selectPanelRow(event, mesh));
   row.addEventListener('dblclick', (event) => {
     if (isPanelSelectionInteractiveTarget(event.target) || getFaceSelection()) return;

@@ -8,6 +8,9 @@ let resolveActive = null;
 let activeHasInput = false;
 let activeRange = null;
 let activeChoice = null;
+let previousFocus = null;
+let inertSiblings = [];
+const pendingDialogs = [];
 
 // data-i18n stays in step so a language switch retranslates the buttons too.
 function setLabel(id, key) {
@@ -31,17 +34,35 @@ function close(result) {
   $('dialog-range-field').style.display = 'none';
   $('dialog-range-option').style.display = 'none';
   $('dialog-extra').style.display = 'none';
+  for (const [element, wasInert] of inertSiblings) element.inert = wasInert;
+  inertSiblings = [];
+  if (previousFocus?.isConnected) previousFocus.focus();
+  previousFocus = null;
   const resolve = resolveActive;
   resolveActive = null;
   activeHasInput = false;
   activeRange = null;
   activeChoice = null;
+  // Start the next queued dialog before resolving the previous one. Its
+  // continuation may itself open another dialog.
+  pendingDialogs.shift()?.();
   if (resolve) resolve(result);
 }
 
 function open(message, { cancelable, inputValue, range, choice } = {}) {
+  if (resolveActive) {
+    return new Promise((resolve) => {
+      pendingDialogs.push(() => open(message, { cancelable, inputValue, range, choice }).then(resolve));
+    });
+  }
   return new Promise((resolve) => {
     resolveActive = resolve;
+    previousFocus = document.activeElement;
+    const backdrop = $('dialog-backdrop');
+    inertSiblings = [...document.body.children]
+      .filter((element) => element !== backdrop && element instanceof HTMLElement)
+      .map((element) => [element, element.inert]);
+    for (const [element] of inertSiblings) element.inert = true;
     $('dialog-message').textContent = message;
     $('dialog-cancel').style.display = cancelable ? '' : 'none';
     const input = $('dialog-input');
@@ -158,9 +179,27 @@ $('dialog-range-input').addEventListener('keydown', (event) => {
 $('dialog-backdrop').addEventListener('click', (evt) => {
   if (evt.target.id === 'dialog-backdrop') close(false);
 });
-document.addEventListener('keydown', (evt) => {
-  if (!$('dialog-backdrop').classList.contains('show')) return;
-  if (evt.key === 'Escape') close(false);
-});
+document.addEventListener(
+  'keydown',
+  (evt) => {
+    const backdrop = $('dialog-backdrop');
+    if (!backdrop.classList.contains('show')) return;
+    if (evt.key === 'Escape') {
+      evt.preventDefault();
+      evt.stopPropagation();
+      close(false);
+    } else if (evt.key === 'Tab') {
+      const controls = [...backdrop.querySelectorAll('button, input, select, textarea, [tabindex]')].filter(
+        (element) => !element.disabled && element.tabIndex >= 0 && element.getClientRects().length,
+      );
+      const index = controls.indexOf(document.activeElement);
+      if (controls.length && (index < 0 || (evt.shiftKey ? index === 0 : index === controls.length - 1))) {
+        evt.preventDefault();
+        controls[evt.shiftKey ? controls.length - 1 : 0].focus();
+      }
+    }
+  },
+  true,
+);
 
 window.addEventListener(LANGUAGE_CHANGED, syncActiveLabels);

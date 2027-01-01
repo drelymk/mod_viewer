@@ -13,7 +13,10 @@ import {
 export function sortRigAnimations(items) {
   const locale = getLocale();
   return [...items].sort((left, right) =>
-    left.name.localeCompare(right.name, locale, { numeric: true, sensitivity: 'base' }),
+    left.name.localeCompare(right.name, locale, {
+      numeric: true,
+      sensitivity: 'base',
+    }),
   );
 }
 
@@ -304,6 +307,8 @@ export function createRigAnimation({
   // Spring-bone chains the clips leave at rest are simulated on top of playback;
   // `elapsed` is the playback time the next pose should advance them by.
   const secondary = createSecondaryMotion();
+  let secondaryEnabled = true;
+  let secondaryStrength = 0.5;
   let elapsedForPose = 0;
   // A sequence downloads its distinct step clips once, within a byte budget, so
   // step changes never wait for a download; combo steps can leave a fraction of a
@@ -339,6 +344,9 @@ export function createRigAnimation({
     facialLayers: getRig()?.facial_layers || NO_SEQUENCES,
     facialId: facial?.clip.id || '',
     facialWeight,
+    secondaryEnabled,
+    secondaryStrength,
+    hasSecondary: !!clip?.secondary_bones?.length || !!outgoing?.clip.secondary_bones?.length,
     facialLoading,
     sequences: sequences(),
     // Whether the rig has game props, which the Show props toggle shows or hides.
@@ -386,6 +394,7 @@ export function createRigAnimation({
           mask,
           elapsed,
           secondaryBoneChains(rig, clip),
+          secondaryEnabled ? 2 * secondaryStrength : 0,
         ),
       );
       if (weight < 0.5) playback = { clip: outgoing.clip.id, time: outgoing.time };
@@ -410,7 +419,14 @@ export function createRigAnimation({
       const locals = applyRootMotion(rig, sampleLocalPose(rig, clip, values, time, bindPose(rig).locals[0]), motion);
       transforms = composePose(
         rig,
-        secondary.apply(rig, overlay(locals), secondaryBoneMask(rig, clip), elapsed, secondaryBoneChains(rig, clip)),
+        secondary.apply(
+          rig,
+          overlay(locals),
+          secondaryBoneMask(rig, clip),
+          elapsed,
+          secondaryBoneChains(rig, clip),
+          secondaryEnabled ? 2 * secondaryStrength : 0,
+        ),
       );
       morphs = faces
         ? sampleMergedMorphWeights(faces, [[clip, values, time, 1]], blink)
@@ -441,7 +457,12 @@ export function createRigAnimation({
     }
     // The bones the playing clips key (both during a crossfade) tell which characters stay still.
     const keyed = [clip.keyed_bones, ...(outgoing && fadeDuration > 0 ? [outgoing.clip.keyed_bones] : [])];
-    applyPose(transforms, { finalize, morphs: morphs || sampleIdleBlink(idle, idleTime, playing), playback, keyed });
+    applyPose(transforms, {
+      finalize,
+      morphs: morphs || sampleIdleBlink(idle, idleTime, playing),
+      playback,
+      keyed,
+    });
   };
   function cancel() {
     if (frame !== null) cancelAnimationFrame(frame);
@@ -699,7 +720,9 @@ export function createRigAnimation({
     )
       throw animationError('animation.downloadIncomplete');
     if (metadata.morphs) {
-      const response = await fetch(metadata.morphs.data.url, { cache: 'no-store' });
+      const response = await fetch(metadata.morphs.data.url, {
+        cache: 'no-store',
+      });
       if (!response.ok) throw animationError('animation.downloadFailed');
       const targets = await response.arrayBuffer();
       if (current !== generation || getRig() !== rig) return null;
@@ -711,7 +734,9 @@ export function createRigAnimation({
     if (!metadata.morphs && metadata.idle_morphs) {
       // Shared eye shapes are optional; a failed download keeps the clip playable.
       try {
-        const shapes = await fetch(metadata.idle_morphs.data.url, { cache: 'no-store' });
+        const shapes = await fetch(metadata.idle_morphs.data.url, {
+          cache: 'no-store',
+        });
         const targets = shapes.ok ? await shapes.arrayBuffer() : null;
         if (targets?.byteLength === metadata.idle_morphs.data.length) {
           blink = createIdleBlink(metadata.idle_morphs, targets);
@@ -747,7 +772,11 @@ export function createRigAnimation({
         } else full = true;
       }
     }
-    return { first: held.get(chosen.steps[0].clip), second: held.get(chosen.steps[1].clip), stored };
+    return {
+      first: held.get(chosen.steps[0].clip),
+      second: held.get(chosen.steps[1].clip),
+      stored,
+    };
   }
   async function select(id) {
     const rig = getRig();
@@ -852,6 +881,13 @@ export function createRigAnimation({
   return {
     snapshot,
     selectFacial,
+    setSecondaryMotion({ enabled = secondaryEnabled, strength = secondaryStrength }) {
+      secondaryEnabled = !!enabled;
+      secondaryStrength = Math.max(0, Math.min(1, Number(strength) || 0));
+      if (!secondaryEnabled || !secondaryStrength) secondary.reset();
+      if (clip && !loading) pose();
+      changed();
+    },
     setFacialWeight(value) {
       facialWeight = Math.max(0, Math.min(1, Number(value) || 0));
       if (facial && !loading) pose();

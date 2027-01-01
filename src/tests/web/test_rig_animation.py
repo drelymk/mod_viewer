@@ -1451,14 +1451,37 @@ def test_secondary_motion_simulates_only_listed_secondary_bones(module_page):
     assert result['clamped']
 
 
-def test_secondary_motion_hangs_under_gravity_and_clears_leg_capsules(module_page):
+def test_collision_controls_require_unique_anatomical_hierarchy(module_page):
+    result = module_page.evaluate('''async () => {
+      const {Vector3} = await import('three');
+      const {collisionControls} = await import('./js/weight-rig/secondary-motion.js');
+      const rows = [
+        ['pelvis',-1,0,0,0],['spine_03',0,0,1,0],['neck_01',1,0,1.4,0],['head',2,0,1.6,0],
+        ...['l','r'].flatMap((s,k) => {
+          const x = k ? .2 : -.2, base = 4+k*6;
+          return [['upperarm_'+s,1,x,1.2,0],['lowerarm_'+s,base,x*2,1,0],['hand_'+s,base+1,x*3,.8,0],
+            ['thigh_'+s,0,x*.5,0,0],['calf_'+s,base+3,x*.5,-.8,0],['foot_'+s,base+4,x*.5,-1.6,0]];
+        }),
+      ];
+      const rig = {bones:rows.map(([name,parent]) => ({name,parent}))};
+      const positions = rows.map(r => new Vector3(...r.slice(2)));
+      const valid = collisionControls(rig,positions);
+      const duplicate = collisionControls({bones:[...rig.bones,{name:'head',parent:2}]},positions);
+      const broken = {bones:rig.bones.map(b => ({...b}))};
+      broken.bones[3].parent = 0;
+      return {valid:Object.keys(valid).length, duplicate:Object.keys(duplicate).length,
+        broken:Object.keys(collisionControls(broken,positions)).length};
+    }''')
+    assert result == dict(valid=16, duplicate=0, broken=0)
+
+
+def test_secondary_motion_uses_body_colliders_only_with_controls(module_page):
     result = module_page.evaluate('''async () => {
       const T = await import('three');
       const {sampleLocalPose} = await import('./js/weight-rig/rig-animation.js');
       const {createSecondaryMotion,secondaryBoneMask} = await import('./js/weight-rig/secondary-motion.js');
       const bone = (name,parent,translation) => ({name,parent,translation,rotation:[0,0,0,1],scale:[1,1,1]});
-      // A Z-up humanoid; the authored head and feet give its up axis and the
-      // hips, knees and feet its leg capsules. The skirt hangs in front.
+      // A Z-up humanoid with a skirt in front of the legs.
       const rig = {id:'rig02',bones:[
         bone('Root',-1,[0,0,0]),bone('Rig/Pelvis',0,[0,0,1]),bone('Rig/Spine',1,[0,0,.1]),bone('Rig/Head',2,[0,0,.6]),
         bone('Rig/L_Thigh',1,[.1,0,0]),bone('Rig/L_Calf',4,[0,0,-.45]),bone('Rig/L_Foot',5,[0,0,-.45]),
@@ -1490,52 +1513,76 @@ def test_secondary_motion_hangs_under_gravity_and_clears_leg_capsules(module_pag
         return [new T.Vector3().setFromMatrixPosition(w[11]), new T.Vector3(0,0,-.15).applyMatrix4(w[11])];
       };
       // Start at the clip's first frame, then play its last frame for 2 s.
-      const run = ({clip,values}) => {
-        const mask = secondaryBoneMask(rig, clip);
+      const run = ({clip,values}, currentRig = rig) => {
+        const mask = secondaryBoneMask(currentRig, clip);
         const motion = createSecondaryMotion();
         const locals = new Float64Array(count * 10);
-        motion.apply(rig, sampleLocalPose(rig, clip, values, 0, locals), mask, 0);
-        const animated = particles(sampleLocalPose(rig, clip, values, 1, locals));
-        for (let step = 1; step <= 120; step++) motion.apply(rig, sampleLocalPose(rig, clip, values, 1, locals), mask, 1 / 60);
+        motion.apply(currentRig, sampleLocalPose(currentRig, clip, values, 0, locals), mask, 0);
+        const animated = particles(sampleLocalPose(currentRig, clip, values, 1, locals));
+        for (let step = 1; step <= 120; step++) motion.apply(currentRig, sampleLocalPose(currentRig, clip, values, 1, locals), mask, 1 / 60);
         return {mask:Array.from(mask), animated, simulated:particles(locals), locals:Array.from(locals)};
       };
       const pitched = {1:turn([1,0,0],Math.PI / 2)};
       // A pose held from the start never moves on its own: the chain's
       // authored hang there is its rest, whatever its orientation.
       const held = run(clip(pitched, pitched));
-      // The body pitching forward onto its front during playback: the clip
-      // keeps the skirt along the torso, gravity pulls its tip back down.
+      // The body pitches forward and then holds its authored pose.
       const leaning = run(clip({}, pitched));
       // The left thigh kicking forward into the skirt.
-      const kicked = run(clip({}, {4:turn([1,0,0],-Math.PI / 3)}));
-      const w = worlds(kicked.locals);
-      const hip = new T.Vector3().setFromMatrixPosition(w[4]);
-      const knee = new T.Vector3().setFromMatrixPosition(w[5]);
-      const line = new T.Line3(hip, knee);
-      const clearance = (point) => line.closestPointToPoint(point, true, new T.Vector3()).distanceTo(point);
+      const kick = {4:turn([1,0,0],-Math.PI / 3)};
+      const kicked = run(clip({}, kick));
+      const initialOverlap = run(clip(kick, kick));
+      const noControls = run(clip({}, {4:turn([1,0,0],-Math.PI / 3)}), {...rig, humanoid_controls:null});
+      const error = (result) => Math.max(...result.animated.map((point,index) => point.distanceTo(result.simulated[index])));
       return {
         mask:leaning.mask,
         still:Math.max(...held.animated.map((point, index) => point.distanceTo(held.simulated[index]))),
-        drop:leaning.animated[1].z - leaning.simulated[1].z,
-        before:clearance(kicked.animated[0]), after:clearance(kicked.simulated[0]), radius:.45 * .17,
+        initialError:error(initialOverlap), leaningError:error(leaning), kickedError:error(kicked), noControlsError:error(noControls),
         finite:[...held.locals, ...leaning.locals, ...kicked.locals].every(Number.isFinite),
       };
     }''')
     assert result['mask'] == [0] * 10 + [1, 1]
     assert result['still'] < 1e-3
-    assert result['drop'] > 0.01
-    # The clip puts the skirt deep inside the kicking thigh; soft contact
-    # pushes it most of the way out (within the joint bend limit).
-    assert result['before'] < result['radius'] - 0.04
-    assert result['after'] > result['before'] + 0.01
+    # A held pose has no inferred gravity. The moving leg capsule can push the skirt.
+    assert result['initialError'] < 1e-6
+    assert result['noControlsError'] < 1e-3
+    assert result['kickedError'] > result['noControlsError'] + 0.01
     assert result['finite']
+
+
+def test_hair_keeps_arm_contact_when_the_clip_starts_in_overlap(module_page):
+    result = module_page.evaluate('''async () => {
+      const {Quaternion, Vector3} = await import('three');
+      const {createSecondaryMotion} = await import('./js/weight-rig/secondary-motion.js');
+      const bone = (parent,x,y,name='') => ({parent,name,translation:[x,y,0],rotation:[0,0,0,1]});
+      const rig = {bones:[bone(-1,0,0),bone(0,0,1.6),bone(0,-.1,0),bone(0,.1,0),
+        bone(0,.4,1),bone(4,.2,0),bone(1,.2,-.3,'hair'),bone(6,0,-.3)],
+        humanoid_controls:{head:1,leftFoot:2,rightFoot:3,leftShoulder:4,leftElbow:5}};
+      const base = rig.bones.flatMap(b => [...b.translation,...b.rotation,1,1,1]);
+      const mask = Uint8Array.from(rig.bones,(_,i) => Number(i>=6));
+      const motion = createSecondaryMotion();
+      const hold = x => {
+        let pose;
+        for (let frame=0;frame<120;frame++) {
+          pose = Float64Array.from(base);
+          pose[40] = x;
+          motion.apply(rig,pose,mask,1/60);
+        }
+        return .2 + new Vector3(0,-.3,0).applyQuaternion(new Quaternion().fromArray(pose,63)).x;
+      };
+      return [hold(.25),hold(.4),hold(.25)];
+    }''')
+    first, released, returned = result
+    assert first < 0.19
+    assert released == pytest.approx(0.2, abs=1e-4)
+    assert returned == pytest.approx(first, abs=1e-4)
 
 
 def test_game_chains_follow_their_own_settings_limits_tips_and_world_damping(module_page):
     result = module_page.evaluate('''async () => {
       const T = await import('three');
       const {sampleLocalPose} = await import('./js/weight-rig/rig-animation.js');
-      const {createSecondaryMotion,secondaryBoneChains,secondaryBoneMask} = await import('./js/weight-rig/secondary-motion.js');
+      const {createSecondaryMotion,SECONDARY_MOTION_SETTINGS,secondaryBoneChains,secondaryBoneMask} = await import('./js/weight-rig/secondary-motion.js');
       const bone = (name,parent,translation) => ({name,parent,translation,rotation:[0,0,0,1],scale:[1,1,1]});
       // A chain hanging from the pelvis: Chain_A_01 aims at _02, _02 at _03, and
       // _03 (the chain's leaf) only turns when its game settings give it a tip.
@@ -1559,8 +1606,8 @@ def test_game_chains_follow_their_own_settings_limits_tips_and_world_damping(mod
         {...settings(overrides), ...(tip ? {tip:{offset:[0,0,-15], damping:.3, stiffness:.05, limit_angle:90}} : {})}];
       const identity = new T.Quaternion();
       // Play the clip for 1 s at 60 Hz; the peak turn of each chain bone.
-      const run = ({clip, values}) => {
-        const motion = createSecondaryMotion();
+      const run = ({clip, values}, settings) => {
+        const motion = createSecondaryMotion(settings);
         const locals = new Float64Array(count * 10);
         const mask = secondaryBoneMask(rig, clip);
         const peaks = [0, 0, 0];
@@ -1572,7 +1619,7 @@ def test_game_chains_follow_their_own_settings_limits_tips_and_world_damping(mod
         }
         return {peaks, finite:Array.from(locals).every(Number.isFinite)};
       };
-      const spring = run(clip(1, null));
+      const spring = run(clip(1, null), {...SECONDARY_MOTION_SETTINGS, stiffness:1.5, dragForce:.035});
       const game = run(clip(1, chains()));
       const limited = run(clip(1, chains({limit_angle:2})));
       const tipless = run(clip(1, chains({}, false)));
@@ -1583,7 +1630,7 @@ def test_game_chains_follow_their_own_settings_limits_tips_and_world_damping(mod
       return {spring, game, limited, tipless, held, carried, dragged, bare};
     }''')
     deg = math.radians
-    # The game's chains trail the moving pelvis far more than the generic spring.
+    # The game's chains trail the moving pelvis more than the reference spring.
     assert result['game']['peaks'][0] > 2 * result['spring']['peaks'][0]
     # Their limit angle bounds each bone's turn from its pose (the first bone's parent is not simulated).
     assert result['limited']['peaks'][0] <= deg(2) + 1e-6 < result['game']['peaks'][0]
@@ -1594,6 +1641,175 @@ def test_game_chains_follow_their_own_settings_limits_tips_and_world_damping(mod
     assert result['dragged']['peaks'][0] > deg(5)
     assert result['bare'] is None
     assert all(result[key]['finite'] for key in ('spring', 'game', 'limited', 'tipless', 'held', 'carried', 'dragged'))
+
+
+def test_pixiv_springs_share_a_fixed_clock_and_preserve_animated_bases(module_page):
+    result = module_page.evaluate('''async () => {
+      const T = await import('three');
+      const {VRMSpringBoneManager} = await import('./lib/pixiv-springbone/three-vrm-springbone-3.7.0.module.min.js');
+      const {createSecondaryMotion,secondaryBoneMask} = await import('./js/weight-rig/secondary-motion.js');
+      const bone = (parent, translation) => ({parent,translation,rotation:[0,0,0,1],scale:[1,1,1]});
+      const rig = {bones:[bone(-1,[0,0,0]),bone(0,[.1,0,0]),bone(1,[0,-.2,0]),
+        bone(0,[-.1,0,0]),bone(3,[0,-.2,0]),bone(0,[0,1,0])]};
+      const mask = secondaryBoneMask(rig,{secondary_bones:[1,2,3,4]});
+      const original = VRMSpringBoneManager.prototype.update;
+      let calls = 0;
+      VRMSpringBoneManager.prototype.update = function(dt) { calls++; return original.call(this,dt); };
+      const run = (fps) => {
+        const motion = createSecondaryMotion();
+        const pose = new Float64Array(rig.bones.length*10);
+        const sample = (t) => {
+          rig.bones.forEach((b,i) => {
+            pose.set(b.translation,i*10);
+            if (i === 0) pose[0] = .15*t;
+            const q = new T.Quaternion().setFromAxisAngle(new T.Vector3(0,0,1),i === 5 ? t : .1*t);
+            q.toArray(pose,i*10+3);
+            pose.set([1,1,1],i*10+7);
+          });
+        };
+        sample(0);
+        motion.apply(rig,pose,mask,0);
+        for (let frame=1; frame<=fps; frame++) {
+          sample(frame/fps);
+          motion.apply(rig,pose,mask,1/fps);
+        }
+        const result = Array.from(pose);
+        sample(1);
+        const base = Array.from(pose);
+        motion.reset();
+        motion.apply(rig,pose,mask,0);
+        return {result,base,reset:Array.from(pose)};
+      };
+      try { return {slow:run(30),fast:run(120),calls}; }
+      finally { VRMSpringBoneManager.prototype.update = original; }
+    }''')
+    assert result['calls'] == 240
+    assert result['slow']['result'] == pytest.approx(result['fast']['result'], abs=1e-5)
+    assert result['fast']['reset'] == pytest.approx(result['fast']['base'])
+    assert result['fast']['result'][53:57] == pytest.approx(result['fast']['base'][53:57])
+    assert result['fast']['result'][13:17] != pytest.approx(result['fast']['base'][13:17], abs=1e-4)
+    assert result['fast']['result'][33:37] != pytest.approx(result['fast']['base'][33:37], abs=1e-4)
+
+
+def test_generic_secondary_regions_have_tighter_bend_limits(module_page):
+    result = module_page.evaluate('''async () => {
+      const {Quaternion} = await import('three');
+      const {createSecondaryMotion,secondaryBoneMask} = await import('./js/weight-rig/secondary-motion.js');
+      const bone = (name,parent,translation) => ({name,parent,translation,rotation:[0,0,0,1],scale:[1,1,1]});
+      const rig = {bones:[bone('root',-1,[0,0,0]),
+        ...['dyn_ribbon_01','dyn_pipeback_01','dyn_body_thigh01','dyn_other'].map(n => bone(n,0,[0,0,0]))]};
+      const mask = secondaryBoneMask(rig,{secondary_bones:[1,2,3,4]});
+      const motion = createSecondaryMotion(), pose = new Float64Array(50), q = new Quaternion(), identity = new Quaternion();
+      const peaks = [0,0,0,0];
+      for (let frame=0;frame<=120;frame++) {
+        rig.bones.forEach((b,i) => {
+          pose.set(b.translation,i*10); pose.set(b.rotation,i*10+3); pose.set(b.scale,i*10+7);
+        });
+        pose[0] = .2*Math.sin(frame*2*Math.PI/60);
+        motion.apply(rig,pose,mask,frame?1/60:0);
+        peaks.forEach((_,i) => peaks[i] = Math.max(peaks[i],q.fromArray(pose,(i+1)*10+3).angleTo(identity)));
+      }
+      return peaks.map(v => v*180/Math.PI);
+    }''')
+    assert 0 < result[0] <= 1.5 + 1e-5
+    assert 0 < result[1] <= 2.5 + 1e-5
+    assert 0 < result[2] <= 4 + 1e-5
+    assert result[3] > 4
+
+
+def test_generic_secondary_chains_use_shared_spring_settings(module_page):
+    result = module_page.evaluate('''async () => {
+      const {Quaternion} = await import('three');
+      const {createSecondaryMotion,SECONDARY_MOTION_SETTINGS,secondaryBoneMask} =
+        await import('./js/weight-rig/secondary-motion.js');
+      const bone = (parent,translation) => ({parent,translation,rotation:[0,0,0,1],scale:[1,1,1]});
+      const rig = {bones:[bone(-1,[0,0,0]),bone(0,[0,0,0]),bone(1,[0,-.2,0])]};
+      const clip = {secondary_bones:[1,2]};
+      const mask = secondaryBoneMask(rig,clip);
+      const run = (settings) => {
+        const motion = createSecondaryMotion(settings), pose = new Float64Array(30), q = new Quaternion();
+        const samples = [];
+        for (let frame=0;frame<=180;frame++) {
+          rig.bones.forEach((b,i) => {
+            pose.set(b.translation,i*10); pose.set(b.rotation,i*10+3); pose.set(b.scale,i*10+7);
+          });
+          pose[0] = .05*Math.sin(frame/60*2*Math.PI);
+          motion.apply(rig,pose,mask,frame?1/60:0);
+          q.fromArray(pose,13);
+          samples.push(q.toArray());
+        }
+        return samples;
+      };
+      const tuned = {...SECONDARY_MOTION_SETTINGS,stiffness:0.3,dragForce:0.12};
+      const hairSamples = run(), tunedSamples = run(tuned);
+      const genericSamples = run({...tuned,stiffness:1.5,dragForce:0.035});
+      const difference = (a,b) => Math.max(...a.flatMap((q,i) => q.map((v,j) => Math.abs(v-b[i][j]))));
+      return {matches:difference(hairSamples,tunedSamples),different:difference(hairSamples,genericSamples),
+        motion:Math.max(...hairSamples.map(q => new Quaternion().fromArray(q).angleTo(new Quaternion())))};
+    }''')
+    assert result['motion'] > 0.001
+    assert result['matches'] < 1e-9
+    assert result['different'] > 0.001
+
+
+def test_generic_springs_scale_with_the_skeleton_and_damp_long_chains(module_page):
+    result = module_page.evaluate('''async () => {
+      const {Quaternion} = await import('three');
+      const {createSecondaryMotion} = await import('./js/weight-rig/secondary-motion.js');
+      function run(scale) {
+        const bone = (parent, y) => ({parent, translation:[0,y*scale,0],rotation:[0,0,0,1]});
+        const rig = {bones:[bone(-1,0), bone(0,.2), bone(0,0),
+          ...Array.from({length:14},(_,i) => bone(i+2,-.03))]};
+        const mask = new Uint8Array(rig.bones.length).fill(1,1);
+        const motion = createSecondaryMotion();
+        const pose = new Float64Array(mask.length*10);
+        const previous = rig.bones.map(() => new Quaternion());
+        const travel = rig.bones.map(() => 0);
+        const q = new Quaternion();
+        for (let frame=0;frame<=480;frame++) {
+          rig.bones.forEach((b,i) => pose.set([...b.translation,...b.rotation,1,1,1],i*10));
+          pose[0] = scale*.01*(1-Math.cos(frame*Math.PI/120));
+          motion.apply(rig,pose,mask,1/120);
+          previous.forEach((last,i) => {
+            q.fromArray(pose,i*10+3);
+            travel[i] += last.angleTo(q);
+            last.copy(q);
+          });
+        }
+        return travel;
+      }
+      return [run(1),run(100)];
+    }''')
+    small, large = result
+    assert small[1] > 0.01
+    assert large == pytest.approx(small, abs=1e-5)
+    # Local corrections should decay down the chain, even with no region names.
+    assert 0 < small[-2] < small[2]
+
+
+def test_held_chains_do_not_sway_without_anchor_motion(module_page):
+    result = module_page.evaluate('''async () => {
+      const {createSecondaryMotion,secondaryBoneMask} =
+        await import('./js/weight-rig/secondary-motion.js');
+      const bone = (parent,translation) => ({parent,translation,rotation:[0,0,0,1],scale:[1,1,1]});
+      const rig = {bones:[bone(-1,[0,0,0]),bone(0,[.1,0,0]),bone(1,[0,-.2,0]),
+        bone(0,[-.1,0,0]),bone(3,[0,-.2,0])]};
+      const clip = {secondary_bones:[1,2,3,4]};
+      const mask = secondaryBoneMask(rig,clip);
+      const motion = createSecondaryMotion(), pose = new Float64Array(rig.bones.length*10);
+      const sample = () => rig.bones.forEach((b,i) => {
+        pose.set(b.translation,i*10); pose.set(b.rotation,i*10+3); pose.set(b.scale,i*10+7);
+      });
+      sample(); const base = Array.from(pose);
+      motion.apply(rig,pose,mask,0);
+      let deviation = 0;
+      for (let i=0;i<240;i++) {
+        sample(); motion.apply(rig,pose,mask,1/60);
+        deviation = Math.max(deviation,...pose.map((value,index) => Math.abs(value-base[index])));
+      }
+      return deviation;
+    }''')
+    assert result == pytest.approx(0, abs=1e-8)
 
 
 def test_game_props_load_once_skin_by_rig_deltas_and_exist_only_while_a_clip_is_applied(module_page):
@@ -1901,10 +2117,11 @@ def test_viewport_dock_marks_name_paired_sequences_and_toggles_every_prop(viewer
     open_model(page, 'model01')
     wait_loaded(page)
     page.wait_for_function("document.querySelector('#animation-clip .animation-picker-name').textContent==='clip01'")
+    settings = page.locator('#animation-settings-toggle')
+    settings.click()
+    assert page.locator('#animation-settings').is_visible()
     face = page.locator('#animation-expression')
-    face_box, clip_box = face.bounding_box(), page.locator('#animation-clip').bounding_box()
-    assert face_box['width'] == pytest.approx(clip_box['width'], abs=0.5)
-    assert face_box['x'] == pytest.approx(clip_box['x'], abs=0.5)
+    assert face.is_visible()
     face.click()
     assert page.locator('#animation-face-picker').is_visible()
     page.locator('#animation-face-options .animation-option[data-value="face01"]').click()
@@ -1920,13 +2137,14 @@ def test_viewport_dock_marks_name_paired_sequences_and_toggles_every_prop(viewer
       return getLoadedWeightRigFeature().getRigPropsShown();
     }'''
     # The rig has props: the dock offers the Show props toggle, on by default.
-    assert toggle.is_visible() and toggle.get_attribute('aria-pressed') == 'true'
+    assert toggle.is_visible() and toggle.is_checked()
     assert page.evaluate(shown) is True
     toggle.click()
-    assert toggle.get_attribute('aria-pressed') == 'false' and page.evaluate(shown) is False
+    assert not toggle.is_checked() and page.evaluate(shown) is False
     toggle.click()
-    assert toggle.get_attribute('aria-pressed') == 'true' and page.evaluate(shown) is True
+    assert toggle.is_checked() and page.evaluate(shown) is True
     # Only the name-paired sequence carries the link mark and its hint.
+    settings.click()
     page.locator('#animation-clip').click()
     marked = page.evaluate('''() => [...document.querySelectorAll('#animation-options .animation-option')]
       .map(node => [node.dataset.value, !!node.querySelector('.animation-by-name-mark'), !!node.dataset.tip])''')
@@ -2005,3 +2223,50 @@ def test_props_load_per_clip_reuse_held_props_and_isolate_a_failed_download(modu
     assert result['second'] == [['prop-01'], True, []]
     assert result['third'] == ['prop-02']
     assert result['retried'] == ['prop-02', 'prop-03']
+
+def test_secondary_motion_live_strength_and_disable(module_page):
+    result = module_page.evaluate('''async () => {
+      const {Quaternion,Vector3} = await import('three');
+      const {createSecondaryMotion,secondaryBoneMask} = await import('./js/weight-rig/secondary-motion.js');
+      const bone = (parent, translation) => ({parent,translation,rotation:[0,0,0,1],scale:[1,1,1]});
+      const rig = {bones:[bone(-1,[0,0,0]),bone(0,[.1,0,0]),bone(1,[0,-.2,0])]};
+      const mask = secondaryBoneMask(rig,{secondary_bones:[1,2]});
+      const makePose = (t) => {
+        const pose = new Float64Array(30);
+        rig.bones.forEach((b,i) => {
+          pose.set(b.translation,i*10);
+          if (!i) pose[0] = .2*t;
+          new Quaternion().setFromAxisAngle(new Vector3(0,0,1), .1*t).toArray(pose,i*10+3);
+          pose.set(b.scale,i*10+7);
+        });
+        return pose;
+      };
+      const run = (strength) => {
+        const motion = createSecondaryMotion();
+        motion.apply(rig,makePose(0),mask,0,null,strength);
+        let pose;
+        for (let frame=1;frame<=30;frame++) {
+          pose = makePose(frame/30);
+          motion.apply(rig,pose,mask,1/30,null,strength);
+        }
+        return {motion,pose};
+      };
+      const full = run(1);
+      const half = run(.5);
+      const double = run(2);
+      const base = makePose(1);
+      const baseQ = new Quaternion().fromArray(base,13);
+      const offset = baseQ.clone().invert().multiply(new Quaternion().fromArray(full.pose,13));
+      const doubled = baseQ.clone().multiply(offset).multiply(offset).normalize();
+      const doubleAngleError = doubled.angleTo(new Quaternion().fromArray(double.pose,13));
+      const expected = new Quaternion().fromArray(base,13)
+        .slerp(new Quaternion().fromArray(full.pose,13),.5).toArray();
+      const actual = Array.from(half.pose.slice(13,17));
+      const disabled = Array.from(half.motion.apply(rig,makePose(1),mask,1/30,null,0));
+      const resumed = Array.from(half.motion.apply(rig,makePose(1),mask,0,null,1));
+      return {expected,actual,disabled,resumed,doubleAngleError,base:Array.from(base)};
+    }''')
+    assert result['doubleAngleError'] < 1e-6
+    assert result['actual'] == pytest.approx(result['expected'], abs=1e-7)
+    assert result['disabled'] == pytest.approx(result['base'])
+    assert result['resumed'] == pytest.approx(result['base'])

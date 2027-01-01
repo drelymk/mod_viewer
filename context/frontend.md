@@ -10,6 +10,9 @@
   adds the range, Ctrl-click toggles, Ctrl-drag additively selects visible geometry
   crossing the rectangle by drawn triangles (never sampled bounds). Rig
   picking/dragging owns its gestures and blocks view selection.
+- Mesh names are keyboard-operable selection buttons with pressed state.
+  Visibility remains a separate, named control. Both use the same selection
+  and visibility handlers as pointer gestures.
 - Ctrl+A selects all mesh rows (hidden/collapsed included) in MESHES, or only rows
   passing an active filter, and only visible targets in the viewport; text editing,
   dialogs and rig gestures keep priority. H hides the selection. A selected mesh's
@@ -90,6 +93,14 @@
 See [Viewer environment](environment.md).
 
 ### Tabs and persistence
+
+- Confirmation dialogs contain keyboard focus, make background controls inert
+  and return focus to the invoking control. Concurrent confirmations wait for
+  the active one to close.
+- Environment tabs stay clear of both dock footprints. When the full strip
+  cannot fit between them, docks start below it. The strip scrolls if it exceeds
+  the viewport width.
+  Dock sizing never changes viewport framing.
 
 - A failed preference write retains its pending values without overwriting newer
   choices. Drain again only on another change or an explicit retry.

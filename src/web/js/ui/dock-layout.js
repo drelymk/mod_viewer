@@ -1,6 +1,7 @@
 // Resizable docks and bottom clearance. Dock visibility lives in dock-autohide.js.
 
 import { FULLSCREEN_CHANGED } from './fullscreen.js';
+import { LANGUAGE_CHANGED } from '../i18n/index.js';
 
 const DOCK_WIDTHS = Object.freeze({
   left: { min: 270, max: 690, fallback: 338, preference: 'leftDockWidth', dock: 'left-dock' },
@@ -55,6 +56,28 @@ function updateClearance() {
   const rootStyle = getComputedStyle(document.documentElement);
   const footerHeight = parseFloat(rootStyle.getPropertyValue('--footer-height')) || 0;
   const dockGap = parseFloat(rootStyle.getPropertyValue('--dock-gap')) || 0;
+  const leftDock = $('left-dock');
+  const rightDock = $('right-dock');
+  // The environment strip stays centered and scrolls within the space clear of both docks.
+  const sideClearance =
+    Math.max(
+      leftDock.offsetWidth ? leftDock.offsetLeft + leftDock.offsetWidth : 0,
+      rightDock.offsetWidth ? window.innerWidth - rightDock.offsetLeft : 0,
+    ) + 8;
+  document.documentElement.style.setProperty('--environment-side-clearance', `${sideClearance}px`);
+  const environment = $('environment-panel');
+  const style = getComputedStyle(environment);
+  const tabs = [...environment.children];
+  const stripWidth =
+    tabs.reduce((total, tab) => total + tab.offsetWidth, 0) +
+    Math.max(0, tabs.length - 1) * (parseFloat(style.columnGap) || 0) +
+    (parseFloat(style.paddingLeft) || 0) +
+    (parseFloat(style.paddingRight) || 0) +
+    2;
+  document.documentElement.classList.toggle(
+    'environment-above-docks',
+    window.innerWidth - 2 * sideClearance < Math.max(180, stripWidth),
+  );
   const baseBottom = window.innerHeight - footerHeight - dockGap + 4;
   for (const side of ['left', 'right']) {
     // Layout box (offset*), not getBoundingClientRect: a tucked-away dock is transformed off its place.
@@ -146,9 +169,10 @@ export function initDockLayout({ onWidthChange }) {
   });
   // The footer's layout space changes with fullscreen, which moves the clearance baseline.
   window.addEventListener(FULLSCREEN_CHANGED, scheduleLayout);
+  window.addEventListener(LANGUAGE_CHANGED, scheduleLayout);
   // Observing also delivers an initial callback, which computes the first clearance.
   const observer = new ResizeObserver(scheduleLayout);
-  for (const id of [...CLEARANCE_OVERLAYS, 'left-dock', 'right-dock']) observer.observe($(id));
+  for (const id of [...CLEARANCE_OVERLAYS, 'left-dock', 'right-dock', 'environment-panel']) observer.observe($(id));
   syncResizerAria('left');
   syncResizerAria('right');
 }

@@ -191,7 +191,7 @@ def test_the_physics_layer_bones_reach_original_and_skin_manifests(tmp_path, mon
     report, skin = _extract(tmp_path, client, root, record, "skin", [root / "Original"], layout)
     manifest = _json(skin / "Animation/manifest.json")
     assert report["physics_layer"] == "Layer01" and (manifest["physics_bones"], manifest["physics_settings"]) == ([1], [CHAIN])
-    # The skin's own physics bones and their game settings drive the original's clips, keyed or not.
+    # The skin's physics settings apply only to held tracks in the original's clips.
     shutil.copytree(skin, root / "Skin")
     _edit(root / "Original/Animation/Clip01.json", lambda clip: clip.update(keyed_bones=[0, 1]))
     rig = validate_rig(_json(skin / "Rig.json"))
@@ -200,6 +200,14 @@ def test_the_physics_layer_bones_reach_original_and_skin_manifests(tmp_path, mon
         sessions = animations.AnimationSessions()
         catalog = sessions.catalog(str(root), "Skin", rig, lambda: True)
         return sessions.load(catalog["animation_session"], catalog["animations"][0]["id"])["clip"]
+    clip = load()
+    assert "secondary_bones" not in clip
+    # Hold the second joint's local track across frames.
+    file = root / "Original/Animation/Clip01.bin"
+    data = bytearray(file.read_bytes())
+    data[3 * 28:4 * 28] = data[28:2 * 28]
+    file.write_bytes(data)
+    _edit(root / "Original/Animation/Clip01.json", lambda value: value.update(sha256=hashlib.sha256(data).hexdigest()))
     clip = load()
     assert clip["secondary_bones"] == [1] and clip["secondary_chains"] == [CHAIN]
     # Unusable settings fall back to the generic spring for the same bones.

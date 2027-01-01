@@ -1915,8 +1915,23 @@ def test_animation_suspension_and_release_restore_canonical_geometry_then_resume
     page.wait_for_function("!document.getElementById('animation-playback').hidden")
     version = page.evaluate('window.modViewer.activeMeshes[0].geometry.attributes.position.version')
     page.wait_for_function('version => window.modViewer.activeMeshes[0].geometry.attributes.position.version > version + 1', arg=version)
-    page.locator('#animation-play-pause').click()
-    assert page.locator('#animation-play-pause').get_attribute('aria-label') == 'Play animation'
+    # A press spanning playback frames must keep the same interactive target.
+    pause = page.locator('#animation-play-pause')
+    bounds = pause.bounding_box()
+    page.mouse.move(bounds['x'] + bounds['width'] / 2, bounds['y'] + bounds['height'] / 2)
+    page.mouse.down()
+    mutations = page.evaluate('''async () => {
+      const button = document.getElementById('animation-play-pause');
+      let count = 0;
+      const observer = new MutationObserver(records => { count += records.length; });
+      observer.observe(button, {subtree:true, attributes:true, attributeFilter:['href','aria-label']});
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      observer.disconnect();
+      return count;
+    }''')
+    page.mouse.up()
+    assert mutations == 0
+    assert pause.get_attribute('aria-label') == 'Play animation'
     page.locator('#animation-frame').evaluate('''slider => {
       slider.value = '1'; slider.dispatchEvent(new Event('input',{bubbles:true}));
     }''')

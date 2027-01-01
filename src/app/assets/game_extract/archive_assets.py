@@ -327,6 +327,8 @@ class AssetState:
         self.texture_metadata = {}
         self.atlases = {}
         parameters = {"diffuse": base_color, "normal_map": self.normal_parameter} if self.normal_parameter else None
+        if parameters and self.surface and self.surface.require_compiled:
+            parameters["material_map"] = self.surface.parameter
         self.surface_budget = MAX_TEXTURE_BYTES
         self.effects = profile.archive_effects if profile else None
         if self.effects:
@@ -394,6 +396,8 @@ class AssetState:
         facts = self.reader.facts(material)
         native = facts.get("native")
         if not native or native["parent"] not in rule.parents:
+            return {}
+        if rule.require_compiled and facts.get("surface_compiled") is not True:
             return {}
         params = facts["params"]
         name = parameter_name(params, rule.parameter)

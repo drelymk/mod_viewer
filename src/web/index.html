@@ -318,12 +318,11 @@
         <svg class="ui-icon" aria-hidden="true"><use href="#icon-skip-next"></use></svg>
       </button>
     </div>
-    <div id="animation-face" class="animation-head" hidden>
-      <button id="animation-expression" type="button"></button>
-      <input id="animation-intensity" type="range" min="0" max="1" step="0.01" value="1"
-             aria-label="Expression strength" data-i18n-aria-label="animation.intensity">
-    </div>
     <div id="animation-transport" class="animation-transport">
+      <button id="animation-settings-toggle" class="animation-icon-btn" type="button" aria-expanded="false" aria-controls="animation-settings"
+              aria-label="Playback settings" data-i18n-aria-label="animation.settings" hidden>
+        <svg class="ui-icon playback-expand-icon" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>
+      </button>
       <button id="animation-play-pause" class="tool-btn animation-play" type="button"
               aria-label="Pause animation" data-tip="Pause animation" hidden>
         <svg class="ui-icon" aria-hidden="true"><use href="#icon-pause"></use></svg>
@@ -332,16 +331,6 @@
               data-i18n-tip="animation.stop" data-i18n-aria-label="animation.stop">
         <svg class="ui-icon animation-stop-icon" aria-hidden="true"><use href="#icon-stop"></use></svg>
       </button>
-      <button id="animation-props" class="animation-icon-btn animation-props-toggle" type="button" aria-pressed="true"
-              data-tip="Show props" aria-label="Show props"
-              data-i18n-tip="animation.showProps" data-i18n-aria-label="animation.showProps" hidden>
-        <svg class="ui-icon" aria-hidden="true"><use href="#icon-mesh"></use></svg>
-      </button>
-      <button id="animation-still" class="animation-icon-btn animation-still-toggle" type="button" aria-pressed="true"
-              data-tip="Hide still characters" aria-label="Hide still characters"
-              data-i18n-tip="animation.hideStill" data-i18n-aria-label="animation.hideStill" hidden>
-        <svg class="ui-icon" aria-hidden="true"><use href="#icon-visibility"></use></svg>
-      </button>
       <div class="animation-timeline">
         <div id="animation-steps" class="animation-steps" aria-hidden="true" hidden></div>
         <input id="animation-frame" class="animation-slider" type="range" step="1"
@@ -349,6 +338,35 @@
       </div>
       <output id="animation-frame-counter" class="animation-readout" for="animation-frame" hidden></output>
     </div>
+    <section id="animation-settings" class="playback-settings" aria-label="Playback settings" data-i18n-aria-label="animation.settings" hidden>
+      <div id="animation-face" class="animation-head" hidden>
+        <button id="animation-expression" type="button"></button>
+        <div class="playback-range">
+          <input id="animation-intensity" type="range" min="0" max="1" step="0.01" value="1"
+                 aria-label="Expression strength" data-i18n-aria-label="animation.intensity">
+          <output id="animation-expression-percent" for="animation-intensity" aria-hidden="true">100%</output>
+        </div>
+      </div>
+      <div id="animation-secondary" class="animation-head animation-secondary" hidden>
+        <label><input id="animation-secondary-enabled" class="playback-switch" type="checkbox" role="switch" checked>
+          <span data-i18n="animation.secondaryMotion">Secondary motion</span></label>
+        <div class="playback-range">
+          <input id="animation-secondary-strength" type="range" min="0" max="1" step="0.01" value="0.5"
+                 aria-label="Secondary motion strength" data-i18n-aria-label="animation.secondaryStrength">
+          <output id="animation-secondary-percent" for="animation-secondary-strength" aria-hidden="true">50%</output>
+        </div>
+      </div>
+      <div class="playback-visibility-row">
+        <label class="playback-setting-row" id="animation-props-row">
+          <span data-i18n="animation.showProps">Show props</span>
+          <input id="animation-props" class="playback-switch" type="checkbox" role="switch" checked>
+        </label>
+        <label class="playback-setting-row" id="animation-still-row">
+          <span data-i18n="animation.hideStill">Hide still characters</span>
+          <input id="animation-still" class="playback-switch" type="checkbox" role="switch" checked>
+        </label>
+      </div>
+    </section>
     <div id="animation-message" class="animation-message" role="status" hidden></div>
   </div>
   <div id="tool-panel" class="viewport-toolbar">
