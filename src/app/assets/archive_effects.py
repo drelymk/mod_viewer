@@ -147,7 +147,7 @@ def preview(profile, parent, data):
             if not enabled:
                 continue
             roughness, shift = c.get(name + "_roughness"), c.get(name + "_shift")
-            width = c.get(name + "_width", 1)
+            width = c.get(name + "_width") if name + "_width" in profile["floats"] else 1
             if not all(_number(v) for v in (roughness, shift, width)) or not 0 < roughness <= 1 or width <= 0:
                 return None
             lobes.append(dict(roughness=roughness, shift=max(-1, min(1, shift)), width=min(width, 4)))

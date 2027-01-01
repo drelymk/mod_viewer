@@ -98,16 +98,17 @@ class MaterialExport:
         if self.surface_parameters and facts.get("effective"):
             selected = {}
             for field, names in self.surface_parameters.items():
-                values = facts["effective"].get(field, {})
+                values = {name.casefold(): value for name, value in facts["effective"].get(field, {}).items()}
                 local = native.get(field, {})
                 selected[field] = {}
                 for semantic, name in names.items():
                     # Suppress ambiguous local values even on the legacy fallback path.
-                    if name not in values:
+                    folded = name.casefold()
+                    if folded not in values:
                         if name in local:
                             selected[field][semantic] = None
-                    elif semantic != name or name not in local or local[name] != values[name]:
-                        selected[field][semantic] = values[name]
+                    elif semantic != name or name not in local or local[name] != values[folded]:
+                        selected[field][semantic] = values[folded]
             native = dict(native, surface_parameters=selected)
         if facts.get("archive"):
             native = dict(native, archive=facts["archive"])

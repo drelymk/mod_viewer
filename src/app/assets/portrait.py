@@ -6,6 +6,7 @@ import os
 import re
 
 from app.assets.paths import safe_asset_path
+from core.games.archive_extraction import unique_parameters
 from core.games.registry import extraction_profile
 
 LAYERS = {
@@ -82,11 +83,14 @@ def face_color(parameter, native, fallback=None):
     matches = [v for k, v in native["vectors"].items() if isinstance(k, str) and k.casefold() == parameter.casefold()]
     if len(matches) > 1:
         return None
-    value = matches[0] if matches else fallback
+    return _linear_rgb(matches[0] if matches else fallback)
+
+
+def _linear_rgb(value):
     if isinstance(value, dict):
         value = [value.get(c) for c in "RGB"]
     if (not isinstance(value, list) or len(value) != 3
-            or not all(type(v) in (int, float) and math.isfinite(v) and 0 <= v <= 16 for v in value)):
+            or not all(type(v) in (int, float) and 0 <= v <= 16 for v in value)):
         return None
     return value
 
@@ -137,8 +141,15 @@ def _valid_blush(values):
     if not isinstance(color, list) or len(color) != 3:
         return False
     numbers = [*color, *(values[k] for k in ("offset_x", "offset_y", "width", "smooth"))]
-    return (all(type(v) in (int, float) and math.isfinite(v) and abs(v) <= 16 for v in numbers)
+    return (all(type(v) in (int, float) and abs(v) <= 16 for v in numbers)
             and all(v >= 0 for v in color) and values["width"] >= 0 and values["smooth"] > 0)
+
+
+def _section_matches(row, native, unreal, geometry, vertices, indices):
+    return (native.get("package") == unreal["material"]
+            and row.get("geometry_hash") == geometry
+            and row.get("vertex_sha256") == hashlib.sha256(vertices).hexdigest()
+            and row.get("index_sha256") == hashlib.sha256(indices).hexdigest())
 
 
 def face_matches(section, unreal, geometry, vertices, indices):
@@ -148,12 +159,16 @@ def face_matches(section, unreal, geometry, vertices, indices):
     textures = native.get("textures")
     if not isinstance(textures, dict) or not any(isinstance(ref, dict) for ref in textures.values()):
         return False
-    return (native.get("package") == unreal["material"] and all(
-                (isinstance(ref, dict) and ref.get("package") and ref["package"] == unreal["textures"].get(name))
-                or (ref is None and name not in unreal["textures"]) for name, ref in textures.items())
-            and row.get("geometry_hash") == geometry
-            and row.get("vertex_sha256") == hashlib.sha256(vertices).hexdigest()
-            and row.get("index_sha256") == hashlib.sha256(indices).hexdigest())
+    refs = unique_parameters(textures.items())
+    if len(refs) != len(textures):
+        return False
+    bindings = unique_parameters(unreal["textures"].items())
+    for key, ref in refs.items():
+        if ref is None and key not in bindings:
+            continue
+        if not isinstance(ref, dict) or not ref.get("package") or ref["package"] != bindings.get(key):
+            return False
+    return _section_matches(row, native, unreal, geometry, vertices, indices)
 
 
 def skin_matches(section, unreal, geometry, vertices, indices):
@@ -164,10 +179,7 @@ def skin_matches(section, unreal, geometry, vertices, indices):
     image = textures.get(mask) if isinstance(textures, dict) else None
     return (isinstance(image, dict) and mask in unreal["textures"]
             and image.get("package") == unreal["textures"][mask]
-            and native.get("package") == unreal["material"]
-            and row.get("geometry_hash") == geometry
-            and row.get("vertex_sha256") == hashlib.sha256(vertices).hexdigest()
-            and row.get("index_sha256") == hashlib.sha256(indices).hexdigest())
+            and _section_matches(row, native, unreal, geometry, vertices, indices))
 
 
 def layer_for(profile, parent):
@@ -220,7 +232,7 @@ def register(spec, part, entry, root, textures, texture_source, make_texture):
     uv = data.get("face_color_uv")
     if (layer == "face" and mask and type(uv) is int and uv in (0, mask["uv"])
             and (not uv or uv in (part.extra_uvs or {}))
-            and (color := face_color(profile.get("faceMulColor"), {"vectors": {}}, data.get("face_color")))):
+            and (color := _linear_rgb(data.get("face_color")))):
         settings["faceColor"] = color
         settings["faceColorUv"] = uv
         settings["faceColorChannel"] = mask["channel"]

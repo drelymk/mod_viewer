@@ -135,6 +135,8 @@ def test_curve_rows_require_matching_labels_and_keep_above_white_samples():
     curves = [None] * 9 + [dict(ObjectName="CurveLinearColor'Sample_50'")]
     data = struct.pack("<4e", 2, 1, 0, 0) * (128 * 128)
     info = dict(format="PF_FloatRGBA", width=128, height=128, data=data)
+    with pytest.raises(ValueError, match="Unsupported curve atlas"):
+        _atlas_dds(dict(info, srgb=True), curves, {"9": 50})
     assert _atlas_dds(info, curves, {"9": 50})[-4:] == bytes([128, 64, 0, 255])
     with pytest.raises(ValueError, match="region"):
         _atlas_dds(info, curves, {"9": 100})
@@ -199,7 +201,7 @@ def test_glitter_requires_linear_grayscale():
         _auxiliary_dds("glitter", dict(info, srgb=True))
 
 
-@pytest.mark.parametrize("variant", ["enabled", "disabled", "missing_mask", "wrong_family", "invalid_roughness"])
+@pytest.mark.parametrize("variant", ["enabled", "disabled", "missing_mask", "wrong_family", "invalid_roughness", "missing_width"])
 def test_hair_highlight_stages_only_proven_materials(tmp_path, variant):
     profile = asset_spec("SVP").archive_effects
     master = profile["parents"]["hair"]
@@ -209,6 +211,8 @@ def test_hair_highlight_stages_only_proven_materials(tmp_path, variant):
                   hair_one=0, hair_two=0)
     if variant == "disabled":
         values["hair_base"] = 0
+    if variant == "missing_width":
+        values.update(hair_one=1, hair_one_roughness=0.5, hair_one_shift=0.1)
     if variant == "invalid_roughness":
         values["hair_base_roughness"] = 0
     props = dict(Parent=dict(ObjectPath=intermediate), ScalarParameterValues=[

@@ -139,14 +139,14 @@ def test_surface_uses_profile_parameter_names_and_extracted_labels():
 def test_surface_export_resolves_master_defaults_and_instance_overrides(tmp_path):
     child, master = "Client/Content/Test/Child", "Client/Content/Test/Master"
     master_row = dict(Type="Material", Properties={}, CachedExpressionData=dict(Parameters={
-        "RuntimeEntries": dict(ParameterInfos=[dict(Name="EyeScale"), dict(Name="HeightLightMax")]),
+        "RuntimeEntries": dict(ParameterInfos=[dict(Name="eyescale"), dict(Name="HeightLightMax")]),
         "ScalarValues": [0.8, 1.0],
         "RuntimeEntries[1]": dict(ParameterInfos=[dict(Name="HeightLight_Color")]),
         "VectorValues": [dict(R=1, G=0.5, B=0.25, A=1)],
     }))
     child_row = dict(Type="MaterialInstanceConstant", Properties=dict(
         Parent=dict(ObjectPath=master + ".0"),
-        ScalarParameterValues=[dict(ParameterInfo=dict(Name="HeightLightMax"), ParameterValue=0.45)],
+        ScalarParameterValues=[dict(ParameterInfo=dict(Name="heightlightmax"), ParameterValue=0.45)],
     ))
     rows = {child: [child_row], master: [master_row]}
     names = surface_parameters(SPEC)

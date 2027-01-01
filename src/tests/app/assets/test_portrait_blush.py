@@ -44,6 +44,8 @@ def test_static_blush_extraction_and_section_proof(tmp_path):
     section = portrait.face_sections(document, "game", profile)["mesh", 0, 3]
     unreal = dict(material="Material", textures={"Base": "Image"})
     assert portrait.face_matches(section, unreal, "hash", b"vertices", b"indices")
+    ambiguous = dict(unreal, textures={"Base": "Image", "base": "Other"})
+    assert not portrait.face_matches(section, ambiguous, "hash", b"vertices", b"indices")
     assert not portrait.face_matches(section, unreal, "hash", b"changed", b"indices")
     assert not portrait.face_matches(section, dict(unreal, textures={"Base": "Other"}), "hash", b"vertices", b"indices")
     document["components"].append(row)
@@ -81,7 +83,7 @@ def test_static_blush_inherits_cooked_defaults_with_child_overrides(tmp_path):
     }
     parameters = dict(vectors={"color": "Tint"}, floats={k: v for k, v in names.items() if k != "color"})
     reader = MaterialReader(lambda path, folder: [rows[path]], tmp_path, None, inherit=True,
-                            portrait_parameters=parameters)
+                            surface_parameters=parameters)
     facts = reader.facts(child)
     assert portrait.blush_values(config, facts["effective"]) == dict(
         color=[1, 0.5, 0.5], offset_x=0.1, offset_y=0.2, width=0.2, smooth=0.4)

@@ -226,7 +226,7 @@ def _atlas_dds(info, curves, expected):
     """Encode linear half-float curve samples in [0,4] for the standard linear DDS path."""
     import numpy as np
 
-    if (info["format"] != "PF_FloatRGBA" or info["width"] != 128 or info["height"] != 128
+    if (info.get("srgb") or info["format"] != "PF_FloatRGBA" or info["width"] != 128 or info["height"] != 128
             or len(info["data"]) != 128 * 128 * 8 or not isinstance(curves, list)):
         raise ValueError("Unsupported curve atlas.")
     for row, code in expected.items():
@@ -338,7 +338,7 @@ class AssetState:
             blush_parameters = dict(vectors={"color": names["color"]},
                                     floats={key: value for key, value in names.items() if key != "color"})
         self.reader = MaterialReader(self.rows, self.work, opacity_scalar, shader_parameters=parameters,
-                                     archive_profile=self.effects, portrait_parameters=blush_parameters,
+                                     archive_profile=self.effects, surface_parameters=blush_parameters,
                                      inherit_textures=bool(parameters and not spec),
                                      inherit=bool(spec and spec.inherit_material_parameters))
         self.skipped, self.texture_warnings, self.meshes = [], [], []
