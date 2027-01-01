@@ -125,7 +125,8 @@ Unity reflection previews and their packed channel requirements are documented i
 - Profile opt-in surface previews approximate hair and directional relief in
   full material mode. Require proven section, paint, enabled switches, valid
   controls and every requested map. If any binding is unavailable, bypass
-  that preview as a unit. Mix ramp layers on the key light only. Derive a UV
+  that preview as a unit. Mix ramp layers on the key light only. Scale screen and add
+  layers by the original lit diffuse color to preserve dark hair. Derive a UV
   frame from deformed positions for relief and keep the paint and packed
   lookups together. Bound the search to eight steps and the per-axis offset
   to 0.025. Coverage limits displacement and never establishes transparency.
@@ -175,31 +176,29 @@ Include live switches and auxiliary keys in sharing and rebind after semantic su
 
 ## Face and eye previews
 
-SVP neck and body skin use ordinary lighting. Skin evidence identifies the body only.
-Require a unique native section, matching material digest, configured skin parent,
-mask package, geometry and buffer hashes. Keep ordinary lighting on changed bindings
-or disabled material maps. The mask identifies the material only, its channels are unknown.
+SVP neck and body use ordinary lighting. Skin evidence identifies the body only.
+Require a unique section, matching material digest, skin parent, mask package,
+geometry and buffer hashes. Changed bindings or disabled maps retain ordinary
+lighting. The mask identifies the material; its channels are unknown.
 
-Studio shading softens key light on reliable or explicitly selected faces and adds a
-key reflection to eyes across games. Weak hints never enable either effect. Dedicated
-face SDF and eye graphs take precedence. Keep studio weights in sync with sharing and clones.
-Fade all face lighting (Studio softening and roughness, SDF diffuse, highlights and
-occlusion) to ordinary lighting at neck seams. Link face sections sharing a rest
-edge and measure their combined height. Prefer open face edges matching verified
-body triangles within 0.5% of that height. Otherwise require a continuous match
-to one unclassified open boundary (at least four samples spanning 8% of height,
-touching the lower half, with the mesh extending 10% below the face). Never infer
-a material kind from this contact. Join coincident UV splits only in the distance graph.
-Smoothly restore full strength over 15% of face height along the mesh. Use the indexed
-rest ellipse when no edge matches. Keep eye lighting independent and the seam attribute
-in the material sharing key.
+Studio shading softens key light on reliable or explicitly selected faces and adds
+eye reflections across games. Weak hints never enable either. Dedicated face SDF
+and eye graphs take precedence. Sync studio weights with sharing and clones.
+Fade face softening, roughness, SDF diffuse, highlights and occlusion to ordinary
+lighting at neck seams. Link face sections sharing a rest edge and measure combined
+height. Prefer open edges matching verified body triangles within 0.5% of height.
+Otherwise require a continuous match to one unclassified open boundary (at least four
+samples spanning 8% of height, touching the lower half, mesh extending 10% below
+the face). Never infer material kind from contact. Join coincident UV splits only
+in the distance graph. Restore full strength smoothly over 15% of face height.
+Use the indexed rest ellipse without a match. Keep eye lighting independent and
+the seam attribute in the sharing key.
 
-Archive profiles can declare `asset.portrait` material parents, texture and scalar names,
-forward axis and SDF channel pair. Match exact parents and native eye blend modes.
-Keep auxiliary DDS files separate from selectable paint. Register within the Asset root
-as linear light maps or sRGB diffuse maps, bound only with the original component paint.
-The preview approximates the authored response. Apply AO to indirect light and specular
-to key highlights. Restore ordinary blending when evidence or material maps are disabled.
+Match exact `asset.portrait` parents and native eye blend modes. Register
+auxiliary DDS under the Asset root as linear light maps or sRGB diffuse maps
+only with original paint. Apply AO to indirect light and specular to key highlights.
+Restore normal blending without proof or material maps. Keep lash premultiplication
+fixed across modes to reuse shaders. Static blush replaces the expression sampler.
 
 Archive key-light previews are approximations. NTE single reflections require UseMatcap0
 and compiled Matcap1 without an ID or additional matcaps. Directional hair highlights
@@ -214,6 +213,10 @@ with rig extraction only for the declared native switches and matching captured
 diffuse DDS. Profile-declared texture labels identify the linear eye highlight and
 packed mask channels. Keep missing or
 ambiguous switches inactive. Both games use local +Y forward.
+
+WuWa adds the blue highlight as a scalar. Rotate its UV around the authored
+position using finite `RotateAngle` as a preview approximation. Sample EM
+alpha at original UV and red at width-adjusted UV.
 ZZZ uses the verified shared atlas, face shadow switch and renderer properties
 to distinguish eye and face layers for studio shading. Its eye palette identifies
 a layer only. Never sample the palette as a UV-aligned image or infer an SDF.

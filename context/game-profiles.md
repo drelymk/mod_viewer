@@ -82,8 +82,9 @@ unchanged. `set_game_settings` rejects unlisted settings.
 ### Clip labels
 
 - Optional `clip_label_pattern` has exactly one group. Display group 1 on full match of
-  stored name (ZZZ strips `<family>_Ani_`, NTE `char_<character>_`), otherwise display the
-  stored name. Never change stored names or ids.
+  stored name (ZZZ strips `<family>_Ani_`, NTE `char_<character>_`, SVP strips the
+  `AN_<family>_` wrapper when present and the next two underscore-delimited components),
+  otherwise display the stored name. Never change stored names or ids.
 - Shared clips display `<library> / <label>`. Catalog `clip` holds the label alone, also
   matched by the default-animation list.
 

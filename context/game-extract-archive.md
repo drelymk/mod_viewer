@@ -69,6 +69,18 @@
 
 ## Optional archive effects
 
+- A profile may declare a strand atlas curve pattern with a named row group,
+  a mask channel, and mappings for the strand row and anisotropic power. Require the compiled mask
+  and atlas, an integral row, and a matching authored curve at that index.
+  Stage the linear atlas and mask together. Preserve the verified curve name
+  with the material evidence and reject mismatches on load.
+
+- The optional portrait `static_blush` model uses profile UV coefficients and
+  native color and scalar values. Require a unique face section with matching
+  material digest, texture bindings and geometry hashes. Older Assets may use
+  complete local overrides from Materials.json. The mirrored UV model multiplies
+  viewer-adjusted base color by the blush tint. Its lighting modulation remains unmodeled.
+
 - Read cooked StaticParametersRuntime switches (legacy StaticParameters when absent).
   Resolve explicit child values before inherited settings and global, aligned master defaults.
   Keep optional controls, export identities and unanimous compiled roles in the native record's
@@ -144,3 +156,23 @@
 - A profile may set `read_container_soft_references` to false for IoStore containers with an incompatible
   trailing soft-reference table. Extraction reads the signature, package store and redirects before
   skipping that unused metadata.
+
+## Silver Palace hair evidence
+
+- Hair instances can reference `SpecularMask`, `Lighting Blend Mask`, `OffsetShadowMask`,
+  `Wet Mask`, `PromotionMask` and `Lines_Map` alongside `BaseMap` and `NormalMap`.
+  Preserve parameter identities even when only the base and normal are staged. The scalar-mask
+  signature helps identify hair and its opacity behavior; it does not stage these maps.
+- Cooked shader permutations can differ in their texture bindings. A parameter override or
+  compiled binding alone does not establish a channel's lighting formula. Verify the relevant
+  permutation and channel usage before adding a preview response. Keep unavailable maps and
+  unproven channels inactive.
+
+- The optional archive hair preview identifies the hair master through the complete material
+  ancestry, resolves the linear `specular_mask` and stages it with the original paint.
+  Use the enabled Kajiya scalar layers in the shared strand frame. Red-channel masking and
+  lobe shapes are preview approximations pending a shader trace. Preserve ordinary shading
+  when the mask, ancestry or required controls are missing.
+- Archive strand highlights use a UV frame accumulated at indexed vertices and
+  interpolated across triangles. Rotate the rest frame with the posed vertex
+  normal before interpolation. Preserve authored normals and UV seams.

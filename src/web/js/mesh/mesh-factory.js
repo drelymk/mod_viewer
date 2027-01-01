@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { decodeF32, decodeU32 } from '../textures/decode.js';
+import { prepareStrandFrame } from './strand-frame.js';
 import {
   createGameMaterial,
   getGameMaterialSources,
@@ -687,6 +688,9 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
     geo.setAttribute('normal', new THREE.BufferAttribute(decodeF32(data.normal), 3));
   } else {
     geo.computeVertexNormals();
+  }
+  if (['strand', 'hair_highlight', 'luster'].includes(data.material_features?.surface?.archive?.kind)) {
+    prepareStrandFrame(geo, THREE);
   }
 
   const fallback = 0xcccccc;

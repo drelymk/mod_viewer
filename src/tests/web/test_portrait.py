@@ -38,6 +38,7 @@ def test_portrait_layers_and_disabled_fallback(module_page):
         });
         const mesh = new T.Mesh(geometry,material);
         scene.add(mesh);
+        const version = material.version;
         const sample = async (on,x) => {
           key.position.set(x,0,0);
           M.updateGameMaterialTextures(mesh,{diffuse,portraitEnabled:on,face_sdf:on?sdf:null,
@@ -48,6 +49,7 @@ def test_portrait_layers_and_disabled_fallback(module_page):
           return [pixels[0],pixels[12]];
         };
         result[layer] = [await sample(false,1),await sample(true,1),await sample(true,-1),await sample(false,1)];
+        if (material.version !== version) throw Error(layer + ' invalidated the material');
         scene.remove(mesh);
         M.disposeGameMaterial(material);
         material.dispose();

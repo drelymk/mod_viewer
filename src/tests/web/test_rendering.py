@@ -357,6 +357,7 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
           s.camera.position.copy(initial.position);
           s.setBloomEnabled(false);
           s.setEnvironmentPreset('default');
+          while (s.getEnvironmentDebugState().preparationInFlight) await new Promise(requestAnimationFrame);
           const {mirror} = s.getEnvironmentDebugState();
           return {procedural:background.isNode, isolated, picking, fog:s.scene.fog, rim:presetRim && rimFollows(),
             mirror:!presetMirror && mirror.shown && mirror.active, presetMirrorShown,
@@ -378,7 +379,7 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
             assert max(abs(a-b) for a, b in zip(expected_color, clipped_color)) <= 2, (preset, expected_color, clipped_color)
         assert result == {'procedural': True, 'isolated': True, 'picking': True, 'fog': None, 'rim': True, 'mirror': True,
                           'presetMirrorShown': preset == 'night', 'grass': [preset in ('outdoor', 'sunset'), False],
-                          'generations': 5, 'restored': True, 'active': False}
+                          'generations': 6, 'restored': True, 'active': True}
     page.evaluate("window.modViewer.setEnvironmentPreset('indoor')")
     for scale in [0.001, 1000, 1]:
         page.evaluate("""async scale => {
@@ -452,7 +453,7 @@ def test_environment_backgrounds_are_independent_of_model_geometry_and_clipping(
     open_model(page, 'fixture-02')
     wait_loaded(page)
     assert page.evaluate('window.modViewer.getEnvironmentPreset().id') == 'indoor'
-    assert page.evaluate('window.__environmentScene.getEnvironmentDebugState().totalPmremGenerationCount') == 5
+    assert page.evaluate('window.__environmentScene.getEnvironmentDebugState().totalPmremGenerationCount') == 6
     before = page.evaluate('window.modViewer.getRenderCount()')
     page.wait_for_timeout(250)
     assert page.evaluate('window.modViewer.getRenderCount()') == before
@@ -515,6 +516,55 @@ def test_environment_switches_prepare_off_the_frame_path(viewer):
         switch('default', False),
         switch('outdoor', False),
     ], 'rebuilt': 0}, result
+
+
+def test_portrait_map_switch_reuses_shader_graphs(viewer):
+    payload = model_payload(3)
+    profile = material_profile_for("silver_palace", "svp").to_metadata()
+    payload["metadata"]["material_profiles"][profile["id"]] = profile
+    paint, field = "diffuse::paint.png", "light_map::field.png"
+    payload["textures"] = {paint: solid_texture((205, 180, 160)), field: solid_texture((125, 0, 0))}
+    for entry, layer in zip(payload["meshes"].values(), ("face", "ring", "lash"), strict=True):
+        proof = dict(features=[], textures={}, bindings=dict(tex_key=paint), portrait=dict(layer=layer))
+        if layer == "face":
+            proof.update(features=["face_sdf"], textures=dict(face_sdf=field))
+            proof["portrait"]["blush"] = dict(model="mirrored_uv", center=[0.5, 0.5], offset_x=0.12,
+                                              offset_y=0, offset_y_scale=0.1, radius_scale=0.01,
+                                              width=0.1, smooth=0.7, color=[1, 0.5, 0.5])
+        else:
+            entry["blend_mode"] = "translucent"
+        entry.update(tex_key=paint, material_profile_id=profile["id"], material_features=proof,
+                     material_kind="face" if layer == "face" else "eye")
+    page = _open_fixture(viewer, payload)
+    wait_texture(page, role="face_sdf")
+    result = page.evaluate("""async () => {
+      const {setTextureDisplayMode} = await import('./js/scene/render-modes.js');
+      const {renderer} = await import('./js/scene/scene.js');
+      const meshes = modViewer.activeMeshes;
+      const {requestRender} = await import('./js/scene/render-scheduler.js');
+      for (let i = 0; i < 6; i++) { requestRender(); await new Promise(requestAnimationFrame); }
+      const nodes = renderer._nodes, original = nodes.getForRender;
+      const rebuilt = [];
+      nodes.getForRender = function(object, ...args) {
+        if (meshes.includes(object.object) && !this.get(object).nodeBuilderState)
+          rebuilt.push(object.material.userData.gameMaterial.portrait.layer);
+        return original.call(this, object, ...args);
+      };
+      try {
+        for (const mode of ['diffuse-normal', 'diffuse', 'none', 'all']) {
+          setTextureDisplayMode(mode, meshes);
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+          for (const mesh of meshes) {
+            if (mesh.material.userData.gameMaterial.portraitEnabled.value !== (mode === 'all')) throw Error(mode);
+          }
+        }
+        return rebuilt;
+      } finally {
+        nodes.getForRender = original;
+      }
+    }""")
+    assert result == []
 
 
 def test_webgpu_texture_and_visibility_reach_the_frame(viewer):
@@ -1093,6 +1143,62 @@ def test_archive_surface_channels_and_unbinding(module_page):
     _, matte, shiny, green, alpha, _ = result[1]
     assert sum(shiny) > sum(matte)
     assert matte == green == alpha
+
+
+def test_metal_reflections_remain_visible_across_environment_presets(module_page):
+    samples = module_page.evaluate("""async profile => {
+      const T = await import('three/webgpu');
+      const M = await import('./js/mesh/material-profile.js');
+      const {createEnvironmentController} = await import('./js/scene/environment.js');
+      const renderer = new T.WebGPURenderer();
+      renderer._getFallback = null;
+      await renderer.init();
+      const scene = new T.Scene(), camera = new T.OrthographicCamera(-1,1,1,-1,0.1,10);
+      camera.position.z = 2;
+      const ambientLight = new T.AmbientLight(0xffffff,0.55);
+      const hemisphereLight = new T.HemisphereLight(0xffffff,0x30343f,0.35);
+      const lightTarget = new T.Object3D();
+      scene.add(ambientLight,hemisphereLight,lightTarget);
+      const controller = createEnvironmentController({renderer,scene,ambientLight,hemisphereLight,lightTarget});
+      const material = M.createGameMaterial(profile,0xffffff);
+      M.setGameMaterialRimEnabled(material,false);
+      const geometry = new T.PlaneGeometry(2,2);
+      const mesh = new T.Mesh(geometry,material);
+      scene.add(mesh);
+      const diffuse = new T.DataTexture(new Uint8Array([180,140,90,255]),1,1);
+      const packed = new T.DataTexture(new Uint8Array([255,100,0,0]),1,1);
+      diffuse.needsUpdate = packed.needsUpdate = true;
+      M.updateGameMaterialTextures(mesh,{diffuse,material_map:packed});
+      const target = new T.RenderTarget(4,4);
+      renderer.setRenderTarget(target);
+      const read = async () => {
+        renderer.render(scene,camera);
+        const pixels = await renderer.readRenderTargetPixelsAsync(target,0,0,4,4);
+        return Array.from(pixels.slice(0,3)).reduce((a,b)=>a+b,0);
+      };
+      const results = [];
+      try {
+        for (const id of ['default','outdoor','sunset','night']) {
+          controller.setPreset(id);
+          await controller.prepare();
+          const active = controller.getDebugState().environmentActive;
+          const intensity = scene.environmentIntensity;
+          const lit = await read();
+          scene.environmentIntensity = 0;
+          const dark = await read();
+          scene.environmentIntensity = intensity;
+          results.push({id,active,lit,dark});
+        }
+      } finally {
+        controller.dispose();
+        M.disposeGameMaterial(material);
+        material.dispose(); geometry.dispose(); diffuse.dispose(); packed.dispose();
+        renderer.setRenderTarget(null); target.dispose(); renderer.dispose();
+      }
+      return results;
+    }""", material_profile_for("silver_palace", "svp").to_metadata())
+    for sample in samples:
+        assert sample["active"] and sample["lit"] > sample["dark"], sample
 
 
 def test_verified_packed_channels_modify_independent_lighting_terms(module_page):

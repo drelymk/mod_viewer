@@ -29,6 +29,11 @@ See [Frontend ownership](frontend.md).
 
 ## Preset transitions
 
+- Default prepares a neutral studio reflection capture while retaining its
+  backdrop and lights. Outdoor and Sunset add broad preview softboxes to their
+  sky captures, and Night adds a front softbox to its room capture. These
+  cards exist only in IBL captures.
+
 - Selecting a preset (or restoring the saved one at startup) only requests it: the shown
   preset stays whole until the request's sky capture, staged backdrop pipeline
   (`backdrop-precompile.js`) and lawn are ready, then backdrop, lights and IBL swap in one

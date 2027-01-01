@@ -288,9 +288,6 @@ class MaterialReader:
                 facts["native"] = native
             if not (self._inherit or self._inherit_textures) or native is None:
                 break
-            if values.get("surface_defaults"):
-                native = dict(native, **{key: {**values["surface_defaults"].get(key, {}), **native[key]}
-                                         for key in ("floats", "vectors")})
             complete_chain = row["Type"] == "Material"
             if complete_chain and path != package and not native["parent"]:
                 facts["mask_master"] = path
@@ -310,6 +307,10 @@ class MaterialReader:
                         merged[folded] = None
                     if not name and self._archive_profile:
                         facts.setdefault("ambiguous", set()).add(folded)
+            # Master defaults have the lowest priority, including below ambiguous overrides.
+            for key, defaults in values.get("surface_defaults", {}).items():
+                effective[key].update((name, value) for name, value in defaults.items()
+                                      if name.casefold() not in seen[key])
         if self._inherit or (self._inherit_textures and facts["native"] is not None):
             textures = {name: ref for name, ref in effective["textures"].items() if ref}
             opacity = parameter_name(effective["floats"], self._opacity_scalar)

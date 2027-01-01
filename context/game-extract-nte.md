@@ -65,6 +65,19 @@ See [shared extraction rules](game-extract.md). NTE reads game archives directly
 - Blend mode and clip come from the material instance, following its parent chain (at most four
   levels) and stopping at a `Material` row. Every skipped section is recorded with its reason.
 
+## Hair preview
+
+- The hair profile uses the anisotropic power parameter and both anisotropic
+  switches. Stage the linear LightMap and the verified hair curve in RampAltas.
+  The key-light response approximates the cooked shader. Missing maps, an
+  unverified curve or an inactive switch leave ordinary shading in place.
+
+## Face preview
+
+- Preview `FaceMulColor` using inverted face-mask alpha, the authored UV switch
+  and the cooked shader's linear view-depth fade in native units. Verify material,
+  texture references and geometry before applying the preview.
+
 ## Animation (UE5 cooked sequences)
 
 ### Frames, bones and morphs

@@ -204,6 +204,9 @@ def resolve(section, geometry, vertices, indices, rows, spec, unreal=None):
         position = [bounded(scalars.get("eye_position_" + axis), None, -extent, extent) for axis in ("x", "y")]
         if "eye_position" in limits and all(value is not None for value in position):
             result["eyePosition"] = position
+        rotation = bounded(scalars.get("eye_rotation"), None, -math.tau, math.tau)
+        if rotation is not None:
+            result["eyeRotation"] = rotation
         color = vectors.get("eye_color")
         if "eye_color" in limits and isinstance(color, dict):
             rgb = [bounded(color.get(channel), None, 0, limits.get("eye_color", 0)) for channel in "RGB"]
@@ -275,7 +278,7 @@ def register(part, entry, root, textures, texture_source, make_texture):
         if data["eye"] and "glint" in maps:
             proof["portrait"].update({key: data[key] for key in
                                       ("glintPower", "glintChannel", "eyeWidth", "eyeMaskChannel", "eyeMaskCutoutChannel")})
-            proof["portrait"].update({key: data[key] for key in ("eyeScale", "eyePosition", "eyeColor") if key in data})
+            proof["portrait"].update({key: data[key] for key in ("eyeScale", "eyePosition", "eyeRotation", "eyeColor") if key in data})
             proof["portrait"]["eyeMask"] = "eye_mask" in maps
         features = proof.setdefault("features", [])
         if "face_sdf" in maps and "face_sdf" not in features:

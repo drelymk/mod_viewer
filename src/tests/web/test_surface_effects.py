@@ -6,6 +6,35 @@ from core.games.registry import asset_spec
 from core.materials.profiles import material_profile_for
 
 
+def test_strand_frame_is_per_vertex_and_orthogonal(module_page):
+    result = module_page.evaluate("""async () => {
+      const T = await import('three/webgpu');
+      const { prepareStrandFrame } = await import('./js/mesh/strand-frame.js');
+      const geometry = new T.PlaneGeometry(2, 2, 2, 2);
+      const position = geometry.attributes.position;
+      for (let i = 0; i < position.count; i++) {
+        position.setZ(i, 0.3 * position.getX(i) ** 2 + 0.2 * position.getY(i) ** 2);
+      }
+      geometry.computeVertexNormals();
+      const prepared = prepareStrandFrame(geometry, T);
+      const axis = geometry.attributes.strandAxis;
+      const normal = geometry.attributes.strandRestNormal;
+      let error = 0;
+      for (let i = 0; i < axis.count; i++) {
+        const a = new T.Vector3().fromBufferAttribute(axis, i);
+        const n = new T.Vector3().fromBufferAttribute(normal, i);
+        error = Math.max(error, Math.abs(a.length() - 1), Math.abs(a.dot(n)));
+      }
+      const variation = new T.Vector3().fromBufferAttribute(axis, 0)
+        .distanceTo(new T.Vector3().fromBufferAttribute(axis, axis.count - 1));
+      geometry.dispose();
+      return { prepared, error, variation };
+    }""")
+    assert result["prepared"]
+    assert result["error"] < 1e-5
+    assert result["variation"] > 0.01
+
+
 def test_surface_bindings_restore_the_unmodified_material(module_page):
     result = module_page.evaluate("""async profile => {
       const T = await import('three/webgpu');
@@ -103,7 +132,7 @@ def test_eye_mask_limits_secondary_highlight(module_page):
 
 
 @pytest.mark.parametrize("kind", [
-    "hair", "relief", "single", "strand", "coat", "regions", "luster", "metal", "caps",
+    "hair", "relief", "single", "strand", "strand_ramp", "hair_highlight", "coat", "regions", "luster", "metal", "caps",
     "shadow", "stockings", "masked_band",
 ])
 def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
@@ -112,6 +141,8 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
     archive = {
         "single": dict(slots=["single"], controls=dict(gain=1, low=0.6, high=1)),
         "strand": dict(slots=["strand"], controls=dict(power=1, offset=0)),
+        "strand_ramp": dict(slots=["strand", "atlas"], row=0, controls=dict(power=1, offset=0, stretch=1)),
+        "hair_highlight": dict(slots=["specular_mask"], lobes=[dict(roughness=0.5, shift=0.1, width=1)]),
         "coat": dict(slots=["coat", "reflection"], controls=dict(thickness=1, normal=1, scale=3, lit=1, shade=0.8)),
         "regions": dict(slots=["region", "atlas", "cap_two"],
                         layers=[dict(code=50, row=9, slot="cap_two", low=0, high=1, gain=1)]),
@@ -137,8 +168,8 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
                       layers=[dict(region=i, mode=i, slot=f"unity_cap{i}", color=1, alpha=1, tint=[1] * 3)
                               for i in range(3)])
     elif kind in archive:
-        game, api = ("silver_palace", "svp") if kind in ("luster", "coat") else ("nte", "nte")
-        config = dict(archive[kind], kind=kind, uv=0)
+        game, api = ("silver_palace", "svp") if kind in ("luster", "coat", "hair_highlight") else ("nte", "nte")
+        config = dict(archive[kind], kind="strand" if kind == "strand_ramp" else kind, uv=0)
     else:
         config = dict(asset_spec("WWMI").surface_effects["previews"][kind])
     if kind == "hair":
@@ -165,6 +196,10 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
       scene.add(key, new T.AmbientLight(0xffffff, 0.3));
       const geometry = new T.PlaneGeometry(2, 2);
       geometry.setAttribute('uv2', geometry.attributes.uv.clone());
+      if (['strand', 'hair_highlight', 'luster'].includes(surface.archive?.kind)) {
+        const { prepareStrandFrame } = await import('./js/mesh/strand-frame.js');
+        prepareStrandFrame(geometry, T);
+      }
       if (surface.masked_band) key.position.set(-1, 0, 0.08);
       const material = M.createGameMaterial(profile, 0xffffff, {surface});
       const mesh = new T.Mesh(geometry, material);
@@ -197,6 +232,13 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
       const plain = await sample(0), partial = await sample(slots.length-1);
       const active = await sample(slots.length), restored = await sample(0);
       let channelSums;
+      if (surface.hair) {
+        // A bright ramp must not add a veil over black paint.
+        for (let i = 0; i < pixels.length; i += 4) pixels.fill(0, i, i + 3);
+        diffuse.needsUpdate = true;
+        const black = await sample(0), ramped = await sample(slots.length);
+        if (!black.every((v,i)=>v===ramped[i])) throw Error('Hair ramp brightened black paint');
+      }
       if (surface.masked_band) {
         effect.image.data[0] = 0;
         effect.needsUpdate = true;

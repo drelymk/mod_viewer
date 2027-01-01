@@ -259,6 +259,7 @@ const PRESET_DEFINITIONS = deepFreeze({
   },
   outdoor: {
     atmosphere: OUTDOOR_ATMOSPHERE,
+    reflectionCards: [{ color: 0xe8f1ff, intensity: 0.85, position: [0, 3, 8], size: [8, 6] }],
     palette: {
       zenith: 0x5a8ccc,
       horizonToward: 0xe6dfcf,
@@ -291,6 +292,7 @@ const PRESET_DEFINITIONS = deepFreeze({
   },
   sunset: {
     atmosphere: SUNSET_ATMOSPHERE,
+    reflectionCards: [{ color: 0xffe1c5, intensity: 0.8, position: [0, 3, 8], size: [8, 6] }],
     palette: {
       zenith: 0x34405f,
       horizonToward: 0xf09a5e,
@@ -369,6 +371,12 @@ const PRESET_DEFINITIONS = deepFreeze({
       floorY: -2.95,
       mainCard: { intensity: 1.4, distance: 8, size: [3.5, 3.5] },
       cards: [
+        {
+          color: 0xdce7ff,
+          intensity: 0.75,
+          position: [0, 3, 8],
+          size: [8, 6],
+        },
         {
           color: 0xff3fb4,
           intensity: 2.4,
@@ -665,6 +673,7 @@ function createDefaultBackdrop(mirror, loading) {
 export const ENVIRONMENT_PRESETS = deepFreeze({
   default: {
     id: 'default',
+    ibl: { intensity: 0.65 },
     rim: DEFAULT_RIM,
     keyColor: [1, 1, 1],
     keyDirection: null,
@@ -1882,7 +1891,8 @@ export function createEnvironmentController({
   function applyDefault() {
     scene.background = originalBackground;
     scene.backgroundNode = defaultBackdrop;
-    setEnvironment(null);
+    const resource = resources.get('default');
+    setEnvironment(resource?.texture, ENVIRONMENT_PRESETS.default.ibl.intensity);
     restoreLightState(ambientLight, originalAmbient);
     restoreLightState(hemisphereLight, originalHemisphere);
     applyAccent(null);
@@ -2006,12 +2016,18 @@ export function createEnvironmentController({
   }
 
   function createCaptureScene(id, preset, resource) {
+    // Default keeps its original backdrop and lights, with a neutral studio
+    // reflection capture for metallic surfaces.
+    if (id === 'default') return createRoomCaptureScene(id, ENVIRONMENT_PRESETS.studio);
     if (!preset.atmosphere) return createRoomCaptureScene(id, preset);
     const captureScene = new THREE.Scene();
     captureScene.userData.iblPresetId = id;
     // Capture the sky alone: the floor follows the model, while the cached
     // reflection map must not.
     captureScene.backgroundNode = resource.skyNode;
+    // Broad preview softboxes preserve readable reflections against bright
+    // skies. They exist only in the cached IBL capture.
+    captureScene.add(...(preset.reflectionCards ?? []).map(createLightCard));
     return captureScene;
   }
 
@@ -2074,7 +2090,7 @@ export function createEnvironmentController({
     if (resource.promise) return resource.promise;
     // Only another explicit selection retries a failure; passive preparation
     // and repeated selections during one pending capture never schedule more work.
-    const needsCapture = () => id !== 'default' && !resource.available && (!resource.attempted || retry);
+    const needsCapture = () => !resource.available && (!resource.attempted || retry);
     if (isReady(id) && !needsCapture()) return Promise.resolve(true);
     resource.promise = (async () => {
       try {

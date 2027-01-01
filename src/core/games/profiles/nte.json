@@ -17,10 +17,21 @@
       "forward": "y",
       "channels": "r",
       "mirror": "left",
-      "shadow": "FaceLightMask"
+      "shadow": "FaceLightMask",
+      "faceMulColor": "FaceMulColor",
+      "faceMulMask": {
+        "channel": "a",
+        "uv": 1,
+        "uv_switch": "UseUV1ForFaceLightMapSample",
+        "depth_fade": [100, 300]
+      }
     },
     "archive_effects": {
       "switch_table": "RuntimeEntries[8]",
+      "strand_ramp": {
+        "curve_pattern": "(?P<row>[0-9]{2})_.+_hair(?:_w|_H)?",
+        "mask_channel": "r"
+      },
       "parents": {
         "single": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Translucent_XL",
         "strand": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToonHair_Lit",
@@ -42,7 +53,7 @@
       "switches": {
         "single": "UseMatcap0",
         "strand": "EnableAnisotropicSpecular",
-        "red": "AnisotropicSpecularUseLightMapRChannel",
+        "mask": "AnisotropicSpecularUseLightMapRChannel",
         "cap_two": "UseMatcap2",
         "cap_three": "UseMatcap3",
         "cap_four": "UseMatcap4"
@@ -51,9 +62,10 @@
         "gain": "Matcap1Int",
         "low": "Matcap1Min",
         "high": "Matcap1Max",
-        "power": "SpecIntensity",
+        "power": "AnisotropicPower",
         "offset": "AnisotropicOffset1",
         "stretch": "AnisotropicLengthMul",
+        "strand_row": "RampID",
         "cap_two_low": "Matcap2Min",
         "cap_two_high": "Matcap2Max",
         "cap_two_gain": "Matcap2Int",

@@ -59,6 +59,9 @@ def evidence(chain, facts, profile):
     compiled = next((values["compiled"] for _, values in chain.values() if "compiled" in values), {})
     result = dict(compiled={k: compiled[k] for k in profile["textures"] if k in compiled},
                   controls=dict(master.get("archive_defaults", {})), textures={})
+    hair = profile["parents"].get("hair")
+    if hair and hair in facts.get("ancestors", ()):
+        result["hair_parent"] = hair
     effective = facts["effective"]
     invalid = _scoped_names(chain).union(facts.get("ambiguous", ()))
     for group in ("switches", "floats", "textures"):
@@ -131,6 +134,26 @@ def preview(profile, parent, data):
     if not isinstance(c, dict) or not isinstance(used, dict):
         return None
     parents = profile["parents"]
+    if parents.get("hair") and data.get("hair_parent") == parents["hair"]:
+        refs = data.get("textures")
+        ref = refs.get("specular_mask") if isinstance(refs, dict) else None
+        if not isinstance(ref, dict) or not shader_evidence.valid_unreal_package(ref.get("package")):
+            return None
+        lobes = []
+        for name in ("hair_base", "hair_one", "hair_two"):
+            enabled = c.get(name)
+            if not _number(enabled) or enabled not in (0, 1):
+                return None
+            if not enabled:
+                continue
+            roughness, shift = c.get(name + "_roughness"), c.get(name + "_shift")
+            width = c.get(name + "_width") if name + "_width" in profile["floats"] else 1
+            if not all(_number(v) for v in (roughness, shift, width)) or not 0 < roughness <= 1 or width <= 0:
+                return None
+            lobes.append(dict(roughness=roughness, shift=max(-1, min(1, shift)), width=min(width, 4)))
+        if lobes:
+            return dict(kind="hair_highlight", slots=["specular_mask"], uv=0, lobes=lobes)
+        return None
     families = [key for key, value in parents.items() if value == parent]
     if len(families) != 1:
         return None
@@ -146,7 +169,7 @@ def preview(profile, parent, data):
         if not all(used.get(k) is False for k in ("region", "cap_two", "cap_three", "cap_four", "cap_five", "cap_six")):
             return None
         kind, slots, fields = "single", ["single"], ("gain", "low", "high")
-    elif family == "strand" and c.get("strand") is True and c.get("red") is True:
+    elif family == "strand" and c.get("strand") is True and c.get("mask", c.get("red")) is True:
         kind, slots, fields = "strand", ["strand"], ("power", "offset")
     elif family in ("coat", "offset_coat") and c.get("coat") is True:
         kind, slots, fields = "coat", ["coat", "reflection"], ("thickness", "normal", "scale", "lit", "shade")
@@ -161,9 +184,37 @@ def preview(profile, parent, data):
             return None
         if _number(c.get("stretch")):
             fields += ("stretch",)
+        if "strand_ramp" in profile:
+            row = c.get("strand_row")
+            if (not _number(row) or not 0 <= row < 128 or int(row) != row
+                    or used.get("atlas") is not True):
+                return None
+            return dict(kind=kind, slots=["strand", "atlas"], uv=0, row=int(row),
+                        mask_channel=profile["strand_ramp"]["mask_channel"],
+                        controls={k: max(-16, min(16, c[k])) for k in fields})
     if kind == "single" and (not c["gain"] or c["high"] == c["low"]):
         return None
     return dict(kind=kind, slots=slots, uv=0, controls={k: max(-16, min(16, c[k])) for k in fields})
+
+
+def strand_curve_name(name, row, pattern):
+    """Validate the authored curve name and its index against the profile."""
+    if not isinstance(name, str) or not isinstance(row, int) or isinstance(row, bool):
+        return False
+    match = re.fullmatch(pattern, name)
+    digits = match.group("row") if match else None
+    return bool(digits and re.fullmatch(r"[0-9]{1,3}", digits) and int(digits) == row)
+
+
+def strand_curve(curves, row, pattern):
+    if not isinstance(curves, list) or not 0 <= row < len(curves):
+        raise ValueError("Unverified strand curve.")
+    curve = curves[row]
+    name = curve.get("ObjectName") if isinstance(curve, dict) else None
+    match = re.fullmatch(r"CurveLinearColor'([^']+)'", name) if isinstance(name, str) else None
+    if not match or not strand_curve_name(match[1], row, pattern):
+        raise ValueError("Unverified strand curve.")
+    return match[1]
 
 
 def curve_rows(config):
@@ -178,6 +229,9 @@ def resolve(profile, native, unreal):
     if not config or not isinstance(data.get("maps"), dict):
         return None
     if config["kind"] == "regions" and data.get("curve_rows") != curve_rows(config):
+        return None
+    if config["kind"] == "strand" and "strand_ramp" in profile and not strand_curve_name(
+            data.get("strand_curve"), config["row"], profile["strand_ramp"]["curve_pattern"]):
         return None
     maps = {k: data["maps"].get(k) for k in config["slots"]}
     if not all(isinstance(v, str) and re.fullmatch(r"Surface-[0-9a-f]{64}\.dds", v) for v in maps.values()):

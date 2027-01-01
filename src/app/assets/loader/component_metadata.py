@@ -286,13 +286,16 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
     if not metadata_paths:
         raise AssetLoadError("Component-metadata Asset has no indexed Metadata.json.")
     skins = {}
+    face_sections = {}
     surface_sections = {}
+    spec = asset_spec(asset_type)
+    face_profile = dict(spec.portrait) if spec and spec.portrait else {}
     try:
         document = asset_opacity.read_document(root, record.get("path"))
         authored = asset_opacity.read_blends(root, record.get("path"), document)
-        spec = asset_spec(asset_type)
-        if spec and spec.portrait:
-            skins = portrait.skin_sections(document, game, dict(spec.portrait))
+        if face_profile:
+            skins = portrait.skin_sections(document, game, face_profile)
+            face_sections = portrait.face_sections(document, game, face_profile)
         if spec and (spec.surface_effects or spec.archive_effects):
             surface_sections = surface_effects.sections(document, game)
     except ValueError as error:
@@ -399,27 +402,50 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
             authored_row = (authored or {}).get(section, asset_opacity.Component())
             unreal = unreal_references(component)
             skin = portrait.skin_matches(skins.get(section), unreal, geometry_hash, vertex_data, index_data)
+            portrait_data = component.get("portrait")
+            face_section = face_sections.get(section)
+            if isinstance(portrait_data, dict) and (face_profile.get("static_blush") or face_profile.get("faceMulColor")):
+                saved = portrait_data
+                portrait_data = {k: v for k, v in saved.items() if k not in ("blush", "face_color", "face_color_uv")}
+                if (face_section and saved.get("parent") == face_section[1].get("parent")
+                        and portrait.face_matches(face_section, unreal, geometry_hash, vertex_data, index_data)):
+                    # Older Assets already retain the instance's authored parameters.
+                    blush = portrait.blush_values(face_profile.get("static_blush"), face_section[1], saved.get("blush"))
+                    color = portrait.face_color(face_profile.get("faceMulColor"), face_section[1], saved.get("face_color"))
+                    if blush:
+                        portrait_data["blush"] = blush
+                    if color:
+                        uv_channel = portrait.face_color_uv(face_profile.get("faceMulMask"), face_section[1],
+                                                            saved.get("face_color_uv"))
+                        if uv_channel is not None:
+                            portrait_data.update(face_color=color, face_color_uv=uv_channel)
             ranges = component.get("texture_hashes")
             surface = (surface_effects.resolve(surface_sections.get(section), geometry_hash, vertex_data, index_data,
                                                ranges[0] if isinstance(ranges, list) and ranges else [], spec, unreal)
                        if section in surface_sections else None)
             extra_uvs = {}
-            for kind, settings in list((surface or {}).get("previews", {}).items()):
-                channel = settings["uv"]
+
+            def ensure_uv(channel):
                 if not channel or channel in extra_uvs:
-                    continue
+                    return True
                 element = layout.semantic("TEXCOORD", channel)
+                if not element:
+                    return False
                 try:
-                    coords = (_decode_uvs(vertex_data, vertex_count, stride, element, vertices=used_vertices)
-                              if element else None)
+                    extra_uvs[channel] = _decode_uvs(vertex_data, vertex_count, stride, element, vertices=used_vertices)
                 except (AssetLoadError, MigotoFormatError, struct.error):
-                    coords = None
-                if coords:
-                    extra_uvs[channel] = coords
-                else:
+                    return False
+                return True
+
+            for kind, settings in list((surface or {}).get("previews", {}).items()):
+                if not ensure_uv(settings["uv"]):
                     surface["previews"].pop(kind)
                     for slot in settings["slots"]:
                         surface["maps"].pop(slot, None)
+            if (isinstance(portrait_data, dict) and face_profile.get("faceMulColor")
+                    and not ensure_uv(portrait_data.get("face_color_uv"))):
+                portrait_data.pop("face_color", None)
+                portrait_data.pop("face_color_uv", None)
             label = name or f"Part {ordinal + 1}"
             source_path = record.get("path")
             key = f"{source_path}::{label}::{geometry_hash or 'unknown'}::{ordinal}"
@@ -441,7 +467,7 @@ def load_component_metadata_asset(asset_type, root, record, *, texture_source=No
                 uvs=uv, normals=normal, textures=textures, texture_candidates=candidates,
                 metadata_path=metadata_relative, metadata_entry=ordinal,
                 skinning=capture_skinning(root, files["vb"], layout, used_vertices),
-                portrait=component.get("portrait"), surface_effects=surface, extra_uvs=extra_uvs, body_skin=skin, unreal=unreal,
+                portrait=portrait_data, surface_effects=surface, extra_uvs=extra_uvs, body_skin=skin, unreal=unreal,
                 **authored_row.part_fields()))
     if not parts:
         raise AssetLoadError("Component-metadata Asset contains no renderable components.")

@@ -14,6 +14,7 @@ src/app/settings/_baked_features.py
 
 # AI
 .codex/
+.agents/
 mod-analysis/
 
 __pycache__/

@@ -15,25 +15,29 @@ def cached_parameters(material, requested):
     """Read only requested defaults from a cooked master with aligned parameter tables."""
     result = dict(floats={}, vectors={})
     cached = material.get("CachedExpressionData")
-    cached = cached.get("Parameters") if isinstance(cached, dict) else None
+    if isinstance(cached, dict) and "Parameters" in cached:
+        cached = cached["Parameters"]
     cached = cached if isinstance(cached, dict) else {}
     for field, table, values in (("floats", "RuntimeEntries", "ScalarValues"),
                                  ("vectors", "RuntimeEntries[1]", "VectorValues")):
-        names = set((requested or {}).get(field, {}).values())
+        names = {name.casefold() for name in (requested or {}).get(field, {}).values()}
         entries = cached.get(table)
-        infos = entries.get("ParameterInfos") if isinstance(entries, dict) else None
+        infos = (entries.get("ParameterInfos", entries.get("ParameterInfoSet"))
+                 if isinstance(entries, dict) else None)
         defaults = cached.get(values)
         if not names or not isinstance(infos, list) or not isinstance(defaults, list) or len(infos) != len(defaults):
             continue
-        seen = set()
+        seen = {}
         for info, value in zip(infos, defaults):
             name = info.get("Name") if isinstance(info, dict) else None
-            if not isinstance(name, str) or name not in names:
+            if (not isinstance(name, str) or name.casefold() not in names
+                    or info.get("Association", "GlobalParameter") != "GlobalParameter" or info.get("Index", -1) != -1):
                 continue
-            if name in seen:
-                result[field].pop(name, None)
+            folded = name.casefold()
+            if folded in seen:
+                result[field].pop(seen[folded], None)
                 continue
-            seen.add(name)
+            seen[folded] = name
             try:
                 result[field][name] = (_number(value) if field == "floats"
                                        else {c: _number(value[c]) for c in "RGBA"})
@@ -94,16 +98,17 @@ class MaterialExport:
         if self.surface_parameters and facts.get("effective"):
             selected = {}
             for field, names in self.surface_parameters.items():
-                values = facts["effective"].get(field, {})
+                values = {name.casefold(): value for name, value in facts["effective"].get(field, {}).items()}
                 local = native.get(field, {})
                 selected[field] = {}
                 for semantic, name in names.items():
                     # Suppress ambiguous local values even on the legacy fallback path.
-                    if name not in values:
+                    folded = name.casefold()
+                    if folded not in values:
                         if name in local:
                             selected[field][semantic] = None
-                    elif semantic != name or name not in local or local[name] != values[name]:
-                        selected[field][semantic] = values[name]
+                    elif semantic != name or name not in local or local[name] != values[folded]:
+                        selected[field][semantic] = values[folded]
             native = dict(native, surface_parameters=selected)
         if facts.get("archive"):
             native = dict(native, archive=facts["archive"])
