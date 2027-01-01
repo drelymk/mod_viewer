@@ -275,6 +275,8 @@ class MaterialReader:
         facts = dict(local, blend=blend or OPAQUE_BLEND, clip=DEFAULT_CLIP if clip is None else clip, switch=switch)
         if self._shader_parameters:
             facts["shader"] = shader_evidence.resolve(chain, self._shader_parameters)
+            compiled = next((values["compiled"] for _, values in chain.values() if "compiled" in values), {})
+            facts["surface_compiled"] = compiled.get("material_map")
         effective = {key: {} for key in ("textures", "floats", "vectors", "switches")}
         seen = {key: set() for key in effective}
         ancestors = []

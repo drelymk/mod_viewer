@@ -29,7 +29,11 @@ const CLIP_FILTERS = [
   { id: 'sequences', label: 'weightRig.animationSequences' },
   { id: 'shared', label: 'animation.filterShared' },
 ];
-const EMPTY_CATALOG = Object.freeze({ clips: [], sequences: [], byId: new Map() });
+const EMPTY_CATALOG = Object.freeze({
+  clips: [],
+  sequences: [],
+  byId: new Map(),
+});
 
 // Every whitespace-separated query term must occur in the name.
 export function animationMatches(name, query) {
@@ -38,6 +42,12 @@ export function animationMatches(name, query) {
     .toLocaleLowerCase()
     .split(/\s+/)
     .every((term) => text.includes(term));
+}
+
+// Playback notifies every frame. Avoid redundant hidden-attribute mutations,
+// which also wake the dock's visibility observer.
+function setHidden(element, hidden) {
+  if (element.hidden !== hidden) element.hidden = hidden;
 }
 
 function setProgress(slider) {
@@ -61,20 +71,30 @@ function ownsSpace(target) {
 export function initAnimationPlayback() {
   const $ = (id) => document.getElementById(id);
   const bar = $('animation-playback');
-  const toolbar = $('tool-panel');
   const head = $('animation-clip-controls');
   const trigger = $('animation-clip');
   const previous = $('animation-previous');
   const next = $('animation-next');
   const face = $('animation-face');
   const faceTrigger = $('animation-expression');
+  const settings = $('animation-settings');
+  const settingsToggle = $('animation-settings-toggle');
+  const secondaryRow = $('animation-secondary');
+  const secondaryEnabled = $('animation-secondary-enabled');
+  const secondaryStrength = $('animation-secondary-strength');
+  secondaryEnabled.addEventListener('change', () =>
+    getRig()?.setSecondaryMotion({ enabled: secondaryEnabled.checked }),
+  );
+  secondaryStrength.addEventListener('input', () =>
+    getRig()?.setSecondaryMotion({ strength: secondaryStrength.value }),
+  );
   const intensity = $('animation-intensity');
   intensity.addEventListener('input', () => getRig()?.setFacialWeight(intensity.value));
 
   const facePicker = createAnimationPicker({
     id: 'animation-face',
     trigger: faceTrigger,
-    anchor: bar,
+    anchor: settings,
     labels: {
       search: 'animation.searchFaces',
       list: 'animation.face',
@@ -82,7 +102,12 @@ export function initAnimationPlayback() {
     },
     source(query) {
       const rig = getRig()?.getRigAnimationState();
-      const faceRow = (id, name) => ({ id, kind: 'face', icon: ICONS.face, name });
+      const faceRow = (id, name) => ({
+        id,
+        kind: 'face',
+        icon: ICONS.face,
+        name,
+      });
       const rows = query ? [] : [faceRow('', t('animation.noExpression'))];
       const groups = new Map();
       for (const item of sortRigAnimations(rig?.facialLayers || [])) {
@@ -99,9 +124,38 @@ export function initAnimationPlayback() {
     onChoose: (row) => void getRig()?.selectFacialLayer(row.id),
   });
 
+  function closeSettings({ focus = false } = {}) {
+    if (settings.hidden) return;
+    facePicker.close();
+    settings.hidden = true;
+    settingsToggle.setAttribute('aria-expanded', 'false');
+    if (focus) settingsToggle.focus();
+  }
+
+  settingsToggle.addEventListener('click', () => {
+    if (!settings.hidden) return closeSettings();
+    picker.close();
+    settings.hidden = false;
+    settingsToggle.setAttribute('aria-expanded', 'true');
+  });
+  const outsideSettings = (target) =>
+    !settings.contains(target) && !settingsToggle.contains(target) && !target.closest('#animation-face-picker');
+  document.addEventListener('pointerdown', (event) => {
+    if (!settings.hidden && outsideSettings(event.target)) closeSettings();
+  });
+  document.addEventListener('focusin', (event) => {
+    if (!settings.hidden && outsideSettings(event.target)) closeSettings();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !event.defaultPrevented && !settings.hidden && !facePicker.isOpen) {
+      event.preventDefault();
+      closeSettings({ focus: true });
+    }
+  });
+
   function syncFace(rig) {
     const layers = rig?.facialLayers;
-    face.hidden = !layers?.length || !rig.selected;
+    setHidden(face, !layers?.length || !rig.selected);
     if (face.hidden) {
       facePicker.close();
       return;
@@ -117,12 +171,17 @@ export function initAnimationPlayback() {
     });
     intensity.disabled = !rig.facialId || faceTrigger.disabled;
     intensity.value = String(rig.facialWeight);
+    setProgress(intensity);
+    const percent = Math.round(rig.facialWeight * 100);
+    intensity.setAttribute('aria-valuetext', `${percent}%`);
+    setText($('animation-expression-percent'), `${percent}%`);
   }
   const transport = $('animation-transport');
   const button = $('animation-play-pause');
+  const playIcon = button.querySelector('use');
   const stopButton = $('animation-stop');
-  const propsButton = $('animation-props');
-  const stillButton = $('animation-still');
+  const propsSwitch = $('animation-props');
+  const stillSwitch = $('animation-still');
   const slider = $('animation-frame');
   const steps = $('animation-steps');
   const timeline = steps.parentElement;
@@ -145,7 +204,9 @@ export function initAnimationPlayback() {
   const describe = (choice) => {
     if (choice.kind === 'sequence') {
       const count = choice.item.steps.length;
-      return t(`animation.stepCount.${count === 1 ? 'one' : 'many'}`, { count });
+      return t(`animation.stepCount.${count === 1 ? 'one' : 'many'}`, {
+        count,
+      });
     }
     const duration = Number(choice.item.duration);
     return choice.kind === 'clip' && Number.isFinite(duration) ? `${duration.toFixed(2)} s` : '';
@@ -161,7 +222,12 @@ export function initAnimationPlayback() {
       catalogKey.hasModAnimation === hasModAnimation
     )
       return false;
-    catalogKey = { clips: rig.clips, sequences: rig.sequences, locale, hasModAnimation };
+    catalogKey = {
+      clips: rig.clips,
+      sequences: rig.sequences,
+      locale,
+      hasModAnimation,
+    };
     const { own: clips, shared } = splitRigClips(rig.clips);
     const sequences = sortRigAnimations(rig.sequences);
     catalog = {
@@ -169,7 +235,11 @@ export function initAnimationPlayback() {
       shared,
       sequences,
       exclusive: hasModAnimation
-        ? { kind: 'exclusive', id: EXCLUSIVE_ANIMATION, item: { name: t('animation.exclusive') } }
+        ? {
+            kind: 'exclusive',
+            id: EXCLUSIVE_ANIMATION,
+            item: { name: t('animation.exclusive') },
+          }
         : null,
       byId: new Map([
         ...clips.map((item) => [item.id, { kind: 'clip', pool: 'clips', id: item.id, item }]),
@@ -220,7 +290,12 @@ export function initAnimationPlayback() {
     if (filter === 'all' && showExclusive) rows.push(row(modChoice));
     for (const [pool, label, kind] of groups) {
       if (!matches[pool].length) continue;
-      if (labelled) rows.push({ group: true, label: t(label), count: matches[pool].length });
+      if (labelled)
+        rows.push({
+          group: true,
+          label: t(label),
+          count: matches[pool].length,
+        });
       rows.push(...matches[pool].map((item) => row({ kind, id: item.id, item })));
     }
     return {
@@ -295,16 +370,16 @@ export function initAnimationPlayback() {
 
   function syncRig(rig, choice) {
     stopButton.disabled = !rig.selected && !rig.loading;
-    propsButton.hidden = !rig.hasProps;
-    propsButton.setAttribute('aria-pressed', String(!!getRig()?.getRigPropsShown()));
-    stillButton.hidden = !rig.hasCharacters;
-    stillButton.setAttribute('aria-pressed', String(!!getRig()?.getRigStillHidden()));
+    setHidden($('animation-props-row'), !rig.hasProps);
+    setHidden($('animation-still-row'), !rig.hasCharacters);
+    propsSwitch.checked = !!getRig()?.getRigPropsShown();
+    stillSwitch.checked = !!getRig()?.getRigStillHidden();
     const sequence = choice?.kind === 'sequence' ? choice.item : null;
     // A playing sequence scrubs along its whole timeline over the step bar.
     const live = !!sequence && !rig.loading && rig.stepCount === sequence.steps.length;
     timeline.classList.toggle('sequence', !!sequence);
-    slider.hidden = false;
-    steps.hidden = !sequence;
+    setHidden(slider, false);
+    setHidden(steps, !sequence);
     if (sequence) renderSteps(sequence, rig, live);
     else stepSequence = null;
     // The scrubber covers the step bar, so it names the playing step.
@@ -321,9 +396,9 @@ export function initAnimationPlayback() {
     const time = `${position.toFixed(2)} / ${duration.toFixed(2)} s`;
     slider.setAttribute('aria-valuetext', time);
     const error = rig.errorKey ? t(rig.errorKey) : rig.error;
-    message.hidden = !error;
+    setHidden(message, !error);
     setText(message, error || '');
-    counter.hidden = !!error;
+    setHidden(counter, !!error);
     setText(
       counter,
       rig.loading || rig.facialLoading
@@ -343,29 +418,45 @@ export function initAnimationPlayback() {
     const paused = useRig ? !rig.playing : state.paused;
     const available = useRig || state.available;
     const docked = hasRig || canSeek;
-    bar.hidden = !docked || collapsed;
+    setHidden(bar, !docked || collapsed);
+    setHidden(
+      settingsToggle,
+      !useRig || !rig?.selected || !(rig.facialLayers?.length || rig.hasSecondary || rig.hasProps || rig.hasCharacters),
+    );
+    if (bar.hidden || settingsToggle.hidden) closeSettings();
     if (bar.hidden || !hasRig) picker.close();
-    tools.hidden = !available && !docked;
-    toggle.hidden = !docked;
+    setHidden(tools, !available && !docked);
+    setHidden(toggle, !docked);
     toggle.classList.toggle('active', !collapsed);
     toggle.setAttribute('aria-pressed', String(!collapsed));
     const toggleLabel = t(collapsed ? 'animation.showControls' : 'animation.hideControls');
     toggle.dataset.tip = toggleLabel;
     toggle.setAttribute('aria-label', toggleLabel);
     // A collapsed dock leaves its play button beside the toggle.
-    button.hidden = !available;
+    setHidden(button, !available);
     button.disabled = useRig && rig.loading;
     if (canSeek && !collapsed) {
-      if (button.parentElement !== transport) transport.prepend(button);
+      if (button.parentElement !== transport) transport.insertBefore(button, settingsToggle.nextSibling);
     } else if (button.parentElement !== tools) tools.append(button);
     const label = t(paused ? 'animation.play' : 'animation.pause');
-    button.dataset.tip = `${label} (Space)`;
-    button.setAttribute('aria-label', label);
-    button.querySelector('use').setAttribute('href', paused ? '#icon-play' : '#icon-pause');
+    const tip = `${label} (Space)`;
+    if (button.dataset.tip !== tip) button.dataset.tip = tip;
+    if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
+    const icon = paused ? '#icon-play' : '#icon-pause';
+    if (playIcon.getAttribute('href') !== icon) playIcon.setAttribute('href', icon);
     bar.classList.toggle('playing', !paused);
-    head.hidden = !hasRig;
-    transport.hidden = !canSeek;
+    setHidden(head, !hasRig);
+    setHidden(transport, !canSeek);
     syncFace(useRig ? rig : null);
+    setHidden(secondaryRow, !useRig || !rig.hasSecondary || !rig.selected);
+    if (!secondaryRow.hidden) {
+      secondaryEnabled.checked = rig.secondaryEnabled;
+      secondaryStrength.disabled = !rig.secondaryEnabled;
+      secondaryStrength.value = String(rig.secondaryStrength);
+      setProgress(secondaryStrength);
+      secondaryStrength.setAttribute('aria-valuetext', `${Math.round(rig.secondaryStrength * 100)}%`);
+      setText($('animation-secondary-percent'), `${Math.round(rig.secondaryStrength * 100)}%`);
+    }
     if (hasRig) {
       if (refreshCatalog(rig, state.hasModAnimation) && picker.isOpen) picker.render('selected');
       if (rig.selected) lastChoice = rig.selected;
@@ -378,23 +469,25 @@ export function initAnimationPlayback() {
       lastChoice = null;
     }
     stepSequence = null;
-    steps.hidden = true;
+    setHidden(steps, true);
     timeline.classList.remove('sequence');
     slider.dataset.tip = '';
-    message.hidden = true;
+    setHidden(message, true);
     stopButton.disabled = false;
-    propsButton.hidden = true;
-    stillButton.hidden = true;
     slider.disabled = false;
     slider.step = '1';
     slider.setAttribute('aria-label', t('animation.frame'));
-    slider.hidden = counter.hidden = !canSeek;
+    setHidden(slider, !canSeek);
+    setHidden(counter, !canSeek);
     if (state.frame === null) return;
     slider.min = String(state.frameStart);
     slider.max = String(state.frameEnd);
     slider.value = String(state.frame);
     setProgress(slider);
-    const text = t('animation.frameCounter', { frame: state.frame, end: state.frameEnd });
+    const text = t('animation.frameCounter', {
+      frame: state.frame,
+      end: state.frameEnd,
+    });
     slider.setAttribute('aria-valuetext', text);
     setText(counter, text);
   }
@@ -423,10 +516,6 @@ export function initAnimationPlayback() {
     void getRig().selectRigAnimation(pool[target].id);
   }
 
-  new ResizeObserver(() => {
-    bar.style.width = `${toolbar.getBoundingClientRect().width}px`;
-  }).observe(toolbar, { box: 'border-box' });
-
   button.addEventListener('click', togglePlayback);
   stopButton.addEventListener('click', () => {
     if (usesRigPlayback(rigState())) return getRig().stopRigAnimation();
@@ -440,17 +529,8 @@ export function initAnimationPlayback() {
     else setAnimationFrame(slider.value);
   });
   // Shows or hides every game prop (on by default); the Weight/Rig panel checkbox mirrors this.
-  propsButton.addEventListener('click', () => {
-    const feature = getRig();
-    feature?.setRigPropsShown(!feature.getRigPropsShown());
-    propsButton.setAttribute('aria-pressed', String(!!feature?.getRigPropsShown()));
-  });
-  // Hides the characters the playing clip never moves (on by default); the panel checkbox mirrors this.
-  stillButton.addEventListener('click', () => {
-    const feature = getRig();
-    feature?.setRigStillHidden(!feature.getRigStillHidden());
-    stillButton.setAttribute('aria-pressed', String(!!feature?.getRigStillHidden()));
-  });
+  propsSwitch.addEventListener('change', () => getRig()?.setRigPropsShown(propsSwitch.checked));
+  stillSwitch.addEventListener('change', () => getRig()?.setRigStillHidden(stillSwitch.checked));
   previous.addEventListener('click', () => advance(-1));
   next.addEventListener('click', () => advance(1));
   toggle.addEventListener('click', () => {

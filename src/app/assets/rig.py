@@ -266,6 +266,11 @@ def _json(path):
         return json.load(stream)
 
 
+def read_rig(path):
+    """Read and validate a bounded rig document from an authorized path."""
+    return validate_rig(_json(path))
+
+
 def _morph_reference(directory, reference_dir, palette, cache):
     """Read each contained reference layout/vertex buffer once during Weight loading."""
     key = "morph-reference", reference_dir, palette["component_ordinal"]
@@ -440,7 +445,7 @@ def _admitted_rig(binding, enabled_roots, cache):
     if not filename:
         return None
     if filename not in cache:
-        cache[filename] = validate_rig(_json(filename))
+        cache[filename] = read_rig(filename)
     return directory, cache[filename]
 
 

@@ -166,6 +166,24 @@ def test_surface_binding_requires_verified_parent_remap_and_linear_format(tmp_pa
             state.surface_dds(dict(info, **invalid), *source)
 
 
+@pytest.mark.parametrize("compiled", [None, False, True])
+def test_surface_binding_can_require_compiled_texture_evidence(tmp_path, monkeypatch, compiled):
+    from core.games.archive_extraction import parse_surface
+
+    parent = "Client/Content/Family"
+    rule = dict(parameter="Surface", encoding="bc7", parents=[parent], require_compiled=True)
+    state = archive_assets.AssetState(None, "Sample", threading.Event(), "sample", "Base", None, tmp_path)
+    state.surface = parse_surface(dict(unreal_archive=dict(ARCHIVE, normal_parameter="Normal"), surface_map=rule), "sample")
+    state.normal_parameter = "Normal"
+    facts = dict(native=dict(parent=parent, floats={}), params=dict(Base="A", Normal="B", Surface="C"),
+                 references=dict(Surface=(2, "Map")), surface_compiled=compiled)
+    monkeypatch.setattr(state.reader, "facts", lambda path: facts)
+    assert bool(state.surface_keys("Instance")) is (compiled is True)
+    with pytest.raises(ValueError, match="compiled binding requirement"):
+        parse_surface(dict(unreal_archive=dict(ARCHIVE, normal_parameter="Normal"),
+                           surface_map=dict(rule, require_compiled=1)), "sample")
+
+
 def test_inherited_effect_requires_unique_color_with_varying_alpha(tmp_path, monkeypatch):
     from core.games.archive_extraction import parse_archive
 

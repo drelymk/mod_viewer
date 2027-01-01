@@ -51,6 +51,7 @@ function setRowSelected(mesh, on) {
   const row = getMeshView(mesh)?.row;
   if (!row) return;
   row.classList.toggle('selected', on);
+  row.querySelector('.mesh-name')?.setAttribute('aria-pressed', String(on));
 }
 
 /** Un-collapse every collapsed group/source section a row is hiding inside,

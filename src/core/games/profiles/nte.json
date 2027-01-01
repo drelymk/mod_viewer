@@ -83,7 +83,9 @@
     "surface_map": {
       "parameter": "LightMap",
       "encoding": "bc7",
+      "require_compiled": true,
       "parents": [
+        "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Lit",
         "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Lit_MatCap",
         "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Lit_awaken"
       ]
