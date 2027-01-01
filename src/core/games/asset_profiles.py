@@ -1,6 +1,7 @@
 """Asset Folder specifications, dialog fields and capabilities for game profiles."""
 
 import dataclasses
+import math
 import re
 from types import MappingProxyType
 from typing import Mapping
@@ -258,11 +259,37 @@ def _portrait(asset, source):
     slots = {"skin", "skinEmissive", "skinMask", "face", "pupil", "ring", "lash", "cornea", "shadow", "specular", "expression",
              "occlusion", "transition", "matcap", "glow", "highlight", "reflection", "reflectionShade",
              "lip", "lipShade", "channels", "forward", "mirror", "iris", "glint", "glintPower",
-             "faceSwitch", "eyeSwitch", "glintSwitch", "atlas", "eyePalette", "lightTexture", "depthPass"}
+             "faceSwitch", "eyeSwitch", "glintSwitch", "atlas", "eyePalette", "lightTexture", "depthPass", "faceMulColor"}
     if not isinstance(config, dict) or any(
             key not in slots or not isinstance(value, str) or not value.strip()
-            for key, value in config.items()):
+            for key, value in config.items() if key not in ("static_blush", "faceMulMask")):
         _fail(source, "asset.portrait", "expected named face and eye parameters")
+    if "faceMulMask" in config:
+        mask = config["faceMulMask"]
+        if (not isinstance(mask, dict) or set(mask) != {"channel", "uv", "uv_switch", "depth_fade"}
+                or not config.get("faceMulColor") or not config.get("shadow")
+                or mask["channel"] not in ("r", "g", "b", "a")
+                or type(mask["uv"]) is not int or not 1 <= mask["uv"] <= 3
+                or not isinstance(mask["uv_switch"], str) or not mask["uv_switch"].strip()
+                or not isinstance(mask["depth_fade"], list) or len(mask["depth_fade"]) != 2
+                or not all(type(v) in (int, float) and math.isfinite(v) for v in mask["depth_fade"])
+                or not 0 <= mask["depth_fade"][0] < mask["depth_fade"][1]):
+            _fail(source, "asset.portrait.faceMulMask", "expected a mask channel and UV switch")
+    if "static_blush" in config:
+        blush = config["static_blush"]
+        keys = {"model", "parameters", "center", "offset_y_scale", "radius_scale"}
+        if (not isinstance(blush, dict) or set(blush) != keys or blush["model"] != "mirrored_uv"
+                or not config.get("face") or not config.get("shadow")):
+            _fail(source, "asset.portrait.static_blush", "expected a face, shadow map and supported blush model")
+        names = blush["parameters"]
+        if (not isinstance(names, dict) or set(names) != {"color", "offset_x", "offset_y", "width", "smooth"}
+                or not all(isinstance(v, str) and v.strip() for v in names.values())):
+            _fail(source, "asset.portrait.static_blush", "expected named blush parameters")
+        center = blush["center"]
+        numbers = [*center, blush["offset_y_scale"], blush["radius_scale"]] if isinstance(center, list) else []
+        if (len(numbers) != 4 or not all(type(v) in (int, float) and math.isfinite(v) for v in numbers)
+                or not all(0 <= v <= 1 for v in center) or blush["radius_scale"] <= 0):
+            _fail(source, "asset.portrait.static_blush", "expected finite UV coefficients")
     if config.get("channels", "rg") not in ("r", "rg", "ra") or config.get("forward", "z") not in ("z", "-y", "y", "-z"):
         _fail(source, "asset.portrait", "unsupported shadow channels or forward axis")
     if config.get("mirror", "right") not in ("left", "right"):
@@ -279,16 +306,31 @@ def _archive_effects(asset, source):
     groups = {"textures", "switches", "floats", "parents"}
     if "surface_effects" in asset or asset.get("layout") != "component_metadata":
         _fail(source, "asset.archive_effects", "requires a dedicated component metadata profile")
-    data = _object(asset["archive_effects"], source, "asset.archive_effects", groups | {"switch_table", "paired_floats"})
+    data = _object(asset["archive_effects"], source, "asset.archive_effects",
+                   groups | {"switch_table", "paired_floats", "strand_ramp"})
     if data.get("switch_table") not in ("RuntimeEntries[7]", "RuntimeEntries[8]"):
         _fail(source, "asset.archive_effects", "expected cooked switch table")
     result = {"switch_table": data["switch_table"]}
+    if "strand_ramp" in data:
+        ramp = _object(data["strand_ramp"], source, "asset.archive_effects.strand_ramp",
+                       {"curve_pattern", "mask_channel"})
+        pattern = ramp.get("curve_pattern")
+        try:
+            compiled = re.compile(pattern) if isinstance(pattern, str) and len(pattern) <= 256 else None
+        except re.error:
+            compiled = None
+        if not compiled or "row" not in compiled.groupindex or ramp.get("mask_channel") not in ("r", "g", "b", "a"):
+            _fail(source, "asset.archive_effects.strand_ramp", "expected a named row group and mask channel")
+        result["strand_ramp"] = MappingProxyType(dict(ramp))
     for group in groups:
         names = data.get(group)
         if not isinstance(names, dict) or len(names) > 32 or not all(
                 _ID_RE.fullmatch(k) and isinstance(v, str) and v.strip() for k, v in names.items()):
             _fail(source, "asset.archive_effects", "expected parameter and parent names")
         result[group] = MappingProxyType(dict(names))
+    if "strand_ramp" in result and not all((
+            "strand" in result["parents"], "atlas" in result["textures"], "strand_row" in result["floats"])):
+        _fail(source, "asset.archive_effects.strand_ramp", "requires strand, atlas and strand_row parameters")
     # Paired highlight controls use an unsuffixed first layer and a literal 2
     # on the second. Preserve the cooked spelling of both names.
     pairs = _object(data.get("paired_floats", {}), source, "asset.archive_effects.paired_floats",

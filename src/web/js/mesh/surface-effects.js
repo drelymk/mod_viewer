@@ -60,17 +60,17 @@ function sample(binding, coord) {
 
 // A profile supplies the ramp layout and blend operations. Only the key light
 // contributes, keeping the highlight attached to the strand direction field.
-export function hairResponse(state, diffuse, direction, light) {
+export function hairResponse(state, diffuse, direction) {
   const b = state.bindings;
   const config = state.surface.hair;
   const result = diffuse.toVar();
   TSL.If(activeMaps(b, config), () => {
-    result.assign(layeredResponse(b, config, diffuse, direction, light));
+    result.assign(layeredResponse(b, config, diffuse, direction));
   });
   return result;
 }
 
-function layeredResponse(b, config, diffuse, direction, light) {
+function layeredResponse(b, config, diffuse, direction) {
   const c = config.controls;
   const field = b.hair_uv.textureNode[config.direction].mul(2).sub(1);
   const half = direction.add(TSL.positionViewDirection);
@@ -90,7 +90,9 @@ function layeredResponse(b, config, diffuse, direction, light) {
   let response = diffuse;
   config.rows.forEach((row, i) => {
     const ramp = sample(b.hair_ramp, TSL.vec2(u, row)).rgb;
-    const contribution = ramp.mul(light);
+    // Scale both brightening layers by the original lit paint. A mid-gray
+    // ramp sampled across a whole strand would otherwise add white light.
+    const contribution = ramp.mul(diffuse);
     if (config.blend[i] === 'multiply') response = response.mul(ramp);
     else if (config.blend[i] === 'screen') response = response.add(response.clamp(0, 1).oneMinus().mul(contribution));
     else response = response.add(contribution);
@@ -158,33 +160,51 @@ export function archiveResponse(state, direction, light) {
     const coord = perturbed.xy.mul(0.49).add(0.5);
     const gain = TSL.mix(TSL.float(c.shade), TSL.float(c.lit), facing).mul(c.scale * c.thickness);
     contribution = sample(b.reflection, coord).rgb.mul(mask.a).mul(gain).mul(0.25);
-  } else if (config.kind === 'strand') {
+  } else if (config.kind === 'strand' || config.kind === 'hair_highlight') {
     const half = direction.add(TSL.positionViewDirection).normalize();
     const tangent = strandDirection();
-    const alignment = tangent.dot(half).add(c.offset);
-    const width = Math.max(0.25, c.stretch ?? 1);
-    const lobe = alignment
-      .mul(alignment)
-      .oneMinus()
-      .clamp(0, 1)
-      .pow(48 / width);
-    contribution = TSL.vec3(
-      b.strand.textureNode.r
-        .mul(lobe)
-        .mul(facing)
-        .mul(c.power * 0.5),
-    );
+    const alignment = tangent.dot(half);
+    if (config.kind === 'strand') {
+      const width = Math.max(0.25, c.stretch ?? 1);
+      const lobe = strandLobe(alignment.add(c.offset), 48 / width);
+      contribution = TSL.vec3(
+        b.strand.textureNode[config.mask_channel || 'r']
+          .mul(lobe)
+          .mul(facing)
+          .mul(c.power * 0.5),
+      );
+    } else {
+      // Approximate the authored Kajiya lobes in the same strand frame as NTE.
+      // The mask's red channel is a preview assumption until the shader is traced.
+      let lobes = TSL.float(0);
+      for (const lobe of config.lobes) {
+        const exponent = Math.max(1, (2 / (lobe.roughness * lobe.roughness) - 2) / Math.max(0.1, lobe.width));
+        lobes = lobes.add(strandLobe(alignment.add(lobe.shift), Math.min(256, exponent)));
+      }
+      contribution = TSL.vec3(b.specular_mask.textureNode.r.mul(lobes).mul(facing).mul(0.5));
+    }
   } else {
     contribution = reflectionLayer(b.single, c, facing, 0.25);
   }
   return activeMaps(b, config).select(contribution.clamp(-0.25, 1).mul(light), TSL.vec3(0));
 }
 
+function strandLobe(alignment, exponent) {
+  return alignment.mul(alignment).oneMinus().clamp(0, 1).pow(exponent);
+}
+
 function strandDirection() {
-  const dx = TSL.dFdx(TSL.uv());
-  const dy = TSL.dFdy(TSL.uv());
-  const axis = TSL.dFdy(TSL.positionView).mul(dx.x).sub(TSL.dFdx(TSL.positionView).mul(dy.x));
-  return axis.div(axis.length().max(1e-8)).mul(dx.x.mul(dy.y).sub(dx.y.mul(dy.x)).sign());
+  const rest = TSL.attribute('strandRestNormal', 'vec3').normalize();
+  const axis = TSL.attribute('strandAxis', 'vec3');
+  const posed = TSL.normalGeometry.normalize();
+  const sum = rest.add(posed);
+  const denominator = TSL.float(1).add(rest.dot(posed));
+  // Rotate the rest strand frame with the current vertex normal. Interpolate
+  // the result so adjacent triangles share the same direction at their edges.
+  const rotated = axis.sub(sum.mul(axis.dot(posed).div(denominator.max(1e-4))));
+  const projected = axis.sub(posed.mul(axis.dot(posed)));
+  const local = denominator.greaterThan(1e-4).select(rotated, projected);
+  return TSL.transformNormalToView(local).toVarying('v_strandAxisView').normalize();
 }
 
 // Accept small block-compression errors, leaving boundary pixels unclassified.
@@ -206,6 +226,21 @@ export function regionDiffuse(state, diffuse, direction) {
     const curve = sample(b.atlas, uv).level(0).rgb.mul(4);
     tint = regionMask(b, layer.code).select(curve, tint);
   }
+  return activeMaps(b, config).select(diffuse.mul(tint), diffuse);
+}
+
+// Atlas rows are verified during extraction. The encoded atlas stores linear RGB / 4.
+export function strandDiffuse(state, diffuse, direction) {
+  const config = state.surface.archive;
+  if (config.row == null) return diffuse;
+  const b = state.bindings;
+  const u = TSL.normalView
+    .dot(direction)
+    .mul(0.5)
+    .add(0.5)
+    .clamp(0.5 / 128, 127.5 / 128);
+  const uv = TSL.vec2(u, 1 - (config.row + 0.5) / 128);
+  const tint = sample(b.atlas, uv).level(0).rgb.mul(4);
   return activeMaps(b, config).select(diffuse.mul(tint), diffuse);
 }
 

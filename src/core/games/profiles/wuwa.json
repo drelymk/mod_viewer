@@ -90,7 +90,8 @@
         "matcap_metal_strength": "MetalMatCapInt",
         "eye_scale": "EyeScale",
         "eye_position_x": "HeightLight_PositionX",
-        "eye_position_y": "HeightLight_PositionY"
+        "eye_position_y": "HeightLight_PositionY",
+        "eye_rotation": "RotateAngle"
       },
       "vectors": {
         "eye_color": "HeightLight_Color"

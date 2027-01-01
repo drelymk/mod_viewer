@@ -207,7 +207,7 @@ def test_surface_uses_saved_authored_parameters_before_local_values():
     native = next(iter(document["materials"].values()))
     native["surface_parameters"] = dict(
         floats=dict(matcap_strength=2, matcap_metal_strength=5, eye_scale=0.8,
-                    eye_height_max=0.7, eye_position_x=0.4, eye_position_y=0.6),
+                    eye_height_max=0.7, eye_position_x=0.4, eye_position_y=0.6, eye_rotation=0.25),
         vectors=dict(eye_color=dict(R=0.2, G=0.4, B=0.6, A=1)),
     )
     row = document["components"][0]
@@ -220,6 +220,7 @@ def test_surface_uses_saved_authored_parameters_before_local_values():
     assert result["glintPower"] == 0.7
     assert result["eyeScale"] == 0.8
     assert result["eyePosition"] == [0.4, 0.6]
+    assert result["eyeRotation"] == 0.25
     assert result["eyeColor"] == [0.2, 0.4, 0.6]
 
 

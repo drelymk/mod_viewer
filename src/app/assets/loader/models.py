@@ -237,8 +237,8 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
             portrait.register(spec, part, entry, root, textures, texture_source, make_texture)
         if part.surface_effects:
             surface_effects.register(part, entry, root, textures, texture_source, make_texture)
-            if part.extra_uvs:
-                entry["extra_uvs"] = {str(i): geometry.add(data) for i, data in part.extra_uvs.items()}
+        if part.extra_uvs:
+            entry["extra_uvs"] = {str(i): geometry.add(data) for i, data in part.extra_uvs.items()}
         if resolver:
             resolver.asset(root, part, entry, geometry, textures, texture_source)
             if entry["material_kind_reliable"]:

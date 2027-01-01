@@ -384,6 +384,10 @@ def test_shared_clips_keep_their_library_folder_and_label_the_clip_part(asset_ty
     ("NTE", "char_player_1019_Mahjong_Stand_Right", "1019_Mahjong_Stand_Right"),
     ("NTE", "volleyball_name01_serve", "volleyball_name01_serve"),
     ("NTE", "char_name01_", "char_name01_"),
+    ("SVP", "Akimbo_C_A_Attact1", "A_Attact1"),
+    ("SVP", "AN_Rosy_Akimbo_C_A_Attack1", "A_Attack1"),
+    ("SVP", "AN_Plot_Rosy_N_Stand_Idle_Loop", "Stand_Idle_Loop"),
+    ("SVP", "AN_Rosy_Akimbo_C_", "AN_Rosy_Akimbo_C_"),
     ("GIMI", "Avatar_Type01_Name01_Ani_Idle_Loop", "Avatar_Type01_Name01_Ani_Idle_Loop"),
     (None, "Avatar_Type01_Name01_Ani_Idle_Loop", "Avatar_Type01_Name01_Ani_Idle_Loop"),
 ])

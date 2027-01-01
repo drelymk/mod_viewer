@@ -104,13 +104,14 @@ class MaterialReader:
     game's opacity scalar parameter."""
 
     def __init__(self, rows, work, opacity_scalar, switch=None, *, inherit=False, shader_parameters=None,
-                 inherit_textures=False, surface_parameters=None, archive_profile=None):
+                 inherit_textures=False, surface_parameters=None, portrait_parameters=None, archive_profile=None):
         self._shader_parameters = shader_parameters
         self._inherit_textures = inherit_textures
         self._linked = {}
         self._rows, self._work, self._opacity_scalar, self._switch = rows, work, opacity_scalar, switch
         self._inherit = inherit
         self._surface_parameters = surface_parameters
+        self._portrait_parameters = portrait_parameters
         self._archive_profile = archive_profile
         self._instances = {}
         self._cache = {}
@@ -215,6 +216,8 @@ class MaterialReader:
             result[1]["archive_defaults"] = archive_effects.defaults(material, self._archive_profile)
         if material["Type"] == "Material" and self._surface_parameters:
             result[1]["surface_defaults"] = unreal_materials.cached_parameters(material, self._surface_parameters)
+        if material["Type"] == "Material" and self._portrait_parameters:
+            result[1]["portrait_defaults"] = unreal_materials.cached_parameters(material, self._portrait_parameters)
         if linked:
             hints = shader_evidence.read(dict(material, chain=[linked]), linked) or {}
             result[1]["shader"] = hints.get("mask"), hints.get("defaults", {})
@@ -288,9 +291,14 @@ class MaterialReader:
                 facts["native"] = native
             if not (self._inherit or self._inherit_textures) or native is None:
                 break
-            if values.get("surface_defaults"):
-                native = dict(native, **{key: {**values["surface_defaults"].get(key, {}), **native[key]}
-                                         for key in ("floats", "vectors")})
+            for defaults in (values.get("surface_defaults"), values.get("portrait_defaults")):
+                if defaults:
+                    merged = {}
+                    for key in ("floats", "vectors"):
+                        local_names = {name.casefold() for name in native[key]}
+                        merged[key] = {name: value for name, value in defaults.get(key, {}).items()
+                                       if name.casefold() not in local_names} | native[key]
+                    native = dict(native, **merged)
             complete_chain = row["Type"] == "Material"
             if complete_chain and path != package and not native["parent"]:
                 facts["mask_master"] = path

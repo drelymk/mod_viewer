@@ -33,12 +33,12 @@ def test_archive_overrides_and_nearest_permutation(tmp_path, variant):
     child = "Client/Content/Instance"
     switch = profile["switches"]["strand"]
     data = {
-        profile["switch_table"]: dict(ParameterInfoSet=[_info(switch), _info(profile["switches"]["red"])]),
+        profile["switch_table"]: dict(ParameterInfoSet=[_info(switch), _info(profile["switches"]["mask"])]),
         "StaticSwitchValues": [True, True],
-        "RuntimeEntries": dict(ParameterInfoSet=[_info(profile["floats"][k]) for k in ("power", "offset")]),
-        "ScalarValues": [0.5, 0],
-        "RuntimeEntries[3]": dict(ParameterInfoSet=[_info(names["strand"])]),
-        "TextureValues": [dict(AssetPathName="/Game/Mask.Mask")],
+        "RuntimeEntries": dict(ParameterInfoSet=[_info(profile["floats"][k]) for k in ("power", "offset", "strand_row")]),
+        "ScalarValues": [0.5, 0, 0],
+        "RuntimeEntries[3]": dict(ParameterInfoSet=[_info(names[k]) for k in ("strand", "atlas")]),
+        "TextureValues": [dict(AssetPathName="/Game/Mask.Mask"), dict(AssetPathName="/Game/Atlas.Atlas")],
     }
     props = dict(Parent=dict(ObjectPath=parent))
     row = dict(Type="MaterialInstanceConstant", Properties=props)
@@ -53,15 +53,22 @@ def test_archive_overrides_and_nearest_permutation(tmp_path, variant):
     if variant in ("mixed", "unreadable"):
         row["CompiledTextureParameters"] = [[names["strand"]], ["Other"]] if variant == "mixed" else []
     rows = {child: row, parent: dict(Type="MaterialInstanceConstant", Properties=dict(Parent=dict(ObjectPath=master)),
-                                    CompiledTextureParameters=[[names["strand"]]]),
+                                    CompiledTextureParameters=[[names["strand"], names["atlas"]]]),
             master: dict(Type="Material", CachedExpressionData=data)}
     reader = MaterialReader(lambda path, folder: [rows[path]], tmp_path, None, inherit_textures=True,
                             shader_parameters=names, archive_profile=profile)
     facts = reader.facts(child)
     assert not facts["params"]
     assert facts["native"]["switches"] == ({switch: False} if variant == "off" else {})
-    state = SimpleNamespace(effects=profile, texture_warnings=[], surface_budget=4096,
-                            texture=lambda *args: dict(format="PF_BC7", srgb=False, width=4, height=4, data=bytes(16)))
+    def texture(package, *args):
+        if package.endswith("/Atlas"):
+            return dict(format="PF_FloatRGBA", srgb=False, width=128, height=128,
+                        data=struct.pack("<4e", 1, 1, 1, 1) * (128 * 128))
+        return dict(format="PF_BC7", srgb=False, width=4, height=4, data=bytes(16))
+
+    state = SimpleNamespace(effects=profile, texture_warnings=[], surface_budget=100000,
+                            texture=texture, atlas_curves=lambda *args: [
+                                dict(ObjectName="CurveLinearColor'00_sample_hair'")])
     staged = _stage_surface(state, facts, tmp_path, "paint")["archive"]
     assert bool(staged.get("maps")) == (variant in ("default", "inherit"))
 
@@ -89,8 +96,10 @@ def test_archive_map_checks_unreal_names_case_insensitively(variant):
     bindings = {name.swapcase(): "Client/Content/Other" if variant == "conflicting" else package}
     if variant == "ambiguous":
         bindings[name] = package
-    proof = dict(controls=dict(strand=True, red=True, power=1, offset=0), compiled=dict(strand=True),
-                 textures=dict(strand=dict(package=package)), maps=dict(strand="Surface-" + "a" * 64 + ".dds"))
+    proof = dict(controls=dict(strand=True, mask=True, power=1, offset=0, strand_row=0),
+                 compiled=dict(strand=True, atlas=True), strand_curve="00_sample_hair",
+                 textures=dict(strand=dict(package=package), atlas=dict(package="Client/Content/Atlas")),
+                 maps=dict(strand="Surface-" + "a" * 64 + ".dds", atlas="Surface-" + "b" * 64 + ".dds"))
     native = dict(package=material, parent=profile["parents"]["strand"], archive=proof)
     result = archive_effects.resolve(profile, native, dict(material=material, textures=bindings))
     assert bool(result) == (variant == "matching")
@@ -131,6 +140,46 @@ def test_curve_rows_require_matching_labels_and_keep_above_white_samples():
         _atlas_dds(info, curves, {"9": 100})
 
 
+@pytest.mark.parametrize(("name", "row", "valid"), [
+    ("00_sample_hair", 0, True), ("01_sample_hair_w", 1, True),
+    ("02_sample_hair_H", 2, True), ("02_sample_hair_H", 1, False),
+    ("00_sample_body", 0, False), ("00_sample_hair", -1, False),
+])
+def test_strand_curve_requires_profile_and_row(name, row, valid):
+    pattern = asset_spec("NTE").archive_effects["strand_ramp"]["curve_pattern"]
+    assert archive_effects.strand_curve_name(name, row, pattern) is valid
+    if row >= 0:
+        curves = [None] * row + [dict(ObjectName=f"CurveLinearColor'{name}'")]
+        if valid:
+            assert archive_effects.strand_curve(curves, row, pattern) == name
+        else:
+            with pytest.raises(ValueError, match="strand curve"):
+                archive_effects.strand_curve(curves, row, pattern)
+
+
+@pytest.mark.parametrize("variant", ["valid", "no_atlas", "bad_row", "unverified_curve"])
+def test_strand_ramp_requires_complete_evidence(variant):
+    profile = asset_spec("NTE").archive_effects
+    parent = profile["parents"]["strand"]
+    controls = dict(strand=True, mask=True, power=1, offset=0, stretch=1, strand_row=0)
+    compiled = dict(strand=True, atlas=True)
+    if variant == "no_atlas":
+        compiled["atlas"] = False
+    if variant == "bad_row":
+        controls["strand_row"] = 0.5
+    material = "Client/Content/Instance"
+    mask, atlas = "Client/Content/Mask", "Client/Content/Atlas"
+    proof = dict(controls=controls, compiled=compiled,
+                 textures=dict(strand=dict(package=mask), atlas=dict(package=atlas)),
+                 maps=dict(strand="Surface-" + "a" * 64 + ".dds", atlas="Surface-" + "b" * 64 + ".dds"),
+                 strand_curve="00_sample_hair" if variant != "unverified_curve" else "00_sample_body")
+    native = dict(package=material, parent=parent, archive=proof)
+    resolved = archive_effects.resolve(profile, native, dict(material=material, textures={}))
+    assert bool(resolved) == (variant == "valid")
+    if resolved:
+        assert resolved["previews"]["archive"]["row"] == 0
+
+
 def test_glitter_survives_unbound_anisotropy_default():
     profile = asset_spec("SVP").archive_effects
     controls = dict(glitter=True, glitter_gain=2, seed=1, scale_one=0.25, camera_speed=0.5,
@@ -148,3 +197,41 @@ def test_glitter_requires_linear_grayscale():
     assert _auxiliary_dds("glitter", info)[-8:] == bytes([0, 0, 0, 255, 128, 128, 128, 255])
     with pytest.raises(ValueError, match="linear"):
         _auxiliary_dds("glitter", dict(info, srgb=True))
+
+
+@pytest.mark.parametrize("variant", ["enabled", "disabled", "missing_mask", "wrong_family", "invalid_roughness"])
+def test_hair_highlight_stages_only_proven_materials(tmp_path, variant):
+    profile = asset_spec("SVP").archive_effects
+    master = profile["parents"]["hair"]
+    instance, intermediate = "Client/Content/Test/Instance", "Client/Content/Test/Intermediate"
+    names = profile["floats"]
+    values = dict(hair_base=1, hair_base_roughness=0.5, hair_base_shift=0.1,
+                  hair_one=0, hair_two=0)
+    if variant == "disabled":
+        values["hair_base"] = 0
+    if variant == "invalid_roughness":
+        values["hair_base_roughness"] = 0
+    props = dict(Parent=dict(ObjectPath=intermediate), ScalarParameterValues=[
+        dict(ParameterInfo=_info(names[k]), ParameterValue=v) for k, v in values.items()])
+    if variant != "missing_mask":
+        props["TextureParameterValues"] = [dict(ParameterInfo=_info(profile["textures"]["specular_mask"]),
+            ParameterValue=dict(ObjectName="Texture2D'Mask'", ObjectPath="/Game/Test/Mask.0"))]
+    rows = {instance: dict(Type="MaterialInstanceConstant", Properties=props),
+            intermediate: dict(Type="MaterialInstanceConstant", Properties=dict(ObjectPath="",
+                Parent=dict(ObjectPath=master if variant != "wrong_family" else "Client/Content/Other")))}
+    rows[master] = dict(Type="Material", Properties={})
+    rows["Client/Content/Other"] = dict(Type="Material", Properties={})
+    reader = MaterialReader(lambda path, folder: [rows[path]], tmp_path, None, inherit_textures=True,
+                            shader_parameters=profile["textures"], archive_profile=profile)
+    facts = reader.facts(instance)
+    state = SimpleNamespace(effects=profile, texture_warnings=[], surface_budget=4096,
+                            texture=lambda *args: dict(format="PF_DXT5", srgb=False, width=4, height=4, data=bytes(16)))
+    staged = _stage_surface(state, facts, tmp_path, "paint")["archive"]
+    if variant != "enabled":
+        assert not staged.get("maps")
+        return
+    native = dict(facts["native"], archive=staged)
+    resolved = archive_effects.resolve(profile, native, dict(material=instance, textures=facts["params"]))
+    assert resolved["previews"]["archive"]["kind"] == "hair_highlight"
+    assert resolved["previews"]["archive"]["lobes"] == [dict(roughness=0.5, shift=0.1, width=1)]
+    assert (tmp_path / staged["maps"]["specular_mask"]).is_file()

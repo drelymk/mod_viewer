@@ -13,7 +13,7 @@
     "layout": "component_metadata",
     "extraction": "silver_palace",
     "rig_rest_positions": true,
-    "clip_label_pattern": "AN_[^_]+_(.+)",
+    "clip_label_pattern": "(?:AN_[^_]+_|(?!AN_))[^_]+_[^_]+_(.+)",
     "package_mods": {
       "preview_limits": {
         "vertices": 1000000,
@@ -45,11 +45,25 @@
       "lip": "Lip Specular Light Strength",
       "lipShade": "Lip Specular Shade Strength",
       "reflection": "Matcap Intensity Light",
-      "reflectionShade": "Matcap Intensity Shade"
+      "reflectionShade": "Matcap Intensity Shade",
+      "static_blush": {
+        "model": "mirrored_uv",
+        "parameters": {
+          "color": "Blush Color",
+          "offset_x": "Blush Offset X",
+          "offset_y": "Blush Offset Y",
+          "width": "Blush Width",
+          "smooth": "Blush Smooth"
+        },
+        "center": [0.5, 0.5],
+        "offset_y_scale": 0.1,
+        "radius_scale": 0.01
+      }
     },
     "archive_effects": {
       "switch_table": "RuntimeEntries[7]",
       "parents": {
+        "hair": "Client/Content/MasterMaterial/Shaders/Materials/Character/Base/M_NewHair",
         "coat": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_ClearCoat",
         "offset_coat": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_OffsetShadow_ClearCoat",
         "fabric": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR",
@@ -65,6 +79,7 @@
         "weapon_gem": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_Weapon_CharacterGems"
       },
       "textures": {
+        "specular_mask": "SpecularMask",
         "coat": "ClearCoat Map",
         "reflection": "ClearCoat Reflection MatcapMap",
         "glow": "EmissiveMap",
@@ -85,6 +100,17 @@
         "roughness": "Aniso Roughness2"
       },
       "floats": {
+        "hair_base": "BaseKajiya ON-OFF",
+        "hair_base_roughness": "BaseKajiya Roughness",
+        "hair_base_shift": "BaseKajiya_SpecularShift",
+        "hair_one": "Kajiya1 ON-OFF",
+        "hair_one_roughness": "Kajiya1 Roughness",
+        "hair_one_shift": "Kajiya1_Specular Shift",
+        "hair_one_width": "Kajiya1_Total Width",
+        "hair_two": "Kajiya2 ON-OFF",
+        "hair_two_roughness": "Kajiya2 Roughness",
+        "hair_two_shift": "Kajiya2_Specular Shift",
+        "hair_two_width": "Kajiya2_Width",
         "thickness": "ClearCoat Thickness",
         "normal": "ClearCoat Normal Intensity",
         "scale": "ClearCoat Matcap Scale",

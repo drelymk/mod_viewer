@@ -28,9 +28,16 @@ import {
   tintRgbFromHex,
 } from './color-adjustment.js';
 import { lighting, studioRoughness } from './character-lighting.js';
-import { bindPortrait, portraitOutput, portraitShade, updatePortrait } from './portrait.js';
+import { bindPortrait, portraitBaseColor, portraitOutput, portraitShade, updatePortrait } from './portrait.js';
 import { unityReflection } from './unity-reflection.js';
-import { archiveResponse, regionDiffuse, bindSurface, hairResponse, surfaceSpecular } from './surface-effects.js';
+import {
+  archiveResponse,
+  regionDiffuse,
+  strandDiffuse,
+  bindSurface,
+  hairResponse,
+  surfaceSpecular,
+} from './surface-effects.js';
 import { bindIris, irisLighting } from './iris.js';
 import { headLightDirection, prepareFaceCoordinates } from './face-frame.js';
 import { SOLID_ALPHA, blendPlan, normalizeBlend } from './blend-state.js';
@@ -124,6 +131,11 @@ const PLACEHOLDERS = Object.freeze({
       'sparkle',
       'single',
       'strand',
+      'specular_mask',
+      'specular',
+      'transition',
+      'expression',
+      'occlusion',
       'coat',
     ].map((slot) => [slot, createPlaceholder(slot, [0, 0, 0, 0], NoColorSpace)]),
   ),
@@ -132,11 +144,7 @@ const PLACEHOLDERS = Object.freeze({
   height_map: PACKED_PLACEHOLDER,
   coverage: PACKED_PLACEHOLDER,
   eye_mask: createPlaceholder('eye-mask', [0, 0, 0, 0], NoColorSpace),
-  specular: PACKED_PLACEHOLDER,
-  transition: PACKED_PLACEHOLDER,
-  expression: PACKED_PLACEHOLDER,
-  occlusion: PACKED_PLACEHOLDER,
-  glow: DIFFUSE_PLACEHOLDER,
+  glow: createPlaceholder('glow', [0, 0, 0, 0], SRGBColorSpace),
   unity_metal: createPlaceholder('unity_metal', [0, 0, 0, 0], NoColorSpace),
   unity_shadow: createPlaceholder('unity_shadow', [255, 255, 255, 255], SRGBColorSpace),
   unity_stockings: createPlaceholder('unity_stockings', [128, 128, 128, 255], SRGBColorSpace),
@@ -540,7 +548,10 @@ function setStableMaterialNodes(material, state, fallbackColor) {
   if (hasUv) {
     // Apply adjustments only to an active diffuse sample. A loading, failed,
     // disabled or no-texture state must retain the viewer's flat fallback.
-    const adjustedDiffuse = createColorAdjustmentNode(state, bindings.diffuse.textureNode.rgb);
+    const adjustedDiffuse = portraitBaseColor(
+      state,
+      createColorAdjustmentNode(state, bindings.diffuse.textureNode.rgb),
+    );
     baseColor = bindings.diffuse.enabledNode.select(adjustedDiffuse, color(fallbackColor));
     material.normalNode = createProfileNormalNode(
       profile,
@@ -929,10 +940,11 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
     let diffuse = direct.mul(BRDF_Lambert({ diffuseColor: diffuseContribution }));
     if (isKey && state.surface?.archive) {
       if (state.surface.archive.kind === 'regions') diffuse = regionDiffuse(state, diffuse, lightDirection);
+      if (state.surface.archive.kind === 'strand') diffuse = strandDiffuse(state, diffuse, lightDirection);
       reflectedLight.directSpecular.addAssign(archiveResponse(state, lightDirection, lightColor));
     }
     if (isKey && state.surface?.unity) diffuse = unityReflection(state, diffuse, direct, lightDirection);
-    if (isKey && state.surface?.hair) diffuse = hairResponse(state, diffuse, lightDirection, lightColor);
+    if (isKey && state.surface?.hair) diffuse = hairResponse(state, diffuse, lightDirection);
     reflectedLight.directDiffuse.assign(diffuseBefore.add(diffuse));
 
     if (packed) {
@@ -1263,7 +1275,12 @@ export function configureGameMaterial(material, profile, options = {}) {
   };
   if (options.ramp) state.ramp = shadingRamp(options.ramp);
   if (options.iris) bindIris(state, options.iris, createBinding);
-  if (options.portrait) bindPortrait(state, options.portrait, createBinding);
+  if (options.portrait) {
+    // WebGPU tracks blend state directly. Keep shader premultiplication fixed
+    // for both normal and multiply blending so map switches reuse the graph.
+    material.premultipliedAlpha = options.portrait.layer === 'lash';
+    bindPortrait(state, options.portrait, createBinding);
+  }
   if (options.surface) bindSurface(state, options.surface, createBinding);
   if (options.faceSdf || options.portrait) {
     const direction = uniform(new Vector3()).onObjectUpdate(({ object }) => {
@@ -1275,7 +1292,8 @@ export function configureGameMaterial(material, profile, options = {}) {
       return local;
     });
     const side = options.portrait?.mirror === 'left' ? direction.x.negate() : direction.x;
-    const lookup = vec2(mix(uv().x, uv().x.oneMinus(), step(0, side)), uv().y);
+    const faceUv = uv(options.portrait?.faceColorUv ?? 0);
+    const lookup = vec2(mix(faceUv.x, faceUv.x.oneMinus(), step(0, side)), faceUv.y);
     if (options.faceSdf) state.bindings.face_sdf = createBinding('face_sdf', lookup);
     state.faceLight = direction;
   }

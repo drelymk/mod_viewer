@@ -288,11 +288,13 @@ export class PMREMGenerator {
   constructor() {probe.generators++;}
   fromScene(scene, sigma, near, far, {size}) {
     if(scene.backgroundNode) {
-      probe.captures.push({node:scene.backgroundNode, size});
+      probe.captures.push({node:scene.backgroundNode, size, cards:scene.children.filter(
+        child => child.material?.emissiveIntensity > 0).length});
       scene.backgroundNode.addEventListener('dispose', () => probe.disposed++);
     } else {
       const main = scene.children.find(child => child.material?.emissive?.getHex() > 0);
-      probe.rooms.push({id:scene.userData.iblPresetId, direction:main.position.clone().normalize().toArray()});
+      probe.rooms.push({id:scene.userData.iblPresetId, direction:main.position.clone().normalize().toArray(),
+        cards:scene.children.filter(child => child.material?.emissiveIntensity > 0).length});
     }
     if(probe.fail && scene.backgroundNode) throw new Error('capture failed');
     return target('pmrem');
@@ -354,6 +356,7 @@ export const RendererUtils = {
         scene.backgroundNode.addEventListener('dispose', () => roomDisposals++);
       }
       const roomLighting = environmentProbe.rooms.every(capture => {
+        if(capture.id === 'default') return capture.cards >= 3 && scene.environmentIntensity > 0;
         controller.setPreset(capture.id);
         return capture.direction.every((v,i) => Math.abs(v-controller.getDominantLightDirection()[i])<1e-10);
       });
@@ -368,7 +371,8 @@ export const RendererUtils = {
             && controller.getDebugState().environmentTexture === rooms[id].texture;
         }
       }
-      const reused = scene.backgroundNode === outdoor && controller.getDebugState().totalPmremGenerationCount === 4;
+      const reused = scene.backgroundNode === outdoor && controller.getDebugState().totalPmremGenerationCount === 5
+        && environmentProbe.captures.every(capture => capture.cards > 0);
       controller.dispose(); controller.dispose();
       const restored = scene.background === original && !scene.backgroundNode && !scene.environmentNode
         && ambientLight.intensity === 0.55 && hemisphereLight.intensity === 0.35 && lightTarget.children.length === 0;
@@ -408,12 +412,12 @@ export const RendererUtils = {
         stateFailure, unhandled};
     }""")
     assert result == {
-        'cold': 0, 'waiting': True, 'unfaded': True, 'consistent': True, 'placed': True, 'grounded': True, 'derived': True,
+        'cold': 1, 'waiting': True, 'unfaded': True, 'consistent': True, 'placed': True, 'grounded': True, 'derived': True,
         'smallReflections': True, 'skipped': True, 'sunset': True,
         'reused': True, 'restored': True, 'balanced': True, 'rejected': True,
-        'captures': 4, 'notifications': 36, 'failure': True, 'allDisposed': True,
+        'captures': 4, 'notifications': 38, 'failure': True, 'allDisposed': True,
         'roomLighting': True, 'roomReuse': True, 'roomDisposals': 2,
-        'generators': 2, 'disposed': 6, 'rendererRestored': True,
+        'generators': 3, 'disposed': 7, 'rendererRestored': True,
         'passive': True, 'recovered': True, 'cachedRecovery': True,
         'stateFailure': True, 'unhandled': [],
     }

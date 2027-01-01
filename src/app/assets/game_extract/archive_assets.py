@@ -159,7 +159,7 @@ def _reference(facts, name):
 
 
 def _portrait(state, facts, out, paint):
-    from app.assets.portrait import COLOR, CONTROLS, LAYERS, layer_for
+    from app.assets.portrait import COLOR, CONTROLS, LAYERS, blush_values, face_color, face_color_uv, layer_for
 
     profile = state.portrait
     parent = (facts.get("native") or {}).get("parent")
@@ -169,6 +169,12 @@ def _portrait(state, facts, out, paint):
         return None
     maps = {}
     result = dict(parent=parent, paint=paint, maps=maps)
+    if layer == "face" and (blush := blush_values(profile.get("static_blush"), facts.get("effective"))):
+        result["blush"] = blush
+    if layer == "face" and (color := face_color(profile.get("faceMulColor"), facts.get("effective"))):
+        result["face_color"] = color
+        if (uv := face_color_uv(profile.get("faceMulMask"), facts.get("effective"))) is not None:
+            result["face_color_uv"] = uv
     values = unique_parameters(facts.get("effective", facts["native"])["floats"].items())
     for key in CONTROLS:
         if key in profile and (value := values.get(profile[key].casefold())) is not None:
@@ -237,7 +243,7 @@ def _atlas_dds(info, curves, expected):
 
 
 def _auxiliary_dds(slot, info):
-    if slot in ("region", "strand", "coat", "anisotropy", "glitter", "crystal") and info["srgb"]:
+    if slot in ("region", "strand", "specular_mask", "coat", "anisotropy", "glitter", "crystal") and info["srgb"]:
         raise ValueError("Expected a linear mask.")
     if slot == "reflection" and not info["srgb"]:
         raise ValueError("Expected an sRGB reflection.")
@@ -271,9 +277,15 @@ def _stage_surface(state, facts, out, paint):
                 data = dict(data, constant_anisotropy=True)
                 continue
             if slot == "atlas":
-                curves = state.atlas_curves(package, ref["export_name"])
-                data = dict(data, curve_rows=archive_effects.curve_rows(config))
-                dds = _atlas_dds(info, curves, data["curve_rows"])
+                curves = state.atlas_curves(package, ref["export_name"] or package.rsplit("/", 1)[-1])
+                if config["kind"] == "strand":
+                    name = archive_effects.strand_curve(
+                        curves, config["row"], state.effects["strand_ramp"]["curve_pattern"])
+                    data = dict(data, strand_curve=name)
+                    dds = _atlas_dds(info, curves, {})
+                else:
+                    data = dict(data, curve_rows=archive_effects.curve_rows(config))
+                    dds = _atlas_dds(info, curves, data["curve_rows"])
             else:
                 dds = _auxiliary_dds(slot, info)
         except ExtractionCancelled:
@@ -319,8 +331,14 @@ class AssetState:
         self.effects = profile.archive_effects if profile else None
         if self.effects:
             parameters.update(self.effects["textures"])
+        blush = self.portrait.get("static_blush")
+        blush_parameters = None
+        if blush:
+            names = blush["parameters"]
+            blush_parameters = dict(vectors={"color": names["color"]},
+                                    floats={key: value for key, value in names.items() if key != "color"})
         self.reader = MaterialReader(self.rows, self.work, opacity_scalar, shader_parameters=parameters,
-                                     archive_profile=self.effects,
+                                     archive_profile=self.effects, portrait_parameters=blush_parameters,
                                      inherit_textures=bool(parameters and not spec),
                                      inherit=bool(spec and spec.inherit_material_parameters))
         self.skipped, self.texture_warnings, self.meshes = [], [], []
