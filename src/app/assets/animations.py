@@ -790,14 +790,14 @@ class AnimationSessions:
             # Some archive games key every hair bone even when the entire local
             # track is held. Prove hair ownership from the captured material
             # ancestry before considering those tracks for procedural motion.
-            hair = []
-            dynamic = []
+            archive_candidates = set()
             spec = asset_spec(asset_type) if direct is None and isinstance(asset_type, str) else None
             effects = spec.archive_effects if spec else None
             if effects and not physics:
                 directory = paths.safe_asset_dir(root, asset)
                 hair, dynamic = animation_hair.asset_motion_candidates(
                     directory, rig, effects["parents"].get("hair"), spec.extraction)
+                archive_candidates.update(hair, dynamic)
             token = uuid.uuid4().hex
             with self._lock:
                 if len(self._sessions) >= 32:
@@ -805,7 +805,7 @@ class AnimationSessions:
                 self._sessions[token] = dict(directory=animation_dir, entries=entries, rig=rig,
                                               is_current=is_current, urls=set(), face_urls=set(), facial=facial,
                                               runtime=runtime, physics=physics, chains=chains,
-                                              hair=hair, dynamic=dynamic,
+                                              archive_candidates=archive_candidates,
                                               props=props, prop_urls=[], prop_textures=None,
                                               idle_face=raw.get("idle_face") if raw else None)
             return {"animation_session": token,
@@ -953,16 +953,12 @@ class AnimationSessions:
                 clip["keyed_bones"] = keyed
             pool = shared["secondary_pool"] if shared else session["runtime"]
             if not facial and keyed is not None:
-                secondary = set(pool or ()) - set(keyed)
-                if session["physics"]:
-                    # Preserve authored motion, including moving descendants of a
-                    # physics joint. Held game joints can still respond to springs.
+                candidates = session["physics"] or (None if shared else session["archive_candidates"])
+                secondary = set() if session["physics"] else set(pool or ()) - set(keyed)
+                if candidates:
+                    # A runtime candidate can still have an authored moving descendant.
+                    secondary.difference_update(candidates)
                     width = 7 if raw["version"] == 1 else 10
-                    secondary = set(animation_hair.stationary_branches(
-                        data, raw["frame_count"], session["rig"], width, session["physics"]))
-                if not shared and not session["physics"]:
-                    width = 7 if raw["version"] == 1 else 10
-                    candidates = sorted(set(session["hair"]) | set(session["dynamic"]))
                     secondary.update(animation_hair.stationary_branches(
                         data, raw["frame_count"], session["rig"], width, candidates))
                 secondary = sorted(secondary)

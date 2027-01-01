@@ -38,10 +38,14 @@ def test_hair_candidates_require_exact_material_and_component_evidence(hair_asse
     # A bone shared with a different material, and its ancestors, cannot move.
     rig["components"][1]["bone_map"].append(2)
     assert animation_hair.candidates(str(asset), rig, "HairMaster", "test") == [4]
-    rig["components"][1]["bone_map"].remove(2)
+
+
+@pytest.mark.parametrize("field, value", [("index_count", 6), ("index_count", 3.0), ("index_offset", False)])
+def test_hair_requires_exact_integer_range(hair_asset, field, value):
+    asset, rig = hair_asset
     file = asset / "aaaaaaaa/Metadata.json"
     metadata = json.loads(file.read_text())
-    metadata["components"][0]["index_count"] = 6
+    metadata["components"][0][field] = value
     file.write_text(json.dumps(metadata))
     assert animation_hair.candidates(str(asset), rig, "HairMaster", "test") == []
 
@@ -103,11 +107,11 @@ def test_catalog_applies_held_hair_and_dynamic_tracks(hair_asset, monkeypatch):
         meta = dict(format="mod-viewer-animation", version=1, coordinate_space="asset",
                     layout="frame-major-tq-f32le", skeleton_id=rig["id"], frame_count=2,
                     bone_count=len(rig["bones"]), duration=1, data_file=key + ".bin",
-                    keyed_bones=list(range(len(rig["bones"]))))
+                    keyed_bones=[0, 2, 3, 4, 5])
         (directory / (key + ".json")).write_text(json.dumps(meta))
         entries.append(dict(id=key, name=key, file=key + ".json", duration=1))
     (directory / "manifest.json").write_text(json.dumps(dict(
-        format="mod-viewer-animations", version=1, skeleton_id=rig["id"], clips=entries, runtime_bones=[])))
+        format="mod-viewer-animations", version=1, skeleton_id=rig["id"], clips=entries, runtime_bones=[1])))
     spec = SimpleNamespace(archive_effects={"parents": {"hair": "HairMaster"}}, extraction="test", clip_label_pattern=None)
     monkeypatch.setattr("app.assets.animations.asset_spec", lambda _: spec)
     monkeypatch.setattr("app.assets.animations.server.publish_geometry", lambda *_a, **_k: "/geometry/test")
@@ -118,6 +122,7 @@ def test_catalog_applies_held_hair_and_dynamic_tracks(hair_asset, monkeypatch):
     held = sessions.load(token, "held")["clip"]
     moving = sessions.load(token, "moving")["clip"]
     assert held["secondary_bones"] == [1, 2, 3, 4, 5]
+    # Runtime joint 1 must also stay fixed above the moving joint 2.
     assert moving["secondary_bones"] == [3, 4, 5]
 
 

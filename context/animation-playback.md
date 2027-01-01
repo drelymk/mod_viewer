@@ -130,14 +130,14 @@ See `game-extract-*.md` for clip production.
   `secondary-motion.js` simulates exactly those, rewriting only their local
   rotations. Never select by name; libraries without this evidence get none.
 - Archive profiles with a proven hair material ancestor may also simulate hair
-  tracks held constant throughout the selected clip. Match exact captured
+  tracks held constant throughout a clip. Match exact
   component ranges and material ancestry, protect every bone used by other
   components and its ancestors, and exclude moving local tracks and their
   ancestors. Compare translation, quaternion orientation and scale across all
-  frames. Unknown metadata and shared clips retain the existing behavior.
+  frames, even for candidates also in the runtime pool. Shared clips are unchanged.
 - Playback rigs omit palette evidence. Read the contained Asset rig through
   normal rig validation and require its skeleton ID to match the playback rig
-  before using its component palettes for hair selection.
+  before using its palettes.
 - Archive dynamic joints may also simulate when they have verified skin palette
   membership, a dynamic chain attached to a non-dynamic joint, and constant
   local tracks throughout the clip. Protect humanoid controls and their ancestors.
@@ -146,7 +146,7 @@ See `game-extract-*.md` for clip production.
   secondary chains; game-provided settings retain their own parameters.
 - Generic joints identified as ribbon, tail or hip by their names use tighter
   bend limits to reduce accumulated rotation along long chains. Names tune
-  already selected joints and never authorize simulation by themselves.
+  selected joints and never authorize simulation.
 - A manifest's `physics_bones` (the game's own chains, see game-extract-nte.md) replaces runtime
   bones for its clips and an original's clips on a skin. Simulate only joints with
   constant local tracks and no moving descendants, even if keyed. Valid

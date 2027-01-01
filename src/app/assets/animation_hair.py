@@ -27,6 +27,20 @@ def asset_motion_candidates(directory, playback_rig, hair_parent, game):
         return [], []
 
 
+def _palette(part):
+    mapping = part["bone_map"]
+    return mapping.values() if isinstance(mapping, dict) else mapping
+
+
+def _include_ancestors(bones, indices):
+    protected = set(indices)
+    for i in reversed(range(len(bones))):
+        parent = bones[i]["parent"]
+        if i in protected and parent >= 0:
+            protected.add(parent)
+    return protected
+
+
 def dynamic_candidates(rig):
     """Use the archive's dynamic-joint naming convention together with skin evidence.
 
@@ -36,14 +50,9 @@ def dynamic_candidates(rig):
     bones = rig["bones"]
     skinned = set()
     for part in [*rig.get("components", []), *rig.get("skin_bindings", [])]:
-        mapping = part.get("bone_map", ())
-        skinned.update(mapping.values() if isinstance(mapping, dict) else mapping)
+        skinned.update(_palette(part))
     dynamic = {i for i, bone in enumerate(bones) if bone["name"].lower().startswith("dyn_")}
-    protected = set(rig.get("humanoid_controls", {}).values())
-    for i in reversed(range(len(bones))):
-        parent = bones[i]["parent"]
-        if i in protected and parent >= 0:
-            protected.add(parent)
+    protected = _include_ancestors(bones, rig.get("humanoid_controls", {}).values())
     selected = set()
     for i in dynamic & skinned - protected:
         branch = []
@@ -70,8 +79,6 @@ def candidates(directory, rig, hair_parent, game):
         # The hash-local metadata alone cannot prove their material identity.
         if part.get("metadata_file") is not None or part.get("metadata_entry") is not None:
             return []
-        mapping = part.get("bone_map", ())
-        mapped = set(mapping.values() if isinstance(mapping, dict) else mapping)
         key = part.get("geometry_hash")
         if not isinstance(key, str) or not _HASH.fullmatch(key):
             return []
@@ -90,21 +97,17 @@ def candidates(directory, rig, hair_parent, game):
         row = rows[ordinal] if isinstance(rows, list) and type(ordinal) is int and 0 <= ordinal < len(rows) else None
         native = row.get("unreal") if isinstance(row, dict) else None
         parents = native.get("parents") if isinstance(native, dict) else None
-        proven = (isinstance(row, dict) and row.get("index_offset") == part.get("first_index")
-                  and row.get("index_count") == part.get("index_count")
+        proven = (isinstance(row, dict)
+                  and type(row.get("index_offset")) is int and row["index_offset"] == part["first_index"]
+                  and type(row.get("index_count")) is int and row["index_count"] == part["index_count"]
                   and isinstance(parents, list) and hair_parent in parents)
-        (hair if proven else other).update(mapped)
+        (hair if proven else other).update(_palette(part))
     # Alternate skin palettes can deform these bones too.
     for part in rig.get("skin_bindings", []):
-        mapping = part.get("bone_map", ())
-        other.update(mapping.values() if isinstance(mapping, dict) else mapping)
+        other.update(_palette(part))
     if not hair or not other:
         return []
-    protected = set(other)
-    for index in reversed(range(len(bones))):
-        parent = bones[index]["parent"]
-        if index in protected and parent >= 0:
-            protected.add(parent)
+    protected = _include_ancestors(bones, other)
     selected = set()
     for index in hair - protected:
         branch = []
@@ -120,24 +123,24 @@ def candidates(directory, rig, hair_parent, game):
     return sorted(selected)
 
 
-def _stationary(data, frames, bones, width, candidates):
-    """Return candidates with constant local tracks, excluding ancestors of moving candidates."""
+def _moving_tracks(data, frames, bones, width, candidates):
     rows = np.frombuffer(data, "<f4", count=frames * bones * width).reshape(frames, bones, width)
     first = rows[0, candidates].astype(np.float64)
     moving = np.zeros(len(candidates), dtype=bool)
+    linear = [0, 1, 2, *range(7, width)]
+    q0 = first[:, 3:7]
+    reference_norm = np.linalg.norm(q0, axis=1)
     for start in range(0, frames, 128):
         block = rows[start:start + 128, candidates].astype(np.float64)
-        q, q0 = block[:, :, 3:7], first[:, 3:7]
+        q = block[:, :, 3:7]
         squared = np.sum(q * q, axis=2)
-        norm = np.sqrt(squared) * np.linalg.norm(q0, axis=1)
+        norm = np.sqrt(squared) * reference_norm
         dot = np.abs(np.sum(q * q0, axis=2))
-        linear = [0, 1, 2, *range(7, width)]
         changed = (~np.isfinite(block).all(axis=2) | (np.abs(squared - 1) > 0.001)
                    | (norm < 1e-8) | (dot < norm * _ROTATION_TOLERANCE)
                    | (np.abs(block[:, :, linear] - first[:, linear]) > 1e-4 + 1e-5 * np.abs(first[:, linear])).any(axis=2))
         moving |= changed.any(axis=0)
-    blocked = {index for index, changed in zip(candidates, moving) if changed}
-    return [index for index, changed in zip(candidates, moving) if not changed], blocked
+    return {index for index, changed in zip(candidates, moving) if changed}
 
 
 def stationary_branches(data, frames, rig, width, candidates):
@@ -148,9 +151,5 @@ def stationary_branches(data, frames, rig, width, candidates):
     for i, bone in enumerate(rig["bones"]):
         if bone["parent"] in descendants:
             descendants.add(i)
-    still, blocked = _stationary(data, frames, len(rig["bones"]), width, sorted(descendants))
-    for index in reversed(range(len(rig["bones"]))):
-        parent = rig["bones"][index]["parent"]
-        if index in blocked and parent >= 0:
-            blocked.add(parent)
-    return sorted(set(candidates).intersection(still) - blocked)
+    moving = _moving_tracks(data, frames, len(rig["bones"]), width, sorted(descendants))
+    return sorted(set(candidates) - _include_ancestors(rig["bones"], moving))

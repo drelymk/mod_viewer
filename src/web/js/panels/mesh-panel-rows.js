@@ -589,7 +589,7 @@ function renameMesh(mesh) {
     labelSpan.textContent = apply ? next : original;
     input.replaceWith(labelSpan);
     labelSpan.setAttribute('aria-pressed', String(isMeshSelected(mesh)));
-    updateMeshVisibilityLabel(mesh);
+    getMeshView(mesh)?.syncStateIndicator();
     if (restoreFocus) labelSpan.focus({ preventScroll: true });
     if (!apply || next === original) return;
     if (loosePart) {
@@ -630,16 +630,6 @@ function renameMesh(mesh) {
   input.select();
 }
 
-function updateMeshVisibilityLabel(mesh) {
-  const row = getMeshView(mesh)?.row;
-  const button = row?.querySelector('.mesh-state-btn');
-  const name = row?.querySelector('.mesh-name');
-  if (!button || !name) return;
-  const identity = [button.dataset.meshContext, name.textContent.trim()].filter(Boolean).join(' / ');
-  name.setAttribute('aria-label', identity);
-  button.setAttribute('aria-label', `${identity}: ${button.dataset.tip}`);
-}
-
 /** Display authored drawindexed arguments, or the synthetic number if absent. */
 export function buildDrawRow(
   name,
@@ -656,7 +646,7 @@ export function buildDrawRow(
   const cb = document.createElement('button');
   cb.type = 'button';
   cb.className = 'mesh-state-btn';
-  cb.dataset.meshContext = [entry.identity?.source, groupName].filter(Boolean).join(' / ');
+  const meshContext = [entry.identity?.source, groupName].filter(Boolean).join(' / ');
   cb.appendChild(createIcon('visibility'));
   cb.checked = true;
   cb.addEventListener('click', (e) => {
@@ -690,7 +680,7 @@ export function buildDrawRow(
     } else {
       cb.dataset.tip = t(visible ? 'mesh.visibleAutomatic' : 'mesh.hiddenAutomatic');
     }
-    const identity = [cb.dataset.meshContext, labelSpan.textContent].filter(Boolean).join(' / ');
+    const identity = [meshContext, labelSpan.textContent.trim()].filter(Boolean).join(' / ');
     labelSpan.setAttribute('aria-label', identity);
     cb.setAttribute('aria-label', `${identity}: ${cb.dataset.tip}`);
   };
