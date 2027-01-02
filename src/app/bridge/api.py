@@ -439,11 +439,11 @@ class ModViewerAPI:
     def get_control_state(self, folder_path):
         return self._mod_preview.get_control_state(folder_path)
 
-    def get_mesh_semantics(self, folder_path):
-        return intern_variant_conditions(self._mod_preview.get_mesh_semantics(folder_path))
+    def get_mesh_semantics(self, folder_path, transient_kinds=None):
+        return intern_variant_conditions(self._mod_preview.get_mesh_semantics(folder_path, transient_kinds))
 
-    def get_semantic_state(self, folder_path):
-        return intern_variant_conditions(self._mod_preview.get_semantic_state(folder_path))
+    def get_semantic_state(self, folder_path, transient_kinds=None):
+        return intern_variant_conditions(self._mod_preview.get_semantic_state(folder_path, transient_kinds))
 
     def _emit_ui_event(self, name, detail):
         """Push one structured event to the current WebView, if available."""

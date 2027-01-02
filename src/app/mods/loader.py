@@ -13,7 +13,6 @@ from dataclasses import dataclass, field
 from core.geometry.build_cache import MeshGeometryCache
 from core.geometry.buffers import BufferStore
 from core.ini.health import analyze_mod, failed_diagnostics
-from core.materials.profiles import material_profile_for
 from core.mod_discovery import discover_ini_paths
 from core.mod_source import ModSourceError, mod_source_for_path, read_scope
 
@@ -31,11 +30,17 @@ from app.mods.controls import (
     unwired_pending_sections,  # noqa: F401
 )
 from app.assets import material_evidence
-from app.mods.enrichment import _register_material_profile
 
 
 # Re-export discovery under the helper name used by existing imports.
 find_inis = discover_ini_paths
+
+
+@dataclass
+class MaterialSession:
+    proofs: dict = field(default_factory=dict)
+    options: dict = field(default_factory=dict)
+    published: set = field(default_factory=set)
 
 
 @dataclass
@@ -56,7 +61,7 @@ class ModLoadContext:
     component_overrides: tuple | None = None
     coverage_epoch: int | None = None
     draw_diagnostics: list | None = None
-    material_proofs: dict = field(default_factory=dict)
+    materials: MaterialSession = field(default_factory=MaterialSession)
 
     def __post_init__(self):
         if not isinstance(self.ini, ModIniSnapshot):
@@ -122,9 +127,9 @@ def _structured_payload(meshes=None, textures=None, toggles=None, menu=None,
                         material_profiles=None, asset_resolution=None,
                         source=None, animations=None):
     """Create the stable application-to-frontend payload shape."""
+    if material_profiles is None and game is not None:
+        material_profiles = load_modules.resolve(game, "material_profiles").assign({}, game)
     profile_table = dict(material_profiles or {})
-    if game is not None:
-        _register_material_profile(profile_table, material_profile_for(game))
     payload = {
         "meshes": meshes or {},
         "textures": textures or {},
@@ -161,19 +166,20 @@ def _structured_payload(meshes=None, textures=None, toggles=None, menu=None,
     return payload
 
 
-def _mesh_semantic_projection(parsed, context, active_mesh_keys=None):
+def _mesh_semantic_projection(parsed, context, active_mesh_keys=None, transient_kinds=None):
     """Build the mesh projection shared by narrow and combined reads."""
     detected = parsed.game
     _bindings, asset_resolution = load_modules.resolve(
         detected, "asset_enrichment").enrich(parsed, context)
     mesh_payload = load_modules.resolve(detected, "mesh_build").semantics(
         parsed, context, active_mesh_keys=active_mesh_keys)
-    material_evidence.refresh(mesh_payload, context.material_proofs)
+    material_evidence.refresh(mesh_payload, context.materials.proofs)
     # Keep semantic refresh on the same authoritative material-resolution
     # chain as a full model load. Viewer-only choices affect evidence here but
     # never edit the source INI.
-    from .metadata import hydrate_component_material_kinds
-    hydrate_component_material_kinds(mesh_payload, context.metadata)
+    from .metadata import hydrate_component_material_kinds, project_saved_material_kinds
+    project_saved_material_kinds(mesh_payload, context.metadata, context.materials, detected.game)
+    hydrate_component_material_kinds(mesh_payload, context.metadata, transient_kinds)
     material_profiles = load_modules.resolve(
         parsed.game, "material_profiles").assign(mesh_payload, parsed.game)
     return mesh_payload, material_profiles, asset_resolution
@@ -185,11 +191,11 @@ def texture_rules(parsed):
             tuple(parsed.component_texture_bindings))
 
 
-def load_mesh_semantics(context, active_mesh_keys=None):
+def load_mesh_semantics(context, active_mesh_keys=None, transient_kinds=None):
     """Read draw and material semantics without building geometry."""
     parsed = analyze_mod_inis(context.ini)
     mesh_payload, material_profiles, asset_resolution = \
-        _mesh_semantic_projection(parsed, context, active_mesh_keys)
+        _mesh_semantic_projection(parsed, context, active_mesh_keys, transient_kinds)
     return {
         "meshes": mesh_payload,
         "material_profiles": material_profiles,
@@ -198,11 +204,11 @@ def load_mesh_semantics(context, active_mesh_keys=None):
 
 
 def load_semantic_state(context, pending_new_sections=None,
-                        active_mesh_keys=None, *, menu_image_source=None):
+                        active_mesh_keys=None, *, menu_image_source=None, transient_kinds=None):
     """Read mesh and control projections from one authoritative analysis."""
     parsed = analyze_mod_inis(context.ini)
     mesh_payload, material_profiles, asset_resolution = \
-        _mesh_semantic_projection(parsed, context, active_mesh_keys)
+        _mesh_semantic_projection(parsed, context, active_mesh_keys, transient_kinds)
     gating_vars = _gating_vars_from_mesh_semantics(
         mesh_payload, active_mesh_keys)
     return {
@@ -218,7 +224,7 @@ def load_semantic_state(context, pending_new_sections=None,
 @with_realpath_scope
 def load_mod(folder_path=None, overrides=None, pending_new_sections=None, *,
              ini_paths=None, documents=None, geometry=None, context=None,
-             texture_source=None, menu_image_source=None):
+             texture_source=None, menu_image_source=None, hydrate_saved_textures=False):
     """Parse a mod folder and return the structured application payload.
 
     Without ``geometry``, publish the owned blob through the local server. A
@@ -233,10 +239,12 @@ def load_mod(folder_path=None, overrides=None, pending_new_sections=None, *,
     except (ModSourceError, ValueError) as error:
         return _structured_payload(error=str(error))
     with read_scope(context.source):
-        return _load_snapshot(context, pending_new_sections, geometry, texture_source, menu_image_source)
+        return _load_snapshot(context, pending_new_sections, geometry, texture_source,
+                              menu_image_source, hydrate_saved_textures)
 
 
-def _load_snapshot(context, pending_new_sections, geometry, texture_source, menu_image_source):
+def _load_snapshot(context, pending_new_sections, geometry, texture_source, menu_image_source,
+                   hydrate_saved_textures=False):
     context.skinning_manifest = {}
     removed = context.metadata.get("removed_inis")
     has_removed_inis = isinstance(removed, list) and any(
@@ -298,10 +306,14 @@ def _load_snapshot(context, pending_new_sections, geometry, texture_source, menu
         context.skinning_manifest = getattr(
             built, "skinning_manifest", None) or {}
 
-        context.material_proofs = material_evidence.replacements(built, context, texture_source)
+        from .metadata import hydrate_component_material_kinds, hydrate_textures
+        context.materials = MaterialSession(material_evidence.replacements(built, context, texture_source))
+        prepared = {"meshes": mesh_payload, "textures": built.textures}
+        if hydrate_saved_textures:
+            hydrate_textures(context.mod_dir, prepared, context.metadata, texture_source=texture_source,
+                             texture_profile=parsed.game.game, source=context.source, materials=context.materials)
         # Viewer-only material choices are hydrated into the same evidence
         # field used by the classifier. This never edits the source INI.
-        from .metadata import hydrate_component_material_kinds
         hydrate_component_material_kinds(mesh_payload, context.metadata)
         material_profiles = load_modules.resolve(
             parsed.game, "material_profiles").assign(mesh_payload, parsed.game)
@@ -319,6 +331,7 @@ def _load_snapshot(context, pending_new_sections, geometry, texture_source, menu
             game=parsed.game, material_profiles=material_profiles,
             asset_resolution=asset_resolution, source=context.source,
             animations=getattr(built, "animations", None))
+        payload["texture_pools"] = prepared.get("texture_pools", {})
         if geometry is None:
             from app.runtime.server import publish_payload_geometry
             publish_payload_geometry(

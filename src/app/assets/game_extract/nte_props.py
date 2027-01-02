@@ -685,7 +685,8 @@ def extract(client, rig, skeleton, clip_spawns, library, cancel, weapon=None):
                 if sockets is None:
                     sockets = socket_table(client, skeleton, cache, cancel)
                 bone, local = resolve_socket(spawn["socket"], sockets, names)
-                anchor = worlds[bone] @ local @ offset_matrix(spawn["offset"])
+                local = local @ offset_matrix(spawn["offset"])
+                anchor = worlds[bone] @ local
                 attached, loose = bone, None
                 if spawn.get("attach") is False:
                     # Not attached: the actor is placed once at the socket's pose at spawn and stays in the world. While
@@ -694,13 +695,13 @@ def extract(client, rig, skeleton, clip_spawns, library, cancel, weapon=None):
                     world, still = poses.socket(clip, bone, start, end)
                     if not still:
                         # Each spawn time is its own placement.
-                        attached, loose = None, (clip, start)
-                        anchor = world @ local @ offset_matrix(spawn["offset"])
+                        attached, loose = None, (clip, start, bone)
+                        anchor = world @ local
                 # A weapon piece brings its own component; any other spawn reads its Blueprint's one component.
                 part = spawn.get("part") or blueprint(client, spawn["blueprint"], cache, cancel)
-                key = (spawn["blueprint"], attached, loose, json.dumps(spawn["offset"], sort_keys=True), spawn["tag"], spawn["montage"],
+                key = (spawn["blueprint"], attached, loose, local.tobytes(), spawn["tag"], spawn["montage"],
                        spawn["section"], spawn.get("mesh"), json.dumps(spawn.get("pose")))
-                plan = plans.setdefault(key, dict(spawn=spawn, bone=attached, anchor=anchor, part=part, windows={}, unverified={}))
+                plan = plans.setdefault(key, dict(spawn=spawn, bone=attached, local=local, anchor=anchor, part=part, windows={}, unverified={}))
                 plan["unverified"].setdefault(clip, set()).update(spawn.get("unverified") or [])
                 windows = plan["windows"].setdefault(clip, [])
                 # A clip's notify and its montage's notify for one spawn agree on their window: one prop.
@@ -762,14 +763,8 @@ def extract(client, rig, skeleton, clip_spawns, library, cancel, weapon=None):
         placed = {clip: sorted(plan["windows"][clip]) for clip in clips
                   if all(end - start <= reach for start, end in plan["windows"][clip])}
         spaces = {False: {}, True: {}}
-        try:
-            local = np.linalg.inv(worlds[bone]) @ anchor if bone is not None else None
-        except ValueError:
-            for clip in placed:
-                skip(sequence, clip, "The prop's socket transform is not invertible.")
-            continue
         for clip, windows in placed.items():
-            matches = [in_space(poses, clip, bone, frames, binary, native["bones"], start, end, length, local)
+            matches = [in_space(poses, clip, bone, frames, binary, native["bones"], start, end, length, plan["local"])
                        if bone is not None else False for start, end in windows]
             if any(matches) and not all(matches):
                 skip(sequence, clip, "The prop's attachment space differs between spawn windows.")

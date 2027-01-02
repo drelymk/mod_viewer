@@ -8,6 +8,8 @@ from . import unity_dds
 from .runtime import check_cancelled
 
 CAPS = ("_MatCapTex", "_MatCapTex2", "_MatCapTex3", "_MatCapTex4", "_MatCapTex5")
+# Packed atlas inputs belong to the Unity surface extraction format.
+ATLAS_PACKED_FIELDS = {"light_map_key": "_OtherDataTex", "material_map_key": "_OtherDataTex2"}
 # These are auxiliary preview inputs only.  Primary paint and packed maps stay
 # in their normal role bindings and are never discovered from this list.
 SLOTS = (*CAPS, "_EyeColorMap", "_MTMap", "_PackedShadowRampTex", "_StockingsDetailTex")

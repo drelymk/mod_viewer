@@ -93,7 +93,7 @@ def detect_material_kind(entry=None):
             kind=explicit,
             reliable=entry.get("material_kind_reliable") is True,
             reason=str(entry.get("material_kind_reason")
-                       or "explicit material kind"),
+                       or ("" if explicit == MATERIAL_KIND_UNKNOWN else "explicit material kind")),
         )
 
     return (_component_hint(entry.get("component"))

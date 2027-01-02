@@ -25,7 +25,7 @@ from app.mods.texture_save.service import save_texture_color
 from core.textures.profiles import texture_profile_for
 from core.games.registry import asset_types
 
-from app.assets import folders as asset_folders, material_evidence
+from app.assets import folders as asset_folders
 from app.assets.rig import resolve_game_rig, rest_joint_frame, unmapped_joint_fallback
 from app.mods import loader as mod_loader
 from app.bridge import mesh_edit
@@ -41,7 +41,7 @@ class ModPreview:
         self._animations = AnimationSessions()
         self._active_mesh_keys = {}
         self._skinning_manifests = {}
-        self._material_proofs = {}
+        self._materials = {}
         self._current_model_folder = None
         self._last_weight_blob_bytes = 0
         self._model_generation = 0
@@ -106,7 +106,7 @@ class ModPreview:
         context = mod_loader.ModLoadContext(
             folder_path, metadata=saved_metadata, ini=snapshot,
             snapshot_token=token, buffer_overrides=overrides, coverage_epoch=coverage_epoch)
-        context.material_proofs = self._material_proofs.get(folder_path, {})
+        context.materials = self._materials.get(folder_path, context.materials)
         if defer_assets:
             context.asset_folder_loader = self._load_asset_folders
         else:
@@ -137,7 +137,7 @@ class ModPreview:
             self._current_model_folder = None
             self._active_mesh_keys.clear()
             self._skinning_manifests.clear()
-            self._material_proofs.clear()
+            self._materials.clear()
             self._last_weight_blob_bytes = 0
         for url in pending:
             server.release_geometry(url)
@@ -219,22 +219,19 @@ class ModPreview:
                 folder_path, source=context_source)
         else:
             publication = server.begin_texture_publication(folder_path)
+        loaded = False
         try:
             result = mod_loader.load_mod(
                 context=context,
                 pending_new_sections=pending_new_sections, geometry=geometry,
                 texture_source=publication.register,
-                menu_image_source=publication.register_menu_image)
+                menu_image_source=publication.register_menu_image, hydrate_saved_textures=True)
             if (disabled_ini and isinstance(result, dict)
                     and not context.ini_paths
                     and result.get("error") ==
                     "No active .ini files found in this folder."):
                 result["error"] = "No disabled .ini files found in this folder."
             if not isinstance(result, dict) or result.get("error"):
-                publication.discard()
-                self._active_mesh_keys.pop(folder_path, None)
-                self._skinning_manifests.pop(folder_path, None)
-                self._material_proofs.pop(folder_path, None)
                 return result
 
             if context.texture_rules is not None:
@@ -261,37 +258,27 @@ class ModPreview:
             result["metadata"]["rig"] = rig_metadata
             game_metadata = result.get("metadata", {}).get("game", {})
             publication.set_game_profile(game_metadata.get("id"))
-            metadata.hydrate_textures(
-                folder_path, result, saved_metadata,
-                texture_source=publication.register,
-                texture_profile=game_metadata.get("id"),
-                source=getattr(context, "source", None))
-            for entry in result.get("meshes", {}).values():
-                material_evidence.invalidate_changed(entry)
             controls = result.setdefault("controls", {})
             metadata.hydrate_present(folder_path, controls.get("present"),
                                      saved_metadata)
             server.publish_payload_geometry(result, geometry)
             publication.commit()
             self._active_mesh_keys[folder_path] = set(result.get("meshes", {}))
-            self._material_proofs[folder_path] = getattr(context, "material_proofs", {})
+            self._materials[folder_path] = getattr(context, "materials", mod_loader.MaterialSession())
             self._skinning_manifests[folder_path] = dict(
                 getattr(context, "skinning_manifest", {}) or {})
             with self._model_state_lock:
                 self._current_model_folder = folder_path
+            loaded = True
             return result
         except ModSourceError as error:
-            publication.discard()
-            self._active_mesh_keys.pop(folder_path, None)
-            self._skinning_manifests.pop(folder_path, None)
-            self._material_proofs.pop(folder_path, None)
             return {"error": str(error)}
-        except Exception:
-            publication.discard()
-            self._active_mesh_keys.pop(folder_path, None)
-            self._skinning_manifests.pop(folder_path, None)
-            self._material_proofs.pop(folder_path, None)
-            raise
+        finally:
+            if not loaded:
+                publication.discard()
+                self._active_mesh_keys.pop(folder_path, None)
+                self._skinning_manifests.pop(folder_path, None)
+                self._materials.pop(folder_path, None)
 
     def get_present_state(self, folder_path):
         """Return staged PRESENT state without loading geometry or textures."""
@@ -329,17 +316,17 @@ class ModPreview:
         except Exception:
             return self._semantic_read_error()
 
-    def get_mesh_semantics(self, folder_path):
+    def get_mesh_semantics(self, folder_path, transient_kinds=None):
         """Return staged draw visibility semantics without rebuilding meshes."""
         try:
             folder_path, _pending, context = \
                 self.authoritative_context(folder_path)
             return mod_loader.load_mesh_semantics(
-                context, self._active_mesh_keys.get(folder_path))
+                context, self._active_mesh_keys.get(folder_path), transient_kinds)
         except Exception:
             return self._semantic_read_error()
 
-    def get_semantic_state(self, folder_path):
+    def get_semantic_state(self, folder_path, transient_kinds=None):
         """Return mesh and control semantics from one analysis pass."""
         try:
             folder_path, pending, context = \
@@ -347,7 +334,8 @@ class ModPreview:
             result = mod_loader.load_semantic_state(
                 context, pending,
                 active_mesh_keys=self._active_mesh_keys.get(folder_path),
-                menu_image_source=self._active_menu_image_source(folder_path))
+                menu_image_source=self._active_menu_image_source(folder_path),
+                transient_kinds=transient_kinds)
             metadata.hydrate_present(
                 folder_path, result["controls"]["present"], context.metadata)
             return result
@@ -728,4 +716,9 @@ class ModPreview:
         encoded = encode_texture_file(
             folder_path, result[0], transport_role,
             texture_source=texture_source)
+        if publication and encoded and encoded.get("uri") and encoded.get("tex_key"):
+            with self._model_state_lock:
+                if self._current_model_folder == folder_path:
+                    if session := self._materials.get(folder_path):
+                        session.published.add(encoded["tex_key"])
         return encoded

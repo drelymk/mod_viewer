@@ -9,6 +9,7 @@ export const viewerState = {
   displayedSource: null,
 
   semanticRefreshEpoch: 0,
+  transientMaterialKinds: [],
   modTransitionInFlight: false,
   modEditsExporting: false,
 

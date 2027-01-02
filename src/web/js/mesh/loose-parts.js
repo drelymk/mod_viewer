@@ -1,4 +1,4 @@
-import { detachTextureUser } from './mesh-factory.js';
+import { detachTextureUser } from './texture-users.js';
 // Transient viewer-side loose-part geometry for one semantic source mesh.
 
 import * as THREE from 'three/webgpu';

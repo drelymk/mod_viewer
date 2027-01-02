@@ -6,9 +6,356 @@ import struct
 import pytest
 
 from tests.support.dds_data import uncompressed_dds
+from app.assets.material_evidence import classify
 from core.geometry.loose_parts import find_loose_part_groups
+from core.games.registry import parse_profile
+from core.materials.profiles import compose_material, material_profile_for
 
 from .support import prepare_compute_clock, set_geometry_blob
+from tests.support.material_model import prepare_verified_model
+from app.mods import loader
+from core.geometry.transport import GeometryBlob
+from core.materials.resolution import MaterialResolver, render_features
+
+
+def test_fresh_verified_material_selection_lifecycle(module_page, tmp_path, monkeypatch):
+    context, payload, geometry = prepare_verified_model(tmp_path, monkeypatch)
+    label, entry = next(iter(payload["meshes"].items()))
+    assert entry["material_kind"] == "face"
+    set_geometry_blob(module_page, geometry)
+    module_page.evaluate("""async ({entry,profiles}) => {
+      const {buildMesh,setMeshTextureState} = await import('./js/mesh/mesh-factory.js');
+      const {disposeSharedMaterials,releaseMeshMaterial} = await import('./js/mesh/material-sharing.js');
+      const {normalStrength} = await import('./js/mesh/material-eligibility.js');
+      const profile = profiles[entry.material_profile_id];
+      const options = {deferTextureRequests:true, sourceProfile:profiles[entry.material_source_profile_id],
+        baseProfile:profiles[entry.material_base_profile_id]};
+      const a = buildMesh('a',entry,profile,options), b = buildMesh('b',entry,profile,options);
+      const geometry = a.geometry, original = a.material;
+      if (a.material !== b.material || a.userData.materialKind !== 'face') throw Error('initial sharing');
+      const state = {diffuse:entry.tex_key,normal_map:entry.normal_map_key,light_map:entry.light_map_key};
+      const select = (changes) => setMeshTextureState(a,{...state,...changes},{render:false});
+      for (const changes of [{diffuse:'diffuse::other.dds'}, {light_map:'light_map::other.dds'},
+                             {normal_map:'normal_map::other.dds'}]) {
+        select(changes);
+        if (a.userData.materialKind !== 'unknown' || a.userData.materialKindReliable ||
+            a.userData.materialProfile.id !== entry.material_base_profile_id || a.geometry !== geometry ||
+            a.material === b.material) throw Error('fallback '+JSON.stringify(changes));
+        const expected = changes.normal_map ? 1 : 0.5;
+        if (normalStrength(a) !== expected || a.userData.materialFeatures?.features?.includes('face_sdf') ||
+            a.material.userData.gameMaterial.studioRoughness.value !== 0.82) throw Error('effective features');
+        select({});
+        if (a.userData.materialKind !== 'face' || !a.userData.materialKindReliable ||
+            a.userData.materialKindReason !== entry.material_source_kind.reason || a.material !== original ||
+            normalStrength(a) !== 0.5 || a.material.userData.gameMaterial.studioRoughness.value !== 0.62)
+          throw Error('restore');
+      }
+      releaseMeshMaterial(a); releaseMeshMaterial(b); disposeSharedMaterials();
+      a.geometry.dispose(); b.geometry.dispose();
+    }""", {"entry": entry, "profiles": payload["metadata"]["material_profiles"]})
+    context.metadata = {"textures": {entry["identity"]["key"]: {
+        "tex_key": "other.dds", "label": "Other", "manual": True}}}
+    reloaded = loader.load_mod(context=context, geometry=GeometryBlob(), texture_source=lambda *_: "/registered",
+                               hydrate_saved_textures=True)
+    assert not reloaded.get("error")
+    refreshed = loader.load_mesh_semantics(context, {label})
+    for current in (reloaded["meshes"][label], refreshed["meshes"][label]):
+        assert current["material_kind"] == "unknown"
+        assert current["material_source_kind"]["kind"] == "face"
+        assert current["material_profile_id"] == entry["material_base_profile_id"]
+
+
+def test_exact_kind_live_replacement_uses_registered_profiles(module_page, tmp_path, monkeypatch):
+    # A synthetic body classification exercises the shipped exact-kind rule.
+    _, payload, geometry = prepare_verified_model(tmp_path, monkeypatch)
+    entry = dict(next(iter(payload["meshes"].values())))
+    for field in ("material_source_kind", "material_source_profile_id", "material_base_profile_id"):
+        entry.pop(field, None)
+    entry["material_kind_evidence"] = {"kind": "body", "reliable": True, "reason": "Synthetic proof"}
+    resolver = MaterialResolver()
+    resolver.resolve(entry, {"id": "wuwa", "texture_api": "rabbitfx"})
+    set_geometry_blob(module_page, geometry)
+    module_page.evaluate("""async ({entry,profiles}) => {
+      const {buildMesh,setMeshTextureState,activateMeshTextures} = await import('./js/mesh/mesh-factory.js');
+      const {releaseMeshMaterial,disposeSharedMaterials} = await import('./js/mesh/material-sharing.js');
+      const source = profiles[entry.material_source_profile_id], base = profiles[entry.material_base_profile_id];
+      const mesh = buildMesh('draw',entry,source,{deferTextureRequests:true,materialPending:true,sourceProfile:source,baseProfile:base});
+      const geometry = mesh.geometry, original = mesh.material;
+      const state = {diffuse:entry.tex_key,normal_map:entry.normal_map_key,light_map:entry.light_map_key};
+      setMeshTextureState(mesh,{...state,diffuse:'diffuse::other.dds'},{render:false});
+      if (mesh.material !== original || mesh.userData.materialProfile !== source) throw Error('premature activation');
+      activateMeshTextures(mesh,{render:false});
+      if (mesh.userData.materialProfile !== base || mesh.userData.materialKind !== 'unknown' ||
+          mesh.material === original || mesh.geometry !== geometry) throw Error('base transition');
+      setMeshTextureState(mesh,state,{render:false});
+      if (mesh.userData.materialProfile !== source || mesh.userData.materialKind !== 'body' ||
+          mesh.geometry !== geometry) throw Error('source transition');
+      releaseMeshMaterial(mesh); disposeSharedMaterials(); geometry.dispose();
+    }""", {"entry": entry, "profiles": resolver.profiles})
+
+
+def test_saved_binding_selection_restores_source_kind_and_profile(module_page):
+    base, source = [material_profile_for("wuwa", "rabbitfx", kind).to_metadata()
+                    for kind in ("unknown", "body")]
+    module_page.evaluate("""async ([base,source]) => {
+      const T = await import('three/webgpu');
+      const {createGameMaterial} = await import('./js/mesh/material-profile.js');
+      const {setMeshTextureState} = await import('./js/mesh/mesh-factory.js');
+      const {releaseMeshMaterial,disposeSharedMaterials} = await import('./js/mesh/material-sharing.js');
+      const geometry = new T.PlaneGeometry(1,1);
+      const mesh = new T.Mesh(geometry,createGameMaterial(base,0xffffff));
+      const proof = {features:['face_sdf'], bindings:{tex_key:'diffuse::original'}};
+      Object.assign(mesh.userData,{sharesMaterial:true,textureRequestsDeferred:true,
+        materialProfile:base,materialChoices:{
+          verified:{materialKind:'body',materialKindReliable:true,materialKindReason:'verified',materialProfile:source},
+          fallback:{materialKind:'unknown',materialKindReliable:false,materialKindReason:'changed',materialProfile:base}},
+        materialKind:'unknown',materialEvidence:proof});
+      const select = (diffuse,normal) => setMeshTextureState(mesh,
+        {diffuse,normal_map:normal},{render:false});
+      select('diffuse::other',null);
+      if (mesh.userData.materialProfile!==base || mesh.userData.materialKind!=='unknown')
+        throw Error('saved fallback');
+      select('diffuse::original',null);
+      if (mesh.userData.materialProfile!==source || mesh.userData.materialKind!=='body')
+        throw Error('source restoration '+JSON.stringify([mesh.userData.materialProfile?.id,
+          mesh.userData.materialKind,mesh.userData.texKey,mesh.userData.normalMapKey,
+          mesh.userData.materialChoices.verified]));
+      select('diffuse::other',null);
+      if (mesh.userData.materialProfile!==base || mesh.userData.materialKind!=='unknown' ||
+          mesh.geometry!==geometry) throw Error('changed binding');
+      releaseMeshMaterial(mesh); disposeSharedMaterials(); geometry.dispose();
+    }""", [base, source])
+
+
+def test_native_techniques_follow_effective_profile_through_replacement(module_page):
+    profiles = [material_profile_for("genshin", api).to_metadata() for api in ("gimi", "rabbitfx")]
+    module_page.evaluate("""async ([gimi, rabbit]) => {
+      const T = await import('three/webgpu');
+      const {materialConstruction} = await import('./js/mesh/material-construction.js');
+      const {normalStrength,releaseMeshMaterial,disposeSharedMaterials} =
+        await import('./js/mesh/material-sharing.js');
+      const {createGameMaterial} = await import('./js/mesh/material-profile.js');
+      const {setMeshTextureState} = await import('./js/mesh/mesh-factory.js');
+      const {replaceMeshMaterial} = await import('./js/mesh/mesh-material-state.js');
+      const {techniqueDescriptors} = await import('./js/mesh/material-eligibility.js');
+      const raw = {
+        features:['face_sdf','layered_iris','normal_strength'],normal_strength:0.5,
+        renderTextures:{diffuse:'diffuse::paint',normal_map:'normal_map::normal',
+          face_sdf:'light_map::face',eye_mask:'light_map::mask',
+          eye_matcap:'diffuse::base',iris_layer_1:'diffuse::layer'},
+        bindings:{tex_key:'diffuse::paint',normal_map_key:'normal_map::normal'},
+        iris:{size:1,intensity:1,layers:[{slot:'iris_layer_1',scale:0,intensity:1,additive:false}]}
+      };
+      const options = {hasUv:true};
+      for (const embedded of [false,true]) {
+        const evidence = structuredClone(raw);
+        if (embedded) {
+          delete evidence.renderTextures.eye_matcap;
+          Object.assign(evidence.iris,{embedded:true,radius:0.4,feather:0.1});
+        }
+        for (const [profile,enabled] of [[gimi,true],[rabbit,false],[null,false]]) {
+          const descriptors = techniqueDescriptors(evidence,profile);
+          const graph = materialConstruction(profile,evidence,options);
+          if (descriptors.faceSdf!==enabled || !!descriptors.iris!==enabled ||
+              graph.faceSdf!==enabled || !!graph.iris!==enabled) throw Error('capability');
+          if (enabled && !!graph.iris.embedded!==embedded) throw Error('iris mode');
+        }
+      }
+      const geometry = new T.BufferGeometry();
+      geometry.setAttribute('uv',new T.Float32BufferAttribute([0,0,1,0,0,1],2));
+      const mesh = new T.Mesh(geometry,createGameMaterial(gimi,0xffffff,
+        materialConstruction(gimi,raw,options)));
+      Object.assign(mesh.userData,{sharesMaterial:true,textureRequestsDeferred:true,
+        materialProfile:gimi,materialEvidence:raw,materialKind:'face',normalMapKey:'normal_map::normal',
+        resolvedNormalMapKey:'normal_map::normal',
+        texKey:'diffuse::paint'});
+      setMeshTextureState(mesh,{diffuse:'diffuse::paint',normal_map:'normal_map::normal'},{render:false});
+      const graph = () => mesh.material.userData.gameMaterialSource;
+      if (!graph().faceSdf || !graph().iris || normalStrength(mesh)!==0.5) throw Error('initial');
+      for (const profile of [rabbit,gimi,rabbit]) {
+        replaceMeshMaterial(mesh,profile,{},{render:false});
+        const enabled = profile===gimi;
+        if (graph().faceSdf!==enabled || !!graph().iris!==enabled ||
+            normalStrength(mesh)!==0.5 || mesh.geometry!==geometry) throw Error('replacement '+JSON.stringify([
+              graph().faceSdf,!!graph().iris,normalStrength(mesh),mesh.userData.normalMapKey]));
+      }
+      releaseMeshMaterial(mesh); disposeSharedMaterials(); geometry.dispose();
+    }""", profiles)
+
+
+@pytest.mark.parametrize("api", ["gimi", "rabbitfx"])
+def test_native_normal_strength_projection_and_binding_lifecycle(module_page, api):
+    profile = material_profile_for("genshin", api).to_metadata()
+    module_page.evaluate("""async profile => {
+      const {syncMaterialFeatures} = await import('./js/mesh/mesh-factory.js');
+      const {normalStrength} = await import('./js/mesh/material-sharing.js');
+      const mesh = {userData:{materialProfile:profile,texKey:'diffuse::paint',normalMapKey:'normal_map::one'}};
+      const proof = scale => ({features:['normal_strength'],normal_strength:scale,
+        renderTextures:{normal_map:'normal_map::one'},bindings:{tex_key:'diffuse::paint',normal_map_key:'normal_map::one'}});
+      if (profile.texture_api==='rabbitfx' && profile.packed_model) throw Error('profile capability');
+      for (const [scale, expected] of [[0,0],[1,1],[2,2],[-1,1],[3,1],[null,1],[NaN,1]]) {
+        mesh.userData.materialEvidence = proof(scale);
+        syncMaterialFeatures(mesh);
+        if (normalStrength(mesh)!==expected) throw Error('strength '+scale);
+      }
+      mesh.userData.materialEvidence = proof(0.5);
+      syncMaterialFeatures(mesh);
+      if (normalStrength(mesh)!==0.5) throw Error('verified');
+      mesh.userData.materialEvidence.bindings.light_map_key = 'light_map::original';
+      mesh.userData.lightMapKey = 'light_map::alternate';
+      syncMaterialFeatures(mesh);
+      if (normalStrength(mesh)!==0.5) throw Error('independent light map');
+      mesh.userData.lightMapKey = 'light_map::original';
+      mesh.userData.normalMapKey='normal_map::two'; syncMaterialFeatures(mesh);
+      if (normalStrength(mesh)!==1) throw Error('replacement');
+      mesh.userData.normalMapKey='normal_map::one'; syncMaterialFeatures(mesh);
+      if (normalStrength(mesh)!==0.5) throw Error('restore');
+      mesh.userData.materialEvidence = {...proof(0.5),renderTextures:{}}; syncMaterialFeatures(mesh);
+      if (normalStrength(mesh)!==1) throw Error('missing binding');
+      mesh.userData.materialEvidence = null; syncMaterialFeatures(mesh);
+      if (normalStrength(mesh)!==1) throw Error('missing proof');
+    }""", profile)
+
+
+def test_verified_normal_strengths_split_and_rejoin_materials(module_page):
+    profile = material_profile_for("genshin", "rabbitfx").to_metadata()
+    module_page.evaluate("""async profile => {
+      const T = await import('three/webgpu');
+      const {createGameMaterial} = await import('./js/mesh/material-profile.js');
+      const {setMeshTextureState,refreshMeshTexture} = await import('./js/mesh/mesh-factory.js');
+      const {disposeSharedMaterials,releaseMeshMaterial} = await import('./js/mesh/material-sharing.js');
+      const geometry = new T.BufferGeometry();
+      geometry.setAttribute('uv',new T.Float32BufferAttribute([0,0,1,0,0,1],2));
+      const normal = 'normal_map::one';
+      const make = scale => {
+        const mesh = new T.Mesh(geometry,createGameMaterial(profile,0xffffff,{hasUv:true}));
+        Object.assign(mesh.userData,{sharesMaterial:true,materialProfile:profile,
+          materialEvidence:{features:['normal_strength'],normal_strength:scale,
+            renderTextures:{normal_map:normal},
+            bindings:{normal_map_key:normal}}});
+        setMeshTextureState(mesh,{normal_map:normal},{render:false});
+        return mesh;
+      };
+      const [a,b,c] = [make(0),make(2),make(0)];
+      const first = a.material, second = b.material;
+      if (first===second || c.material!==first) throw Error('strength sharing');
+      b.userData.materialEvidence.normal_strength=0;
+      refreshMeshTexture(b,{render:false});
+      if (b.material!==first) throw Error('strength rejoin');
+      b.userData.materialEvidence.normal_strength=2;
+      refreshMeshTexture(b,{render:false});
+      if (b.material!==second) throw Error('strength split');
+      for (const mesh of [a,b,c]) releaseMeshMaterial(mesh);
+      disposeSharedMaterials(); geometry.dispose();
+    }""", profile)
+
+
+def test_failed_replacement_restores_shared_material_membership(module_page):
+    profiles = [material_profile_for("genshin", api).to_metadata() for api in ("gimi", "rabbitfx")]
+    module_page.evaluate("""async ([oldProfile,newProfile]) => {
+      const T = await import('three/webgpu');
+      const {createGameMaterial} = await import('./js/mesh/material-profile.js');
+      const {setMeshTextureState,refreshMeshTexture} = await import('./js/mesh/mesh-factory.js');
+      const {replaceMeshMaterial} = await import('./js/mesh/mesh-material-state.js');
+      const sharing = await import('./js/mesh/material-sharing.js');
+      const geometry = new T.BufferGeometry();
+      geometry.setAttribute('uv',new T.Float32BufferAttribute([0,0,1,0,0,1],2));
+      const make = profile => {
+        const mesh = new T.Mesh(geometry,createGameMaterial(profile,0xffffff,{hasUv:true}));
+        Object.assign(mesh.userData,{sharesMaterial:true,materialProfile:profile,fallbackColor:0xffffff});
+        setMeshTextureState(mesh,{}, {render:false});
+        return mesh;
+      };
+      const [a,b,c] = [make(oldProfile),make(oldProfile),make(newProfile)];
+      const original = a.material, other = c.material;
+      if (b.material!==original || other===original) throw Error('setup');
+      Object.defineProperty(a.userData,'textureRequestsDeferred',{configurable:true,
+        get(){throw Error('failure after claim');}});
+      let failed = false;
+      try { replaceMeshMaterial(a,newProfile,{},{render:false}); }
+      catch (error) { failed = error.message==='failure after claim'; }
+      delete a.userData.textureRequestsDeferred;
+      if (!failed || a.material!==original || b.material!==original || c.material!==other)
+        throw Error('replacement rollback');
+      refreshMeshTexture(a,{render:false});
+      if (a.material!==b.material || sharing.getMaterialSharingStats().users!==3)
+        throw Error('ownership rollback');
+      for (const mesh of [a,b,c]) sharing.releaseMeshMaterial(mesh);
+      sharing.disposeSharedMaterials(); geometry.dispose();
+    }""", profiles)
+
+
+def test_fallback_profiles_and_live_technique_eligibility(module_page):
+    fallbacks = [material_profile_for(game, api).to_metadata()
+                 for game, api in (("unknown", "unknown"), ("hsr", "srmi"))]
+    module_page.evaluate("""async ([first, second]) => {
+      const {stageMaterialProfiles,clearMaterialProfiles:clear} = await import('./js/mesh/material-profiles.js');
+      const {techniqueDescriptors,techniqueBindings} = await import('./js/mesh/material-eligibility.js');
+      clear();
+      const register = table => {const stage = stageMaterialProfiles(table);stage.commit();return stage.profiles;};
+      const a = register({none:first}).none, b = register({none:second}).none;
+      if (a === b || b.game !== second.game || register({none:structuredClone(first)}).none !== a)
+        throw Error('fallback identity');
+      let rejected = false;
+      try { register({none:{...second,normal_xy:['r','g']}}); } catch { rejected = true; }
+      if (!rejected) throw Error('conflicting fallback');
+      const proof = {features:['layered_iris'],iris:{layers:[{slot:'iris_layer_1'}]},
+        renderTextures:{eye_mask:'light_map::mask',eye_matcap:'diffuse::base',iris_layer_1:'diffuse::layer'}};
+      const profile = {eye_model:'layered_iris'};
+      const mesh = {userData:{materialFeatures:proof,materialKind:'eye',materialProfile:profile}};
+      if (!techniqueDescriptors(proof,profile).iris || !techniqueBindings(mesh).irisKeys) throw Error('valid iris');
+      mesh.userData.materialKindOverride = 'face';
+      if (techniqueBindings(mesh).irisKeys) throw Error('override');
+      mesh.userData.materialKindOverride = null;
+      delete proof.renderTextures.iris_layer_1;
+      if (techniqueDescriptors(proof,profile).iris || techniqueBindings(mesh).irisKeys) throw Error('missing layer');
+      mesh.userData.materialFeatures = null;
+      if (techniqueBindings(mesh).faceKey) throw Error('stale face');
+      clear();
+    }""", fallbacks)
+
+
+def test_profile_declared_technique_and_bindings_are_shared(module_page):
+    switches = {"face_sdf": "FaceEnabled", "hair_map": "HairEnabled"}
+    bindings = {"diffuse": "Paint", "face_sdf": "FaceField", "light_map": "HairField"}
+    game = parse_profile({
+        "schema": 1, "id": "sample", "label": "Sample", "order": 50, "formats": ["rabbitfx"],
+        "detection": {"evidence": {"rabbitfx_settextures": 60}},
+        "materials": [{"texture_apis": ["rabbitfx"], "fields": {
+            "native_bindings": bindings, "native_parameters": switches, "face_model": "directional_sdf",
+            "packed_model": "character_packed", "shadow_mask": "light_map.g"}}],
+    })
+    profile = compose_material(game.id, game.materials, "rabbitfx", "unknown")
+    proofs = []
+    for switch, field, key in (("FaceEnabled", "FaceField", "light_map::face"),
+                               ("HairEnabled", "HairField", "light_map::hair")):
+        textures = {field: key}
+        _, features, _ = classify({switch: 1}, textures, textures, bindings=bindings, parameters=switches)
+        proofs.append(render_features({"features": features, "textures": textures}, profile))
+    module_page.evaluate("""async ([profile, faceProof, hairProof]) => {
+      const {stageMaterialProfiles,clearMaterialProfiles} = await import('./js/mesh/material-profiles.js');
+      const {faceSdfKey,packedFeatures} = await import('./js/mesh/material-sharing.js');
+      const {createGameMaterial,disposeGameMaterial} = await import('./js/mesh/material-profile.js');
+      const evidence = faceProof;
+      const mesh = {userData:{materialProfile:profile,materialKind:'face',materialFeatures:evidence}};
+      if (faceSdfKey(mesh)!=='light_map::face')
+        throw Error('profile binding');
+      mesh.userData.materialKind='hair';
+      mesh.userData.materialFeatures=hairProof;
+      if (!packedFeatures(mesh)?.hair) throw Error('profile technique');
+      const material=createGameMaterial(profile,0xffffff);
+      if (!material.userData.gameMaterial.packed) throw Error('missing shader');
+      disposeGameMaterial(material); material.dispose();
+      const register = table => {const stage = stageMaterialProfiles(table);stage.commit();return stage.profiles;};
+      const first=register({[profile.id]:profile});
+      const second=register({[profile.id]:structuredClone(profile)});
+      if (first[profile.id]!==second[profile.id]) throw Error('profile not shared');
+      let rejected=false;
+      try { register({[profile.id]:{...profile,packed_model:null}}); }
+      catch { rejected=true; }
+      clearMaterialProfiles();
+      if (!rejected) throw Error('profile conflict');
+    }""", [profile.to_metadata(), *proofs])
 
 
 @pytest.mark.parametrize("by_position", [False, True])
@@ -423,14 +770,14 @@ export const RendererUtils = {
     }
 
 
-def test_semantic_refresh_endpoint_routing_and_completion_order(module_page):
+def route_semantic_refresh_stubs(module_page):
     stubs = {
         'mesh/visibility.js': """
 export const refreshAll = value => window.effects.push(['refresh', value]);
 export const setStateRules = () => window.effects.push(['controls']);
 export const updateMeshSemantics = () => {
   window.effects.push(['meshes']);
-  return {success: true, materialChangedMeshes: ['changed-01']};
+  return {success: !window.rejectMeshes, materialChangedMeshes: ['changed-01']};
 };
 """,
         'panels/mesh-panel.js': """
@@ -447,11 +794,15 @@ export const refreshHealthReport = () => window.effects.push(['health']);
 export const setAssetResolution = () => {};
 """,
         'i18n/index.js': 'export const t = key => key;',
-        'ui/dialogs.js': 'export const alertDialog = async () => {throw new Error("Unexpected dialog");};',
+        'ui/dialogs.js': "export const alertDialog = async () => {window.effects.push(['dialog']);};",
     }
     for path, source in stubs.items():
         module_page.route(f'**/js/{path}', lambda route, *, source=source: route.fulfill(
             content_type='text/javascript', body=source))
+
+
+def test_semantic_refresh_endpoint_routing_and_completion_order(module_page):
+    route_semantic_refresh_stubs(module_page)
     result = module_page.evaluate("""async () => {
       const refresh = await import('./js/app/semantic-refresh.js');
       const {viewerState} = await import('./js/app/state.js');
@@ -503,6 +854,50 @@ export const setAssetResolution = () => {};
                     'selectedPosition': 2, 'applySelection': True}]
 
 
+def test_read_only_kind_preview_failure_stale_and_auto(module_page):
+    route_semantic_refresh_stubs(module_page)
+    module_page.evaluate("""async () => {
+      const {previewComponentMaterialKind:preview} = await import('./js/app/semantic-refresh.js');
+      const {viewerState:s} = await import('./js/app/state.js');
+      window.effects = [];
+      s.currentModPath = 'sample';
+      s.transientMaterialKinds = [];
+      const requests = [];
+      window.pywebview = {api:{get_mesh_semantics:(path,choices) =>
+        new Promise((resolve,reject) => requests.push({path,choices,resolve,reject}))}};
+      const choice = (component,kind) => ({source:'sample.ini',component,kind});
+      const done = () => ({meshes:{}});
+      const first = preview(choice('part-a','body'));
+      requests.shift().resolve(done());
+      if (!await first || s.transientMaterialKinds[0].kind!=='body') throw Error('preview');
+      const failed = preview(choice('part-a','hair'));
+      requests.shift().reject(Error('network'));
+      if (await failed || s.transientMaterialKinds[0].kind!=='body') throw Error('network failure');
+      window.rejectMeshes = true;
+      const rejected = preview(choice('part-a','hair'));
+      requests.shift().resolve(done());
+      if (await rejected || s.transientMaterialKinds[0].kind!=='body') throw Error('apply failure');
+      window.rejectMeshes = false;
+      const stale = preview(choice('part-a','hair'));
+      const latest = preview(choice('part-b','eye'));
+      const older = requests.shift(), newer = requests.shift();
+      newer.resolve(done());
+      if (!await latest) throw Error('latest');
+      older.resolve(done());
+      if (await stale || s.transientMaterialKinds.some(x=>x.kind==='hair') ||
+          !s.transientMaterialKinds.some(x=>x.component==='part-b')) throw Error('stale');
+      const auto = preview(choice('part-a','auto'));
+      const autoRequest = requests.shift();
+      if (autoRequest.choices.find(x=>x.component==='part-a').kind!=='auto') throw Error('auto request');
+      autoRequest.resolve(done());
+      if (!await auto) throw Error('auto');
+      const switched = preview(choice('part-a','hair'));
+      s.currentModPath = 'another';
+      requests.shift().resolve(done());
+      if (await switched || s.transientMaterialKinds.some(x=>x.kind==='hair')) throw Error('source switch');
+    }""")
+
+
 def test_payload_meshes_consume_identity_for_mod_and_asset_choices(module_page):
     stubs = {
         'mesh-factory.js': """
@@ -512,6 +907,7 @@ def test_payload_meshes_consume_identity_for_mod_and_asset_choices(module_page):
         'mesh-state.js': """
             export const addMesh = () => {if (window.failAdd) throw Error("registration failed");};
             export const refreshFaceSeams = () => {};
+            export const removeMeshes = () => {};
         """,
         'color-adjustment.js': 'export const normalizeColorAdjustment = value => value || null;',
         'mesh-color-session.js': 'export const syncMeshColorAdjustment = () => {};',
@@ -539,6 +935,18 @@ def test_payload_meshes_consume_identity_for_mod_and_asset_choices(module_page):
       window.failAdd = true;
       try {buildPayloadMeshes(entries);}
       catch (error) {if (error.message !== 'registration failed') throw error;}
+      const {stageMaterialProfiles,clearMaterialProfiles} =
+        await import('./js/mesh/material-profiles.js');
+      clearMaterialProfiles();
+      window.failAdd = false;
+      const stage = stageMaterialProfiles({'sample':{id:'sample',value:1}});
+      buildPayloadMeshes(entries,null,{}, {}, {profileStage:stage});
+      // A later insertion failure leaves the stage uncommitted.
+      stageMaterialProfiles({'sample':{id:'sample',value:2}}).commit();
+      let conflict = false;
+      try {stage.commit();} catch {conflict = true;}
+      if (!conflict) throw Error('stale profile stage committed');
+      clearMaterialProfiles();
       return {choices, rejected, built, detached: window.detached};
     }""")
     assert result == {
@@ -547,7 +955,7 @@ def test_payload_meshes_consume_identity_for_mod_and_asset_choices(module_page):
              'adjustment': {'hue': 30}, 'identityShared': True},
             {'key': 'asset-01', 'metadataKey': 'identity-02', 'name': 'Name02',
              'adjustment': None, 'identityShared': True},
-        ], 'rejected': True, 'built': 3, 'detached': 'mesh-01'}
+        ], 'rejected': True, 'built': 5, 'detached': 'mesh-01'}
 
 
 def test_face_frame_tracks_palette_and_resets_without_reading_geometry(module_page):
@@ -562,8 +970,8 @@ def test_face_frame_tracks_palette_and_resets_without_reading_geometry(module_pa
       mesh.material = material;
       attachBlendLayers(mesh);
       const layer = mesh.userData.blendLayers.layer;
-      const proof = {features:['face_sdf'],textures:{_FaceSdfMap:'light_map::01.dds'}};
-      Object.assign(mesh.userData,{materialProfile:{texture_api:"gimi"},materialKind:'face',materialEvidence:proof,materialFeatures:proof});
+      const proof = {features:['face_sdf'],renderTextures:{face_sdf:'light_map::01.dds'}};
+      Object.assign(mesh.userData,{materialProfile:{packed_model:"character_packed",face_model:"directional_sdf",eye_model:"layered_iris"},materialKind:'face' ,materialEvidence:proof,materialFeatures:proof});
       const key = new T.Vector3(0,0,1);
       function check(x,z) {
         for (const object of [mesh, layer]) {
@@ -579,38 +987,38 @@ def test_face_frame_tracks_palette_and_resets_without_reading_geometry(module_pa
       check(0,1);
       updateFaceFrame(mesh);
       check(1,0);
-      if (faceSdfKey(mesh)!==proof.textures._FaceSdfMap) throw Error('missing key');
+      if (faceSdfKey(mesh)!==proof.renderTextures.face_sdf) throw Error('missing key');
       mesh.userData.materialKindOverride='hair';
       if (faceSdfKey(mesh)) throw Error('incompatible override');
       mesh.userData.materialKindOverride=null;
       mesh.userData.materialFeatures=null;
       if (faceSdfKey(mesh)) throw Error('stale proof');
       const {irisKeys} = await import('./js/mesh/iris.js');
-      const textures = {_EyeMaskWithMatcap:'light_map::02.dds',_BaseMatcapTex:'diffuse::03.dds',
-        _ParallaxLayer1Tex:'diffuse::04.dds',_ParallaxLayer2Tex:'diffuse::05.dds'};
-      const iris = {layers:[{slot:'_ParallaxLayer2Tex'}]};
-      const eye = {textures,features:['layered_iris'],iris};
+      const textures = {eye_mask:'light_map::02.dds',eye_matcap:'diffuse::03.dds',
+        iris_layer_1:'diffuse::04.dds',iris_layer_2:'diffuse::05.dds'};
+      const iris = {layers:[{slot:'iris_layer_2'}]};
+      const eye = {renderTextures:textures,features:['layered_iris'],iris};
       Object.assign(mesh.userData,{materialKind:'eye',materialFeatures:eye,materialEvidence:eye});
       updateFaceFrame(mesh,state,new Map([[0,new T.Matrix4().makeRotationY(Math.PI/2)]]));
       check(0,1);
-      if (Object.keys(irisKeys(mesh)).length!==3 || irisKeys(mesh)._ParallaxLayer1Tex)
+      if (Object.keys(irisKeys(mesh)).length!==3 || irisKeys(mesh).iris_layer_1)
         throw Error('unused layer');
       mesh.userData.materialKindOverride='face';
       if (irisKeys(mesh)) throw Error('incompatible eye override');
       mesh.userData.materialKindOverride=null;
-      textures._EyeMaskWithMatcap='diffuse::02.dds';
+      textures.eye_mask='diffuse::02.dds';
       if (irisKeys(mesh)) throw Error('nonlinear mask');
-      textures._EyeMaskWithMatcap='light_map::02.dds';
+      textures.eye_mask='light_map::02.dds';
       detachBlendLayers(mesh);
       disposeGameMaterial(material); material.dispose();
       const {packedFeatures} = await import('./js/mesh/material-sharing.js');
       eye.features.push('normal_b_id');
-      textures._BumpMap='normal_map::07.dds';
+      textures.normal_map='normal_map::07.dds';
       mesh.userData.materialKindOverride='eye';
       if (!packedFeatures(mesh)?.normalKey) throw Error('matching eye override lost material ID');
       mesh.userData.materialKindOverride=null;
       const packed = {features:['hair_map','normal_b_id','light_map_ao'],
-        textures:{_LightMapTex:'light_map::06.dds',_BumpMap:'normal_map::07.dds'}};
+        renderTextures:{light_map:'light_map::06.dds',normal_map:'normal_map::07.dds'}};
       mesh.userData.materialFeatures={...packed,features:['light_map_ao']};
       if (packedFeatures(mesh)) throw Error('color AO requested an auxiliary map');
       Object.assign(mesh.userData,{materialKind:'hair',materialFeatures:packed});
@@ -618,18 +1026,15 @@ def test_face_frame_tracks_palette_and_resets_without_reading_geometry(module_pa
       mesh.userData.materialKindOverride='face';
       if (packedFeatures(mesh)) throw Error('conflicting override');
       mesh.userData.materialKindOverride=null;
-      delete packed.textures._LightMapTex;
+      delete packed.renderTextures.light_map;
       const remaining = packedFeatures(mesh);
       if (remaining.hair || !remaining.normalKey) throw Error('dependent ID');
-      mesh.userData.materialProfile={texture_api:'zzmi'};
-      if (packedFeatures(mesh)) throw Error('wrong texture API');
+      mesh.userData.materialProfile={packed_model:null};
+      if (packedFeatures(mesh)) throw Error('unsupported packed model');
     }""")
 
 
 def test_equal_mesh_inputs_share_one_material_and_split_or_rejoin_on_change(module_page):
-    # Render modes reach the renderer's scene; material replacement only needs a no-op here.
-    module_page.route('**/js/scene/render-modes.js', lambda route: route.fulfill(
-        content_type='text/javascript', body='export const initializeMeshRenderModes = () => {};'))
     result = module_page.evaluate("""async () => {
       const T = await import('three/webgpu');
       const {createGameMaterial, getGameMaterialTexture, updateGameMaterialTextures} =

@@ -283,14 +283,15 @@ def test_spawned_props_follow_their_socket_for_the_notify_window(tmp_path, monke
     rig = dict(bones=[dict(name="Root", parent=-1, translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1]),
                       dict(name="Hand", parent=0, translation=[0, 0, 10], rotation=[0, 0, 0, 1], scale=[1, 1, 1])])
     socket = dict(Type="SkeletalMeshSocket", Properties=dict(SocketName="HandSocket", BoneName="Hand", RelativeLocation=dict(X=1, Y=2, Z=3)))
-    documents = {SKELETON: [socket], BLUEPRINT: _blueprint()}
+    other = dict(socket, Properties=dict(socket["Properties"], SocketName="Other", RelativeLocation=dict(X=5, Y=2, Z=3)))
+    documents = {SKELETON: [socket, other], BLUEPRINT: _blueprint()}
     # The prop mesh is one bone, so geometry reading is replaced by a synthetic section.
     native = dict(bones=[dict(name="PropRoot", parent=-1, translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1])], sections=[(0, 3)])
     anchors = []
 
     def parts(client, package, anchor):
         anchors.append(np.array(anchor))
-        return native, [], [("Client/Content/Synthetic/Prop/Material", (b"geometry", 3, 3))]
+        return native, [], [("Client/Content/Synthetic/Prop/Material", (anchor.tobytes(), 3, 3))]
 
     monkeypatch.setattr(nte_props, "mesh_parts", parts)
     monkeypatch.setattr(nte_props, "_attach_textures", lambda client, library, props, cancel: [entry.update(textures={}) for entry, _ in props])
@@ -300,7 +301,7 @@ def test_spawned_props_follow_their_socket_for_the_notify_window(tmp_path, monke
                          start=0.0, end=2.0, end_destroy=True, span_life=20.0), **fields)
 
     clip_spawns = {
-        "clip-a": (4.0, [spawn(), spawn(start=3.0, end=3.5), spawn(socket="Nowhere")]),
+        "clip-a": (4.0, [spawn(), spawn(socket="Other"), spawn(start=3.0, end=3.5), spawn(socket="Nowhere")]),
         "clip-b": (4.0, [spawn(end_destroy=None, span_life=0.0)]),
         "clip-c": (4.0, [spawn(source="montage", rate=1.0), spawn(source="clip", start=0.01, end=1.99)]),
         # Another use of the same mesh at the same placement (here a held weapon pose) joins the same props.
@@ -328,9 +329,12 @@ def test_spawned_props_follow_their_socket_for_the_notify_window(tmp_path, monke
 
     # One prop per simultaneous instance: clip-a's two windows and clip-c's agreeing pair of windows (counted once).
     # clip-d's own use resolves apart but shares the mesh and placement, so it rides on the first prop.
-    assert len(entries) == 4 and len({entry["id"] for entry in entries}) == 4
-    first, second, loose, later = sorted(entries, key=lambda entry: (entry["socket"] is None, -len(entry["tracks"]),
+    assert len(entries) == 5 and len({entry["id"] for entry in entries}) == 5
+    # Two sockets on the same bone retain separate placements even at identical times.
+    assert any(np.allclose(anchor[:3, 3], [5, -2, 13]) for anchor in anchors)
+    first, other_socket, second, loose, later = sorted(entries, key=lambda entry: (entry["socket"] is None, -len(entry["tracks"]),
                                                                     next(iter(entry["tracks"].values()))["start"]))
+    assert other_socket["socket"] == 1 and other_socket["tracks"]["clip-a"]["start"] == 0
     assert first["socket"] == 1 and first["bone_count"] == 1
     assert {clip: (track["start"], track["end"]) for clip, track in first["tracks"].items()} == {
         "clip-a": (0.0, 2.0), "clip-c": (0.0, 2.0), "clip-d": (1.0, 4.0), "clip-e": (0.0, 2.0)}

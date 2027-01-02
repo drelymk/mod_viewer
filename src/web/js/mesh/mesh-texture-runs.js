@@ -1,7 +1,6 @@
 // Ordered texture propagation belongs to mesh state, not panel rendering.
 
 import { setMeshTextureState } from './mesh-factory.js';
-import { usesPackedNormal } from './material-profile.js';
 
 const textureRunGroups = new Set();
 
@@ -30,26 +29,11 @@ export function refreshAutomaticTextureBoundaries() {
 
 function resolvedMapsFor(mesh) {
   return {
-    ...normalMapsFor(mesh, {
-      normal_map: mesh.userData.resolvedNormalMapKey,
-      normal_data: mesh.userData.resolvedNormalDataKey,
-    }),
+    normal_map: mesh.userData.resolvedNormalMapKey,
+    normal_data: mesh.userData.resolvedNormalDataKey,
     light_map: mesh.userData.resolvedLightMapKey,
     material_map: mesh.userData.resolvedMaterialMapKey,
     emission_map: mesh.userData.resolvedEmissionMapKey,
-  };
-}
-
-function normalMapsFor(mesh, option) {
-  if (usesPackedNormal(mesh.material)) {
-    return {
-      normal_map: null,
-      normal_data: option?.normal_data || null,
-    };
-  }
-  return {
-    normal_map: option?.normal_map || null,
-    normal_data: option?.normal_data || null,
   };
 }
 
@@ -94,7 +78,8 @@ export function recomputeTextureRuns(groupMeshes, { render = true, lookup = pool
       const option = lookup(mesh.userData.texturePool, activeKey)[0];
       activeMaps = option
         ? {
-            ...normalMapsFor(mesh, option),
+            normal_map: option.normal_map || null,
+            normal_data: option.normal_data || null,
             light_map: option.light_map || null,
             material_map: option.material_map || null,
             emission_map: option.emission_map || null,

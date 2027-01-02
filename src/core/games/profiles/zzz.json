@@ -72,6 +72,7 @@
         "rabbitfx"
       ],
       "fields": {
+        "surface_models": ["region_caps"],
         "normal_xy": [
           "r",
           "g"

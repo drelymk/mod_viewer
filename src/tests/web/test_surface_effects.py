@@ -1,9 +1,12 @@
 """WebGPU checks for auxiliary surface bindings."""
 
+from dataclasses import replace
+
 import pytest
 
 from core.games.registry import asset_spec
 from core.materials.profiles import material_profile_for
+from core.materials.resolution import render_features
 
 
 def test_strand_frame_is_per_vertex_and_orthogonal(module_page):
@@ -159,17 +162,17 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
         config = dict(asset_spec("WWMI").surface_effects[kind], slots=["band_mask"], uv=0)
     elif kind == "metal":
         game, api = "genshin", "gimi"
-        config = dict(kind=kind, slots=["unity_metal"], scale=1, brightness=2, dark=[0.5] * 3, light=[2] * 3)
+        config = dict(kind=kind, slots=["packed_metal"], scale=1, brightness=2, dark=[0.5] * 3, light=[2] * 3)
     elif kind == "shadow":
         game, api = "genshin", "gimi"
-        config = dict(kind=kind, slots=["unity_shadow"], area=0.55, width=1)
+        config = dict(kind=kind, slots=["packed_shadow"], area=0.55, width=1)
     elif kind == "stockings":
         game, api = "genshin", "gimi"
-        config = dict(kind=kind, slots=["unity_stockings"], scale=2, strength=1.25)
+        config = dict(kind=kind, slots=["packed_stockings"], scale=2, strength=1.25)
     elif kind == "caps":
         game, api = "zzz", "zzmi"
-        config = dict(kind="regions", slots=["unity_cap0", "unity_cap1", "unity_cap2"],
-                      layers=[dict(region=i, mode=i, slot=f"unity_cap{i}", color=1, alpha=1, tint=[1] * 3)
+        config = dict(kind="region_caps", slots=["packed_cap0", "packed_cap1", "packed_cap2"],
+                      layers=[dict(region=i, mode=i, slot=f"packed_cap{i}", color=1, alpha=1, tint=[1] * 3)
                               for i in range(3)])
     elif kind in archive:
         game, api = ("silver_palace", "svp") if kind in ("luster", "glitter_pattern", "coat", "hair_highlight") else ("nte", "nte")
@@ -184,6 +187,11 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
         config.update(uv=2, slots=["flow_map", "height_map", "coverage"],
                       controls=dict(relief_height=2, relief_min=4, relief_max=4, relief_scale=2,
                                     relief_flow=0.2, flow_scale=1, coverage_gain=1))
+    profile = material_profile_for(game, api, material_kind="body")
+    key = "highlights" if kind in archive else "packed" if kind in ("metal", "caps", "shadow", "stockings") else kind
+    proof = {"surface": {key: config}, "textures": {}}
+    assert "surface" not in render_features(proof, replace(profile, surface_models=()))
+    surface = render_features(proof, profile)["surface"]
     result = module_page.evaluate("""async ({profile, surface, slots}) => {
       const T = await import('three/webgpu');
       const M = await import('./js/mesh/material-profile.js');
@@ -201,12 +209,16 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
       scene.add(key, new T.AmbientLight(0xffffff, 0.3));
       const geometry = new T.PlaneGeometry(2, 2);
       geometry.setAttribute('uv2', geometry.attributes.uv.clone());
-      if (['strand', 'hair_highlight', 'luster'].includes(surface.archive?.kind)) {
+      if (['strand', 'hair_highlight', 'luster'].includes(surface.highlights?.kind)) {
         const { prepareStrandFrame } = await import('./js/mesh/strand-frame.js');
         prepareStrandFrame(geometry, T);
       }
       if (surface.masked_band) key.position.set(-1, 0, 0.08);
-      const material = M.createGameMaterial(profile, 0xffffff, {surface});
+      const {materialConstruction} = await import('./js/mesh/material-construction.js');
+      const options = materialConstruction(profile, {surface}, {hasUv:true});
+      if (!options.surface)
+        throw Error('surface profile selection');
+      const material = M.createGameMaterial(profile, 0xffffff, options);
       const mesh = new T.Mesh(geometry, material);
       mesh.rotation.y = 0.6;
       scene.add(mesh);
@@ -225,13 +237,13 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
       idMap.needsUpdate = coverageMap.needsUpdate = true;
       const sample = async (count, mask = idMap, coverage = coverageMap) => {
         const maps = slots.map((k,i)=>[k,i<count?(k==='region'?region:k==='glitter_map'?pattern:effect):null]);
-        const packed = surface.unity ? {light_map: mask, material_map: coverage} : {};
+        const packed = surface.packed ? {light_map: mask, material_map: coverage} : {};
         M.updateGameMaterialTextures(mesh, {diffuse, ...packed, ...Object.fromEntries(maps)});
         await new Promise(requestAnimationFrame);
         renderer.render(scene, camera);
         return Array.from(await renderer.readRenderTargetPixelsAsync(target, 0, 0, 32, 32));
       };
-      if (surface.unity) {
+      if (surface.packed) {
         // Compile before any lazy texture arrives, as in an Asset preview.
         renderer.render(scene, camera);
         await new Promise(requestAnimationFrame);
@@ -239,7 +251,7 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
       const plain = await sample(0), partial = await sample(slots.length-1);
       const active = await sample(slots.length), restored = await sample(0);
       let channelSums;
-      if (surface.archive?.kind === 'hair_highlight') {
+      if (surface.highlights?.kind === 'hair_highlight') {
         const change = [0, 0, 0];
         active.forEach((v, i) => { if (i % 4 < 3) change[i % 4] += v - plain[i]; });
         if (!(change[0] > Math.abs(change[2]))) throw Error('Hair highlight lost its authored tint');
@@ -270,19 +282,19 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
         const sum = pixels => pixels.reduce((a,b)=>a+b,0);
         channelSums = [active, noHighlight, dark].map(sum);
       }
-      if (surface.unity) {
+      if (surface.packed) {
         const off = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
         off.needsUpdate = true;
         // Only metals and region layers use the red channel as an activation mask.
         const inactive = [[null, coverageMap]];
-        if (surface.unity.kind === 'metal' || surface.unity.layers) inactive.push([off, coverageMap]);
-        if (surface.unity.layers) inactive.push([idMap, off]);
+        if (surface.packed.kind === 'metal' || surface.packed.layers) inactive.push([off, coverageMap]);
+        if (surface.packed.layers) inactive.push([idMap, off]);
         for (const [mask, coverage] of inactive) {
           const before = await sample(0, mask, coverage);
           const after = await sample(slots.length, mask, coverage);
           if (!before.every((v,i)=>v===after[i])) throw Error('Inactive Unity preview changed pixels');
         }
-        if (surface.unity.layers) {
+        if (surface.packed.layers) {
           for (const code of [180, 130]) {
             const band = new T.DataTexture(new Uint8Array([code, 0, 0, 255]), 1, 1);
             band.needsUpdate = true;
@@ -308,8 +320,7 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
       for (const resource of [material, geometry, diffuse, effect, target, renderer]) resource.dispose();
       const same = a => a.every((v,i)=>v===plain[i]);
       return [same(partial), same(active), same(restored), ...(channelSums || [])];
-    }""", dict(profile=material_profile_for(game, api, material_kind="body").to_metadata(),
-              surface={"archive" if kind in archive else "unity" if kind in ("metal", "caps", "shadow", "stockings") else kind: config}, slots=config["slots"]))
+    }""", dict(profile=profile.to_metadata(), surface=surface, slots=config["slots"]))
     assert not errors
     if result is None:
         pytest.skip("A core WebGPU adapter is unavailable")

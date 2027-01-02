@@ -184,6 +184,7 @@
     {
       "texture_apis": "*",
       "fields": {
+        "surface_models": ["portrait", "matcap", "masked_band", "hair", "relief"],
         "normal_xy": [
           "r",
           "g"

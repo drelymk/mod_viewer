@@ -24,7 +24,7 @@ def _metal(facts):
     dark = _color(facts, "_MTMapDarkColor", [0.65] * 3)
     light = _color(facts, "_MTMapLightColor", [1.5] * 3)
     if dark and light and 0 <= brightness <= 10 and 0 < scale <= 2:
-        return dict(kind="metal", brightness=brightness, scale=scale, dark=dark, light=light, slots=["unity_metal"])
+        return dict(kind="metal", brightness=brightness, scale=scale, dark=dark, light=light, slots=["packed_metal"])
 
 
 def _layers(facts):
@@ -48,9 +48,9 @@ def _layers(facts):
             continue
         tint = _color(facts, tint_name, [1] * 3)
         if mode in (0, 1, 2) and 0 <= color <= 4 and 0 <= alpha <= 4 and tint:
-            layers.append(dict(region=i, mode=mode, color=color, alpha=alpha, tint=tint, slot=f"unity_cap{i}"))
+            layers.append(dict(region=i, mode=mode, color=color, alpha=alpha, tint=tint, slot=f"packed_cap{i}"))
     if layers:
-        return dict(kind="regions", layers=layers, slots=[layer["slot"] for layer in layers])
+        return dict(kind="region_caps", layers=layers, slots=[layer["slot"] for layer in layers])
 
 
 def _shadow(facts):
@@ -65,7 +65,7 @@ def _shadow(facts):
     # The ramp is authored in sRGB and is sampled on the key light only.  The
     # controls are retained in the proof so later code cannot silently turn an
     # unsupported material into a generic ramp.
-    return dict(kind="shadow", slots=["unity_shadow"], area=area, width=width)
+    return dict(kind="shadow", slots=["packed_shadow"], area=area, width=width)
 
 
 def _stockings(facts):
@@ -77,22 +77,18 @@ def _stockings(facts):
     strength = f.get("_StockingsDetailScale", 1)
     if not (0.05 <= tiling <= 32 and 0 <= strength <= 4):
         return
-    return dict(kind="stockings", slots=["unity_stockings"], scale=tiling,
+    return dict(kind="stockings", slots=["packed_stockings"], scale=tiling,
                 strength=strength)
 
 
-def _configs(facts, *, atlas):
-    if atlas:
-        config = _layers(facts)
-        return [config] if config else []
-    return [config for config in (_metal(facts), _shadow(facts), _stockings(facts)) if config]
+_READERS = {"metal": _metal, "shadow": _shadow, "stockings": _stockings, "region_caps": _layers}
 
 
 _NATIVE_SLOTS = {
-    "unity_metal": "_MTMap",
-    "unity_shadow": "_PackedShadowRampTex",
-    "unity_stockings": "_StockingsDetailTex",
-    **{f"unity_cap{i}": name for i, name in enumerate(CAPS)},
+    "packed_metal": "_MTMap",
+    "packed_shadow": "_PackedShadowRampTex",
+    "packed_stockings": "_StockingsDetailTex",
+    **{f"packed_cap{i}": name for i, name in enumerate(CAPS)},
 }
 
 
@@ -120,17 +116,18 @@ def _image(root, asset, row, name, expected, files, lookup):
         return matches.pop()
 
 
-def register(entry, row, facts, root, asset, files, textures, source, lookup, *, atlas):
+def register(entry, row, facts, root, asset, files, textures, source, lookup, *, models, primary_names):
     """Only full Asset draws can promote auxiliary content to live texture keys."""
     native = facts["textures"]
-    configs = _configs(facts, atlas=atlas)
+    configs = [config for model in models if model in _READERS and (config := _READERS[model](facts))]
     if not configs:
         return
-    required = {"tex_key": "_MainTex", "light_map_key": "_LightMapTex"}
-    if atlas:
-        required.update(light_map_key="_OtherDataTex", material_map_key="_OtherDataTex2")
-    elif entry.get("normal_map_key"):
-        required["normal_map_key"] = "_BumpMap"
+    if not {"tex_key", "light_map_key"} <= primary_names.keys() or (
+        entry.get("normal_map_key") and "normal_map_key" not in primary_names and "material_map_key" not in primary_names
+    ):
+        return
+    required = {field: name for field, name in primary_names.items()
+                if field in ("tex_key", "light_map_key") or entry.get(field)}
     for field, prop in required.items():
         path = files.get(entry.get(field))
         if (not path or not native.get(prop)
@@ -145,7 +142,7 @@ def register(entry, row, facts, root, asset, files, textures, source, lookup, *,
         image = _image(root, asset, row, name, fingerprint(native[name]), files, lookup)
         if not image:
             return
-        role = "light_map" if slot == "unity_metal" else "diffuse"
+        role = "light_map" if slot == "packed_metal" else "diffuse"
         key = asset_texture_key(root, image, role)
         uri = textures.get(key) or (source(image, role) if source else key)
         if not uri:
@@ -156,12 +153,12 @@ def register(entry, row, facts, root, asset, files, textures, source, lookup, *,
     textures.update(auxiliary)
     proof = entry.setdefault("material_features", dict(id=row["material"], origin="asset", features=[],
                                                        bindings={}, textures={}, unavailable=[]))
-    proof["features"].append("unity_reflection")
+    proof["features"].append("packed_reflection")
     config = configs[0] if len(configs) == 1 else dict(kind="composite", effects=configs,
                                                       slots=config_slots)
-    proof["surface"] = dict(unity=config)
+    proof["surface"] = dict(packed=config)
     proof["bindings"].update({field: entry[field] for field in required})
-    if atlas and entry.get("normal_map_key"):
+    if entry.get("normal_map_key"):
         proof["bindings"]["normal_map_key"] = entry["normal_map_key"]
     proof["textures"].update({prop: entry[field] for field, prop in required.items()})
     proof["textures"].update(keys)

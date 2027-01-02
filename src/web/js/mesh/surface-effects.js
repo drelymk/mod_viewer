@@ -4,7 +4,7 @@ import { TSL } from 'three/webgpu';
 // Matcaps are sampled in view space.
 export function bindSurface(state, settings, bind) {
   state.surface = settings;
-  for (const config of [settings.hair, settings.masked_band, settings.relief, settings.archive]) {
+  for (const config of [settings.hair, settings.masked_band, settings.relief, settings.highlights]) {
     if (!config) continue;
     for (const slot of config.slots) state.bindings[slot] = bind(slot, TSL.uv(config.uv));
   }
@@ -21,8 +21,8 @@ export function bindSurface(state, settings, bind) {
       state.bindings[role].textureNode.uvNode = displaced;
     }
   }
-  if (settings.unity) {
-    const effects = settings.unity.effects || [settings.unity];
+  if (settings.packed) {
+    const effects = settings.packed.effects || [settings.packed];
     for (const effect of effects) {
       const scale = effect.scale ?? 1;
       const coord =
@@ -142,9 +142,9 @@ function reliefUv(b, config) {
 
 // Bounded key-light previews. The compiled permutation establishes the inputs,
 // while view-space reflections and the strand lobe approximate the response.
-export function archiveResponse(state, direction, light) {
+export function highlightResponse(state, direction, light) {
   const b = state.bindings;
-  const config = state.surface.archive;
+  const config = state.surface.highlights;
   const c = config.controls;
   const n = TSL.normalView;
   const facing = n.dot(direction).mul(0.5).add(0.5).clamp(0, 1);
@@ -217,7 +217,7 @@ function regionMask(b, code) {
 
 export function regionDiffuse(state, diffuse, direction) {
   const b = state.bindings;
-  const config = state.surface.archive;
+  const config = state.surface.highlights;
   const u = TSL.normalView
     .dot(direction)
     .mul(0.5)
@@ -234,7 +234,7 @@ export function regionDiffuse(state, diffuse, direction) {
 
 // Atlas rows are verified during extraction. The encoded atlas stores linear RGB / 4.
 export function strandDiffuse(state, diffuse, direction) {
-  const config = state.surface.archive;
+  const config = state.surface.highlights;
   if (config.row == null) return diffuse;
   const b = state.bindings;
   const u = TSL.normalView

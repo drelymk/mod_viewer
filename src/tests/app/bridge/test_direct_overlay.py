@@ -19,13 +19,13 @@ from .test_package_mod_preview import _Access
 
 
 def test_standalone_preview_reconstructs_bc5_normal_z():
-    from app.assets.game_extract.package_preview import _preview_profile
+    from core.materials.profiles import material_profile_for, standalone_bc5_profile
 
-    standalone = _preview_profile("unknown", "unreal", standalone=True).to_metadata()
+    standalone = standalone_bc5_profile().to_metadata()
     assert standalone["id"] == "unreal:bc5-normal"
     assert standalone["normal_source"] == "normal_map"
     assert standalone["normal_xy"] == ["r", "g"]
-    assert _preview_profile("nte", "nte", standalone=False).to_metadata()["id"] != standalone["id"]
+    assert material_profile_for("nte", "nte").id != standalone["id"]
 
 
 @pytest.mark.parametrize("color, normal", [("Basecolor", "Baked NormalMap"), ("BASECOLOR", "BaseNormal"),

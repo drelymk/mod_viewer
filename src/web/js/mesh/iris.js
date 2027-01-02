@@ -1,32 +1,23 @@
 import { Vector3 } from 'three/webgpu';
 import { diffuseColor, float, mix, smoothstep, uniform, uv, vec3, vec4 } from 'three/tsl';
 import { headLightDirection } from './face-frame.js';
+import { irisSlots, techniqueBindings } from './material-eligibility.js';
+export { irisSlots };
 
-const MASK = '_EyeMaskWithMatcap';
-const BASE = '_BaseMatcapTex';
-
-export function irisSlots(iris) {
-  return [MASK, ...(iris.embedded ? [] : [BASE]), ...iris.layers.map((layer) => layer.slot)];
-}
+const MASK = 'eye_mask';
+const BASE = 'eye_matcap';
 
 export function irisKeys(mesh) {
-  const { materialFeatures: proof, materialProfile, materialKind, materialKindOverride } = mesh.userData;
-  if (
-    materialProfile?.texture_api !== 'gimi' ||
-    materialKind !== 'eye' ||
-    (materialKindOverride && materialKindOverride !== 'eye') ||
-    !proof?.features?.includes('layered_iris') ||
-    !proof.iris?.layers?.length
-  )
-    return null;
-  if (proof.iris.embedded && !proof.textures?._MainTex?.startsWith('diffuse::')) return null;
-  const keys = {};
-  for (const slot of irisSlots(proof.iris)) {
-    const key = proof.textures?.[slot];
-    if (!key?.startsWith(slot === MASK ? 'light_map::' : 'diffuse::')) return null;
-    keys[slot] = key;
-  }
-  return keys;
+  return techniqueBindings(mesh).irisKeys;
+}
+
+export function irisEnabled(state) {
+  if (!state.iris) return null;
+  const { bindings, iris } = state;
+  return irisSlots(iris).reduce(
+    (enabled, slot) => enabled.and(bindings[slot].enabledNode),
+    bindings.diffuse.enabledNode,
+  );
 }
 
 export function bindIris(state, iris, createBinding) {
@@ -55,12 +46,10 @@ export function irisLighting(state, lit) {
   if (!state.iris) return lit;
   const { bindings, iris } = state;
   const mask = bindings[MASK].textureNode;
-  let enabled = bindings.diffuse.enabledNode.and(bindings[MASK].enabledNode);
-  if (!iris.embedded) enabled = enabled.and(bindings[BASE].enabledNode);
+  const enabled = irisEnabled(state);
   let paint = diffuseColor.rgb;
   for (const layer of iris.layers) {
     const binding = bindings[layer.slot];
-    enabled = enabled.and(binding.enabledNode);
     const sample = binding.textureNode;
     const amount = sample.a.mul(layer.intensity).clamp(0, 1);
     paint = layer.additive ? paint.add(sample.rgb.mul(amount)) : mix(paint, sample.rgb, amount);

@@ -152,16 +152,33 @@ export function refreshControlSemantics(handlers = {}) {
 
 export function refreshMeshSemantics(handlers = {}) {
   return refreshSemantics(
-    (currentPath) => window.pywebview.api.get_mesh_semantics(currentPath),
+    (currentPath) => window.pywebview.api.get_mesh_semantics(currentPath, viewerState.transientMaterialKinds),
     'errors.refreshSemantics',
     handlers,
     (result) => applyMeshSemanticResult(result),
   );
 }
 
+export function previewComponentMaterialKind(choice, handlers = {}) {
+  const next = viewerState.transientMaterialKinds.filter(
+    (item) => item.source !== choice.source || item.component !== choice.component,
+  );
+  next.push({ source: choice.source, component: choice.component, kind: choice.kind });
+  return refreshSemantics(
+    (path) => window.pywebview.api.get_mesh_semantics(path, next),
+    'errors.refreshSemantics',
+    handlers,
+    async (result) => {
+      if (!(await applyMeshSemanticResult(result))) return false;
+      viewerState.transientMaterialKinds = next;
+      return true;
+    },
+  );
+}
+
 export function refreshSemanticState(handlers = {}, change = {}) {
   return refreshSemantics(
-    (currentPath) => window.pywebview.api.get_semantic_state(currentPath),
+    (currentPath) => window.pywebview.api.get_semantic_state(currentPath, viewerState.transientMaterialKinds),
     'errors.refreshSemantics',
     handlers,
     (result, path, callbacks) =>

@@ -3,12 +3,7 @@
 import { viewerState, samePath } from './state.js';
 import { syncModelExportAvailability } from './model-export.js';
 import { expandConditionTable } from './condition-table.js';
-import {
-  assetTextureExportState,
-  exportAssetTextures,
-  initializeAssetTextureExport,
-  stageAssetSectionRemoval,
-} from './asset-texture-export.js';
+import { assetTextureExportState, exportAssetTextures, initializeAssetTextureExport } from './asset-texture-export.js';
 import {
   loadMissingAssetParts,
   resetAssetFillState,
@@ -23,16 +18,17 @@ import {
   setBloomSuppressedByDebug,
   warmModelShaders,
 } from '../scene/scene.js';
-import { requestRender } from '../scene/render-scheduler.js';
 import { setRightDockEnabled } from '../panels/right-dock.js';
 import { clearSelection, resetMeshEditState } from '../scene/selection.js';
 import { clearInspector } from '../panels/inspector-panel.js';
-import { activeMeshes, refreshAll, removeMeshes, reset, setStateRules } from '../mesh/visibility.js';
+import { activeMeshes, refreshAll, reset, setStateRules } from '../mesh/visibility.js';
 import { activateMeshTextures, setTextures, waitForModelTextures } from '../mesh/mesh-factory.js';
+import { refreshFaceSeams } from '../mesh/mesh-state.js';
 import { buildPayloadMeshes } from '../mesh/mesh-model-builder.js';
+import { configureModelSource, modelPanelOptions } from './model-source.js';
 import { clearModelSkinningPrefetch, prefetchModelSkinning } from './model-skinning-prefetch.js';
 import { resetAnimationRuntime } from '../mesh/animation-runtime.js';
-import { buildMeshPanel, hasUnappliedMeshChanges, removeMeshPanelMeshes } from '../panels/mesh-panel.js';
+import { buildMeshPanel, hasUnappliedMeshChanges } from '../panels/mesh-panel.js';
 import { setMeshesAvailable } from '../panels/left-dock.js';
 import { buildTogglePanel } from '../panels/toggle-panel.js';
 import { buildMenuPanel } from '../panels/menu-panel.js';
@@ -56,7 +52,6 @@ import { announceLoadMessage, hidePackageCharacters, isPackagePayload, showPacka
 import {
   cancelPackagePreview,
   clearPackagePreview,
-  preparePackagePreview,
   displayPackageUpdates,
   recordPackageFrame,
 } from './package-preview.js';
@@ -133,9 +128,13 @@ export async function refreshPendingState(path = viewerState.currentModPath, gua
     : unapplied
       ? t('errors.exportBlocked', { detail: t('mesh.unappliedChangesDetail') })
       : readOnlySource
-        ? t('errors.exportBlocked', { detail: t('model.exportCompressedDetail') })
+        ? t('errors.exportBlocked', {
+            detail: t('model.exportCompressedDetail'),
+          })
         : blocked
-          ? t('errors.exportBlocked', { detail: t('model.unwiredToggleDetail') })
+          ? t('errors.exportBlocked', {
+              detail: t('model.unwiredToggleDetail'),
+            })
           : t('toolbar.export');
   window.dispatchEvent(new CustomEvent('mod-viewer-pending-state-changed'));
 }
@@ -151,6 +150,7 @@ export function clearScene({ preserveModelOrientation = false } = {}) {
   clearInspector();
   viewerState.rightDockEnabled = false;
   reset({ preserveModelOrientation });
+  viewerState.transientMaterialKinds = [];
   // Debug mode is material-local and does not survive a reload; keep outline
   // suppression in the same lifecycle rather than carrying stale state onto
   // the next mod's normal materials.
@@ -276,37 +276,8 @@ export async function displayMeshPayload(
   const controls = payload.controls || {};
   const state = payload.state || {};
   const meshes = payload.meshes || {};
-  // Both package builders produce a read-only source with no writable folder state.
-  const packageMode = isPackagePayload(payload);
-  const direct = packageMode && payload.metadata.package_mod?.direct;
-  if (direct) preparePackagePreview(payload);
-  const assetMode = viewerState.currentSource?.kind === 'asset' || payload.metadata?.source_kind === 'asset';
-  const sourceReadOnly = !assetMode && payload.metadata?.source_read_only === true;
-  if (!assetMode && viewerState.currentSource?.kind === 'mod') {
-    viewerState.currentSource = {
-      ...viewerState.currentSource,
-      readOnly: sourceReadOnly,
-      sourceKind: payload.metadata?.source_kind || 'directory',
-      imported: payload.metadata?.import?.export_supported === false,
-    };
-  }
-  viewerState.assetFill.available = !assetMode && Number(payload.asset_resolution?.configured_roots || 0) > 0;
-  if (assetMode && viewerState.currentSource?.kind !== 'asset') {
-    viewerState.currentSource = {
-      kind: 'asset',
-      path: payload.metadata?.asset?.path || '',
-      assetType: payload.metadata?.asset?.type || null,
-    };
-    setSourceUi('asset');
-  }
-  const modelPath = assetMode || packageMode ? null : viewerState.currentModPath;
-  setWeightRigAssetContext(
-    (assetMode || packageMode) && payload.metadata?.asset?.rig_session
-      ? { token: payload.metadata.asset.rig_session }
-      : null,
-  );
-  setPendingRigMetadata(assetMode || packageMode ? null : payload.metadata?.rig);
-  setPendingHumanoidRigMetadata(assetMode || packageMode ? null : payload.metadata?.rig);
+  const source = configureModelSource(payload, setSourceUi);
+  const { assetMode, packageMode, direct, modelPath } = source;
   viewerState.lastToggles = controls.toggles || {};
   setStateRules(state.rules || [], state.defaults || {}, {
     toggles: controls.toggles || {},
@@ -327,38 +298,17 @@ export async function displayMeshPayload(
         deferTextureRequests: true,
       },
     );
-    buildMeshPanel(meshes, liveMeshes, modelPath, {
-      onToggleChange: assetMode ? null : onToggleChange,
-      onMaterialKindChanged: assetMode ? null : onMaterialKindChanged,
-      texturePools: payload.texture_pools || {},
-      assetResolution: payload.asset_resolution || null,
-      // Asset Preview has no INI/mesh edit session. An archive mod is read-only
-      // only at the persistence boundary; viewer controls can still stage
-      // session-local state while Export remains disabled.
-      readOnlySource: assetMode,
-      meshEditReadOnly: assetMode || sourceReadOnly,
-      canPersistMetadata: !assetMode && !sourceReadOnly,
-      iniSections: !assetMode,
-      texturePicker: assetMode
-        ? (role) => window.pywebview.api.pick_asset_texture_file(viewerState.currentSource.path, role)
-        : null,
-      assetSections: assetMode ? payload.metadata?.asset?.sections : null,
-      onRemoveAssetSection: assetMode
-        ? (source) => {
-            const parts = stageAssetSectionRemoval(source);
-            if (!parts) return;
-            const removed = activeMeshes.filter((mesh) => parts.has(mesh.userData.semanticKey));
-            removeMeshPanelMeshes(removed);
-            removeMeshes(removed);
-            requestRender();
-          }
-        : null,
-      onRemoveIni:
-        !assetMode && !sourceReadOnly
-          ? (source) => removeModIni(source, { onToggleChange, onPresentChange, onMaterialKindChanged, onReload })
-          : null,
-      onAllMeshChangesApplied: assetMode ? null : onReload,
-    });
+    buildMeshPanel(
+      meshes,
+      liveMeshes,
+      modelPath,
+      modelPanelOptions(
+        source,
+        payload,
+        { onToggleChange, onPresentChange, onMaterialKindChanged, onReload },
+        removeModIni,
+      ),
+    );
   });
   measureLoadStage('control_panels', () => {
     buildTogglePanel(controls.toggles, {
@@ -382,6 +332,7 @@ export async function displayMeshPayload(
   );
   measureLoadStage('activate_textures', () => {
     liveMeshes.forEach((mesh) => activateMeshTextures(mesh, { render: false }));
+    refreshFaceSeams();
   });
   setMeshesAvailable(true);
   viewerState.rightDockEnabled = true;
@@ -432,7 +383,10 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false, ch
           : window.pywebview.api.load_mod(path, disabledIni === true, true),
     );
   } catch (error) {
-    finishLoadBenchmark({ success: false, error: error?.message || String(error) });
+    finishLoadBenchmark({
+      success: false,
+      error: error?.message || String(error),
+    });
     throw error;
   }
   setHealthReport(data?.health, data?.asset_resolution);
@@ -464,7 +418,10 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false, ch
     clearPendingState();
     showLoading(false);
     await measureAsyncLoadStage('refresh_pending_state', () => refreshPendingState());
-    finishLoadBenchmark({ success: false, error: error?.message || String(error) });
+    finishLoadBenchmark({
+      success: false,
+      error: error?.message || String(error),
+    });
     await alertDialog(t('errors.loadGeometry', { detail: error.message }));
     return false;
   }
@@ -512,7 +469,10 @@ async function loadModAt(path, disabledIni, handlers = {}, importing = false, ch
         samePath(viewerState.currentModPath, path) &&
         viewerState.assetFill.available
       ) {
-        await loadMissingAssetParts({ automatic: true, deferReveal: revealOwner });
+        await loadMissingAssetParts({
+          automatic: true,
+          deferReveal: revealOwner,
+        });
       }
       // Reveal as soon as the first pose is ready, while other rig branches finish.
       let pending;
@@ -558,7 +518,9 @@ async function loadAssetAt(path, entry = {}, handlers = {}) {
     return false;
   }
   const folderName = path.replace(/\\/g, '/').split('/').filter(Boolean).at(-1);
-  $('mod-path').textContent = t('model.assetPreviewSeparator', { name: folderName });
+  $('mod-path').textContent = t('model.assetPreviewSeparator', {
+    name: folderName,
+  });
   $('mod-path').dataset.tip = path;
   viewerState.displayedModPath = null;
   viewerState.displayedSource = { ...viewerState.currentSource };

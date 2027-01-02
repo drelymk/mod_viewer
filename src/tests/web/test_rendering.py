@@ -11,6 +11,7 @@ from app.assets.loader.models import AssetTexture
 from app.runtime import server
 from core.geometry.transport import GeometryBlob
 from core.materials.profiles import material_profile_for
+from core.materials.resolution import render_features
 from tests.support.dds_data import dx10_dds, mode6_block, uncompressed_dds
 
 from .payloads import append_stream, model_payload, solid_texture, split_color_dds, textured_payload, weighted_payload
@@ -701,26 +702,26 @@ def test_native_binding_follows_live_semantics_visibility_and_replacement_rollba
     if kind == "eye":
         proof["features"] = ["layered_iris"]
         proof["iris"] = dict(size=1, intensity=0.5, layers=[
-            dict(slot="_ParallaxLayer1Tex", scale=0, intensity=1, additive=False)])
+            dict(slot="iris_layer_1", scale=0, intensity=1, additive=False)])
         proof["textures"].update(_BaseMatcapTex="diffuse::04.png", _ParallaxLayer1Tex="diffuse::05.png")
         payload["textures"].update({"diffuse::04.png": solid_texture((60, 100, 120)),
                                     "diffuse::05.png": solid_texture((180, 160, 100))})
-    payload["meshes"]["mesh-00"]["material_features"] = proof
+    payload["meshes"]["mesh-00"]["material_features"] = render_features(proof, material_profile_for("genshin", "gimi"))
     page = _open_fixture(viewer, payload)
-    role = {"face": "face_sdf", "hair": "light_map"}.get(kind, slot)
+    role = {"face": "face_sdf", "eye": "eye_mask", "hair": "light_map"}[kind]
     if kind == "hair":
         wait_texture(page, role="normal_map")
     wait_texture(page, role=role)
     if kind == "eye":
-        wait_texture(page, role="_ParallaxLayer1Tex")
-        wait_texture(page, role="_BaseMatcapTex")
+        wait_texture(page, role="iris_layer_1")
+        wait_texture(page, role="eye_matcap")
     page.evaluate("""async ({entries, profiles, role}) => {
       const [a,b] = modViewer.activeMeshes;
       const {setMeshTextureState,refreshMeshTexture} = await import('./js/mesh/mesh-factory.js');
       const {updateMeshSemantics} = await import('./js/mesh/mesh-state.js');
       const field = () => window.__getTexture(a.material,role);
-      if (role === '_EyeMaskWithMatcap') {
-        for (const slot of ['_BaseMatcapTex','_ParallaxLayer1Tex']) {
+      if (role === 'eye_mask') {
+        for (const slot of ['eye_matcap','iris_layer_1']) {
           if (window.__getTexture(a.material,slot).colorSpace !== 'srgb') throw Error('iris color space');
         }
       }
@@ -738,6 +739,26 @@ def test_native_binding_follows_live_semantics_visibility_and_replacement_rollba
         throw Error('lost binding after rollback');
       if (!update({...entries,'mesh-00':off}) || field()) throw Error('stale binding');
       if (!update(entries) || field()!==initial) throw Error('failed to restore binding');
+      if (role === 'face_sdf' || role === 'eye_mask') {
+        const original = entries['mesh-00'];
+        const missing = structuredClone(original.material_features);
+        delete missing.renderTextures[role];
+        const geometry = a.geometry;
+        const graph = () => a.material.userData.gameMaterialSource;
+        const enabled = () => role === 'face_sdf' ? graph().faceSdf : !!graph().iris;
+        if (!enabled() || !update({...entries,'mesh-00':{...original,material_features:missing}}) || enabled())
+          throw Error('missing descriptor did not disable graph');
+        const plain = a.material;
+        if (!update(entries) || !enabled() || a.material === plain || a.geometry !== geometry)
+          throw Error('descriptor did not rebuild graph');
+        const specialized = a.material;
+        const alternate = structuredClone(original.material_features);
+        alternate.renderTextures[role] += '-alternate';
+        if (!update({...entries,'mesh-00':{...original,material_features:alternate}}) || a.material !== specialized)
+          throw Error('compatible key rebuilt graph');
+        if (!update(entries) || a.material !== specialized || a.geometry !== geometry)
+          throw Error('restored descriptor changed graph');
+      }
       a.visible=false;
       setMeshTextureState(a,{diffuse:'diffuse::03.png'},{render:false});
       if (field() || a.userData.materialFeatures) throw Error('changed diffuse');
@@ -764,8 +785,8 @@ def test_layered_iris_preserves_unmasked_pixels_and_requires_every_layer(module_
       const scene = new T.Scene(), camera = new T.OrthographicCamera(-1,1,1,-1,0.1,10);
       camera.position.z = 2;
       const iris = {size:1,intensity:0.5,layers:[
-        {slot:'_ParallaxLayer1Tex',scale:0,intensity:1,additive:false},
-        {slot:'_ParallaxLayer2Tex',scale:-0.08,intensity:1,additive:true}]};
+        {slot:'iris_layer_1',scale:0,intensity:1,additive:false},
+        {slot:'iris_layer_2',scale:-0.08,intensity:1,additive:true}]};
       if (embedded) {
         Object.assign(iris,{embedded:true,radius:0.45,feather:0.01});
         Object.assign(iris.layers[1],{scale:0.028,depth:0.4});
@@ -781,15 +802,15 @@ def test_layered_iris_preserves_unmasked_pixels_and_requires_every_layer(module_
       }
       const layer = strip(i=>[0,90,0,i===40?255:0]);
       const maps = {diffuse:strip(()=>[50,60,70,255]),
-        _EyeMaskWithMatcap:strip(i=>embedded?[0,0,125,255]:[0,0,0,i>=16&&i<48?255:0]),
-        _BaseMatcapTex:strip(()=>[0,0,125,255]),
-        _ParallaxLayer1Tex:strip(i=>[i===32?100:30,0,0,255])};
-      if (embedded) delete maps._BaseMatcapTex;
+        eye_mask:strip(i=>embedded?[0,0,125,255]:[0,0,0,i>=16&&i<48?255:0]),
+        eye_matcap:strip(()=>[0,0,125,255]),
+        iris_layer_1:strip(i=>[i===32?100:30,0,0,255])};
+      if (embedded) delete maps.eye_matcap;
       const state = {baselinePositions:mesh.geometry.attributes.position.array,
         indices:new Uint32Array(4), weights:new Float32Array(4).fill(1), influenceCount:1};
       async function sample(angle,last) {
         updateFaceFrame(mesh,state,new Map([[0,new T.Matrix4().makeRotationY(angle)]]));
-        M.updateGameMaterialTextures(mesh,{...maps,_ParallaxLayer2Tex:last});
+        M.updateGameMaterialTextures(mesh,{...maps,iris_layer_2:last});
         renderer.render(scene,camera);
         const data = await renderer.readRenderTargetPixelsAsync(target,0,0,64,4);
         return Array.from({length:64},(_,i)=>Array.from(data.slice(4*i,4*i+3)));
@@ -811,7 +832,7 @@ def test_layered_iris_preserves_unmasked_pixels_and_requires_every_layer(module_
 
 
 def test_native_ramp_tints_only_the_key_and_normal_strength_tracks_the_verified_map(module_page):
-    result = module_page.evaluate("""async profile => {
+    result = module_page.evaluate("""async ([profile, normalProfile]) => {
       const T = await import('three/webgpu');
       const M = await import('./js/mesh/material-profile.js');
       const S = await import('./js/mesh/material-sharing.js');
@@ -839,7 +860,10 @@ def test_native_ramp_tints_only_the_key_and_normal_strength_tracks_the_verified_
         return Array.from(pixels.slice(0,3));
       };
       const baseline = await sample(false), tinted = await sample(true), restored = await sample(false);
-      mesh.userData.materialFeatures = {textures:{_BumpMap:'normal_map::one'},features:['normal_strength'],normal_strength:0.5};
+      mesh.userData.materialProfile = normalProfile;
+      mesh.userData.materialFeatures = {
+        renderTextures:{normal_map:'normal_map::one'},
+        features:['normal_strength'],normal_strength:0.5};
       const strength = (key) => {
         mesh.userData.normalMapKey = key;
         M.updateGameMaterialTextures(mesh,{normal_map_y_sign:-1,normal_map_strength:S.normalStrength(mesh)});
@@ -849,10 +873,111 @@ def test_native_ramp_tints_only_the_key_and_normal_strength_tracks_the_verified_
       M.disposeGameMaterial(material); material.dispose(); diffuse.dispose();
       renderer.setRenderTarget(null); target.dispose(); geometry.dispose(); renderer.dispose();
       return {baseline,tinted,restored,scales};
-    }""", material_profile_for('wuwa', 'wwmi').to_metadata())
+    }""", [material_profile_for('wuwa', 'wwmi').to_metadata(),
+            material_profile_for('genshin', 'gimi').to_metadata()])
     assert result["baseline"] == result["restored"]
     assert result["tinted"][0] > result["tinted"][1] + 20
     assert result["scales"] == [[0.5, -0.5], [1, -1]]
+
+
+@pytest.mark.parametrize("api", ["gimi", "rabbitfx"])
+def test_verified_normal_strength_renders_and_restores_for_each_profile(module_page, api):
+    profile = material_profile_for("genshin", api).to_metadata()
+    samples = module_page.evaluate("""async profile => {
+      const T = await import('three/webgpu');
+      const M = await import('./js/mesh/material-profile.js');
+      const {syncMaterialFeatures} = await import('./js/mesh/mesh-factory.js');
+      const {normalStrength} = await import('./js/mesh/material-eligibility.js');
+      const renderer = new T.WebGPURenderer();
+      await renderer.init();
+      const target = new T.RenderTarget(4,4,{depthBuffer:false});
+      renderer.setRenderTarget(target);
+      const scene = new T.Scene(), camera = new T.OrthographicCamera(-1,1,1,-1,0.1,10);
+      camera.position.z=2;
+      const key = new T.DirectionalLight(0xffffff,2);
+      key.position.set(1.4,0.3,2); scene.add(key);
+      const geometry = new T.PlaneGeometry(2,2);
+      const material = M.createGameMaterial(profile,0xffffff,{hasUv:true});
+      const mesh = new T.Mesh(geometry,material); scene.add(mesh);
+      const texture = bytes => {
+        const t = new T.DataTexture(new Uint8Array(bytes),1,1);
+        t.needsUpdate=true; return t;
+      };
+      const paint = texture([180,160,140,255]), normal = texture([220,140,255,255]);
+      const data = mesh.userData;
+      Object.assign(data,{materialProfile:profile,texKey:'diffuse::paint',normalMapKey:'normal_map::one'});
+      const proof = scale => ({features:['normal_strength'],normal_strength:scale,
+        bindings:{tex_key:'diffuse::paint',normal_map_key:'normal_map::one'},
+        renderTextures:{normal_map:'normal_map::one'}});
+      const sample = async (scale,key) => {
+        data.materialEvidence=proof(scale); data.normalMapKey=key;
+        syncMaterialFeatures(mesh);
+        const strength=normalStrength(mesh);
+        M.updateGameMaterialTextures(mesh,{diffuse:paint,normal_map:normal,
+          normal_map_strength:strength,normal_map_y_sign:-1});
+        renderer.render(scene,camera);
+        const pixels=await renderer.readRenderTargetPixelsAsync(target,0,0,4,4);
+        return {strength,pixel:Array.from(pixels.slice(0,3))};
+      };
+      const zero=await sample(0,'normal_map::one');
+      const two=await sample(2,'normal_map::one');
+      const changed=await sample(2,'normal_map::other');
+      const restored=await sample(2,'normal_map::one');
+      M.disposeGameMaterial(material); material.dispose();
+      paint.dispose(); normal.dispose(); geometry.dispose(); target.dispose(); renderer.dispose();
+      return {zero,two,changed,restored};
+    }""", profile)
+    assert [samples[key]["strength"] for key in ("zero", "two", "changed", "restored")] == [0, 2, 1, 2]
+    assert samples["zero"]["pixel"] != samples["two"]["pixel"]
+    assert samples["two"]["pixel"] == samples["restored"]["pixel"]
+
+
+@pytest.mark.parametrize("kind", ["face", "standard", "embedded"])
+def test_native_graphs_render_only_for_supported_profiles(module_page, kind):
+    profiles = [material_profile_for("genshin", api).to_metadata() for api in ("gimi", "rabbitfx")]
+    samples = module_page.evaluate("""async ([profiles,kind]) => {
+      const T = await import('three/webgpu');
+      const M = await import('./js/mesh/material-profile.js');
+      const {materialConstruction} = await import('./js/mesh/material-construction.js');
+      const renderer = new T.WebGPURenderer();
+      await renderer.init();
+      const target = new T.RenderTarget(4,4,{depthBuffer:false});
+      renderer.setRenderTarget(target);
+      const scene = new T.Scene(), camera = new T.OrthographicCamera(-1,1,1,-1,0.1,10);
+      camera.position.z=2;
+      const light = new T.DirectionalLight(0xffffff,2);
+      light.position.set(1,0,0.3); scene.add(light); M.setFaceKeyLight(light);
+      const geometry = new T.PlaneGeometry(2,2);
+      const texture = bytes => {
+        const t = new T.DataTexture(new Uint8Array(bytes),1,1); t.needsUpdate=true; return t;
+      };
+      const paint=texture([180,140,120,255]), mask=texture([0,0,0,255]), layer=texture([255,0,0,255]);
+      const result = [];
+      for (const profile of profiles) {
+        const evidence={features:[kind==='face'?'face_sdf':'layered_iris'],
+          renderTextures:{diffuse:'diffuse::paint',face_sdf:'light_map::face',
+            eye_mask:'light_map::mask',iris_layer_1:'diffuse::layer'},
+          iris:{size:1,intensity:1,layers:[{slot:'iris_layer_1',scale:0,intensity:1}]}};
+        if (kind==='standard') evidence.renderTextures.eye_matcap='diffuse::base';
+        if (kind==='embedded') Object.assign(evidence.iris,{embedded:true,radius:0.45,feather:0.02});
+        const material=M.createGameMaterial(profile,0xffffff,materialConstruction(profile,evidence,{hasUv:true}));
+        const mesh=new T.Mesh(geometry,material);
+        Object.assign(mesh.userData,{materialKind:kind==='face'?'face':'eye',materialKindReliable:true});
+        scene.add(mesh);
+        async function sample(bound) {
+          M.updateGameMaterialTextures(mesh,{diffuse:paint,...(bound?
+            {face_sdf:mask,eye_mask:mask,eye_matcap:layer,iris_layer_1:layer}: {})});
+          renderer.render(scene,camera);
+          return Array.from(await renderer.readRenderTargetPixelsAsync(target,0,0,4,4));
+        }
+        result.push([await sample(false),await sample(true)]);
+        scene.remove(mesh); M.disposeGameMaterial(material); material.dispose();
+      }
+      paint.dispose(); mask.dispose(); layer.dispose(); geometry.dispose(); target.dispose(); renderer.dispose();
+      return result;
+    }""", [profiles, kind])
+    assert samples[0][0] != samples[0][1]
+    assert samples[1][0] == samples[1][1]
 
 
 @pytest.mark.parametrize("sdf", [False, True])
@@ -947,6 +1072,48 @@ def test_face_sdf_mirrors_linear_map_and_restores_unbound_lighting(module_page):
     assert baseline == restored
     assert left == right[::-1] and abs(left[0] - left[1]) > 12
     assert front_left == front_right and abs(front_left[0] - front_left[1]) <= 1
+
+
+@pytest.mark.parametrize("kind", ["face", "eye"])
+def test_unbound_native_techniques_restore_studio_lighting(module_page, kind):
+    result = module_page.evaluate("""async ([profile, kind]) => {
+      const T = await import('three/webgpu');
+      const M = await import('./js/mesh/material-profile.js');
+      const renderer = new T.WebGPURenderer();
+      await renderer.init();
+      const target = new T.RenderTarget(4,4,{depthBuffer:false});
+      renderer.setRenderTarget(target);
+      const scene = new T.Scene(), camera = new T.OrthographicCamera(-1,1,1,-1,0.1,10);
+      camera.position.z = 2;
+      const light = new T.DirectionalLight(0xffffff,2);
+      light.position.set(0.3,0.1,2);
+      scene.add(light);
+      M.setFaceKeyLight(light);
+      const iris = {size:1,intensity:0.5,layers:[{slot:'iris_layer_1',scale:0,intensity:1}]};
+      const native = M.createGameMaterial(profile,0xffffff,kind==='face'?{faceSdf:true}:{iris});
+      const plain = M.createGameMaterial(profile,0xffffff);
+      const geometry = new T.PlaneGeometry(2,2), mesh = new T.Mesh(geometry,native);
+      Object.assign(mesh.userData,{materialKind:kind,materialKindReliable:true});
+      scene.add(mesh);
+      const paint = new T.DataTexture(new Uint8Array([180,140,120,255]),1,1);
+      const map = new T.DataTexture(new Uint8Array([0,0,0,255]),1,1);
+      paint.needsUpdate = map.needsUpdate = true;
+      async function sample(material, maps) {
+        mesh.material = material;
+        M.updateGameMaterialTextures(mesh,maps);
+        renderer.render(scene,camera);
+        return Array.from(await renderer.readRenderTargetPixelsAsync(target,0,0,4,4));
+      }
+      const bound = kind==='face' ? {diffuse:paint,face_sdf:map} :
+        {diffuse:paint,eye_mask:map,eye_matcap:map,iris_layer_1:map};
+      await sample(native,bound);
+      const unbound = await sample(native,Object.fromEntries(Object.keys(bound).filter(k=>k!=='diffuse').map(k=>[k,null])));
+      const ordinary = await sample(plain,{diffuse:paint});
+      for (const material of [native,plain]) { M.disposeGameMaterial(material); material.dispose(); }
+      paint.dispose(); map.dispose(); geometry.dispose(); target.dispose(); renderer.dispose();
+      return {unbound,ordinary};
+    }""", [material_profile_for("genshin", "gimi").to_metadata(), kind])
+    assert max(abs(a - b) for a, b in zip(result["unbound"], result["ordinary"], strict=True)) <= 1
 
 
 def test_character_fill_tracks_camera_and_tints_shaded_normals(module_page):

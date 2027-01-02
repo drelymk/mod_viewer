@@ -10,9 +10,18 @@ import {
 } from '../scene/scene.js';
 import { dnfSatisfied, getControlValue } from '../editing/control-state.js';
 import { updateFaceSeams } from './face-seam.js';
-import { claimMeshMaterial, disposeSharedMaterials, releaseMeshMaterial } from './material-sharing.js';
+import {
+  claimMeshMaterial,
+  disposeSharedMaterials,
+  releaseMeshMaterial,
+  restoreMeshMaterial,
+} from './material-sharing.js';
 import { detachTextureUser, refreshMeshTexture, setMeshTextureState, updateGeometryNormals } from './mesh-factory.js';
-import { replaceMeshMaterial, updateMeshMaterialMetadata } from './mesh-material-state.js';
+import { materialStateFields, replacementInputs, replaceMeshMaterial } from './mesh-material-state.js';
+import { clearMaterialProfiles, stageMaterialProfiles } from './material-profiles.js';
+import { liveMaterialSelection, materialState } from './material-evidence.js';
+import { bindMeshTextures } from './mesh-textures.js';
+import { matchesMaterialConstruction } from './material-construction.js';
 import {
   clearTextureRunGroups,
   recomputeAllTextureRuns,
@@ -30,7 +39,6 @@ import {
   getLoosePartSource,
   isLoosePart,
   setLoosePartTopologyCleanup,
-  syncLoosePartMaterial,
 } from './loose-parts.js';
 import {
   disposeSkinningExperiment,
@@ -222,6 +230,7 @@ export function resetMeshes({ preserveModelOrientation = false } = {}) {
   destroyModelPhysicsSession();
   activeMeshes.forEach(disposeMesh);
   disposeSharedMaterials();
+  clearMaterialProfiles();
   activeMeshes.length = 0;
   clearTextureRunGroups();
   resetModelOrientation({ preserveRotation: preserveModelOrientation });
@@ -305,16 +314,14 @@ const SEMANTIC_SNAPSHOT_FIELDS = [
   'source',
   'component',
   'identity',
-  ...TEXTURE_ROLE_FIELDS.flatMap(({ variants, default: defaultField, current }) => [variants, defaultField, current]),
+  ...TEXTURE_ROLE_FIELDS.flatMap(({ variants, default: defaultField, current, resolved }) => [
+    variants,
+    defaultField,
+    current,
+    resolved,
+  ]),
   'assetEntry',
-  'materialEvidence',
-  'materialFeatures',
-  'materialKind',
-  'materialKindReliable',
-  'materialKindReason',
-  'materialKindOverride',
-  'materialProfileId',
-  'materialProfile',
+  ...materialStateFields,
 ];
 
 function snapshotMeshSemantics(mesh) {
@@ -346,43 +353,38 @@ export function updateMeshSemantics(semantics, { materialProfiles = {} } = {}) {
     return { success: false, materialChangedMeshes: [] };
   }
 
-  const updates = semanticMeshes.map((mesh) => {
-    const semantic = next[mesh.userData.semanticKey];
-    if (!Object.hasOwn(semantic, 'material_profile_id')) {
-      return { mesh, semantic, material: null };
-    }
-    const profileId = semantic.material_profile_id || 'none';
-    const profile = materialProfiles?.[profileId] || null;
-    if (profileId !== 'none' && !profile) return null;
-    return {
-      mesh,
-      semantic,
-      material: {
-        profile,
-        changed:
-          mesh.userData.materialProfileId !== profileId ||
-          (Object.hasOwn(semantic, 'material_features') &&
-            (JSON.stringify(semantic.material_features?.portrait) !==
-              JSON.stringify(mesh.userData.materialEvidence?.portrait) ||
-              JSON.stringify(semantic.material_features?.surface) !==
-                JSON.stringify(mesh.userData.materialEvidence?.surface) ||
-              JSON.stringify(semantic.material_features?.iris) !==
-                JSON.stringify(mesh.userData.materialEvidence?.iris) ||
-              !!semantic.material_features?.features?.includes('face_sdf') !==
-                !!mesh.userData.materialEvidence?.features?.includes('face_sdf'))),
-      },
+  let stagedProfiles, updates;
+  try {
+    stagedProfiles = stageMaterialProfiles(materialProfiles);
+    const lookup = (id) => {
+      const profile = stagedProfiles.profiles[id];
+      if (id && id !== 'none' && !profile) throw Error('Missing material profile');
+      return profile || null;
     };
-  });
-  if (updates.some((update) => update === null)) {
+    updates = semanticMeshes.map((mesh) => {
+      const semantic = next[mesh.userData.semanticKey];
+      if (!Object.hasOwn(semantic, 'material_profile_id')) return { mesh, semantic };
+      const state = materialState(semantic, lookup(semantic.material_profile_id), {
+        sourceProfile: lookup(semantic.material_source_profile_id),
+        baseProfile: lookup(semantic.material_base_profile_id),
+      });
+      if (!Object.hasOwn(semantic, 'material_features')) state.materialEvidence = mesh.userData.materialEvidence;
+      Object.assign(state, liveMaterialSelection(mesh, state));
+      const profile = state.materialProfile;
+      const inputs = replacementInputs(mesh, profile, state);
+      const reuse = matchesMaterialConstruction(getSkinningBaseMaterial(mesh), profile, inputs);
+      return { mesh, semantic, state, inputs: reuse ? null : inputs };
+    });
+  } catch (error) {
+    console.error('Could not resolve refreshed material construction', error);
     return { success: false, materialChangedMeshes: [] };
   }
-
   const snapshots = semanticMeshes.map(snapshotMeshSemantics);
   const materialChangedMeshes = [];
   const rebind = [];
   const replacements = [];
   try {
-    updates.forEach(({ mesh, semantic, material }) => {
+    updates.forEach(({ mesh, semantic, state, inputs }) => {
       mesh.userData.conditions = semantic.conditions || [];
       mesh.userData.sources = semantic.sources || [];
       if (Object.hasOwn(semantic, 'source')) {
@@ -408,49 +410,46 @@ export function updateMeshSemantics(semantics, { materialProfiles = {} } = {}) {
         else delete assetEntry[field];
       }
       mesh.userData.assetEntry = assetEntry;
-      if (material?.changed) {
+      if (inputs) {
         const replacement = withSkinningBaseMaterial(mesh, () =>
-          replaceMeshMaterial(mesh, material.profile, semantic, {
+          replaceMeshMaterial(mesh, state.materialProfile, state, {
             render: false,
             disposeOld: false,
+            inputs,
           }),
         );
-        replacements.push({
-          mesh,
-          oldMaterial: replacement.oldMaterial,
-          newMaterial: replacement.material,
-        });
+        replacements.push({ mesh, oldMaterial: replacement.oldMaterial });
         materialChangedMeshes.push(mesh);
-      } else if (material && updateMeshMaterialMetadata(mesh, semantic, material.profile)) {
+      } else if (state && Object.keys(state).some((key) => mesh.userData[key] !== state[key])) {
+        Object.assign(mesh.userData, state);
         rebind.push(mesh);
         materialChangedMeshes.push(mesh);
       }
       invalidateControlDependencies(mesh);
     });
+    for (const mesh of rebind) {
+      withSkinningBaseMaterial(mesh, () => bindMeshTextures(mesh, { render: false }));
+    }
+    refreshFaceSeams();
   } catch (error) {
     console.error('Could not apply mesh semantic material update', error);
-    for (const { mesh, oldMaterial, newMaterial } of replacements.reverse()) {
-      const currentMaterial = getSkinningBaseMaterial(mesh);
-      const materialToDispose = currentMaterial === oldMaterial ? newMaterial : currentMaterial;
-      if (materialToDispose && materialToDispose !== oldMaterial) {
-        releaseMeshMaterial(mesh, materialToDispose);
-      }
-      withSkinningBaseMaterial(mesh, () => {
-        mesh.material = oldMaterial;
-        syncBlendLayers(mesh);
-      });
-      syncLoosePartMaterial(mesh);
-    }
     snapshots.forEach(restoreMeshSemantics);
+    for (const { mesh, oldMaterial } of replacements.reverse()) {
+      withSkinningBaseMaterial(mesh, () => {
+        restoreMeshMaterial(mesh, oldMaterial);
+      });
+    }
+    for (const mesh of rebind) {
+      try {
+        withSkinningBaseMaterial(mesh, () => bindMeshTextures(mesh, { render: false }));
+      } catch (restoreError) {
+        console.error('Could not refresh restored mesh textures', restoreError);
+      }
+    }
     return { success: false, materialChangedMeshes: [] };
   }
+  stagedProfiles.commit();
   replacements.forEach(({ mesh, oldMaterial }) => releaseMeshMaterial(mesh, oldMaterial));
-  // Same-profile evidence can change the packed inputs without a new graph.
-  // Wait until every metadata update succeeded so rollback keeps the old bindings.
-  for (const mesh of rebind) {
-    withSkinningBaseMaterial(mesh, () => refreshMeshTexture(mesh, { render: false }));
-  }
-  refreshFaceSeams();
   return { success: true, materialChangedMeshes };
 }
 
@@ -463,7 +462,10 @@ export function updateAssetTextureDefaults(assignments) {
       if (!Object.hasOwn(roles, role)) continue;
       mesh.userData[defaultField] = roles[role];
       mesh.userData[resolved] = roles[role];
-      mesh.userData.assetEntry = { ...mesh.userData.assetEntry, [payloadDefault]: roles[role] };
+      mesh.userData.assetEntry = {
+        ...mesh.userData.assetEntry,
+        [payloadDefault]: roles[role],
+      };
       if (role === 'diffuse') mesh.userData.assetTextureDefaultExplicit = true;
     }
   }
@@ -665,6 +667,8 @@ export function refreshMeshes(options) {
     if (textureDirty) {
       const runChangedMeshes = recomputeAllTextureRuns({ render: false });
       for (const mesh of runChangedMeshes) changedMeshes.add(mesh);
+      if ([...runChangedMeshes].some((mesh) => mesh.userData.materialChoices?.verified.materialKind === 'face'))
+        refreshFaceSeams();
       texturesChanged = runChangedMeshes.size > 0 || texturesChanged;
     }
   } finally {

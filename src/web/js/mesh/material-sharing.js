@@ -20,6 +20,8 @@ import {
   disposeGameMaterial,
 } from './material-profile.js';
 import { irisKeys } from './iris.js';
+import { techniqueBindings, packedFeatures, normalStrength } from './material-eligibility.js';
+export { packedFeatures, normalStrength } from './material-eligibility.js';
 import { syncBlendLayers } from './blend-layers.js';
 import { syncLoosePartMaterial } from './loose-parts.js';
 
@@ -53,61 +55,7 @@ function profileId(profile) {
 }
 
 export function faceSdfKey(mesh) {
-  const { materialFeatures: proof, materialKind, materialKindOverride } = mesh.userData;
-  const kind = proof?.portrait?.layer === 'iris' ? 'eye' : 'face';
-  if (
-    proof?.portrait &&
-    proof.features?.includes('face_sdf') &&
-    materialKind === kind &&
-    (!materialKindOverride || materialKindOverride === kind)
-  ) {
-    const shadow = proof.textures.face_sdf;
-    return shadow?.startsWith('light_map::') ? shadow : null;
-  }
-  const key = proof?.textures?._FaceSdfMap;
-  return mesh.userData.materialProfile?.texture_api === 'gimi' &&
-    materialKind === 'face' &&
-    (!materialKindOverride || materialKindOverride === 'face') &&
-    proof?.features?.includes('face_sdf') &&
-    key?.startsWith('light_map::')
-    ? key
-    : null;
-}
-
-// A proven auxiliary key does not change the user's primary texture choice.
-// Only live evidence can supply it, including after a toggle or semantic refresh.
-export function packedFeatures(mesh) {
-  const { materialFeatures: proof, materialProfile, materialKind, materialKindOverride } = mesh.userData;
-  if (materialProfile?.texture_api !== 'gimi' || !proof?.features) return null;
-  const has = (feature) => proof.features.includes(feature);
-  const hair = has('hair_map') && materialKind === 'hair';
-  if (
-    materialKindOverride &&
-    !(hair && materialKindOverride === 'hair') &&
-    !(has('layered_iris') && materialKindOverride === 'eye') &&
-    !(has('face_sdf') && materialKindOverride === 'face') &&
-    !((has('shell') || has('crystal')) && materialKindOverride === 'special')
-  )
-    return null;
-  const light = proof.textures?._LightMapTex;
-  const normal = proof.textures?._BumpMap;
-  const lightKey = hair && light?.startsWith('light_map::') ? light : null;
-  const normalKey = has('normal_b_id') && normal?.startsWith('normal_map::') ? normal : null;
-  if (!lightKey && !normalKey) return null;
-  return { lightKey, normalKey, hair: !!lightKey };
-}
-
-export function normalStrength(mesh) {
-  const { materialFeatures: proof, normalMapKey } = mesh.userData;
-  const scale = proof?.normal_strength;
-  return normalMapKey &&
-    proof?.textures?._BumpMap === normalMapKey &&
-    proof.features?.includes('normal_strength') &&
-    Number.isFinite(scale) &&
-    scale >= 0 &&
-    scale <= 2
-    ? scale
-    : 1;
+  return techniqueBindings(mesh).faceKey;
 }
 
 function sharingKey(mesh, material) {
@@ -248,6 +196,18 @@ export function releaseMeshMaterial(mesh, material = mesh?.material) {
   if (memberships.get(mesh) === material) leave(mesh);
   if (retained(material)) return;
   disposeMaterial(material);
+}
+
+// Restore both the displayed material and its sharing membership after a
+// failed replacement. The current material may already be a shared group.
+export function restoreMeshMaterial(mesh, material) {
+  if (mesh.material !== material) {
+    releaseMeshMaterial(mesh, mesh.material);
+    mesh.material = material;
+  }
+  claimMeshMaterial(mesh);
+  syncBlendLayers(mesh);
+  syncLoosePartMaterial(mesh);
 }
 
 /** Dispose every group material; call once the model's meshes have released theirs. */

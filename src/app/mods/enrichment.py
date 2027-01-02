@@ -3,8 +3,7 @@
 from dataclasses import replace
 
 from core.games.registry import game_for_asset_type, game_profile
-from core.materials.kind import detect_material_kind
-from core.materials.profiles import material_profile_for
+from core.materials.resolution import MaterialResolver
 
 from app.assets import enrichment as asset_enrichment
 from app.assets import opacity as asset_opacity
@@ -53,15 +52,6 @@ def apply_asset_opacity(groups, bindings):
                 draw.asset_opacity = value
 
 
-def _register_material_profile(table, profile):
-    """Register one immutable profile, rejecting same-ID contradictions."""
-    metadata = profile.to_metadata()
-    existing = table.get(profile.id)
-    if existing is not None and existing != metadata:
-        raise RuntimeError(f"Material profile ID collision: {profile.id}")
-    table[profile.id] = metadata
-
-
 def _apply_texture_enrichment(parsed, context, bindings, complete_index):
     """Run all semantic texture enrichment in the shared load order."""
     source = getattr(context, "source", None)
@@ -77,16 +67,10 @@ def _apply_texture_enrichment(parsed, context, bindings, complete_index):
 
 def _assign_material_profiles(meshes, game):
     """Attach per-mesh kind/profile identity and return a shared profile table."""
-    profiles = {}
+    resolver = MaterialResolver()
+    resolver.profile(game, None, "unknown")
     for entry in (meshes or {}).values():
         if not isinstance(entry, dict):
             continue
-        detection = detect_material_kind(entry)
-        selected_kind = detection.kind if detection.reliable else "unknown"
-        profile = material_profile_for(game, material_kind=selected_kind)
-        entry["material_kind"] = detection.kind
-        entry["material_kind_reliable"] = detection.reliable
-        entry["material_kind_reason"] = detection.reason
-        entry["material_profile_id"] = profile.id
-        _register_material_profile(profiles, profile)
-    return profiles
+        resolver.resolve(entry, game)
+    return resolver.profiles
