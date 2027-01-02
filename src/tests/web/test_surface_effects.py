@@ -142,7 +142,7 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
         "single": dict(slots=["single"], controls=dict(gain=1, low=0.6, high=1)),
         "strand": dict(slots=["strand"], controls=dict(power=1, offset=0)),
         "strand_ramp": dict(slots=["strand", "atlas"], row=0, controls=dict(power=1, offset=0, stretch=1)),
-        "hair_highlight": dict(slots=["specular_mask"], lobes=[dict(roughness=0.5, shift=0.1, width=1)]),
+        "hair_highlight": dict(slots=["specular_mask"], lobes=[dict(roughness=0.5, shift=0.1, width=1, color=[1, 0, 0])]),
         "coat": dict(slots=["coat", "reflection"], controls=dict(thickness=1, normal=1, scale=3, lit=1, shade=0.8)),
         "regions": dict(slots=["region", "atlas", "cap_two"],
                         layers=[dict(code=50, row=9, slot="cap_two", low=0, high=1, gain=1)]),
@@ -239,6 +239,11 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
       const plain = await sample(0), partial = await sample(slots.length-1);
       const active = await sample(slots.length), restored = await sample(0);
       let channelSums;
+      if (surface.archive?.kind === 'hair_highlight') {
+        const change = [0, 0, 0];
+        active.forEach((v, i) => { if (i % 4 < 3) change[i % 4] += v - plain[i]; });
+        if (!(change[0] > Math.abs(change[2]))) throw Error('Hair highlight lost its authored tint');
+      }
       if (slots.includes('glitter_map')) {
         pattern.image.data.fill(0, 0, 3);
         pattern.needsUpdate = true;

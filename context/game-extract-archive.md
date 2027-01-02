@@ -193,6 +193,9 @@
   Use the enabled Kajiya scalar layers in the shared strand frame. Red-channel masking and
   lobe shapes are preview approximations pending a shader trace. Preserve ordinary shading
   when the mask, ancestry or required controls are missing.
+- Tint each hair lobe with its corresponding authored color when valid. For older exports
+  without a color, scale the lobe by the paint. Neutral additive lobes wash out dark hair
+  under direct lighting.
 - Archive strand highlights use a UV frame accumulated at indexed vertices and
   interpolated across triangles. Rotate the rest frame with the posed vertex
   normal before interpolation. Preserve authored normals and UV seams.

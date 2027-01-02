@@ -294,3 +294,19 @@ def test_hair_highlight_stages_only_proven_materials(tmp_path, variant):
     assert resolved["previews"]["archive"]["kind"] == "hair_highlight"
     assert resolved["previews"]["archive"]["lobes"] == [dict(roughness=0.5, shift=0.1, width=1)]
     assert (tmp_path / staged["maps"]["specular_mask"]).is_file()
+
+
+@pytest.mark.parametrize("color,expected", [
+    (dict(R=0.2, G=0.1, B=0.05), [0.2, 0.1, 0.05]),
+    (dict(R=1, G=-1, B=0), None),
+    (dict(R=1, G=0), None),
+    (None, None),
+])
+def test_hair_highlight_preserves_valid_lobe_tints(color, expected):
+    profile = asset_spec("SVP").archive_effects
+    data = dict(hair_parent=profile["parents"]["hair"],
+                textures=dict(specular_mask=dict(package="Client/Content/Test/Mask")),
+                compiled={}, controls=dict(hair_base=1, hair_base_roughness=0.5, hair_base_shift=0,
+                                           hair_base_color=color, hair_one=0, hair_two=0))
+    lobe = archive_effects.preview(profile, profile["parents"]["hair"], data)["lobes"][0]
+    assert lobe.get("color") == expected

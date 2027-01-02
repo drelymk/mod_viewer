@@ -174,7 +174,12 @@ def preview(profile, parent, data):
             width = c.get(name + "_width") if name + "_width" in profile["floats"] else 1
             if not all(_number(v) for v in (roughness, shift, width)) or not 0 < roughness <= 1 or width <= 0:
                 return None
-            lobes.append(dict(roughness=roughness, shift=max(-1, min(1, shift)), width=min(width, 4)))
+            lobe = dict(roughness=roughness, shift=max(-1, min(1, shift)), width=min(width, 4))
+            color = c.get(name + "_color")
+            if isinstance(color, dict) and all(_number(color.get(channel)) and 0 <= color[channel] <= 1
+                                               for channel in "RGB"):
+                lobe["color"] = [color[channel] for channel in "RGB"]
+            lobes.append(lobe)
         if lobes:
             return dict(kind="hair_highlight", slots=["specular_mask"], uv=0, lobes=lobes)
         return None

@@ -99,6 +99,9 @@
         "gem": "Enable CharacterGems"
       },
       "vectors": {
+        "hair_base_color": "BaseKajiya_Color",
+        "hair_one_color": "Kajiya1_Inner Color",
+        "hair_two_color": "Kajiya2_Color",
         "glitter_color": "Glitter Color1",
         "glitter_tiling": "Glitter1 Tilling&Offset"
       },

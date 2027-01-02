@@ -176,12 +176,15 @@ export function archiveResponse(state, direction, light) {
     } else {
       // Approximate the authored Kajiya lobes in the same strand frame as NTE.
       // The mask's red channel is a preview assumption until the shader is traced.
-      let lobes = TSL.float(0);
+      let lobes = TSL.vec3(0);
       for (const lobe of config.lobes) {
         const exponent = Math.max(1, (2 / (lobe.roughness * lobe.roughness) - 2) / Math.max(0.1, lobe.width));
-        lobes = lobes.add(strandLobe(alignment.add(lobe.shift), Math.min(256, exponent)));
+        // Use the authored tint when available. Older exports without color
+        // controls follow the paint so a neutral lobe cannot wash out dark hair.
+        const tint = lobe.color ? TSL.vec3(...lobe.color) : TSL.diffuseColor.rgb;
+        lobes = lobes.add(tint.mul(strandLobe(alignment.add(lobe.shift), Math.min(256, exponent))));
       }
-      contribution = TSL.vec3(b.specular_mask.textureNode.r.mul(lobes).mul(facing).mul(0.5));
+      contribution = lobes.mul(b.specular_mask.textureNode.r).mul(facing).mul(0.5);
     }
   } else {
     contribution = reflectionLayer(b.single, c, facing, 0.25);
