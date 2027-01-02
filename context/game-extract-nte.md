@@ -40,6 +40,7 @@ See [shared extraction rules](game-extract.md). NTE reads game archives directly
   These synthetic IDs never represent 3DMigoto hashes.
 - Write each texture once per object as `Components-<ordinals> t=<sha256 of mip bytes>.dds`
   listing exactly its users. Bind BaseColor and linear BC5 `TC_Normalmap` from `NomralMap`.
+  Label the native `LightMap` parameter `ShadowMask` without a strand preview.
   Assign packed surface channels only under the verified profile rules. Keep auxiliary effect maps outside paint roles (game-extract-archive.md).
 - `extraction_report.json` in the Asset root lists meshes, skipped sections and texture
   warnings with package paths only.
@@ -71,10 +72,10 @@ See [shared extraction rules](game-extract.md). NTE reads game archives directly
 
 ## Hair preview
 
-- The hair profile uses the anisotropic power parameter and both anisotropic
-  switches. Stage the linear LightMap and the verified hair curve in RampAltas.
-  The key-light response approximates the cooked shader. Missing maps, an
-  unverified curve or an inactive switch leave ordinary shading in place.
+- The painted hair preview requires the exact parent chain, both anisotropic switches,
+  matching native BaseColor and LightMap packages, original paint and a unique ShadowMask
+  with matching linear BC7 mip hash. Reuse masked_band without the shadow offset or atlas.
+  The palette approximates red, yellow and blue gains in that order. Dark green is neutral.
 
 ## Face preview
 

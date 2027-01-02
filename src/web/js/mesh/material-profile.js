@@ -102,6 +102,10 @@ const orientedGeometryNormal = /*@__PURE__*/ Fn((builder) => {
 function createPlaceholder(name, bytes, colorSpace) {
   const result = new DataTexture(new Uint8Array(bytes), 1, 1, RGBAFormat, UnsignedByteType);
   result.name = `mod-viewer-${name}-placeholder`;
+  // WebGPU can retain the placeholder sampler when the hair maps arrive.
+  if (['band_mask', 'hair_uv', 'hair_ramp', 'hair_noise'].includes(name)) {
+    result.minFilter = result.magFilter = LinearFilter;
+  }
   result.colorSpace = colorSpace;
   result.needsUpdate = true;
   return result;
@@ -788,7 +792,15 @@ function wrappedDiffuse(direction) {
   return mix(shade, vec3(1), response);
 }
 
-function maskedBand(state, direction, wrapped, alignment, specular, color) {
+function paintedGain(config, mask) {
+  if (!config.palette) return mask[config.highlight_channel].mul(config.highlight_gain);
+  // Green near 1/4 is the background. It modulates red toward yellow without lighting bare green.
+  const [red, yellow, blue] = config.palette;
+  const warm = mix(red, yellow, smoothstep(0.3, 0.65, mask.g)).mul(mask.r);
+  return warm.max(mask.b.mul(blue));
+}
+
+function maskedBand(state, direction, wrapped) {
   const config = state.surface.masked_band;
   const mask = state.bindings.band_mask;
   const enabled = mask.enabledNode.and(state.bindings.diffuse.enabledNode);
@@ -799,8 +811,6 @@ function maskedBand(state, direction, wrapped, alignment, specular, color) {
   const lit = lightBand(facing, float(config.threshold), width).mul(step(float(config.cutoff), channel));
   const shade = diffuseShade(0.08, vec3(0.06, 0.08, 0.13));
   const response = mix(shade, vec3(1), lit);
-  const highlight = mask.textureNode[config.highlight_channel].add(alignment).sub(1).max(0);
-  specular.addAssign(color.mul(highlight).mul(enabled.select(float(config.highlight_gain), float(0))));
   return enabled.select(mix(wrapped, response, config.blend), wrapped);
 }
 
@@ -897,6 +907,16 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
 
     // Roll off the combined highlight after all authored gates and sheen.
     const specular = reflectedLight.directSpecular;
+    // Keep half the painted streak in shade and fade in the rest over a broad light transition.
+    const { surface, bindings } = this.gameMaterialState;
+    if (surface?.masked_band) {
+      const config = surface.masked_band;
+      const mask = bindings.band_mask;
+      const enabled = mask.enabledNode.and(bindings.diffuse.enabledNode);
+      const lit = key ? smoothstep(-0.35, 0.65, orientedGeometryNormal.dot(key.direction)).mul(key.visible) : float(0);
+      const highlight = paintedGain(config, mask.textureNode).mul(mix(0.5, 1, lit));
+      specular.addAssign(vec3(enabled.select(highlight, float(0))));
+    }
     const peak = specular.r.max(specular.g).max(specular.b);
     specular.divAssign(peak.mul(1.6).mul(lighting.highlightCompression).add(1));
   }
@@ -914,9 +934,8 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
     let factor =
       packed && state.profile.hair_shadow_threshold != null ? hairDiffuse(state, lightDirection, wrapped) : wrapped;
     const isKey = lightData.lightNode.light === faceKeyLight;
-    if (isKey && state.surface?.masked_band) {
-      const alignment = normalView.dot(lightDirection.add(positionViewDirection).normalize()).clamp(0, 1);
-      factor = maskedBand(state, lightDirection, factor, alignment, reflectedLight.directSpecular, lightColor);
+    if (isKey && state.surface?.masked_band?.offset_channel) {
+      factor = maskedBand(state, lightDirection, factor);
     }
     const falloff = isKey && state.portrait?.layer !== 'iris' ? faceFalloff : float(1);
     let direct =
@@ -953,6 +972,7 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
       builder.context.characterKey = {
         power,
         blocked,
+        visible: lightColor.dot(vec3(1 / 3)).clamp(0, 1),
         direction: lightDirection,
       };
       direct = direct.mul(lighting.studioShading.mul(0.2).add(1));

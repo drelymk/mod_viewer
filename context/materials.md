@@ -121,8 +121,8 @@ Unity reflection previews and their packed channel requirements are documented i
   them to direct specular lighting. The eye
   mask uses its red and alpha channels for a secondary highlight, with the
   authored highlight widths. Keep missing or changed bindings inactive.
-  WuWa's masked_band uses verified MaskTex G for key-light shadow offset
-  and R for highlights independently of HairRamp. Keep TypeMask separate.
+  WuWa masked_band uses verified MaskTex G for key shadow offset and R for painted
+  highlights at half gain in shade and full gain in light, independent of HairRamp. Keep TypeMask separate.
 - Profile opt-in surface previews approximate hair and directional relief in
   full material mode. Require proven section, paint, enabled switches, valid
   controls and every requested map. If any binding is unavailable, bypass
@@ -202,8 +202,8 @@ Restore normal blending without proof or material maps. Keep lash premultiplicat
 fixed across modes to reuse shaders. Static blush replaces the expression sampler.
 
 Archive key-light previews are approximations. NTE single reflections require UseMatcap0
-and compiled Matcap1 without an ID or additional matcaps. Directional hair highlights
-require both anisotropic switches and LightMap red. SVP clear coat uses the linear map's
+and compiled Matcap1 without an ID or additional matcaps. Painted hair uses both
+anisotropic switches and the LightMap palette. SVP clear coat uses the linear map's
 RG as a normal perturbation and alpha as coverage for its sRGB reflection. Give each
 lazy auxiliary sampler its own placeholder so the initial shader keeps distinct bindings.
 Disable the response when any required map or the original paint is unavailable.

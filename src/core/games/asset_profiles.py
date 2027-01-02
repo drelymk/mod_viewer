@@ -307,7 +307,8 @@ def _archive_effects(asset, source):
     if "surface_effects" in asset or asset.get("layout") != "component_metadata":
         _fail(source, "asset.archive_effects", "requires a dedicated component metadata profile")
     data = _object(asset["archive_effects"], source, "asset.archive_effects",
-                   groups | {"switch_table", "paired_floats", "strand_ramp", "vectors", "glitter_star_texture"})
+                   groups | {"switch_table", "paired_floats", "strand_ramp", "vectors", "glitter_star_texture",
+                             "hair_palette"})
     if data.get("switch_table") not in ("RuntimeEntries[7]", "RuntimeEntries[8]"):
         _fail(source, "asset.archive_effects", "expected cooked switch table")
     result = {"switch_table": data["switch_table"]}
@@ -334,6 +335,15 @@ def _archive_effects(asset, source):
                 _ID_RE.fullmatch(k) and isinstance(v, str) and v.strip() for k, v in names.items()):
             _fail(source, "asset.archive_effects", "expected parameter and parent names")
         result[group] = MappingProxyType(dict(names))
+    if "hair_palette" in data:
+        gains = data["hair_palette"]
+        if (not isinstance(gains, list) or len(gains) != 3
+                or not all(type(v) in (int, float) and 0 <= v <= 1 for v in gains)
+                or not result["parents"].get("painted_hair")
+                or not {"painted_hair", "hair_mask"} <= result["switches"].keys()
+                or not asset.get("solid_mask_master") or not asset.get("texture_slot_labels")):
+            _fail(source, "asset.archive_effects.hair_palette", "expected three gains and hair bindings")
+        result["hair_palette"] = tuple(gains)
     if "strand_ramp" in result and not all((
             "strand" in result["parents"], "atlas" in result["textures"], "strand_row" in result["floats"])):
         _fail(source, "asset.archive_effects.strand_ramp", "requires strand, atlas and strand_row parameters")

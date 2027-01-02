@@ -11,6 +11,7 @@
     "settings_fields": ["default_animation", "aes_key", "mappings"],
     "layout": "component_metadata",
     "extraction": "nte",
+    "texture_slot_labels": {"LightMap": "ShadowMask"},
     "portrait": {
       "face": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToonFace_XL",
       "iris": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Eye_XL",
@@ -28,20 +29,16 @@
     },
     "archive_effects": {
       "switch_table": "RuntimeEntries[8]",
-      "strand_ramp": {
-        "curve_pattern": "(?P<row>[0-9]{2})_.+_hair(?:_w|_H)?",
-        "mask_channel": "r"
-      },
+      "hair_palette": [0.54, 0.27, 0.1],
       "parents": {
+        "painted_hair": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToonHair_Lit",
         "single": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Translucent_XL",
-        "strand": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToonHair_Lit",
         "regional": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Lit",
         "regional_awake": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Lit_awaken",
         "regional_cap": "Client/Content/CoreMaterials/Character/ToonMaterial/Instances/MI_CharacterToon_Lit_MatCap"
       },
       "textures": {
         "single": "Matcap1",
-        "strand": "LightMap",
         "region": "ID_Tex",
         "cap_two": "Matcap2",
         "cap_three": "Matcap3",
@@ -51,9 +48,9 @@
         "atlas": "RampAltas"
       },
       "switches": {
+        "painted_hair": "EnableAnisotropicSpecular",
+        "hair_mask": "AnisotropicSpecularUseLightMapRChannel",
         "single": "UseMatcap0",
-        "strand": "EnableAnisotropicSpecular",
-        "mask": "AnisotropicSpecularUseLightMapRChannel",
         "cap_two": "UseMatcap2",
         "cap_three": "UseMatcap3",
         "cap_four": "UseMatcap4"
@@ -62,10 +59,6 @@
         "gain": "Matcap1Int",
         "low": "Matcap1Min",
         "high": "Matcap1Max",
-        "power": "AnisotropicPower",
-        "offset": "AnisotropicOffset1",
-        "stretch": "AnisotropicLengthMul",
-        "strand_row": "RampID",
         "cap_two_low": "Matcap2Min",
         "cap_two_high": "Matcap2Max",
         "cap_two_gain": "Matcap2Int",
@@ -159,7 +152,7 @@
     {
       "texture_apis": "*",
       "fields": {
-        "surface_models": ["portrait", "single", "strand", "regions"],
+        "surface_models": ["portrait", "single", "regions", "masked_band"],
         "normal_xy": ["r", "g"],
         "specular": "material_map.r"
       }

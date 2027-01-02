@@ -71,6 +71,51 @@ def sections(document, game):
     return result
 
 
+def _painted_hair(spec, native, unreal, rows):
+    profile = spec.archive_effects
+    parent = profile["parents"]["painted_hair"]
+    if not unreal or unreal.get("material") != native.get("package") or unreal.get("parents") != [
+            parent, spec.solid_mask_master]:
+        return None
+    for key in ("painted_hair", "hair_mask"):
+        switch = profile["switches"].get(key)
+        if not switch or native["switches"].get(switch) is not True:
+            return None
+    labels = [k for k, v in spec.texture_slot_labels.items() if v == "ShadowMask"]
+    if len(labels) != 1:
+        return None
+    for name in (labels[0], spec.extraction_materials["diffuse_parameter"]):
+        ref = native["textures"].get(name)
+        if not isinstance(ref, dict) or not ref.get("package") or ref["package"] != unreal["textures"].get(name):
+            return None
+    paint = unreal.get("resources", {}).get("diffuse", {})
+    labelled = [r for r in canonical_rows(rows) if len(r) > 4]
+    masks = [r for r in labelled if r[4] == "ShadowMask"]
+    if len(masks) != 1 or [r[3] for r in labelled if r[4] == "Diffuse"] != [paint.get("file")]:
+        return None
+    digest, path = masks[0][2:4]
+    if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{8}", digest) or not isinstance(path, str):
+        return None
+    band = dict(uv=0, slots=["band_mask"], palette=profile["hair_palette"])
+    return dict(maps=dict(band_mask=path), previews=dict(masked_band=band), paint=paint.get("sha256"),
+                mask_digest=digest)
+
+
+def _matches_mask(path, digest):
+    try:
+        with open(path, "rb") as stream:
+            info = inspect_dds_header(stream.read(148))
+            if not info or info.format != "bc7_unorm":
+                return False
+            size = ((info.width + 3) // 4) * ((info.height + 3) // 4) * 16
+            if size > _MAX_STAGED_MAP_BYTES:
+                return False
+            data = stream.read(size)
+            return len(data) == size and hashlib.sha256(data).hexdigest().startswith(digest)
+    except OSError:
+        return False
+
+
 def resolve(section, geometry, vertices, indices, rows, spec, unreal=None):
     """Return unique labelled map paths only for the original, proven geometry."""
     if not section:
@@ -85,6 +130,8 @@ def resolve(section, geometry, vertices, indices, rows, spec, unreal=None):
     if getattr(spec, "archive_effects", None):
         from . import archive_effects
 
+        if "hair_palette" in spec.archive_effects and native.get("parent") == spec.archive_effects["parents"]["painted_hair"]:
+            return _painted_hair(spec, native, unreal, rows)
         return archive_effects.resolve(spec.archive_effects, native, unreal)
     rows = canonical_rows(rows)
 
@@ -245,6 +292,8 @@ def register(part, entry, root, textures, texture_source, make_texture):
                 continue
         path = asset_textures.metadata_texture_file(path, authored=bool(staged), ordinal=part.component_ordinal,
                                                    directory=directory, asset_dir=asset_dir)
+        if path and data.get("mask_digest") and not _matches_mask(path, data["mask_digest"]):
+            continue
         legacy = slot in data.get("legacy_srgb", ())
         role = auxiliary_role(path, legacy) if path else "light_map"
         if path and (other := data.get("conflicts", {}).get(slot)):

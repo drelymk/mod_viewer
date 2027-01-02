@@ -490,6 +490,36 @@ def test_preview_requires_resolved_controls_and_complete_bindings(kind, missing,
         assert surface_effects.resolve(evidence, "abcd", b"vertices", b"indices", rows, SPEC) is None
 
 
+@pytest.mark.parametrize("variant", ["valid", "switch_off", "wrong_package", "ambiguous", "wrong_parent"])
+def test_painted_hair_requires_native_and_labelled_mask(variant):
+    spec = asset_spec("NTE")
+    profile = spec.archive_effects
+    parent = profile["parents"]["painted_hair"]
+    packages = dict(BaseColor="Client/Content/Paint", LightMap="Client/Content/Mask")
+    switches = {profile["switches"][k]: True for k in ("painted_hair", "hair_mask")}
+    native = dict(package="Client/Content/Material", parent=parent, floats={}, switches=switches,
+                  textures={key: dict(package=value) for key, value in packages.items()})
+    unreal = dict(material=native["package"], parents=[parent, spec.solid_mask_master], textures=packages,
+                  resources=dict(diffuse=dict(file="paint.dds", sha256="a" * 64)))
+    rows = [["TextureSlot00", ".dds", "12345678", "paint.dds", "Diffuse"],
+            ["TextureExtra01", ".dds", "abcdef01", "mask.dds", "ShadowMask"]]
+    if variant == "switch_off":
+        switches[profile["switches"]["hair_mask"]] = False
+    elif variant == "wrong_package":
+        packages["LightMap"] = "Client/Content/Other"
+    elif variant == "ambiguous":
+        rows.append(["TextureExtra02", ".dds", "abcdef02", "other.dds", "ShadowMask"])
+    elif variant == "wrong_parent":
+        unreal["parents"].pop()
+    row = section()[0]["components"][0]
+    result = surface_effects.resolve((row, native), "abcd", b"vertices", b"indices", rows, spec, unreal)
+    if variant == "valid":
+        assert result["maps"] == {"band_mask": "mask.dds"}
+        assert result["previews"]["masked_band"]["palette"] == profile["hair_palette"]
+    else:
+        assert result is None
+
+
 def test_masked_band_uses_distinct_mask_without_ramp_maps():
     document, _ = section()
     binding = SPEC.surface_effects["auxiliary_textures"]["band_mask"]

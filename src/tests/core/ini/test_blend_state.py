@@ -6,7 +6,7 @@ import struct
 
 from core.geometry.blend import apply_mod_opacity
 from core.geometry.winding import visible_side
-from core.ini.blend_state import custom_shader_opacity
+from core.ini.blend_state import custom_shader_blend, custom_shader_opacity
 from core.ini.draw_groups import build_draw_groups
 from core.ini.sections import extract_resources, parse_sections
 from tests.support.model_data import standard_component_resources
@@ -37,15 +37,86 @@ _HALF = ["blend_factor[0] = 0.5", "blend_factor[1] = 0.5", "blend_factor[2] = 0.
     (["blend = ADD ONE ONE", *_HALF], (True, None)),
     (["blend = SUBTRACT BLEND_FACTOR INV_BLEND_FACTOR", *_HALF], (True, None)),
     (["blend = disable", *_HALF], (True, None)),
-    (["blend[0] = ADD BLEND_FACTOR INV_BLEND_FACTOR", *_HALF], (True, None)),
+    (["blend[0] = ADD BLEND_FACTOR INV_BLEND_FACTOR", *_HALF], (True, 0.5)),
     (["blend = ADD BLEND_FACTOR INV_BLEND_FACTOR", "blend_state_merge = 1", *_HALF], (True, None)),
-    (["blend = ADD BLEND_FACTOR INV_BLEND_FACTOR", "mask = 0x7", *_HALF], (True, None)),
+    # XXMI's indexed pass resets an absent mask[0] to the full write mask.
+    (["blend = ADD BLEND_FACTOR INV_BLEND_FACTOR", "mask = 0x7", *_HALF], (True, 0.5)),
+    (["blend = ADD BLEND_FACTOR INV_BLEND_FACTOR", "mask[0] = 0x7", *_HALF], (True, None)),
     (["blend = ADD BLEND_FACTOR INV_BLEND_FACTOR", "mask = 0xf", *_HALF], (True, 0.5)),
     (["blend = ADD BLEND_FACTOR INV_BLEND_FACTOR", "blend_factor[0] = high", "blend_factor[1] = 0.5",
       "blend_factor[2] = 0.5"], (True, None)),
 ])
 def test_custom_shader_blend_resolves_only_a_constant_opacity(lines, expected):
     assert custom_shader_opacity(lines) == expected
+
+
+@pytest.mark.parametrize("overrides, expected", [
+    (["blend[1] = ADD ONE ZERO", "blend[7] = ADD ONE ZERO"], 0.5),
+    (["blend[0] = ADD INV_BLEND_FACTOR BLEND_FACTOR"], 0.5),
+    (["blend[0] = ADD ONE ZERO"], None),
+    (["mask[1] = 0", "alpha[0] = ADD ONE ZERO"], 0.5),
+    (["mask[0] = 0x7"], None),
+    (["mask = 0x7", "mask[0] = 0xf"], 0.5),
+    (["blend[8] = ADD ONE ZERO"], 0.5),
+])
+def test_target_overrides_apply_after_global_settings_regardless_of_line_order(overrides, expected):
+    base = ["blend = ADD BLEND_FACTOR INV_BLEND_FACTOR", *_HALF]
+    for lines in (overrides + base, base + overrides):
+        assert custom_shader_opacity(lines) == (True, expected)
+
+
+def test_primary_target_can_replace_the_global_equation():
+    lines = ["blend[0] = ADD INV_BLEND_FACTOR BLEND_FACTOR",
+             "blend = ADD BLEND_FACTOR INV_BLEND_FACTOR",
+             "blend_factor[0] = 0.25", "blend_factor[1] = 0.25", "blend_factor[2] = 0.25"]
+    assert custom_shader_opacity(lines) == (True, 0.75)
+
+
+def test_destination_only_pass_is_not_a_color_draw_when_all_targets_preserve_color():
+    base = ["blend = ADD ZERO ONE", "alpha = ADD ZERO ONE", "mask = 0"]
+    assert custom_shader_blend(base) == (True, None, True)
+    assert custom_shader_blend(base + ["blend[1] = ADD ONE ZERO"]) == (True, None, False)
+    assert custom_shader_blend(["blend = ADD ZERO ONE"]) == (True, None, False)
+    assert custom_shader_blend(base + ["blend_state_merge = 1"]) == (True, None, False)
+
+
+def test_global_disable_does_not_inherit_an_unparsed_alpha_equation():
+    lines = ["blend = disable", "alpha = ADD ZERO ONE"]
+    lines.extend(f"blend[{index}] = ADD ZERO ONE" for index in range(8))
+    assert custom_shader_blend(lines) == (True, None, False)
+    lines.extend(f"alpha[{index}] = ADD ZERO ONE" for index in range(8))
+    assert custom_shader_blend(lines) == (True, None, True)
+
+
+def test_depth_pass_does_not_duplicate_the_translucent_color_draw():
+    sections = parse_sections("mod.ini", text="""[TextureOverrideComponent01]
+hash = 0123abcd
+match_first_index = 0
+match_index_count = 3
+ib = ResourceComponent01IB
+vb0 = ResourceComponent01Position
+vb1 = ResourceComponent01Texcoord
+if $fade == 1
+    run = CustomShaderDepth
+    run = CustomShaderColor
+else
+    drawindexed = 3, 0, 0
+endif
+[CustomShaderDepth]
+blend = ADD ZERO ONE
+alpha = ADD ZERO ONE
+mask = 0
+drawindexed = 3, 0, 0
+[CustomShaderColor]
+blend = ADD BLEND_FACTOR INV_BLEND_FACTOR
+blend[1] = ADD ONE ZERO
+blend_factor[0] = 0.9
+blend_factor[1] = 0.9
+blend_factor[2] = 0.9
+drawindexed = 3, 0, 0
+""" + standard_component_resources())
+    draws = build_draw_groups(sections, extract_resources(sections), gating_vars={"fade"})[0]["draws"]
+    assert sorted((draw.mod_opacity for draw in draws), key=repr) == sorted([None, 0.9], key=repr)
 
 
 def test_mod_blend_reaches_exactly_the_draws_issued_through_its_custom_shader():

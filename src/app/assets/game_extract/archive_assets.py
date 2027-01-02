@@ -9,7 +9,6 @@ come from the caller: the game's adapter or its profile.
 
 import hashlib
 import json
-import re
 from pathlib import Path
 import struct
 
@@ -18,6 +17,7 @@ from core.games.registry import extraction_profile
 from app.assets.portrait import extraction_settings, map_filename
 from app.assets import archive_effects, opacity as opacity_sidecar, paths, surface_effects
 from app.assets.loader.component_metadata import _metadata_paths
+from app.assets.texture_rows import next_extra_label
 from .unreal_materials import MaterialExport
 from .materials import MASKED_BLEND, OPAQUE_BLEND, MaterialReader, blend_mode, mesh_sections, parameter_name, section_material
 from .native import read_mesh
@@ -222,18 +222,13 @@ def _identity(ref):
     return None if identity == (None, None) else identity
 
 
-def _atlas_dds(info, curves, expected):
+def _atlas_dds(info):
     """Encode linear half-float curve samples in [0,4] for the standard linear DDS path."""
     import numpy as np
 
-    if (info.get("srgb") or info["format"] != "PF_FloatRGBA" or info["width"] != 128 or info["height"] != 128
-            or len(info["data"]) != 128 * 128 * 8 or not isinstance(curves, list)):
+    if (info["format"] != "PF_FloatRGBA" or info["width"] != 128 or info["height"] != 128
+            or len(info["data"]) != 128 * 128 * 8):
         raise ValueError("Unsupported curve atlas.")
-    for row, code in expected.items():
-        curve = curves[int(row)] if int(row) < len(curves) else None
-        name = curve.get("ObjectName") if isinstance(curve, dict) else None
-        if not isinstance(name, str) or not re.fullmatch(rf"CurveLinearColor'[^']+_{code}'", name):
-            raise ValueError("Unverified atlas region.")
     samples = np.frombuffer(info["data"], dtype="<f2").reshape(128, 128, 4).astype(np.float32)
     if not np.isfinite(samples).all():
         raise ValueError("Non-finite curve samples.")
@@ -315,13 +310,12 @@ def _stage_surface(state, facts, out, paint):
     if not config:
         return facts
     maps = dict(data.get("maps", {}))
-    pending = {}
     for slot in config["slots"]:
         if slot in maps:
             continue
         ref = data["textures"].get(slot)
         if not ref:
-            return facts
+            continue
         package = ref["package"]
         try:
             info = state.texture(package, _identity(ref))
@@ -329,35 +323,30 @@ def _stage_surface(state, facts, out, paint):
                 data = dict(data, constant_anisotropy=True)
                 continue
             if slot == "atlas":
-                curves = state.atlas_curves(package, ref["export_name"] or package.rsplit("/", 1)[-1])
                 if config["kind"] == "strand":
+                    curves = state.atlas_curves(package, ref["export_name"] or package.rsplit("/", 1)[-1])
                     name = archive_effects.strand_curve(
                         curves, config["row"], state.effects["strand_ramp"]["curve_pattern"])
                     data = dict(data, strand_curve=name)
-                    dds = _atlas_dds(info, curves, {})
                 else:
                     data = dict(data, curve_rows=archive_effects.curve_rows(config))
-                    dds = _atlas_dds(info, curves, data["curve_rows"])
+                dds = _atlas_dds(info)
             else:
                 dds = _auxiliary_dds(slot, info)
+            name = surface_effects.map_filename(dds)
+            if not (out / name).exists():
+                if len(dds) > state.surface_budget:
+                    state.texture_warnings.append(dict(texture=package, reason="Surface texture budget exceeded."))
+                    continue
+                (out / name).write_bytes(dds)
+                state.surface_budget -= len(dds)
+            maps[slot] = name
         except ExtractionCancelled:
             raise
         except (ValueError, OSError):
             state.texture_warnings.append(dict(texture=package, reason="Unavailable surface map."))
-            return facts
-        name = surface_effects.map_filename(dds)
-        if not (out / name).exists():
-            pending[name] = dds
-        maps[slot] = name
     if not maps:
         return facts
-    size = sum(map(len, pending.values()))
-    if size > state.surface_budget:
-        state.texture_warnings.append(dict(texture=package, reason="Surface texture budget exceeded."))
-        return facts
-    state.surface_budget -= size
-    for name, dds in pending.items():
-        (out / name).write_bytes(dds)
     return dict(facts, archive=dict(data, maps=maps, paint=paint))
 
 
@@ -374,6 +363,7 @@ class AssetState:
         self.portrait = extraction_settings(game)
         profile = extraction_profile(game).asset if self.normal_parameter else None
         self.surface = profile.surface_map if profile else None
+        self.slot_labels = profile.texture_slot_labels or {} if profile else {}
         self.solid_mask_master = profile.solid_mask_master if profile else None
         self.selected = {}
         self.texture_metadata = {}
@@ -425,6 +415,17 @@ class AssetState:
         name = parameter_name(facts["params"], self.normal_parameter)
         if not name:
             return None
+        return facts["params"][name], _reference(facts, name)
+
+    def shadow_key(self, material):
+        if not material:
+            return None
+        facts = self.reader.facts(material)
+        names = [name for name, label in self.slot_labels.items() if label == "ShadowMask"]
+        matches = [name for source in names if (name := parameter_name(facts["params"], source))]
+        if len(matches) != 1:
+            return None
+        name = matches[0]
         return facts["params"][name], _reference(facts, name)
 
     def section_blend(self, facts):
@@ -704,7 +705,8 @@ def _write_object(state, package, payload):
         slots = {bone: number for number, bone in enumerate(palette)}
         parts.append(dict(ordinal=ordinal, first=first, count=count, native=native, material=material, base=state.texture_key(material, base), mode=mode, opacity=opacity,
                           surface=state.surface_keys(material) if mesh["uv"] else {},
-                          normal=state.normal_key(material) if mesh["uv"] else None, vb=_vertex_buffer(mesh, native, slots),
+                          normal=state.normal_key(material) if mesh["uv"] else None,
+                          shadow=state.shadow_key(material) if mesh["uv"] else None, vb=_vertex_buffer(mesh, native, slots),
                           ib=struct.pack(f"<{count}I", *(local[index] for index in indices))))
     # One file per texture per object, named by the ordinals of the components that reference it.
     users = {}
@@ -713,6 +715,8 @@ def _write_object(state, package, payload):
             users.setdefault(("base", part["base"]), []).append(part["ordinal"])
         if part["normal"]:
             users.setdefault(("normal", part["normal"]), []).append(part["ordinal"])
+        if part["shadow"]:
+            users.setdefault(("shadow", part["shadow"]), []).append(part["ordinal"])
         if part["surface"]:
             users.setdefault(("surface", part["surface"]["material_map"]), []).append(part["ordinal"])
     out = payload / vb0
@@ -727,7 +731,8 @@ def _write_object(state, package, payload):
                 if info["format"] == "PF_DXT5":
                     alpha_maps.add(texture_package)
             else:
-                dds = state.normal_dds(info, *texture_package) if role == "normal" else texture_dds(info, info["srgb"])
+                dds = (state.normal_dds(info, *texture_package) if role == "normal" else
+                       texture_dds(info, False if role == "shadow" else info["srgb"]))
         except ExtractionCancelled:
             raise
         except OSError:
@@ -766,7 +771,9 @@ def _write_object(state, package, payload):
         def record(role, key, slot, label, transport):
             path, reference = key
             index, export = reference or (None, None)
-            binding = resources[transport] = dict(package=path, export_index=index, export_name=export)
+            binding = dict(package=path, export_index=index, export_name=export)
+            if transport:
+                resources[transport] = binding
             if (role, key) in textures:
                 digest, name, sha = textures[role, key]
                 binding.update(file=name, sha256=sha)
@@ -776,6 +783,8 @@ def _write_object(state, package, payload):
             record("base", part["base"], "TextureSlot00", "Diffuse", "diffuse")
         if part["normal"]:
             record("normal", part["normal"], "TextureExtra01", "NormalMap", "normal_map")
+        if part["shadow"]:
+            record("shadow", part["shadow"], next_extra_label(rows), "ShadowMask", None)
         surface = part["surface"].get("material_map")
         if surface:
             record("surface", surface, "TextureExtra02", "MaterialMap", "material_map")
