@@ -146,16 +146,14 @@
 
 ### Separate animated props
 
-- Profiles may opt into a `prop_animation_folder` for component-space props and
-  `prop_animation_sockets` for relative animation folders mapped to character socket names.
-  Resolve meshes by their declared Skeleton, requiring a unique match. Pair to converted body clips by
-  longest name prefix and matching frame count and duration. For related weapon names, allow a shared
-  `_C_` action suffix when one preceding stem extends the other. Reject ambiguous pairs. Multiple props
-  can pair with one body clip. Name and timing pairing is a preview heuristic.
+- Profiles may opt into `prop_animation_folder` and map relative folders to sockets with
+  `prop_animation_sockets`. Require a unique mesh per Skeleton. Pair by longest name prefix and matching
+  frame count and duration. Related weapon names may share a `_C_` action suffix if one stem extends
+  the other. Reject ambiguous pairs. Multiple props can pair with one body clip. Pairing is heuristic.
 - Silver Palace `PropAnim` tracks use character space. Bake them at the character origin without a socket.
-  `Battle/Weapon` uses the configured `soc_wp_hand_r` socket and socket-relative tracks. Resolve the socket
-  against the character Skeleton and place geometry at its rest transform. Show each prop for its paired
-  clip. Separate runtime visibility events and other weapon attachment states have not been established.
+  `Battle/Weapon` uses the configured `soc_wp_hand_r` socket and socket-relative tracks. Resolve it against
+  the character Skeleton and use its rest transform. Show props for paired clips. Runtime visibility and
+  other attachment states remain unproven. Verify track space to avoid applying body motion twice.
 - Trace prop mesh, animation, Skeleton and material texture dependencies on the full mount before using
   the selective rig mount. Include resolved mesh identities in the rig discovery digest.
   If optional prop tracing fails, keep the full mount for that build and leave the subset unpublished

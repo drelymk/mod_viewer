@@ -451,6 +451,8 @@ class AssetState:
             return {}
         if rule.require_compiled and facts.get("surface_compiled") is not True:
             return {}
+        if rule.require_compiled and facts.get("surface_compiled") is not True:
+            return {}
         params = facts["params"]
         name = parameter_name(params, rule.parameter)
         if not name or not all(parameter_name(params, key) for key in (self.base_color, self.normal_parameter)):
