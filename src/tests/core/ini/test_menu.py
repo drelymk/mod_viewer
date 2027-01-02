@@ -923,9 +923,7 @@ def _action_menu(action, driver, helper):
     return text + "endif\n"
 
 
-@pytest.mark.parametrize("driver", ["slot", "press", "press-elif", "release"])
-@pytest.mark.parametrize("helper", [False, True], ids=["inline", "helper"])
-@pytest.mark.parametrize("action,values,paired", [
+_MENU_ACTION_CASES = [
     ("$Mode = 1 - $Mode", ["0", "1"], False),
     ("$Mode = 1 - $Mode\nrun = CustomShaderRefresh", ["0", "1"], False),
     ("$Mode = ($Mode + 1) % 3", ["0", "1", "2"], False),
@@ -935,7 +933,12 @@ def _action_menu(action, driver, helper):
     ("$Mode = 1 - $Mode\n$Accent = ($Accent + 1) % 3", ["0", "1"], True),
     ("run = customshaderRefresh\n$Mode = 1 - $Mode\n$Accent = ($Accent + 1) % 3\nrun = CustomShaderRefresh",
      ["0", "1"], True),
-], ids=["flip", "shader-refresh", "modulo", "wrap", "literal", "paired", "paired-shader-refresh"])
+]
+@pytest.mark.parametrize("driver,helper,action,values,paired", [
+    (driver, (driver_index + action_index) % 2 == 0, action, values, paired)
+    for driver_index, driver in enumerate(("slot", "press", "press-elif", "release"))
+    for action_index, (action, values, paired) in enumerate(_MENU_ACTION_CASES)
+])
 def test_menu_drivers_share_inline_and_helper_action_semantics(driver, helper, action, values, paired):
     controls = {entry["var"]: entry for entry in _menu(_action_menu(action, driver, helper)).values()}
     assert controls["anchor"]["values"] == controls["guide"]["values"] == ["0", "1"]

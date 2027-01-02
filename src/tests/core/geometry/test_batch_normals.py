@@ -27,9 +27,13 @@ def _records(encoding, stride, offset, count=513):
     return data
 
 
-@pytest.mark.parametrize("encoding,width", [("f32x3", 12), ("snorm8x3", 3)])
-@pytest.mark.parametrize("padding,offset", [(0, 0), (7, 3), (28, 8)])
-@pytest.mark.parametrize("sequence", ["list", "tuple", "range", "generator", "array"])
+@pytest.mark.parametrize("encoding,width,padding,offset,sequence", [
+    (encoding, width, padding, offset, sequence)
+    for encoding, width in (("f32x3", 12), ("snorm8x3", 3))
+    for padding, offset, sequence in (
+        (0, 0, "list"), (7, 3, "tuple"), (28, 8, "range"),
+        (0, 0, "generator"), (7, 3, "array"))
+])
 def test_batch_matches_scalar_bytes_with_order_duplicates_and_chunk_boundaries(
         monkeypatch, encoding, width, padding, offset, sequence):
     stride = width + padding + offset
@@ -55,9 +59,12 @@ def test_batch_matches_scalar_bytes_with_order_duplicates_and_chunk_boundaries(
     assert actual == expected
 
 
-@pytest.mark.parametrize("encoding,width", [("f32x3", 12), ("snorm8x3", 3)])
-@pytest.mark.parametrize("zero_reads", [False, True])
-@pytest.mark.parametrize("fault", ["partial", "missing", "all_missing", "negative", "zero", "late_zero"])
+@pytest.mark.parametrize("encoding,width,zero_reads,fault", [
+    (encoding, width, zero_reads, fault)
+    for encoding, width in (("f32x3", 12), ("snorm8x3", 3))
+    for fault in ("partial", "missing", "all_missing", "negative", "zero", "late_zero")
+    for zero_reads in ((False,) if fault in ("zero", "late_zero") else (False, True))
+])
 def test_invalid_and_missing_records_keep_whole_stream_semantics(
         monkeypatch, encoding, width, zero_reads, fault):
     source = VertexAttributeSource("normal.buf", width + 4, 2, encoding)

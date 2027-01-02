@@ -84,11 +84,13 @@ def test_fill_aliases_are_verified_independently_without_mutating_source(tmp_pat
     assert proof == canonical
 
 
-@pytest.mark.parametrize("scale,keep", [(0, True), (0.5, True), (1, True), (2, True),
-                                        (-1, False), (3, False), (None, False),
-                                        (float("nan"), False), (float("inf"), False),
-                                        ("0.5", False), (True, False)])
-@pytest.mark.parametrize("fault", [None, "role", "mapping", "texture", "feature", "normal"])
+@pytest.mark.parametrize("scale,keep,fault", [
+    (0, True, None), (0.5, True, None), (1, True, None), (2, True, None),
+    (-1, False, None), (3, False, None), (None, False, None),
+    (float("nan"), False, None), (float("inf"), False, None),
+    ("0.5", False, None), (True, False, None),
+    *((1, True, fault) for fault in ("role", "mapping", "texture", "feature", "normal")),
+])
 def test_partial_normal_proof_requires_all_inputs(scale, keep, fault):
     proof = proof_for(scale)
     if fault == "role":

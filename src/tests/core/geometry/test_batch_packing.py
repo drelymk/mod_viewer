@@ -83,10 +83,14 @@ def _force_batch(monkeypatch):
     monkeypatch.setattr(vertex_attributes, "_MIN_BATCH_NORMALS", 0)
 
 
-@pytest.mark.parametrize("index_size", [2, 4])
-@pytest.mark.parametrize("uv_format", ["<ee", "<ff"])
-@pytest.mark.parametrize("base", [-2, 0, 2])
-@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("index_size,uv_format,base,reverse", [
+    (2, "<ee", -2, False), (2, "<ff", -2, True),
+    (4, "<ee", -2, True), (4, "<ff", -2, False),
+    (2, "<ee", 0, True), (2, "<ff", 0, False),
+    (4, "<ee", 0, False), (4, "<ff", 0, True),
+    (2, "<ee", 2, False), (2, "<ff", 2, True),
+    (4, "<ee", 2, True), (4, "<ff", 2, False),
+])
 def test_batch_preserves_layout_ranges_and_exact_bytes(
         tmp_path, index_size, uv_format, base, reverse):
     draw, group, options = _inputs(

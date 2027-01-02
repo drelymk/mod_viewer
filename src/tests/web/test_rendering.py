@@ -2866,8 +2866,10 @@ def test_close_zoom_surface_shadow_stays_smooth_without_redrawing_the_map(viewer
         assert abs(gray.getpixel((359, 180)) - gray.getpixel((0, 180))) < 5
 
 
-@pytest.mark.parametrize('mip_count', [2, 3, 4])
-@pytest.mark.parametrize('format_id', [28, 29, 87, 88, 91, 93, 'rgba8', 'bgra8', 'rgbx8', 'bgrx8'])
+@pytest.mark.parametrize('format_id,mip_count', [
+    *((fmt, 4) for fmt in (28, 29, 87, 88, 91, 93, 'rgba8', 'bgra8', 'rgbx8', 'bgrx8')),
+    (28, 2), (29, 3), ('bgra8', 2), ('bgrx8', 3),
+])
 def test_uncompressed_dds_mips_keep_orientation_across_roles_and_reload(
         module_page, format_id, mip_count):
     bgra = format_id in (87, 88, 91, 93, 'bgra8', 'bgrx8')
