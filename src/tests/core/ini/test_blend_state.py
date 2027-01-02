@@ -58,6 +58,7 @@ def test_custom_shader_blend_resolves_only_a_constant_opacity(lines, expected):
     (["mask[0] = 0x7"], None),
     (["mask = 0x7", "mask[0] = 0xf"], 0.5),
     (["blend[8] = ADD ONE ZERO"], 0.5),
+    ([f"blend[{'9' * 5000}] = ADD ONE ZERO"], 0.5),
 ])
 def test_target_overrides_apply_after_global_settings_regardless_of_line_order(overrides, expected):
     base = ["blend = ADD BLEND_FACTOR INV_BLEND_FACTOR", *_HALF]

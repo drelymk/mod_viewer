@@ -5,7 +5,7 @@ import math
 import os
 import re
 
-from core.textures.dds import inspect_dds_header
+from core.textures.dds import inspect_dds, inspect_dds_header
 from core.games.surface_effects import surface_parameters
 
 from . import paths, texture_match, textures as asset_textures, verified_files
@@ -81,39 +81,32 @@ def _painted_hair(spec, native, unreal, rows):
         switch = profile["switches"].get(key)
         if not switch or native["switches"].get(switch) is not True:
             return None
-    labels = [k for k, v in spec.texture_slot_labels.items() if v == "ShadowMask"]
-    if len(labels) != 1:
+    if not spec.shadow_parameter:
         return None
-    for name in (labels[0], spec.extraction_materials["diffuse_parameter"]):
+    resources = unreal.get("resources", {})
+    for name, role in ((spec.shadow_parameter, "shadow_mask"), (spec.extraction_materials["diffuse_parameter"], "diffuse")):
         ref = native["textures"].get(name)
         if not isinstance(ref, dict) or not ref.get("package") or ref["package"] != unreal["textures"].get(name):
             return None
-    paint = unreal.get("resources", {}).get("diffuse", {})
+        binding = resources.get(role, {})
+        if binding.get("package") != ref["package"]:
+            return None
+        if any(binding.get(k) is not None and binding[k] != ref.get(k) for k in ("export_index", "export_name")):
+            return None
+    paint = resources["diffuse"]
+    shadow = resources["shadow_mask"]
     labelled = [r for r in canonical_rows(rows) if len(r) > 4]
     masks = [r for r in labelled if r[4] == "ShadowMask"]
     if len(masks) != 1 or [r[3] for r in labelled if r[4] == "Diffuse"] != [paint.get("file")]:
         return None
-    digest, path = masks[0][2:4]
-    if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{8}", digest) or not isinstance(path, str):
+    digest, path = shadow.get("sha256"), masks[0][3]
+    if path != shadow.get("file"):
+        return None
+    if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest) or not isinstance(path, str):
         return None
     band = dict(uv=0, slots=["band_mask"], palette=profile["hair_palette"])
     return dict(maps=dict(band_mask=path), previews=dict(masked_band=band), paint=paint.get("sha256"),
                 mask_digest=digest)
-
-
-def _matches_mask(path, digest):
-    try:
-        with open(path, "rb") as stream:
-            info = inspect_dds_header(stream.read(148))
-            if not info or info.format != "bc7_unorm":
-                return False
-            size = ((info.width + 3) // 4) * ((info.height + 3) // 4) * 16
-            if size > _MAX_STAGED_MAP_BYTES:
-                return False
-            data = stream.read(size)
-            return len(data) == size and hashlib.sha256(data).hexdigest().startswith(digest)
-    except OSError:
-        return False
 
 
 def resolve(section, geometry, vertices, indices, rows, spec, unreal=None):
@@ -284,16 +277,19 @@ def register(part, entry, root, textures, texture_source, make_texture):
         relative = os.path.normpath(os.path.join(os.path.dirname(part.metadata_path), name))
         path = paths.safe_asset_path(root, relative)
         staged = _STAGED_MAP.fullmatch(name)
-        if staged and path:
+        digest = data.get("mask_digest") or (staged and staged[1])
+        if digest and path:
             try:
-                if not verified_files.sha256_matches(path, staged[1], _MAX_STAGED_MAP_BYTES):
+                if not verified_files.sha256_matches(path, digest, _MAX_STAGED_MAP_BYTES):
                     continue
             except OSError:
                 continue
         path = asset_textures.metadata_texture_file(path, authored=bool(staged), ordinal=part.component_ordinal,
                                                    directory=directory, asset_dir=asset_dir)
-        if path and data.get("mask_digest") and not _matches_mask(path, data["mask_digest"]):
-            continue
+        if path and data.get("mask_digest"):
+            info = inspect_dds(path)
+            if not info or info.format != "bc7_unorm":
+                continue
         legacy = slot in data.get("legacy_srgb", ())
         role = auxiliary_role(path, legacy) if path else "light_map"
         if path and (other := data.get("conflicts", {}).get(slot)):

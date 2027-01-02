@@ -74,7 +74,7 @@ See [shared extraction rules](game-extract.md). NTE reads game archives directly
 
 - The painted hair preview requires the exact parent chain, both anisotropic switches,
   matching native BaseColor and LightMap packages, original paint and a unique ShadowMask
-  with matching linear BC7 mip hash. Reuse masked_band without the shadow offset or atlas.
+  with matching package, filename and full linear BC7 DDS digest. Reuse masked_band without the shadow offset or atlas.
   The palette approximates red, yellow and blue gains in that order. Dark green is neutral.
 
 ## Face preview

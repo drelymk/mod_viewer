@@ -105,6 +105,11 @@ class AssetSpec:
     optional_fields: tuple = ()  # listed fields that may stay empty (OPTIONAL_FIELDS)
     package_mods: PackageModSpec | None = None  # archive-container mods (optional)
 
+    @property
+    def shadow_parameter(self):
+        names = [name for name, label in (self.texture_slot_labels or {}).items() if label == "ShadowMask"]
+        return names[0] if len(names) == 1 else None
+
     def requires(self, field):
         """Whether the game source must have *field*: listed in the folder form and not optional."""
         return field in self.folder_fields and field not in self.optional_fields

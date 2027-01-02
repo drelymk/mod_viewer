@@ -254,6 +254,18 @@ def _auxiliary_dds(slot, info):
     return texture_dds(info, info["srgb"])
 
 
+def _store_surface(state, out, dds, package):
+    name = surface_effects.map_filename(dds)
+    path = out / name
+    if not path.exists():
+        if len(dds) > state.surface_budget:
+            state.texture_warnings.append(dict(texture=package, reason="Surface texture budget exceeded."))
+            return None
+        path.write_bytes(dds)
+        state.surface_budget -= len(dds)
+    return name
+
+
 def _stage_glitter(state, facts, out):
     """Export authored glitter inputs independently of preview shader evidence."""
     if not state.effects:
@@ -281,13 +293,9 @@ def _stage_glitter(state, facts, out):
         try:
             info = state.texture(ref["package"], _identity(ref))
             dds = _auxiliary_dds(slot, info)
-            filename = surface_effects.map_filename(dds)
-            exists = (out / filename).exists()
-            if not exists and len(dds) > state.surface_budget:
-                raise ValueError("Surface texture budget exceeded.")
-            if not exists:
-                (out / filename).write_bytes(dds)
-                state.surface_budget -= len(dds)
+            filename = _store_surface(state, out, dds, ref["package"])
+            if not filename:
+                continue
             data["textures"][slot] = ref
             data["maps"][slot] = filename
             changed = True
@@ -333,14 +341,8 @@ def _stage_surface(state, facts, out, paint):
                 dds = _atlas_dds(info)
             else:
                 dds = _auxiliary_dds(slot, info)
-            name = surface_effects.map_filename(dds)
-            if not (out / name).exists():
-                if len(dds) > state.surface_budget:
-                    state.texture_warnings.append(dict(texture=package, reason="Surface texture budget exceeded."))
-                    continue
-                (out / name).write_bytes(dds)
-                state.surface_budget -= len(dds)
-            maps[slot] = name
+            if filename := _store_surface(state, out, dds, package):
+                maps[slot] = filename
         except ExtractionCancelled:
             raise
         except (ValueError, OSError):
@@ -363,7 +365,7 @@ class AssetState:
         self.portrait = extraction_settings(game)
         profile = extraction_profile(game).asset if self.normal_parameter else None
         self.surface = profile.surface_map if profile else None
-        self.slot_labels = profile.texture_slot_labels or {} if profile else {}
+        self.shadow_parameter = profile.shadow_parameter if profile else None
         self.solid_mask_master = profile.solid_mask_master if profile else None
         self.selected = {}
         self.texture_metadata = {}
@@ -406,26 +408,15 @@ class AssetState:
             return package, _reference(facts, name)
         return package, None
 
-    def normal_key(self, material):
-        if not self.normal_parameter or not material:
+    def parameter_key(self, material, parameter, *, require_native=False):
+        if not parameter or not material:
             return None
         facts = self.reader.facts(material)
-        if not facts.get("native"):
+        if require_native and not facts.get("native"):
             return None
-        name = parameter_name(facts["params"], self.normal_parameter)
+        name = parameter_name(facts["params"], parameter)
         if not name:
             return None
-        return facts["params"][name], _reference(facts, name)
-
-    def shadow_key(self, material):
-        if not material:
-            return None
-        facts = self.reader.facts(material)
-        names = [name for name, label in self.slot_labels.items() if label == "ShadowMask"]
-        matches = [name for source in names if (name := parameter_name(facts["params"], source))]
-        if len(matches) != 1:
-            return None
-        name = matches[0]
         return facts["params"][name], _reference(facts, name)
 
     def section_blend(self, facts):
@@ -705,8 +696,9 @@ def _write_object(state, package, payload):
         slots = {bone: number for number, bone in enumerate(palette)}
         parts.append(dict(ordinal=ordinal, first=first, count=count, native=native, material=material, base=state.texture_key(material, base), mode=mode, opacity=opacity,
                           surface=state.surface_keys(material) if mesh["uv"] else {},
-                          normal=state.normal_key(material) if mesh["uv"] else None,
-                          shadow=state.shadow_key(material) if mesh["uv"] else None, vb=_vertex_buffer(mesh, native, slots),
+                          normal=state.parameter_key(material, state.normal_parameter, require_native=True) if mesh["uv"] else None,
+                          shadow=state.parameter_key(material, state.shadow_parameter) if mesh["uv"] else None,
+                          vb=_vertex_buffer(mesh, native, slots),
                           ib=struct.pack(f"<{count}I", *(local[index] for index in indices))))
     # One file per texture per object, named by the ordinals of the components that reference it.
     users = {}
@@ -730,9 +722,10 @@ def _write_object(state, package, payload):
                 dds = state.surface_dds(info, *texture_package)
                 if info["format"] == "PF_DXT5":
                     alpha_maps.add(texture_package)
+            elif role == "normal":
+                dds = state.normal_dds(info, *texture_package)
             else:
-                dds = (state.normal_dds(info, *texture_package) if role == "normal" else
-                       texture_dds(info, False if role == "shadow" else info["srgb"]))
+                dds = texture_dds(info, role != "shadow" and info["srgb"])
         except ExtractionCancelled:
             raise
         except OSError:
@@ -742,7 +735,9 @@ def _write_object(state, package, payload):
             state.texture_warnings.append(dict(texture=texture_package[0], reason=str(error)))
             continue
         digest = hashlib.sha256(info["data"]).hexdigest()[:8]
-        name = "Components-" + "-".join(map(str, ordinals)) + f" t={digest}.dds"
+        # Identical mip bytes can have different color spaces in paint and mask roles.
+        suffix = "-shadow" if role == "shadow" else ""
+        name = "Components-" + "-".join(map(str, ordinals)) + f" t={digest}{suffix}.dds"
         (out / name).write_bytes(dds)
         textures[role, texture_package] = (digest, name, hashlib.sha256(dds).hexdigest())
     components, index_total, vertex_total = [], 0, 0
@@ -771,9 +766,7 @@ def _write_object(state, package, payload):
         def record(role, key, slot, label, transport):
             path, reference = key
             index, export = reference or (None, None)
-            binding = dict(package=path, export_index=index, export_name=export)
-            if transport:
-                resources[transport] = binding
+            binding = resources[transport] = dict(package=path, export_index=index, export_name=export)
             if (role, key) in textures:
                 digest, name, sha = textures[role, key]
                 binding.update(file=name, sha256=sha)
@@ -783,13 +776,13 @@ def _write_object(state, package, payload):
             record("base", part["base"], "TextureSlot00", "Diffuse", "diffuse")
         if part["normal"]:
             record("normal", part["normal"], "TextureExtra01", "NormalMap", "normal_map")
-        if part["shadow"]:
-            record("shadow", part["shadow"], next_extra_label(rows), "ShadowMask", None)
         surface = part["surface"].get("material_map")
         if surface:
             record("surface", surface, "TextureExtra02", "MaterialMap", "material_map")
             if "emission_map" in part["surface"] and surface in alpha_maps:
                 record("surface", surface, "TextureExtra03", "EmissionMap", "emission_map")
+        if part["shadow"]:
+            record("shadow", part["shadow"], next_extra_label(rows), "ShadowMask", "shadow_mask")
         component = dict(component_name=f"Object_{vb0} Component{number + 1:03d} {part['material'].rsplit('/', 1)[-1]}",
                          classification="A", index_offset=index_total, index_count=part["count"],
                          vertex_count=len(part["native"]), ib_hash=vb0, texture_hashes=[rows],

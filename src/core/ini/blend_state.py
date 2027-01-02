@@ -18,8 +18,8 @@ import re
 
 
 _KEY = re.compile(r"([A-Za-z_][A-Za-z_0-9]*(?:\[\s*\d+\s*\])?)\s*=\s*(.*?)\s*$")
-_INDEXED = re.compile(r"(blend|alpha|mask)\[\s*(\d+)\s*\]", re.I)
-_FACTOR = re.compile(r"blend_factor\[\s*(\d+)\s*\]", re.I)
+_INDEXED = re.compile(r"(blend|alpha|mask)\[0*([0-7])\]")
+_FACTOR = re.compile(r"blend_factor\[0*([0-3])\]")
 _BLEND_KEYS = {"blend", "alpha", "mask", "alpha_to_coverage", "sample_mask", "blend_state_merge"}
 _TRUE = {"1", "true", "yes", "on"}
 
@@ -49,16 +49,10 @@ def _blend_settings(lines):
         if not match:
             continue
         key, value = re.sub(r"\s+", "", match.group(1).casefold()), match.group(2)
-        factor = _FACTOR.fullmatch(key)
-        indexed = _INDEXED.fullmatch(key)
-        if factor:
-            index = int(factor.group(1))
-            if index < 4:
-                factors[index] = value
-        elif indexed:
-            index = int(indexed.group(2))
-            if index < 8:
-                targets.setdefault(index, {})[indexed.group(1)] = value
+        if factor := _FACTOR.fullmatch(key):
+            factors[int(factor[1])] = value
+        elif indexed := _INDEXED.fullmatch(key):
+            targets.setdefault(int(indexed[2]), {})[indexed[1]] = value
         elif key in _BLEND_KEYS:
             settings[key] = value
     return settings, targets, factors
@@ -66,13 +60,14 @@ def _blend_settings(lines):
 
 def _target_settings(settings, targets, index):
     """XXMI copies unindexed settings to every target, then applies indexed overrides."""
-    target = {**settings, **targets.get(index, {})}
+    overrides = targets.get(index, {})
+    target = {**settings, **overrides}
     # The unindexed 'disable' returns before XXMI reads the global alpha.
-    if settings.get("blend", "").casefold() == "disable" and "alpha" not in targets.get(index, {}):
+    if settings.get("blend", "").casefold() == "disable" and "alpha" not in overrides:
         target.pop("alpha", None)
     # ParseBlendRenderTarget assigns the default write mask on each indexed
     # visit, even when mask[index] is absent (XXMI IniHandler.cpp).
-    if "mask" not in targets.get(index, {}):
+    if "mask" not in overrides:
         target.pop("mask", None)
     return target
 

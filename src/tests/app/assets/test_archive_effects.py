@@ -21,9 +21,9 @@ def test_nte_shadow_mask_uses_a_metadata_label():
     assert spec.texture_slot_labels == {"LightMap": "ShadowMask"}
     assert "strand" not in spec.archive_effects["textures"]
     assert "strand_ramp" not in spec.archive_effects
-    state = SimpleNamespace(slot_labels=spec.texture_slot_labels, reader=SimpleNamespace(
+    state = SimpleNamespace(reader=SimpleNamespace(
         facts=lambda material: dict(params={"LightMap": "Client/Content/Mask"}, references={})))
-    assert AssetState.shadow_key(state, "material") == ("Client/Content/Mask", None)
+    assert AssetState.parameter_key(state, "material", spec.shadow_parameter) == ("Client/Content/Mask", None)
     row = ["TextureExtra01", ".dds", "12345678", "mask.dds", "ShadowMask"]
     assert canonical_rows([row])[0] == row
     assert row_role(row) is None
