@@ -105,6 +105,8 @@ See [Frontend ownership](frontend.md).
   Looks multiply the existing slider values without writing them. Reset restores
   Classic and the lighting sliders. Environment light controls the key direction
   in every look.
+- The Environment panel exposes the four looks in an icon-only circular menu.
+  Tooltips describe each look. Selecting a failed look again explicitly retries it.
 - Neutral looks use the cached Default room capture for the subject. Water keeps
   its own preset probe. Capture preparation is shared with Default, off the frame
   path. Keep the displayed look and its reflections intact until the room is

@@ -1687,7 +1687,7 @@ def test_toolbar_groups_environment_tabs_and_weight_rig_sections(viewer):
     # The presets are text tabs in their own top panel, below the header and above the toolbar.
     tabs = page.locator('#environment-panel [role="tab"]')
     assert tabs.all_inner_texts() == ['Default', 'Studio', 'Indoor', 'Outdoor', 'Sunset', 'Night']
-    assert page.locator('#environment-panel').get_attribute('role') == 'tablist'
+    assert page.locator('#environment-tabs').get_attribute('role') == 'tablist'
     panel_box = page.locator('#environment-panel').bounding_box()
     assert panel_box['y'] >= page.locator('#toolbar').bounding_box()['height']
     assert panel_box['y'] < page.locator('#tool-panel').bounding_box()['y']

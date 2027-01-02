@@ -9,13 +9,18 @@ from .support import bridge_calls, open_model, wait_loaded
 from .payloads import model_payload
 
 
+def select_character_look(page, look):
+    page.locator("#character-look-btn").click()
+    page.locator(f'#character-look-menu [data-character-look="{look}"]').click()
+
+
 def test_character_look_restores_without_changing_manual_controls(viewer):
     page = viewer({"fixture-01": model_payload()}, preferences={
         "characterLook": "anime-studio", "environmentLight": True, "ambientFill": 43,
     })
     page.wait_for_function("""async () => {
       const scene = await import('./js/scene/scene.js');
-      return document.querySelector('#character-look').value === 'anime-studio' &&
+      return document.querySelector('#character-look-btn use').getAttribute('href') === '#icon-look-anime-studio' &&
         scene.getCharacterLightingState().status === 'ready';
     }""")
     open_model(page, "fixture-01")
@@ -27,14 +32,27 @@ def test_character_look_restores_without_changing_manual_controls(viewer):
     page.locator("#light-btn").click()
     page.locator("#lighting-btn").click()
     assert page.locator("#lighting-ambientFill").input_value() == "43"
-    page.locator("#character-look").select_option("environment-matched")
+    page.locator("#lighting-btn").click()
+    page.locator("#character-look-btn").click()
+    assert page.locator("#character-look-menu [role=menuitemradio]").count() == 4
+    assert page.locator('#character-look-menu [aria-checked="true"]').get_attribute("data-character-look") == "anime-studio"
+    assert page.locator('#character-look-menu [aria-checked="true"]').get_attribute("data-tip")
+    page.keyboard.press("ArrowRight")
+    assert page.locator('#character-look-menu [data-character-look="environment-matched"]').evaluate(
+        "element => element === document.activeElement"
+    )
+    page.keyboard.press("Escape")
+    assert page.locator("#character-look-menu").is_hidden()
+    assert page.locator("#character-look-btn").evaluate("element => element === document.activeElement")
+    page.locator("#character-look-btn").click()
+    page.locator('#character-look-menu [data-character-look="environment-matched"]').click()
     page.locator("#light-btn").click()
     assert page.locator("#environment-light").is_enabled()
     assert page.locator("#light-slider").is_disabled()
     page.locator("#light-btn").click()
     page.locator("#lighting-btn").click()
     page.locator("#lighting-reset").click()
-    assert page.locator("#character-look").input_value() == "classic"
+    assert page.locator("#character-look-btn use").get_attribute("href") == "#icon-look-classic"
     assert page.locator("#lighting-ambientFill").input_value() == "100"
     page.wait_for_function("""() => window.__bridge.calls.some(call =>
       call.name === 'preferencesSave' && call.args[0]?.characterLook === 'classic')""")
@@ -47,9 +65,7 @@ def test_character_look_restores_without_changing_manual_controls(viewer):
         page.wait_for_function('window.modViewer.getEnvironmentPreset().id === "studio"')
         for look in ("classic", "anime-studio"):
             count = page.evaluate("window.modViewer.getRenderCount()")
-            page.locator("#lighting-btn").click()
-            page.locator("#character-look").select_option(look)
-            page.locator("#lighting-btn").click()
+            select_character_look(page, look)
             page.wait_for_function("n => window.modViewer.getRenderCount() > n", arg=count)
             page.locator("#canvas-container").screenshot(path=output / f"studio-{look}.png")
         with Image.open(output / "studio-classic.png") as before, Image.open(output / "studio-anime-studio.png") as after:
