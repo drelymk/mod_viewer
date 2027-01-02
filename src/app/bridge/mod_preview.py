@@ -711,6 +711,7 @@ class ModPreview:
             publication = server.active_texture_publication(folder_path)
             session = self._materials.get(folder_path)
             generation = self._model_generation
+            model_folder = self._current_model_folder
         texture_source = (lambda path, role=None: publication.register(path, role, validate=True)
                           ) if publication else None
         profile = texture_profile_for(
@@ -721,7 +722,7 @@ class ModPreview:
             texture_source=texture_source)
         if publication and encoded and encoded.get("uri") and encoded.get("tex_key"):
             with self._model_state_lock:
-                if (self._current_model_folder != folder_path or generation != self._model_generation
+                if (self._current_model_folder != model_folder or generation != self._model_generation
                         or self._materials.get(folder_path) is not session
                         or server.active_texture_publication(folder_path) is not publication):
                     return None

@@ -18,14 +18,16 @@ from app.runtime import server
 
 
 @pytest.mark.parametrize("reload", [False, True])
-def test_texture_pick_cannot_publish_into_reloaded_model(tmp_path, monkeypatch, reload):
+@pytest.mark.parametrize("loaded", [False, True])
+def test_texture_pick_cannot_publish_into_reloaded_model(tmp_path, monkeypatch, reload, loaded):
     preview = ModPreview(_Access())
     folder = str(tmp_path)
     publication = server.begin_texture_publication(folder)
     publication.commit()
     session = loader.MaterialSession()
-    preview._current_model_folder = folder
-    preview._materials[folder] = session
+    if loaded:
+        preview._current_model_folder = folder
+        preview._materials[folder] = session
     started, resume = threading.Event(), threading.Event()
 
     def encode(*args, texture_source, **kwargs):
@@ -52,8 +54,11 @@ def test_texture_pick_cannot_publish_into_reloaded_model(tmp_path, monkeypatch, 
             assert result is None
             assert not preview._materials[folder].published
             assert not session.published
-        else:
+        elif loaded:
             assert result["tex_key"] in session.published
+        else:
+            assert result["tex_key"] == "diffuse::picked.png"
+            assert not session.published
     finally:
         resume.set()
         publication.release()
