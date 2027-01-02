@@ -172,6 +172,8 @@ See [Viewer environment](environment.md).
 - Include pending independent kind choices in subsequent semantic requests.
   Commit them only after a successful mesh update. Restore texture users,
   bindings and draw ranges when a material or semantic update fails.
+- Inspector kind controls read the live component override, including null for
+  Auto, and reconcile on completion and mesh-state notifications.
 - The mesh directory contains shared rendering and binding code. Source parsing
   and native identifiers belong in adapters and validated profiles. The
   architectural regression check covers new mesh modules automatically.

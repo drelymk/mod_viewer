@@ -211,11 +211,13 @@ function buildMaterialControl(record) {
   select.disabled = typeof setKind !== 'function';
   select.addEventListener('change', async () => {
     if (typeof setKind !== 'function') return;
-    const previous = getKind() || 'auto';
     select.disabled = true;
-    const saved = await setKind(select.value);
-    if (!saved) select.value = previous;
-    select.disabled = false;
+    try {
+      await setKind(select.value);
+    } finally {
+      select.value = getKind() || 'auto';
+      select.disabled = false;
+    }
   });
   return select;
 }

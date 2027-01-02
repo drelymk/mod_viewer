@@ -86,7 +86,6 @@ function createComponentDescriptor(groupName, names, meshes, src, modPath, optio
   }
   const poolId = poolIds.values().next().value;
   const texturePool = poolId ? (options.texturePools || {})[poolId] || [] : [];
-  const componentKind = names.map((n) => meshes[n].material_kind_override).find(Boolean) || null;
   const componentIdentity =
     names.map((n) => meshes[n].identity?.component || meshes[n].component).find(Boolean) || null;
 
@@ -105,7 +104,6 @@ function createComponentDescriptor(groupName, names, meshes, src, modPath, optio
   );
   componentDescriptor.assetSummary = assetSummary;
   componentDescriptor.assetResolution = options.assetResolution || null;
-  let materialKind = componentKind;
   let materialKindInFlight = false;
   const canPersist = options.readOnlySource !== true && options.canPersistMetadata !== false && !!modPath;
   const canEdit = options.readOnlySource !== true && !!componentIdentity && !!modPath;
@@ -125,29 +123,20 @@ function createComponentDescriptor(groupName, names, meshes, src, modPath, optio
           component: componentIdentity,
           kind,
         });
-        if (!applied) return false;
-        materialKind = kind === 'auto' ? null : kind;
-        return true;
+        return !!applied;
       } finally {
         materialKindInFlight = false;
       }
     }
-    const previousKind = materialKind;
     materialKindInFlight = true;
     try {
       const result = await saveComponentMaterialKind(modPath, src, componentIdentity, kind);
       if (result?.error || result?.saved === false) {
         throw new Error(result?.error || 'material kind was not saved');
       }
-      materialKind = kind === 'auto' ? null : kind;
       const refreshed = await options.onMaterialKindChanged?.();
-      if (refreshed === false) {
-        materialKind = previousKind;
-        return false;
-      }
-      return true;
+      return refreshed !== false;
     } catch (error) {
-      materialKind = previousKind;
       console.error(`Could not save material kind for ${groupName}`, error);
       return false;
     } finally {
@@ -184,7 +173,7 @@ function createComponentDescriptor(groupName, names, meshes, src, modPath, optio
     saveTextureState(modPath);
   };
   Object.assign(componentDescriptor, {
-    getMaterialKind: () => itemObjs[0]?.userData.materialKindOverride || materialKind,
+    getMaterialKind: () => itemObjs[0]?.userData.materialKindOverride ?? null,
     setMaterialKind: canEdit ? setMaterialKind : undefined,
     openTextureManager: () =>
       openTextureModal(groupName, texturePool, modPath, () => updateTextures('pool'), texturePicker),
