@@ -943,8 +943,9 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
           smoothstep(-0.6, 0.9, orientedGeometryNormal.dot(lightDirection)),
           modernLook,
         );
-    let factor =
+    const hairFactor =
       packed && state.profile.hair_shadow_threshold != null ? hairDiffuse(state, lightDirection, wrapped) : wrapped;
+    let factor = isKey ? hairFactor : mix(hairFactor, wrapped, modernLook);
     if (isKey && state.surface?.masked_band?.offset_channel) {
       factor = maskedBand(state, lightDirection, factor);
     }

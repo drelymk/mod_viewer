@@ -211,7 +211,7 @@ const keyLightController = createKeyLightController({
 });
 let environmentLightPreference = false;
 
-function syncCharacterLight() {
+function syncCharacterLight(explicit = false) {
   const look = getCharacterLook();
   const neutral = look === 'inspection' || look === 'anime-studio';
   const synced = environmentLightPreference && !neutral;
@@ -219,16 +219,16 @@ function syncCharacterLight() {
     look === 'classic' ? 1 : look === 'inspection' ? 0.9 : look === 'anime-studio' ? 0.88 : synced ? 0.72 : 0.9;
   keyLightController.setIntensityScale(scale);
   keyLightController.setEnvironmentLight(synced, getEnvironmentPreset().keyDirection);
-  environmentController.setCharacterLook(look, synced);
+  environmentController.setCharacterLook(look, synced, explicit);
 }
 
 // Update the key alongside the shown backdrop and floor shadow.
-function applyEnvironmentLook() {
+function applyEnvironmentLook(explicit = false) {
   const preset = environmentController.getPreset();
   const neutral = ['inspection', 'anime-studio'].includes(getCharacterLook());
   setViewerRimLook(neutral ? getNeutralRim() : preset.rim);
   keyLight.color.setRGB(...(neutral ? [1, 1, 1] : preset.keyColor));
-  syncCharacterLight();
+  syncCharacterLight(explicit);
   const look = getCharacterLook();
   const ratio = neutral ? 1.5 : look === 'environment-matched' ? (environmentLightPreference ? 0.9 : 1.1) : 1;
   characterShadowController.setShade(
@@ -383,7 +383,7 @@ export function setEnvironmentLight(enabled) {
 
 export function setCharacterLightingLook(look) {
   if (!setLook(look)) return false;
-  applyEnvironmentLook();
+  applyEnvironmentLook(true);
   requestRender();
   return true;
 }

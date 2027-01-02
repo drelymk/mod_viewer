@@ -1905,11 +1905,13 @@ export function createEnvironmentController({
     }
   }
 
-  function setCharacterLook(look, synchronized = false) {
+  function setCharacterLook(look, synchronized = false, explicit = false) {
     characterLook = look;
     synchronizedKey = synchronized;
     refreshCharacterLook();
-    if (preparationEnabled && neutralLook()) void ensureCapture('default', true);
+    if (preparationEnabled && neutralLook() && (!resources.get('default').attempted || explicit)) {
+      void ensureCapture('default', explicit);
+    }
     onVisualChange?.();
   }
 
@@ -2213,7 +2215,9 @@ export function createEnvironmentController({
       environmentActive: !!capture,
       environmentTexture: capture?.uuid ?? null,
       environmentIntensity: scene.environmentIntensity,
-      preparationInFlight: resourceList.some((resource) => resource.promise !== null || resource.compiling !== null),
+      preparationInFlight: resourceList.some(
+        (resource) => resource.promise !== null || resource.compiling !== null || resource.capturePromise !== null,
+      ),
       resources: Object.fromEntries(
         [...resources].map(([id, { attempted, available, compiled, generationCount, error }]) => [
           id,
