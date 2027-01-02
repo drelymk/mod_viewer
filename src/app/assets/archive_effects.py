@@ -144,7 +144,7 @@ def _glitter(data, c):
         value = c.get(key)
         if isinstance(value, dict) and all(_number(value.get(channel)) for channel in "RGBA"):
             controls[key] = [value[channel] for channel in "RGBA"]
-    for key in ("glitter_hue", "glitter_highlight"):
+    for key in ("glitter_hue", "glitter_highlight", "glitter_speed", "glitter_mask"):
         if _number(c.get(key)):
             controls[key] = c[key]
     return dict(kind="luster", slots=slots, uv=0, controls=controls)
