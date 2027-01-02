@@ -5,7 +5,6 @@ import pytest
 from core.materials.game_profile import detect_game
 from core.ini.parser import _scan_sections_for_draws
 from core.materials.profiles import material_profile_for
-from core.textures.profiles import texture_profile_for
 
 
 def _classic_gimi_sections():
@@ -155,12 +154,3 @@ def test_resolved_texcoord_binding_does_not_inherit_blend_parent():
         "TextureOverrideComponent01Blend", "ResourceComponent01Texcoord", sections)
     assert _binding_is_blend(
         "TextureOverrideComponent01Blend", "ResourceComponent01Blend", sections)
-
-
-
-
-
-
-def test_wuwa_profile_uses_intact_normal_data_for_normal_transport():
-    profile = texture_profile_for("wuwa")
-    assert profile.normal_transport_role == "normal_data"

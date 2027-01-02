@@ -89,7 +89,8 @@ def test_fill_aliases_are_verified_independently_without_mutating_source(tmp_pat
     (-1, False, None), (3, False, None), (None, False, None),
     (float("nan"), False, None), (float("inf"), False, None),
     ("0.5", False, None), (True, False, None),
-    *((1, True, fault) for fault in ("role", "mapping", "texture", "feature", "normal")),
+    *((scale, True, fault) for scale in (0, 1)
+      for fault in ("role", "mapping", "texture", "feature", "normal")),
 ])
 def test_partial_normal_proof_requires_all_inputs(scale, keep, fault):
     proof = proof_for(scale)

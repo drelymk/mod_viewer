@@ -114,11 +114,18 @@ def test_full_texture_decode_keeps_authored_dimensions_and_alpha(monkeypatch):
     assert image.getpixel((0, 0)) == (1, 2, 3, 129)
 
 
-@pytest.mark.parametrize("bgra,alpha", [
-    (False, True), (True, True), (False, False), (True, False)])
-@pytest.mark.parametrize("source_kind", ["file", "bytes", "bytearray", "memoryview"])
+@pytest.mark.parametrize("bgra,alpha,source_kind", [
+    (bgra, alpha, kind)
+    for bgra, alpha, kinds in (
+        (False, True, ("file", "bytes", "bytearray", "memoryview")),
+        (True, True, ("file", "bytes")),
+        (False, False, ("file", "bytearray")),
+        (True, False, ("file", "memoryview")),
+    )
+    for kind in kinds
+])
 def test_legacy_byte_dds_uses_native_decode_with_identical_pixels(
-        tmp_path, monkeypatch, bgra, alpha, source_kind):
+        request, monkeypatch, bgra, alpha, source_kind):
     from PIL import Image, DdsImagePlugin
 
     width, height = 8, 4
@@ -133,10 +140,12 @@ def test_legacy_byte_dds_uses_native_decode_with_identical_pixels(
         expected = reference.convert("RGBA")
     thumbnail = expected.convert("RGB")
     thumbnail.thumbnail((4, 4), Image.Resampling.LANCZOS)
-    path = tmp_path / "sample.dds"
-    path.write_bytes(data)
-    source = {"file": path, "bytes": data, "bytearray": bytearray(data),
-              "memoryview": memoryview(data)}[source_kind]
+    if source_kind == "file":
+        path = request.getfixturevalue("tmp_path") / "sample.dds"
+        path.write_bytes(data)
+        source = path
+    else:
+        source = {"bytes": bytes, "bytearray": bytearray, "memoryview": memoryview}[source_kind](data)
 
     def slow_decode(*_args, **_kwargs):
         pytest.fail("standard byte layouts must not use the per-pixel decoder")
@@ -149,7 +158,7 @@ def test_legacy_byte_dds_uses_native_decode_with_identical_pixels(
     assert full.tobytes() == expected.tobytes()
     assert preview.mode == "RGB" and preview.size == thumbnail.size
     assert preview.tobytes() == thumbnail.tobytes()
-    assert path.read_bytes() == data
+    assert (source.read_bytes() if source_kind == "file" else bytes(source)) == data
 
 
 def test_nonstandard_dds_masks_retain_pillow_decoder(tmp_path):

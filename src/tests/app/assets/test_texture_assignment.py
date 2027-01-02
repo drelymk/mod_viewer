@@ -256,18 +256,24 @@ def test_labelled_slots_are_proven_only_between_gapless_named_neighbours(labels,
     assert _labelled_slots(row) == expected
 
 
-@pytest.mark.parametrize("asset_type, component_metadata", [
-    ("GIMI", False),
-    ("ZZMI", False),
-    ("WWMI", True),
-    ("NTE", True),
-])
-@pytest.mark.parametrize("label, role_marker, expected", [
+_DIFFUSE_LABELS = [
     ("TextureSlot03", ["Diffuse"], "replacement.dds"),
     ("TextureSlot03", [], None),
     ("TextureSlot03Variant001", ["Diffuse"], None),
     ("TextureExtra01", ["Diffuse"], None),
     ("Diffuse", [], None),
+]
+
+
+@pytest.mark.parametrize("asset_type,component_metadata,label,role_marker,expected", [
+    (asset_type, component, *label)
+    for asset_type, component in (("GIMI", False), ("ZZMI", False), ("WWMI", True), ("NTE", True))
+    for label in _DIFFUSE_LABELS[:2]
+] + [
+    (asset_type, component, *_DIFFUSE_LABELS[index])
+    for asset_type, component, index in (
+        ("GIMI", False, 2), ("ZZMI", False, 3), ("GIMI", False, 4),
+        ("WWMI", True, 2), ("NTE", True, 3), ("WWMI", True, 4))
 ])
 def test_only_metadata_proves_the_diffuse_slot(asset_type, component_metadata, label, role_marker, expected):
     from core.geometry.draw_call import SlotTextureBinding

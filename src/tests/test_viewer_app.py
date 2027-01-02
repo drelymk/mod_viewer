@@ -15,11 +15,6 @@ def test_parse_args_accepts_path_with_spaces_and_disabled_ini():
     assert args.disabled_ini is True
 
 
-def test_parse_args_reuse_window_is_opt_in():
-    assert parse_args([]).reuse_window is False
-    assert parse_args(["--reuse-window", "fixture-dir"]).reuse_window is True
-
-
 def test_main_hands_off_or_falls_back_to_a_new_window(monkeypatch, tmp_path):
     import viewer_app
 

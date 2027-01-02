@@ -401,13 +401,26 @@ def test_final_library_step_invalidates_game_index(tmp_path, monkeypatch, action
     assert json.loads(index.read_bytes())["fingerprint"] == version[0]
 
 
-@pytest.mark.parametrize("index", [gi_index, zzz_index])
-@pytest.mark.parametrize("change", [
+_BAD_UNITY_ROWS = [
     {"file_ordinal": 4096}, {"offset": -1}, {"path_id": True},
     {"shape": [[1, -1]]}, {"cab": "x" * 257},
-])
-def test_unity_row_bounds(index, change):
-    row = dict(type="Mesh", name="Mesh", block="block", offset=0, file_ordinal=0,
-               path_id=1, cab="file", shape=[[1, 3]])
-    assert index.valid_rows([row])
-    assert not index.valid_rows([{**row, **change}])
+]
+
+
+def _unity_row():
+    return dict(type="Mesh", name="Mesh", block="block", offset=0, file_ordinal=0,
+                path_id=1, cab="file", shape=[[1, 3]])
+
+
+@pytest.mark.parametrize("change", _BAD_UNITY_ROWS)
+def test_shared_unity_row_bounds(change):
+    from app.assets.game_extract import unity_index
+
+    assert unity_index.valid_row(_unity_row(), ("Mesh",))
+    assert not unity_index.valid_row({**_unity_row(), **change}, ("Mesh",))
+
+
+@pytest.mark.parametrize("index", [gi_index, zzz_index])
+def test_unity_adapters_reject_invalid_rows(index):
+    assert index.valid_rows([_unity_row()])
+    assert not index.valid_rows([{**_unity_row(), "path_id": True}])

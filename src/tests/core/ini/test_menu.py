@@ -934,10 +934,15 @@ _MENU_ACTION_CASES = [
     ("run = customshaderRefresh\n$Mode = 1 - $Mode\n$Accent = ($Accent + 1) % 3\nrun = CustomShaderRefresh",
      ["0", "1"], True),
 ]
+_MENU_ACTION_NAMES = ("flip", "shader-refresh", "modulo", "wrap", "literal", "paired", "paired-refresh")
+
+
 @pytest.mark.parametrize("driver,helper,action,values,paired", [
-    (driver, (driver_index + action_index) % 2 == 0, action, values, paired)
+    pytest.param(driver, helper, action, values, paired,
+                 id=f"{driver}-{'helper' if helper else 'inline'}-{name}")
     for driver_index, driver in enumerate(("slot", "press", "press-elif", "release"))
-    for action_index, (action, values, paired) in enumerate(_MENU_ACTION_CASES)
+    for action_index, (name, (action, values, paired)) in enumerate(zip(_MENU_ACTION_NAMES, _MENU_ACTION_CASES))
+    for helper in ((False, True) if paired else ((driver_index + action_index) % 2 == 0,))
 ])
 def test_menu_drivers_share_inline_and_helper_action_semantics(driver, helper, action, values, paired):
     controls = {entry["var"]: entry for entry in _menu(_action_menu(action, driver, helper)).values()}

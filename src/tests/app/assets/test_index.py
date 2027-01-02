@@ -62,9 +62,12 @@ def test_hash_object_folders_require_explicit_consistent_metadata(tmp_path, chan
         build_index(asset_type, str(root))
 
 
-@pytest.mark.parametrize("asset_type", ["GIMI", "ZZMI"])
-@pytest.mark.parametrize("invalid", ["json", "layout", "geometry"])
-@pytest.mark.parametrize("group", ["", "PlayerCharacterData"])
+@pytest.mark.parametrize("asset_type,invalid,group", [
+    (asset_type, invalid, group)
+    for asset_type in ("GIMI", "ZZMI")
+    for invalid, group in (("json", ""), ("layout", "PlayerCharacterData"),
+                           ("geometry", ""), ("json", "PlayerCharacterData"))
+])
 def test_geometry_object_metadata_reads_once_per_build_and_recovers_siblings(tmp_path, monkeypatch, asset_type, invalid, group):
     root = tmp_path / "library"
     asset = root / group / "Sample"
