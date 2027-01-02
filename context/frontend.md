@@ -169,6 +169,9 @@ See [Viewer environment](environment.md).
 - Read-only Mod kind choices use the same backend resolver as saved choices.
   Keep transient choices with the displayed session, pass them on semantic
   refresh, and clear them when the scene is cleared. No metadata is written.
+- Include pending independent kind choices in subsequent semantic requests.
+  Commit them only after a successful mesh update. Restore texture users,
+  bindings and draw ranges when a material or semantic update fails.
 - The mesh directory contains shared rendering and binding code. Source parsing
   and native identifiers belong in adapters and validated profiles. The
   architectural regression check covers new mesh modules automatically.

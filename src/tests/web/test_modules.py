@@ -258,6 +258,7 @@ def test_failed_replacement_restores_shared_material_membership(module_page):
       const {setMeshTextureState,refreshMeshTexture} = await import('./js/mesh/mesh-factory.js');
       const {replaceMeshMaterial} = await import('./js/mesh/mesh-material-state.js');
       const sharing = await import('./js/mesh/material-sharing.js');
+      const users = await import('./js/mesh/texture-users.js');
       const geometry = new T.BufferGeometry();
       geometry.setAttribute('uv',new T.Float32BufferAttribute([0,0,1,0,0,1],2));
       const make = profile => {
@@ -269,6 +270,8 @@ def test_failed_replacement_restores_shared_material_membership(module_page):
       const [a,b,c] = [make(oldProfile),make(oldProfile),make(newProfile)];
       const original = a.material, other = c.material;
       if (b.material!==original || other===original) throw Error('setup');
+      users.trackTextureUser(a,'diffuse::original.png');
+      geometry.setDrawRange(1,2);
       Object.defineProperty(a.userData,'textureRequestsDeferred',{configurable:true,
         get(){throw Error('failure after claim');}});
       let failed = false;
@@ -277,12 +280,34 @@ def test_failed_replacement_restores_shared_material_membership(module_page):
       delete a.userData.textureRequestsDeferred;
       if (!failed || a.material!==original || b.material!==original || c.material!==other)
         throw Error('replacement rollback');
+      if (!users.textureUsers('diffuse::original.png').has(a) ||
+          geometry.drawRange.start!==1 || geometry.drawRange.count!==2)
+        throw Error('texture tracking rollback');
       refreshMeshTexture(a,{render:false});
       if (a.material!==b.material || sharing.getMaterialSharingStats().users!==3)
         throw Error('ownership rollback');
       for (const mesh of [a,b,c]) sharing.releaseMeshMaterial(mesh);
+      users.detachTextureUser(a);
       sharing.disposeSharedMaterials(); geometry.dispose();
     }""", profiles)
+
+
+def test_packed_atlas_live_binding_requires_both_proven_channels(module_page):
+    module_page.evaluate("""async () => {
+      const {syncMaterialFeatures} = await import('./js/mesh/material-evidence.js');
+      const proof={surface:{packed:{kind:'region_caps'}},bindings:{
+        tex_key:'diffuse::paint',light_map_key:'light_map::first',material_map_key:'material_map::second'}};
+      const mesh={userData:{materialEvidence:proof,texKey:'diffuse::paint',
+        lightMapKey:'light_map::first',materialMapKey:'material_map::second'}};
+      syncMaterialFeatures(mesh);
+      if (mesh.userData.materialFeatures!==proof) throw Error('verified atlas');
+      mesh.userData.materialMapKey=null;
+      syncMaterialFeatures(mesh);
+      if (mesh.userData.materialFeatures) throw Error('missing atlas channel');
+      mesh.userData.materialMapKey='material_map::unrelated';
+      syncMaterialFeatures(mesh);
+      if (mesh.userData.materialFeatures) throw Error('unverified atlas channel');
+    }""")
 
 
 def test_fallback_profiles_and_live_technique_eligibility(module_page):
@@ -881,10 +906,11 @@ def test_read_only_kind_preview_failure_stale_and_auto(module_page):
       const stale = preview(choice('part-a','hair'));
       const latest = preview(choice('part-b','eye'));
       const older = requests.shift(), newer = requests.shift();
+      if (!newer.choices.some(x=>x.component==='part-a' && x.kind==='hair')) throw Error('lost pending choice');
       newer.resolve(done());
       if (!await latest) throw Error('latest');
       older.resolve(done());
-      if (await stale || s.transientMaterialKinds.some(x=>x.kind==='hair') ||
+      if (await stale || !s.transientMaterialKinds.some(x=>x.kind==='hair') ||
           !s.transientMaterialKinds.some(x=>x.component==='part-b')) throw Error('stale');
       const auto = preview(choice('part-a','auto'));
       const autoRequest = requests.shift();
@@ -896,6 +922,57 @@ def test_read_only_kind_preview_failure_stale_and_auto(module_page):
       requests.shift().resolve(done());
       if (await switched || s.transientMaterialKinds.some(x=>x.kind==='hair')) throw Error('source switch');
     }""")
+
+
+@pytest.mark.parametrize("older_first", [False, True])
+@pytest.mark.parametrize("failure", [False, True])
+def test_kind_previews_preserve_independent_choices_and_control_refresh(module_page, older_first, failure):
+    route_semantic_refresh_stubs(module_page)
+    module_page.evaluate("""async ({olderFirst, failure}) => {
+      const {previewComponentMaterialKind:preview, refreshSemanticState:refresh} =
+        await import('./js/app/semantic-refresh.js');
+      const {viewerState:s} = await import('./js/app/state.js');
+      s.currentModPath='sample'; s.transientMaterialKinds=[]; s.pendingMaterialKinds=null;
+      window.effects=[];
+      const requests=[];
+      const request=(path,choices)=>new Promise((resolve,reject)=>requests.push({choices,resolve,reject}));
+      window.pywebview={api:{get_mesh_semantics:request,get_semantic_state:request}};
+      const choice=(component,kind)=>({source:'sample.ini',component,kind});
+      const a=preview(choice('a','hair')), b=preview(choice('b','eye'));
+      const first=requests.shift(), second=requests.shift();
+      if (olderFirst) {first.resolve({meshes:{}}); await a;}
+      if (failure) {
+        second.reject(Error('network'));
+        await new Promise(resolve=>setTimeout(resolve,0));
+        const retry=requests.shift();
+        if (!retry || retry.choices.length!==1 || retry.choices[0].component!=='a') throw Error('retry');
+        retry.resolve({meshes:{}});
+      } else second.resolve({meshes:{}});
+      await b;
+      if (!olderFirst) {first.resolve({meshes:{}}); await a;}
+      if (!s.transientMaterialKinds.some(x=>x.component==='a') ||
+          s.transientMaterialKinds.some(x=>x.component==='b')===failure) throw Error('choices');
+      const pending=preview(choice('a','body'));
+      const controls=refresh();
+      const p=requests.shift(), c=requests.shift();
+      if (!c.choices.some(x=>x.component==='a' && x.kind==='body')) throw Error('control choices');
+      c.resolve({meshes:{},controls:{},state:{}});
+      await controls;
+      p.resolve({meshes:{}}); await pending;
+      if (s.transientMaterialKinds.find(x=>x.component==='a').kind!=='body') throw Error('control race');
+      const full=refresh(), previewDuringControls=preview(choice('b','body'));
+      const fullOld=requests.shift(), fullNew=requests.shift();
+      if (!fullNew.choices.some(x=>x.component==='b' && x.kind==='body')) throw Error('full retry');
+      window.effects.length=0;
+      fullNew.resolve({meshes:{},controls:{},state:{}}); await previewDuringControls;
+      fullOld.resolve({meshes:{},controls:{},state:{}}); await full;
+      if (!window.effects.some(x=>x[0]==='controls') ||
+          s.transientMaterialKinds.find(x=>x.component==='b').kind!=='body') throw Error('lost controls');
+      const old=preview(choice('a','hair')), last=preview(choice('a','face'));
+      const r1=requests.shift(), r2=requests.shift();
+      r2.resolve({meshes:{}}); await last; r1.resolve({meshes:{}}); await old;
+      if (s.transientMaterialKinds.find(x=>x.component==='a').kind!=='face') throw Error('last wins');
+    }""", {"olderFirst": older_first, "failure": failure})
 
 
 def test_payload_meshes_consume_identity_for_mod_and_asset_choices(module_page):

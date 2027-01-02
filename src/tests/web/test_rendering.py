@@ -734,6 +734,14 @@ def test_native_binding_follows_live_semantics_visibility_and_replacement_rollba
       if (initial.colorSpace !== '' || a.material === b.material) throw Error('incorrect native material sharing');
       const update = meshes => updateMeshSemantics(meshes,{materialProfiles:profiles}).success;
       const off = {...entries['mesh-00'],material_features:null};
+      const users = await import('./js/mesh/texture-users.js');
+      const keys = users.textureUserKeys(a);
+      Object.defineProperty(a.userData,'textureRequestsDeferred',{configurable:true,
+        get(){throw Error('binding failure');}});
+      const applied = update({...entries,'mesh-00':off});
+      delete a.userData.textureRequestsDeferred;
+      if (applied || field()!==initial || !keys.every(key=>users.textureUsers(key).has(a)))
+        throw Error('binding failure lost texture state');
       const broken = {...entries['mesh-01'],get conditions(){throw Error('fixture rollback')}};
       if (update({'mesh-00':off,'mesh-01':broken}) || field()!==initial || !a.userData.materialFeatures)
         throw Error('lost binding after rollback');

@@ -5,6 +5,8 @@ function matchesMaterialBindings(mesh, evidence = mesh.userData.materialEvidence
     (bindings.tex_key ?? null) === (mesh.userData.texKey ?? null) &&
     (bindings.light_map_key ?? null) === (mesh.userData.lightMapKey ?? null) &&
     (!Object.hasOwn(bindings, 'material_map_key') || bindings.material_map_key === mesh.userData.materialMapKey) &&
+    (!Object.hasOwn(bindings, 'normal_data_key') || bindings.normal_data_key === mesh.userData.normalDataKey) &&
+    (!Object.hasOwn(bindings, 'emission_map_key') || bindings.emission_map_key === mesh.userData.emissionMapKey) &&
     (bindings.normal_map_key ?? null) === (mesh.userData.selectedNormalMapKey ?? mesh.userData.normalMapKey ?? null)
   );
 }

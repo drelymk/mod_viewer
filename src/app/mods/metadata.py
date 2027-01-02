@@ -466,7 +466,7 @@ def _merge_texture_option(old, option):
                 old[field] = option[field]
             else:
                 old.pop(field, None)
-        elif option.get(field):
+        elif option.get(field) and not old.get(manual):
             old[field] = option[field]
 
 

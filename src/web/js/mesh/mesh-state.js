@@ -10,17 +10,13 @@ import {
 } from '../scene/scene.js';
 import { dnfSatisfied, getControlValue } from '../editing/control-state.js';
 import { updateFaceSeams } from './face-seam.js';
-import {
-  claimMeshMaterial,
-  disposeSharedMaterials,
-  releaseMeshMaterial,
-  restoreMeshMaterial,
-} from './material-sharing.js';
+import { claimMeshMaterial, disposeSharedMaterials, releaseMeshMaterial } from './material-sharing.js';
 import { detachTextureUser, refreshMeshTexture, setMeshTextureState, updateGeometryNormals } from './mesh-factory.js';
 import { materialStateFields, replacementInputs, replaceMeshMaterial } from './mesh-material-state.js';
 import { clearMaterialProfiles, stageMaterialProfiles } from './material-profiles.js';
 import { liveMaterialSelection, materialState } from './material-evidence.js';
 import { bindMeshTextures } from './mesh-textures.js';
+import { captureMeshBindings, restoreMeshBindings } from './mesh-binding-snapshot.js';
 import { matchesMaterialConstruction } from './material-construction.js';
 import {
   clearTextureRunGroups,
@@ -329,11 +325,16 @@ function snapshotMeshSemantics(mesh) {
   for (const field of SEMANTIC_SNAPSHOT_FIELDS) {
     values[field] = mesh.userData[field];
   }
-  return { mesh, values };
+  return { mesh, values, bindings: captureMeshBindingsForBase(mesh) };
+}
+
+function captureMeshBindingsForBase(mesh) {
+  return withSkinningBaseMaterial(mesh, () => captureMeshBindings(mesh));
 }
 
 function restoreMeshSemantics(snapshot) {
   Object.assign(snapshot.mesh.userData, snapshot.values);
+  withSkinningBaseMaterial(snapshot.mesh, () => restoreMeshBindings(snapshot.mesh, snapshot.bindings));
 }
 
 /** Replace draw visibility, texture and material semantics without reloading. */
@@ -434,18 +435,6 @@ export function updateMeshSemantics(semantics, { materialProfiles = {} } = {}) {
   } catch (error) {
     console.error('Could not apply mesh semantic material update', error);
     snapshots.forEach(restoreMeshSemantics);
-    for (const { mesh, oldMaterial } of replacements.reverse()) {
-      withSkinningBaseMaterial(mesh, () => {
-        restoreMeshMaterial(mesh, oldMaterial);
-      });
-    }
-    for (const mesh of rebind) {
-      try {
-        withSkinningBaseMaterial(mesh, () => bindMeshTextures(mesh, { render: false }));
-      } catch (restoreError) {
-        console.error('Could not refresh restored mesh textures', restoreError);
-      }
-    }
     return { success: false, materialChangedMeshes: [] };
   }
   stagedProfiles.commit();

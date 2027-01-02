@@ -262,12 +262,12 @@ class ModPreview:
             metadata.hydrate_present(folder_path, controls.get("present"),
                                      saved_metadata)
             server.publish_payload_geometry(result, geometry)
-            publication.commit()
-            self._active_mesh_keys[folder_path] = set(result.get("meshes", {}))
-            self._materials[folder_path] = getattr(context, "materials", mod_loader.MaterialSession())
-            self._skinning_manifests[folder_path] = dict(
-                getattr(context, "skinning_manifest", {}) or {})
             with self._model_state_lock:
+                publication.commit()
+                self._active_mesh_keys[folder_path] = set(result.get("meshes", {}))
+                self._materials[folder_path] = getattr(context, "materials", mod_loader.MaterialSession())
+                self._skinning_manifests[folder_path] = dict(
+                    getattr(context, "skinning_manifest", {}) or {})
                 self._current_model_folder = folder_path
             loaded = True
             return result
@@ -707,9 +707,12 @@ class ModPreview:
             file_types=("Textures (*.dds;*.png;*.jpg;*.jpeg)",))
         if not result:
             return None
-        texture_source = self._active_texture_source(
-            folder_path, validate=True)
-        publication = server.active_texture_publication(folder_path)
+        with self._model_state_lock:
+            publication = server.active_texture_publication(folder_path)
+            session = self._materials.get(folder_path)
+            generation = self._model_generation
+        texture_source = (lambda path, role=None: publication.register(path, role, validate=True)
+                          ) if publication else None
         profile = texture_profile_for(
             publication.game_profile if publication else None)
         transport_role = profile.transport_role(texture_role)
@@ -718,7 +721,10 @@ class ModPreview:
             texture_source=texture_source)
         if publication and encoded and encoded.get("uri") and encoded.get("tex_key"):
             with self._model_state_lock:
-                if self._current_model_folder == folder_path:
-                    if session := self._materials.get(folder_path):
-                        session.published.add(encoded["tex_key"])
+                if (self._current_model_folder != folder_path or generation != self._model_generation
+                        or self._materials.get(folder_path) is not session
+                        or server.active_texture_publication(folder_path) is not publication):
+                    return None
+                if session is not None:
+                    session.published.add(encoded["tex_key"])
         return encoded

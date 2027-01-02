@@ -115,6 +115,17 @@ def test_region_maps_deduplicate_and_require_matching_packed_sources(tmp_path):
 
     entry = preview()
     assert entry["material_features"]["surface"]["packed"]["slots"] == ["packed_cap0", "packed_cap1"]
+    assert entry["material_features"]["bindings"]["material_map_key"] == "_OtherDataTex2"
+    original_files = files.copy()
+    del files["_OtherDataTex2"]
+    assert "material_features" not in preview()
+    files["_OtherDataTex2"] = files["_OtherDataTex"]
+    assert "material_features" not in preview()
+    files.update(original_files)
+    missing = dict(tex_key="_MainTex", light_map_key="_OtherDataTex")
+    register_fixture_preview(missing, row, facts, str(tmp_path), asset.name, files, {}, None,
+                             material_evidence.Resolver()._image, atlas=True)
+    assert "material_features" not in missing
     entry["material_map_key"] = "changed"
     material_evidence.invalidate_changed(entry)
     assert "material_features" not in entry

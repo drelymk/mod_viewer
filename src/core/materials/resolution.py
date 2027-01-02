@@ -35,7 +35,8 @@ def apply_saved_binding(entry, option):
     if entry.get("material_kind_override") or not (source := binding_kind_evidence(entry)):
         return
     selected = dict(tex_key=option["tex_key"], normal_map_key=option.get("normal_map"),
-                    light_map_key=option.get("light_map"), material_map_key=option.get("material_map"))
+                    normal_data_key=option.get("normal_data"), light_map_key=option.get("light_map"),
+                    material_map_key=option.get("material_map"), emission_map_key=option.get("emission_map"))
     if not bindings_match(entry["material_features"], selected):
         entry["material_source_kind"] = source
         invalidate_kind(entry)

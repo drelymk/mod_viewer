@@ -167,3 +167,5 @@ changes. Rebinding uses a copy of the proof and preserves the source evidence.
 For proven replacement faces and irises, auxiliary textures must already be registered under
 the matched Asset metadata directory and match the native fingerprints. The mod's
 active primary bindings must independently pass the usual proof.
+- Atlas replacements use the source Asset's declared atlas name. Region caps
+  require both fingerprinted packed channels and retain both binding keys.

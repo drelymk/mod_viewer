@@ -10,6 +10,8 @@ export const viewerState = {
 
   semanticRefreshEpoch: 0,
   transientMaterialKinds: [],
+  pendingMaterialKinds: null,
+  pendingSemanticControls: null,
   modTransitionInFlight: false,
   modEditsExporting: false,
 

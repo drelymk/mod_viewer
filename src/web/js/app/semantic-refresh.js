@@ -72,7 +72,11 @@ async function applyMeshSemanticResult(result, afterUpdate = null) {
     materialProfiles: result.material_profiles || {},
   });
   if (!update.success) {
-    await alertDialog(t('errors.refreshSemantics', { detail: t('semanticRefresh.drawMismatch') }));
+    await alertDialog(
+      t('errors.refreshSemantics', {
+        detail: t('semanticRefresh.drawMismatch'),
+      }),
+    );
     return false;
   }
   refreshAutomaticTextureBoundaries();
@@ -119,7 +123,7 @@ async function refreshSemantics(request, errorKey, handlers, applyResult) {
 }
 
 export function refreshPresentState(change = {}, handlers = {}) {
-  return refreshSemantics(
+  return refreshControlsOnly(
     (currentPath) => window.pywebview.api.get_present_state(currentPath),
     'errors.refreshPresent',
     handlers,
@@ -137,7 +141,7 @@ export function refreshPresentState(change = {}, handlers = {}) {
 }
 
 export function refreshControlSemantics(handlers = {}) {
-  return refreshSemantics(
+  return refreshControlsOnly(
     (currentPath) => window.pywebview.api.get_control_state(currentPath),
     'errors.refreshControls',
     handlers,
@@ -150,41 +154,87 @@ export function refreshControlSemantics(handlers = {}) {
   );
 }
 
-export function refreshMeshSemantics(handlers = {}) {
-  return refreshSemantics(
-    (currentPath) => window.pywebview.api.get_mesh_semantics(currentPath, viewerState.transientMaterialKinds),
+// A controls-only refresh can supersede a pending material preview. Reapply
+// the staged choices against the latest state when the controls request ends.
+async function refreshControlsOnly(...args) {
+  const epoch = viewerState.semanticRefreshEpoch + 1;
+  const path = viewerState.currentModPath;
+  const result = await refreshSemantics(...args);
+  if (semanticRefreshIsCurrent(path, epoch) && viewerState.pendingMaterialKinds) {
+    await refreshMeshSemantics(args[2]);
+  }
+  return result;
+}
+
+async function refreshWithKinds(handlers, request, apply, previous = null, retry = false) {
+  const choices = viewerState.pendingMaterialKinds || viewerState.transientMaterialKinds;
+  const path = viewerState.currentModPath;
+  const epoch = viewerState.semanticRefreshEpoch + 1;
+  const result = await refreshSemantics(
+    (currentPath) => request(currentPath, choices),
     'errors.refreshSemantics',
     handlers,
-    (result) => applyMeshSemanticResult(result),
+    (response, currentPath, callbacks) =>
+      apply(response, currentPath, callbacks, () => {
+        viewerState.transientMaterialKinds = choices;
+        viewerState.pendingMaterialKinds = null;
+      }),
+  );
+  if (!result && semanticRefreshIsCurrent(path, epoch) && viewerState.pendingMaterialKinds === choices) {
+    viewerState.pendingMaterialKinds = previous;
+    if ((previous || retry) && viewerState.pendingMaterialKinds) {
+      await refreshMeshSemantics(handlers);
+    }
+  }
+  return result;
+}
+
+export function refreshMeshSemantics(handlers = {}) {
+  return refreshWithKinds(
+    handlers,
+    (path, choices) => window.pywebview.api.get_mesh_semantics(path, choices),
+    (result, _path, _callbacks, commit) => applyMeshSemanticResult(result, commit),
   );
 }
 
 export function previewComponentMaterialKind(choice, handlers = {}) {
-  const next = viewerState.transientMaterialKinds.filter(
+  const previous = viewerState.pendingMaterialKinds;
+  const next = (previous || viewerState.transientMaterialKinds).filter(
     (item) => item.source !== choice.source || item.component !== choice.component,
   );
-  next.push({ source: choice.source, component: choice.component, kind: choice.kind });
-  return refreshSemantics(
-    (path) => window.pywebview.api.get_mesh_semantics(path, next),
-    'errors.refreshSemantics',
+  next.push({
+    source: choice.source,
+    component: choice.component,
+    kind: choice.kind,
+  });
+  viewerState.pendingMaterialKinds = next;
+  const controls = viewerState.pendingSemanticControls;
+  if (controls) return refreshSemanticState(controls.handlers, controls.change, previous);
+  return refreshWithKinds(
     handlers,
-    async (result) => {
-      if (!(await applyMeshSemanticResult(result))) return false;
-      viewerState.transientMaterialKinds = next;
-      return true;
-    },
+    (path, choices) => window.pywebview.api.get_mesh_semantics(path, choices),
+    (result, _path, _callbacks, commit) => applyMeshSemanticResult(result, commit),
+    previous,
   );
 }
 
-export function refreshSemanticState(handlers = {}, change = {}) {
-  return refreshSemantics(
-    (currentPath) => window.pywebview.api.get_semantic_state(currentPath, viewerState.transientMaterialKinds),
-    'errors.refreshSemantics',
-    handlers,
-    (result, path, callbacks) =>
-      applyMeshSemanticResult(result, () => {
-        applyControlSemanticResult(result, path, callbacks, change);
-        callbacks.syncViewportControlPlacement();
-      }),
-  );
+export async function refreshSemanticState(handlers = {}, change = {}, previous = viewerState.pendingMaterialKinds) {
+  const controls = { handlers, change };
+  viewerState.pendingSemanticControls = controls;
+  try {
+    return await refreshWithKinds(
+      handlers,
+      (path, choices) => window.pywebview.api.get_semantic_state(path, choices),
+      (result, path, callbacks, commit) =>
+        applyMeshSemanticResult(result, () => {
+          commit();
+          applyControlSemanticResult(result, path, callbacks, change);
+          callbacks.syncViewportControlPlacement();
+        }),
+      previous,
+      true,
+    );
+  } finally {
+    if (viewerState.pendingSemanticControls === controls) viewerState.pendingSemanticControls = null;
+  }
 }

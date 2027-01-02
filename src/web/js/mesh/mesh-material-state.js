@@ -6,7 +6,7 @@ import {
   usesPackedNormal,
   restoreGameMaterialViewerState,
 } from './material-profile.js';
-import { releaseMeshMaterial, restoreMeshMaterial } from './material-sharing.js';
+import { releaseMeshMaterial } from './material-sharing.js';
 import { bindMeshTextures } from './mesh-textures.js';
 import { syncMeshColorAdjustment } from './mesh-color-session.js';
 import { getSkinningBaseMaterial, withSkinningBaseMaterial } from '../weight-rig/weight-rig-feature.js';
@@ -16,6 +16,7 @@ import { syncLoosePartMaterial } from './loose-parts.js';
 import { syncBlendLayers } from './blend-layers.js';
 import { materialConstruction } from './material-construction.js';
 import { liveMaterialSelection } from './material-evidence.js';
+import { captureMeshBindings, restoreMeshBindings } from './mesh-binding-snapshot.js';
 
 export const materialStateFields = [
   'materialKind',
@@ -44,6 +45,7 @@ export function replaceMeshMaterial(
   { render = true, disposeOld = true, inputs = replacementInputs(mesh, profile, state) } = {},
 ) {
   const oldMaterial = mesh.material;
+  const bindings = captureMeshBindings(mesh);
   const viewerState = captureGameMaterialViewerState(oldMaterial);
   const previousMetadata = Object.fromEntries(materialStateFields.map((key) => [key, mesh.userData[key]]));
   const previousNormal = mesh.userData.normalMapKey;
@@ -65,7 +67,7 @@ export function replaceMeshMaterial(
   } catch (error) {
     Object.assign(mesh.userData, previousMetadata);
     mesh.userData.normalMapKey = previousNormal;
-    restoreMeshMaterial(mesh, oldMaterial);
+    restoreMeshBindings(mesh, bindings);
     throw error;
   }
   if (disposeOld) releaseMeshMaterial(mesh, oldMaterial);

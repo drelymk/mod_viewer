@@ -151,6 +151,9 @@ export function clearScene({ preserveModelOrientation = false } = {}) {
   viewerState.rightDockEnabled = false;
   reset({ preserveModelOrientation });
   viewerState.transientMaterialKinds = [];
+  viewerState.pendingMaterialKinds = null;
+  viewerState.pendingSemanticControls = null;
+  viewerState.semanticRefreshEpoch += 1;
   // Debug mode is material-local and does not survive a reload; keep outline
   // suppression in the same lifecycle rather than carrying stale state onto
   // the next mod's normal materials.

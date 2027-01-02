@@ -8,6 +8,36 @@ from PIL import Image
 from app.mods import metadata
 from app.mods.loader import MaterialSession
 from app.mods.enrichment import _assign_material_profiles
+from app.mods.metadata import _MAP_ROLES
+
+
+@pytest.mark.parametrize("role", _MAP_ROLES)
+@pytest.mark.parametrize("clear", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_shared_pool_manual_map_wins_in_either_draw_order(tmp_path, role, clear, reverse):
+    keys = {"diffuse::paint.png", f"{role}::authored.png", f"{role}::picked.png"}
+    for name in ("paint.png", "authored.png", "picked.png"):
+        Image.new("RGB", (1, 1)).save(tmp_path / name)
+    bindings = {"tex_key": "diffuse::paint.png", f"{role}_key": f"{role}::authored.png"}
+    draws = {name: dict(identity={"key": name}, source="sample.ini", component="part",
+                        tex_key="diffuse::paint.png", material_features={"bindings": bindings},
+                        material_kind_evidence={"kind": "body", "reliable": True},
+                        texture_options=[{"tex_key": "diffuse::paint.png", role: f"{role}::authored.png"}])
+             for name in ("first", "second")}
+    if reverse:
+        draws = dict(reversed(list(draws.items())))
+    saved = {"textures": {"first": dict(tex_key="paint.png", label="Pick", manual=True,
+                                      **{role + "_manual": True},
+                                      **({} if clear else {role: f"{role}::picked.png"}))}}
+    semantic = deepcopy(draws)
+    session = MaterialSession()
+    payload = {"meshes": draws, "textures": {key: "/registered" for key in keys}}
+    metadata.hydrate_textures(str(tmp_path), payload, saved, texture_source=lambda *_: "/registered", materials=session)
+    option = session.options["sample.ini", "part"]["diffuse::paint.png"]
+    assert option[role + "_manual"] is True
+    assert option.get(role) == (None if clear else f"{role}::picked.png")
+    metadata.project_saved_material_kinds(semantic, saved, session)
+    assert draws["first"]["material_kind"] == semantic["first"]["material_kind"] == "unknown"
 
 
 @pytest.mark.parametrize("normal", ["normal.png", "other-normal.png"])

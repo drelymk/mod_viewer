@@ -26,6 +26,10 @@ export function detachTextureUser(mesh) {
   meshKeys.delete(mesh);
 }
 
+export function textureUserKeys(mesh) {
+  return [...(meshKeys.get(mesh) || [])];
+}
+
 export function trackTextureUser(mesh, key) {
   if (!meshKeys.has(mesh)) meshKeys.set(mesh, new Set());
   meshKeys.get(mesh).add(key);

@@ -128,6 +128,12 @@ def register(entry, row, facts, root, asset, files, textures, source, lookup, *,
         return
     required = {field: name for field, name in primary_names.items()
                 if field in ("tex_key", "light_map_key") or entry.get(field)}
+    if any(config["kind"] == "region_caps" for config in configs):
+        from .game_extract.unity_surface import ATLAS_PACKED_FIELDS
+
+        if any(primary_names.get(field) != name for field, name in ATLAS_PACKED_FIELDS.items()):
+            return
+        required.update(ATLAS_PACKED_FIELDS)
     for field, prop in required.items():
         path = files.get(entry.get(field))
         if (not path or not native.get(prop)

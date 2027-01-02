@@ -36,6 +36,16 @@ def primary_fields(profile):
     return [(field, bindings[role]) for field, role in _PRIMARY_FIELDS if role in bindings]
 
 
+def primary_names_for(asset_type, profile):
+    """Resolve primary names from the source Asset's format."""
+    portrait = dict(asset_spec(asset_type).portrait) if asset_type else {}
+    if "atlas" in portrait:
+        from .game_extract.unity_surface import ATLAS_PACKED_FIELDS
+
+        return {"tex_key": portrait["atlas"], **ATLAS_PACKED_FIELDS}
+    return dict(primary_fields(profile))
+
+
 def material_id(facts):
     return hashlib.sha256(json.dumps(facts, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
@@ -465,13 +475,8 @@ class Resolver:
             if not self.resolve(entry, match, blob, files, asset_type=part.asset_type):
                 return
             from . import unity_preview
-            from .game_extract.unity_surface import ATLAS_PACKED_FIELDS
-
-            portrait = dict(asset_spec(part.asset_type).portrait)
             profile = self.source_profile(part.asset_type)
-            atlas = "atlas" in portrait
-            primary_names = ({"tex_key": portrait["atlas"], **ATLAS_PACKED_FIELDS} if atlas else
-                             dict(primary_fields(profile)))
+            primary_names = primary_names_for(part.asset_type, profile)
             unity_preview.register(entry, *match, root, part.asset_path, files, textures, texture_source,
                                    self._image, models=profile.surface_models if profile else (), primary_names=primary_names)
             proof = entry.get("material_features")
@@ -574,7 +579,8 @@ def replacements(built, context, texture_source=None):
         profile = resolver.source_profile(binding.asset_type)
         if not profile:
             continue
-        files = {entry[field]: built.material_files.get(entry[field]) for field, _ in primary_fields(profile)
+        files = {entry[field]: built.material_files.get(entry[field])
+                 for field in primary_names_for(binding.asset_type, profile)
                  if entry.get(field)}
         floats = match[1]["floats"]
         parameters = dict(profile.native_parameters)
