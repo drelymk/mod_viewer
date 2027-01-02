@@ -6,6 +6,8 @@ import { activeMeshes } from '../mesh/visibility.js';
 import { ENVIRONMENT_PRESETS } from '../scene/environment.js';
 import {
   ENVIRONMENT_APPLIED_EVENT,
+  CHARACTER_LOOK_EVENT,
+  getCharacterLightingState,
   getEnvironmentPreset,
   getKeyLightIntensity,
   isEnvironmentLightEnabled,
@@ -173,9 +175,16 @@ export function initToolPopovers(onChange = () => {}) {
       slider.setAttribute('aria-valuetext', output.value);
       changed ||= value !== initial;
     }
-    const look = getCharacterLook();
+    const { selection: look, status } = getCharacterLightingState();
     lookSelect.value = look;
-    $('character-look-help').textContent = t(`render.lookHelp.${look}`);
+    lookSelect.setAttribute('aria-busy', String(status === 'preparing'));
+    $('character-look-help').textContent =
+      status === 'preparing'
+        ? t('render.lookPreparing')
+        : status === 'failed'
+          ? t('render.lookFailed')
+          : t(`render.lookHelp.${look}`);
+    $('character-look-retry').hidden = status !== 'failed';
     changed ||= look !== 'classic';
     lightingButton.classList.toggle('active', changed);
     $('lighting-reset').disabled = !changed;
@@ -187,7 +196,7 @@ export function initToolPopovers(onChange = () => {}) {
     onChange(name, value, { persist });
   }
   $('lighting-reset').addEventListener('click', () => {
-    if (getCharacterLook() !== 'classic') {
+    if (getCharacterLightingState().selection !== 'classic') {
       setCharacterLightingLook('classic');
       onChange('characterLook', 'classic');
       updateLightingControls();
@@ -198,8 +207,15 @@ export function initToolPopovers(onChange = () => {}) {
     }
   });
   lookSelect.addEventListener('change', () => {
-    if (!setCharacterLightingLook(lookSelect.value)) return;
-    onChange('characterLook', getCharacterLook());
+    if (!setCharacterLightingLook(lookSelect.value, true)) return;
+    onChange('characterLook', lookSelect.value);
+    updateLightingControls();
+    updateKeyLightControl();
+  });
+  $('character-look-retry').addEventListener('click', () => {
+    setCharacterLightingLook(getCharacterLightingState().selection, true);
+  });
+  window.addEventListener(CHARACTER_LOOK_EVENT, () => {
     updateLightingControls();
     updateKeyLightControl();
   });

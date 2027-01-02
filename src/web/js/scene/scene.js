@@ -6,6 +6,7 @@ import { createBackdropPrecompiler } from './backdrop-precompile.js';
 import { deferBackgroundDraw } from './background-order.js';
 import { createCameraFrame } from './camera-frame.js';
 import { createCharacterShadowController } from './character-shadow-controller.js';
+import { createCharacterLookTransition } from './character-look-transition.js';
 import { createEnvironmentController } from './environment.js';
 import { createKeyLightController } from './key-light-controller.js';
 import {
@@ -198,6 +199,7 @@ const environmentController = createEnvironmentController({
 });
 window.addEventListener('pagehide', (event) => {
   if (event.persisted) return;
+  lookTransition.dispose();
   environmentController.dispose();
   backdropPrecompiler.dispose();
 });
@@ -210,8 +212,22 @@ const keyLightController = createKeyLightController({
   onChange: requestRender,
 });
 let environmentLightPreference = false;
+export const CHARACTER_LOOK_EVENT = 'mod-viewer-character-look-status';
+const lookTransition = createCharacterLookTransition({
+  neutralReady: () => environmentController.isNeutralCaptureReady(),
+  async prepareNeutral(retry, isCurrent) {
+    if (!(await rendererReady) || !isCurrent()) return false;
+    return environmentController.prepareNeutralCapture(retry, isCurrent);
+  },
+  apply(look) {
+    setLook(look);
+    applyEnvironmentLook();
+    requestRender();
+  },
+  onChange: () => window.dispatchEvent(new Event(CHARACTER_LOOK_EVENT)),
+});
 
-function syncCharacterLight(explicit = false) {
+function syncCharacterLight() {
   const look = getCharacterLook();
   const neutral = look === 'inspection' || look === 'anime-studio';
   const synced = environmentLightPreference && !neutral;
@@ -219,16 +235,16 @@ function syncCharacterLight(explicit = false) {
     look === 'classic' ? 1 : look === 'inspection' ? 0.9 : look === 'anime-studio' ? 0.88 : synced ? 0.72 : 0.9;
   keyLightController.setIntensityScale(scale);
   keyLightController.setEnvironmentLight(synced, getEnvironmentPreset().keyDirection);
-  environmentController.setCharacterLook(look, synced, explicit);
+  environmentController.setCharacterLook(look, synced);
 }
 
 // Update the key alongside the shown backdrop and floor shadow.
-function applyEnvironmentLook(explicit = false) {
+function applyEnvironmentLook() {
   const preset = environmentController.getPreset();
   const neutral = ['inspection', 'anime-studio'].includes(getCharacterLook());
   setViewerRimLook(neutral ? getNeutralRim() : preset.rim);
   keyLight.color.setRGB(...(neutral ? [1, 1, 1] : preset.keyColor));
-  syncCharacterLight(explicit);
+  syncCharacterLight();
   const look = getCharacterLook();
   const ratio = neutral ? 1.5 : look === 'environment-matched' ? (environmentLightPreference ? 0.9 : 1.1) : 1;
   characterShadowController.setShade(
@@ -381,11 +397,12 @@ export function setEnvironmentLight(enabled) {
   applyEnvironmentLook();
 }
 
-export function setCharacterLightingLook(look) {
-  if (!setLook(look)) return false;
-  applyEnvironmentLook(true);
-  requestRender();
-  return true;
+export function getCharacterLightingState() {
+  return lookTransition.getState();
+}
+
+export function setCharacterLightingLook(look, retry = false) {
+  return lookTransition.request(look, retry);
 }
 
 export function frameView(meshes = [], direction = null, targetYOffset = 0) {

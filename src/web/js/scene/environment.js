@@ -1803,6 +1803,7 @@ export function createEnvironmentController({
   let pmremGenerator = null;
   let characterLook = 'classic';
   let synchronizedKey = false;
+  const neutralCaptureRequests = new Set();
   const neutralLook = () => characterLook === 'inspection' || characterLook === 'anime-studio';
   // Shared by every preset's background floor; updated from the locked ground
   // frame without rebuilding nodes or regenerating IBL.
@@ -1905,14 +1906,31 @@ export function createEnvironmentController({
     }
   }
 
-  function setCharacterLook(look, synchronized = false, explicit = false) {
+  function setCharacterLook(look, synchronized = false) {
     characterLook = look;
     synchronizedKey = synchronized;
     refreshCharacterLook();
-    if (preparationEnabled && neutralLook() && (!resources.get('default').attempted || explicit)) {
-      void ensureCapture('default', explicit);
-    }
     onVisualChange?.();
+  }
+
+  function isNeutralCaptureReady() {
+    return !disposed && resources.get('default').available;
+  }
+
+  // The caller keeps the current look displayed until this capture is ready.
+  // A completed superseded capture may be cached, but never selects a look.
+  async function prepareNeutralCapture(retry = false, isCurrent = () => true) {
+    if (disposed || !preparationEnabled || !isCurrent()) return false;
+    neutralCaptureRequests.add(isCurrent);
+    try {
+      await ensureCapture('default', retry);
+      const room = resources.get('default');
+      // A default-preset request may have been superseded during precompile.
+      if (!disposed && isCurrent() && !room.available && !room.attempted) await ensureCapture('default', retry);
+      return isNeutralCaptureReady();
+    } finally {
+      neutralCaptureRequests.delete(isCurrent);
+    }
   }
 
   function applyAccent(config) {
@@ -2117,7 +2135,8 @@ export function createEnvironmentController({
         // The capture then builds what it needs as it draws.
         console.debug(`${id} capture shaders could not be prepared.`, error);
       }
-      if (!wanted(id) && !(id === 'default' && neutralLook() && !disposed)) return;
+      const neutralWanted = id === 'default' && [...neutralCaptureRequests].some((isCurrent) => isCurrent());
+      if (disposed || (!wanted(id) && !neutralWanted)) return;
       generateIblResource(id, captureScene);
     } catch (error) {
       resource.attempted = true;
@@ -2188,7 +2207,6 @@ export function createEnvironmentController({
       preparationEnabled = true;
       // Default shows first; its staged pipeline outlives a switch to another preset.
       void compileBackdrop('default');
-      if (neutralLook()) void ensureCapture('default', true);
     }
     return prepareResource(requestedPresetId);
   }
@@ -2303,6 +2321,8 @@ export function createEnvironmentController({
     setPreset,
     setAmbientMotion,
     setCharacterLook,
+    isNeutralCaptureReady,
+    prepareNeutralCapture,
     getPreset,
     getNeutralRim: () => ENVIRONMENT_PRESETS.studio.rim,
     getDominantLightDirection,

@@ -107,8 +107,10 @@ See [Frontend ownership](frontend.md).
   switching to Inspection or Anime Studio, which use the manual key.
 - Neutral looks use the cached Default room capture for the subject. Water keeps
   its own preset probe. Capture preparation is shared with Default, off the frame
-  path, and completion refreshes only the currently active look. A failed room
-  capture leaves neutral lights active and can be retried by selecting a look.
+  path. Keep the displayed look and its reflections intact until the room is
+  ready. Only the latest selection may commit. Failure keeps the displayed look
+  and offers an explicit retry. Passive scene changes never retry a failed room.
+  Disposal prevents pending work from generating or applying a capture.
 - Environment Matched uses the shown preset and a bounded key. When the key
   follows a preset direction, suppress its competing accent. The actual key
   remains the source of face shading and floor shadows. Non-key light uses a
