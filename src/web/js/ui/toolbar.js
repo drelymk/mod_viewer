@@ -1,6 +1,11 @@
 // Toolbar controls that only coordinate DOM state and viewer-wide controls.
 
-import { lighting, lightingControls, setCharacterLighting } from '../mesh/character-lighting.js';
+import {
+  characterLooks as looks,
+  lighting,
+  lightingControls,
+  setCharacterLighting,
+} from '../mesh/character-lighting.js';
 import { requestRender } from '../scene/render-scheduler.js';
 import { activeMeshes } from '../mesh/visibility.js';
 import { ENVIRONMENT_PRESETS } from '../scene/environment.js';
@@ -54,7 +59,6 @@ export function initEnvironmentControl(onChange = () => {}) {
   const list = $('environment-tabs');
   const lookButton = $('character-look-btn');
   const lookMenu = $('character-look-menu');
-  const looks = ['classic', 'inspection', 'anime-studio', 'environment-matched'];
   const lookOptions = looks.map((look) => {
     const option = document.createElement('button');
     option.type = 'button';
@@ -268,17 +272,12 @@ export function initToolPopovers(onChange = () => {}) {
     if (getCharacterLightingState().selection !== 'classic') {
       setCharacterLightingLook('classic');
       onChange('characterLook', 'classic');
-      updateLightingControls();
-      updateKeyLightControl();
     }
     for (const { name, initial, slider } of rows) {
       if (slider.valueAsNumber !== initial) applyLighting(name, initial, true);
     }
   });
-  window.addEventListener(CHARACTER_LOOK_EVENT, () => {
-    updateLightingControls();
-    updateKeyLightControl();
-  });
+  window.addEventListener(CHARACTER_LOOK_EVENT, updateLightingControls);
 
   const updateGlossyControl = () => {
     const level = getGlossyLevel();
@@ -335,9 +334,7 @@ export function initToolPopovers(onChange = () => {}) {
       lightSlider.value = String(level);
       lightSlider.disabled = enabled;
     }
-    if (environmentLight) {
-      environmentLight.checked = isEnvironmentLightEnabled();
-    }
+    if (environmentLight) environmentLight.checked = enabled;
     if (lightValue) {
       lightValue.value = level + '%';
       lightValue.textContent = level + '%';
@@ -384,7 +381,7 @@ export function initToolPopovers(onChange = () => {}) {
     lightingButton?.setAttribute('aria-expanded', 'true');
     activeToolPopover = { popover: lightingPopover, button: lightingButton };
     positionPopover(lightingPopover, lightingButton);
-    (rows[0]?.slider ?? $('lighting-reset')).focus();
+    rows[0].slider.focus();
   }
 
   function toggleGlossyPopover() {

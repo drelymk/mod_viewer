@@ -193,7 +193,8 @@ export function createKeyLightController({ scene, camera, renderer, controls, li
     return true;
   }
 
-  function setEnvironmentLight(enabled, direction) {
+  function setEnvironmentLight(enabled, direction, scale = 1) {
+    intensityScale = scale;
     if (enabled && !environmentEnabled) manualPosition.copy(light.position);
     if (!enabled && environmentEnabled) light.position.copy(manualPosition);
     environmentEnabled = enabled;
@@ -204,11 +205,6 @@ export function createKeyLightController({ scene, camera, renderer, controls, li
     update();
     updateCursor();
     onChange?.();
-  }
-
-  function setIntensityScale(scale) {
-    intensityScale = scale;
-    light.intensity = (environmentEnabled ? KEY_LIGHT_MAX_INTENSITY : intensity) * intensityScale;
   }
 
   // The home view starts with the light slightly in front of the model (toward
@@ -247,7 +243,6 @@ export function createKeyLightController({ scene, camera, renderer, controls, li
 
   return {
     setIntensity,
-    setIntensityScale,
     getIntensity: () => intensity,
     setEnvironmentLight,
     isEnvironmentLightEnabled: () => environmentEnabled,

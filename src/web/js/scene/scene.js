@@ -25,7 +25,7 @@ import { setMaxTextureDimension } from '../textures/gpu-limits.js';
 import { waitForModelTextures } from '../mesh/mesh-factory.js';
 import { setAnimationComputeRenderer, withAnimationGpuAccess } from '../mesh/deformation-gpu.js';
 import { setFaceKeyLight, setViewerRimLook } from '../mesh/material-profile.js';
-import { getCharacterLook, setCharacterLook as setLook } from '../mesh/character-lighting.js';
+import { getCharacterLook, isNeutralLook, setCharacterLook as setLook } from '../mesh/character-lighting.js';
 import { setWireframeBloomHandler } from './wireframe-bloom.js';
 
 const container = document.getElementById('canvas-container');
@@ -211,7 +211,6 @@ const keyLightController = createKeyLightController({
   light: keyLight,
   onChange: requestRender,
 });
-let environmentLightPreference = false;
 export const CHARACTER_LOOK_EVENT = 'mod-viewer-character-look-status';
 const lookTransition = createCharacterLookTransition({
   neutralReady: () => environmentController.isNeutralCaptureReady(),
@@ -227,31 +226,20 @@ const lookTransition = createCharacterLookTransition({
   onChange: () => window.dispatchEvent(new Event(CHARACTER_LOOK_EVENT)),
 });
 
-function syncCharacterLight() {
+function applyEnvironmentLook(synced = isEnvironmentLightEnabled()) {
+  const preset = environmentController.getPreset();
   const look = getCharacterLook();
-  const synced = environmentLightPreference;
+  const neutral = isNeutralLook(look);
+  setViewerRimLook(neutral ? environmentController.getNeutralRim() : preset.rim);
+  keyLight.color.setRGB(...(neutral ? [1, 1, 1] : preset.keyColor));
   const scale =
     look === 'classic' ? 1 : look === 'inspection' ? 0.9 : look === 'anime-studio' ? 0.88 : synced ? 0.72 : 0.9;
-  keyLightController.setIntensityScale(scale);
-  keyLightController.setEnvironmentLight(synced, getEnvironmentPreset().keyDirection);
+  keyLightController.setEnvironmentLight(synced, preset.keyDirection, scale);
   environmentController.setCharacterLook(look, synced);
-}
-
-// Update the key alongside the shown backdrop and floor shadow.
-function applyEnvironmentLook() {
-  const preset = environmentController.getPreset();
-  const neutral = ['inspection', 'anime-studio'].includes(getCharacterLook());
-  setViewerRimLook(neutral ? getNeutralRim() : preset.rim);
-  keyLight.color.setRGB(...(neutral ? [1, 1, 1] : preset.keyColor));
-  syncCharacterLight();
-  const look = getCharacterLook();
-  const ratio = neutral ? 1.5 : look === 'environment-matched' ? (environmentLightPreference ? 0.9 : 1.1) : 1;
+  const ratio = neutral ? 1.5 : look === 'environment-matched' ? (synced ? 0.9 : 1.1) : 1;
   characterShadowController.setShade(
     look === 'classic' ? preset.shadowShade : preset.shadowShade.map((shade) => shade / (shade + (1 - shade) * ratio)),
   );
-}
-function getNeutralRim() {
-  return environmentController.getNeutralRim();
 }
 applyEnvironmentLook();
 
@@ -388,12 +376,11 @@ export function getKeyLightIntensity() {
 }
 
 export function isEnvironmentLightEnabled() {
-  return environmentLightPreference;
+  return keyLightController.isEnvironmentLightEnabled();
 }
 
 export function setEnvironmentLight(enabled) {
-  environmentLightPreference = enabled === true;
-  applyEnvironmentLook();
+  applyEnvironmentLook(enabled === true);
 }
 
 export function getCharacterLightingState() {

@@ -21,7 +21,7 @@ export const lighting = Object.fromEntries(
 );
 
 // Viewer look budgets multiply the user's existing controls without changing them.
-export const characterLooks = ['classic', 'inspection', 'anime-studio', 'environment-matched'];
+
 export const lookLighting = Object.fromEntries(
   ['fill', 'diffuseIBL', 'specularIBL', 'lift'].map((name) => [name, uniform(1)]),
 );
@@ -32,6 +32,9 @@ const lookBudgets = {
   'anime-studio': [0.48, 0.45, 0.95, 0.45],
   'environment-matched': [0.55, 0.48, 1, 0.5],
 };
+export const characterLooks = Object.keys(lookBudgets);
+export const isNeutralLook = (look) => look === 'inspection' || look === 'anime-studio';
+
 let currentLook = 'classic';
 export function getCharacterLook() {
   return currentLook;

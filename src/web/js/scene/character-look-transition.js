@@ -1,17 +1,17 @@
+import { characterLooks, isNeutralLook } from '../mesh/character-lighting.js';
+
 // Keep the displayed look whole while its neutral room is being prepared.
 export function createCharacterLookTransition({ prepareNeutral, neutralReady, apply, onChange }) {
-  const looks = ['classic', 'inspection', 'anime-studio', 'environment-matched'];
   let selection = 'classic';
   let status = 'ready';
   let revision = 0;
   let disposed = false;
 
   function request(look, retry = false) {
-    if (disposed || !looks.includes(look)) return false;
+    if (disposed || !characterLooks.includes(look)) return false;
     selection = look;
     const ticket = ++revision;
-    const neutral = look === 'inspection' || look === 'anime-studio';
-    if (!neutral || neutralReady()) {
+    if (!isNeutralLook(look) || neutralReady()) {
       status = 'ready';
       apply(look);
       onChange?.();

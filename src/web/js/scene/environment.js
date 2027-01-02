@@ -42,6 +42,7 @@ import {
   varyingProperty,
 } from 'three/tsl';
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
+import { isNeutralLook } from '../mesh/character-lighting.js';
 import { DEFAULT_SHADOW_SHADE } from './character-shadow-controller.js';
 import { WIND_DIRECTION, cloudShade, createGrassField, lawnTurf } from './grass-field.js';
 import { createWindClock, loadingFade, resolved } from './procedural.js';
@@ -1804,7 +1805,6 @@ export function createEnvironmentController({
   let characterLook = 'classic';
   let synchronizedKey = false;
   const neutralCaptureRequests = new Set();
-  const neutralLook = () => characterLook === 'inspection' || characterLook === 'anime-studio';
   // Shared by every preset's background floor; updated from the locked ground
   // frame without rebuilding nodes or regenerating IBL.
   const floorUniforms = freeze({
@@ -1882,7 +1882,7 @@ export function createEnvironmentController({
     const preset = getPreset();
     const resource = resources.get(currentPresetId);
     const capture = resource.available ? resource.texture : null;
-    if (neutralLook()) {
+    if (isNeutralLook(characterLook)) {
       ambientLight.color.set(0xffffff);
       ambientLight.intensity = characterLook === 'inspection' ? 0.18 : 0.2;
       hemisphereLight.color.set(0xffffff);
@@ -1904,9 +1904,15 @@ export function createEnvironmentController({
       }
       setEnvironment(capture, preset.ibl.intensity);
     }
+    if (preset.grass) {
+      grass.setFill(
+        (preset.lights.ambient + preset.lights.hemisphere) / (ambientLight.intensity + hemisphereLight.intensity),
+      );
+    }
   }
 
   function setCharacterLook(look, synchronized = false) {
+    if (characterLook === look && synchronizedKey === synchronized) return;
     characterLook = look;
     synchronizedKey = synchronized;
     refreshCharacterLook();
@@ -1948,7 +1954,6 @@ export function createEnvironmentController({
     hemisphereLight.groundColor.set(preset.lightColors.ground);
     hemisphereLight.intensity = intensities.hemisphere;
     applyAccent(preset.accent);
-    grass.setFill((preset.lights.ambient + preset.lights.hemisphere) / (intensities.ambient + intensities.hemisphere));
   }
 
   function applyDefault() {
@@ -2001,18 +2006,11 @@ export function createEnvironmentController({
     const enteringMirror = usesMirror(id) && !usesMirror(currentPresetId);
     currentPresetId = id;
     shownState = stateOf(id);
-    if (id === 'default') applyDefault();
-    else {
-      const preset = ENVIRONMENT_PRESETS[id];
-      const resource = ensureNodes(id);
-      const capture = resource.available ? resource.texture : null;
-      scene.background = originalBackground;
-      scene.backgroundNode = resource.backgroundNode;
-      if (preset.grass) lawn.set(preset);
-      grass.setLook(preset.grass ?? null);
-      applyLights(preset, capture ? preset.ibl : preset.lights);
-      setEnvironment(capture, preset.ibl.intensity);
-    }
+    const preset = getPreset();
+    scene.background = originalBackground;
+    scene.backgroundNode = id === 'default' ? defaultBackdrop : ensureNodes(id).backgroundNode;
+    if (preset.grass) lawn.set(preset);
+    grass.setLook(preset.grass ?? null);
     if (enteringMirror) warmMirror();
     refreshCharacterLook();
     updateLoadingFade();
@@ -2153,7 +2151,7 @@ export function createEnvironmentController({
     if (!resource.capturePromise) {
       resource.capturePromise = captureSky(id).finally(() => {
         resource.capturePromise = null;
-        if (!disposed && id === 'default' && neutralLook()) {
+        if (!disposed && id === 'default' && isNeutralLook(characterLook)) {
           refreshCharacterLook();
           onVisualChange?.();
         }
