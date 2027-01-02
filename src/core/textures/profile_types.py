@@ -14,7 +14,6 @@ class TextureProfile:
 
     name: str
     normal_y_sign: int
-    bind_normal_map: bool
     # The user-facing NormalMap assignment uses this role for the intact
     # authored source. Keep the decision with the detected profile so callers
     # do not grow game branches of their own.

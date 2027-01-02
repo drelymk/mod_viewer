@@ -1149,7 +1149,8 @@ def test_metal_reflections_remain_visible_across_environment_presets(module_page
     samples = module_page.evaluate("""async profile => {
       const T = await import('three/webgpu');
       const M = await import('./js/mesh/material-profile.js');
-      const {createEnvironmentController} = await import('./js/scene/environment.js');
+      const {createEnvironmentController,ENVIRONMENT_PRESETS} = await import('./js/scene/environment.js');
+      const {setCharacterLighting} = await import('./js/mesh/character-lighting.js');
       const renderer = new T.WebGPURenderer();
       renderer._getFallback = null;
       await renderer.init();
@@ -1178,27 +1179,41 @@ def test_metal_reflections_remain_visible_across_environment_presets(module_page
       };
       const results = [];
       try {
-        for (const id of ['default','outdoor','sunset','night']) {
+        for (const id of Object.keys(ENVIRONMENT_PRESETS)) {
           controller.setPreset(id);
           await controller.prepare();
           const active = controller.getDebugState().environmentActive;
           const intensity = scene.environmentIntensity;
+          setCharacterLighting('studioShading',0);
+          const baseline = await read();
+          setCharacterLighting('studioShading',65);
           const lit = await read();
           scene.environmentIntensity = 0;
           const dark = await read();
           scene.environmentIntensity = intensity;
-          results.push({id,active,lit,dark});
+          results.push({id,active,lit,dark,baseline});
         }
+        // Isolate the camera card from the captured environment. With a fixed
+        // roughness map and full metalness, diffuse shaping cannot add light.
+        scene.environmentIntensity = 0;
+        const turn = async angle => {
+          mesh.rotation.y = angle;
+          setCharacterLighting('studioShading',0);
+          const off = await read();
+          setCharacterLighting('studioShading',65);
+          return (await read()) - off;
+        };
+        return {results, toward:await turn(-0.35), away:await turn(0.35)};
       } finally {
         controller.dispose();
         M.disposeGameMaterial(material);
         material.dispose(); geometry.dispose(); diffuse.dispose(); packed.dispose();
         renderer.setRenderTarget(null); target.dispose(); renderer.dispose();
       }
-      return results;
     }""", material_profile_for("silver_palace", "svp").to_metadata())
-    for sample in samples:
-        assert sample["active"] and sample["lit"] > sample["dark"], sample
+    assert samples["toward"] > samples["away"] > 0, samples
+    for sample in samples["results"]:
+        assert sample["active"] and sample["lit"] > max(sample["dark"], sample["baseline"]), sample
 
 
 def test_verified_packed_channels_modify_independent_lighting_terms(module_page):

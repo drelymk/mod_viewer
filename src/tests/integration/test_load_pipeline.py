@@ -825,7 +825,11 @@ def test_present_state_read_uses_staged_documents_without_geometry(
         edit_session.discard(root)
 
 
-def test_wuwa_publishes_one_intact_normal_data_source():
+@pytest.mark.parametrize("game, normal_role", [
+    ("wuwa", "normal_data"), ("hsr", "normal_map"), ("zzz", "normal_map"),
+    ("unknown", "normal_map"),
+])
+def test_games_publish_one_intact_normal_source(game, normal_role):
     from PIL import Image
 
     with tempfile.TemporaryDirectory() as root:
@@ -849,19 +853,20 @@ def test_wuwa_publishes_one_intact_normal_data_source():
         publication = server.begin_texture_publication(root)
         try:
             built = build_mesh_result(
-                group, root, geometry=GeometryBlob(), game_profile="wuwa",
+                group, root, geometry=GeometryBlob(), game_profile=game,
                 texture_source=publication.register)
             entry = built.meshes["Component01-1"]
 
-            assert entry["normal_data_key"] == "normal_data::normal.png"
-            assert "normal_map_key" not in entry
-            assert entry["normal_map_enabled"] is False
+            assert entry[f"{normal_role}_key"] == f"{normal_role}::normal.png"
+            other_role = "normal_map" if normal_role == "normal_data" else "normal_data"
+            assert f"{other_role}_key" not in entry
+            assert "normal_map_enabled" not in entry
             assert "ao_map_key" not in entry
-            assert set(built.textures) == {"normal_data::normal.png"}
-            uri = built.textures[entry["normal_data_key"]]
+            assert set(built.textures) == {f"{normal_role}::normal.png"}
+            uri = built.textures[entry[f"{normal_role}_key"]]
             assert uri.startswith("/texture/") and uri.endswith(".png")
             source = next(iter(publication._sources.values()))
-            assert source.role == "normal_data"
+            assert source.role == normal_role
             with Image.open(server._texture_source_data(source)) as image:
                 assert image.mode == "RGBA"
                 assert image.getpixel((0, 0)) == (128, 128, 12, 34)

@@ -127,6 +127,7 @@ const PLACEHOLDERS = Object.freeze({
       'cap_four',
       'anisotropy',
       'glitter',
+      'glitter_map',
       'crystal',
       'sparkle',
       'single',
@@ -859,12 +860,23 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
       const falloff = shade.mul(0.62).add(0.18);
       fill = fill.mul(lighting.studioShading.mul(key.power).mul(falloff).oneMinus());
     }
-    irradiance.addAssign(fill.mul(smoothstep(0, 0.12, irradiance)));
+    const studioFill = fill.mul(smoothstep(0, 0.12, irradiance)).toVar();
+    irradiance.addAssign(studioFill);
     // Reuse the key's filtered shadow at overlaps. Reduce the softbox and
     // ambient together, fading the effect out with the key or self-shadows.
     if (key) {
       const contact = key.blocked.mul(shadowStrength()).mul(lighting.studioShading).mul(0.12);
       irradiance.mulAssign(contact.oneMinus());
+      studioFill.mulAssign(contact.oneMinus());
+    }
+    if (this.gameMaterialState.packedResponse && validRef(this.gameMaterialState.profile.metalness)) {
+      // Reflect a broad upper-left card and a weaker room bounce. Feed the
+      // physical BRDF so roughness, specular tint and occlusion still apply.
+      const ray = TSL.positionViewDirection.negate().reflect(normalView);
+      const alignment = ray.dot(vec3(-0.55, 0.45, 0.7));
+      const card = smoothstep(0.15, 0.96, alignment).mul(0.8).add(0.21);
+      const reflection = studioFill.mul(card).mul(metalness).mul(lighting.studioShading).mul(0.92);
+      builder.context.radiance.addAssign(reflection);
     }
     super.indirect(builder);
 

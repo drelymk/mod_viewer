@@ -102,7 +102,6 @@ export function snapshotModel(meshes, textureSource = () => null, skinning = new
         materials.set(material, {
           roles,
           hasUv: !!geometry.attributes.uv,
-          normalEnabled: data.normalMapEnabled !== false,
           normalYSign: data.normalMapYSign ?? -1,
           profile: metadata.materialProfile,
         });
@@ -191,10 +190,9 @@ export async function encodeModelGlb(snapshot, { loadImage, releaseImage } = {})
     }
     return maps.get(key);
   };
-  for (const [material, { roles, hasUv, normalEnabled, normalYSign, profile }] of snapshot.materials) {
+  for (const [material, { roles, hasUv, normalYSign, profile }] of snapshot.materials) {
     for (const [role, { key, url }] of Object.entries(roles)) {
       if (!hasUv || !['diffuse', 'normal_map', 'emission_map'].includes(role)) continue;
-      if (role === 'normal_map' && !normalEnabled) continue;
       if (role === 'emission_map' && profile?.emission_source !== 'emission_map_rgb') continue;
       const image = url ? await imageFor(url) : null;
       if (!image) {

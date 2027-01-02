@@ -961,8 +961,8 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
             if binding in evidence_by_binding or not asset_textures.exact_texture_binding(binding):
                 continue
             evidence_by_binding[binding] = _hash_evidence(binding, metadata_cache)
+            filter_resolvers[binding] = _filter_resolver(evidence_by_binding[binding])
             if is_component_metadata(binding.asset_type):
-                filter_resolvers[binding] = _filter_resolver(evidence_by_binding[binding])
                 slots_by_binding[binding] = _component_slot_evidence(binding, metadata_cache)
             component = (binding.root, binding.asset, binding.metadata, binding.geometry_hash)
             for item in evidence_by_binding[binding]:
@@ -1084,10 +1084,8 @@ def apply(groups, bindings, metadata_cache=None, *, include_not_found=False,
                     draw.texture_provenance[item.role] = "mod_texture_hash"
             all_evidence = _unique_evidence(
                 evidence + role_hint_evidence)
-            filter_slots = []
-            if is_component_metadata(binding.asset_type):
-                filter_slots, filter_evidence = _filter_slot_bindings(draw, filter_resolvers[binding])
-                draw.asset_slot_evidence.extend(filter_evidence)
+            filter_slots, filter_evidence = _filter_slot_bindings(draw, filter_resolvers[binding])
+            draw.asset_slot_evidence.extend(filter_evidence)
             ordered_slots = sorted([*effective_slots, *filter_slots], key=lambda item: item.order)
             _apply_slot_hashes(draw, evidence + role_hint_evidence, declarations,
                                binding.geometry_hash, ordered_slots, semantic_rules)

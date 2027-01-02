@@ -243,13 +243,13 @@ def _atlas_dds(info, curves, expected):
 
 
 def _auxiliary_dds(slot, info):
-    if slot in ("region", "strand", "specular_mask", "coat", "anisotropy", "glitter", "crystal") and info["srgb"]:
+    if slot in ("region", "strand", "specular_mask", "coat", "anisotropy", "crystal") and info["srgb"]:
         raise ValueError("Expected a linear mask.")
     if slot == "reflection" and not info["srgb"]:
         raise ValueError("Expected an sRGB reflection.")
-    if slot == "glitter":
+    if slot in ("glitter", "glitter_map") and info["format"] == "PF_G8":
         size = info["width"] * info["height"]
-        if info["format"] != "PF_G8" or len(info["data"]) != size or size > MAX_TEXTURE_BYTES // 4:
+        if len(info["data"]) != size or size > MAX_TEXTURE_BYTES // 4:
             raise ValueError("Unsupported glitter mask.")
         rgba = bytearray(size * 4)
         for channel in range(3):
@@ -259,14 +259,66 @@ def _auxiliary_dds(slot, info):
     return texture_dds(info, info["srgb"])
 
 
+def _stage_glitter(state, facts, out):
+    """Export authored glitter inputs independently of preview shader evidence."""
+    if not state.effects:
+        return facts
+    names = state.effects["textures"]
+    data = facts.get("archive")
+    if not data:
+        controls = {}
+        for group in ("floats", "switches", "vectors"):
+            values = facts.get("effective", {}).get(group, {})
+            for role, parameter in state.effects[group].items():
+                if name := parameter_name(values, parameter):
+                    controls[role] = values[name]
+        data = dict(compiled={}, controls=controls, textures={})
+    data = dict(data, textures=dict(data.get("textures", {})), maps=dict(data.get("maps", {})))
+    changed = False
+    for slot in ("glitter", "glitter_map"):
+        name = parameter_name(facts.get("params", {}), names.get(slot)) if names.get(slot) else None
+        ref = data["textures"].get(slot)
+        if name:
+            index, export = facts.get("references", {}).get(name, (None, None))
+            ref = dict(package=facts["params"][name], export_index=index, export_name=export)
+        if not ref or not ref.get("package") or slot in data["maps"]:
+            continue
+        try:
+            info = state.texture(ref["package"], _identity(ref))
+            dds = _auxiliary_dds(slot, info)
+            filename = surface_effects.map_filename(dds)
+            exists = (out / filename).exists()
+            if not exists and len(dds) > state.surface_budget:
+                raise ValueError("Surface texture budget exceeded.")
+            if not exists:
+                (out / filename).write_bytes(dds)
+                state.surface_budget -= len(dds)
+            data["textures"][slot] = ref
+            data["maps"][slot] = filename
+            changed = True
+        except ExtractionCancelled:
+            raise
+        except (ValueError, OSError):
+            state.texture_warnings.append(dict(texture=ref["package"], reason="Unavailable glitter texture."))
+    return dict(facts, archive=data) if changed else facts
+
+
 def _stage_surface(state, facts, out, paint):
-    data = facts["archive"]
-    config = archive_effects.preview(state.effects, facts["native"]["parent"], data)
+    facts = _stage_glitter(state, facts, out)
+    data = facts.get("archive")
+    if data and paint and data.get("maps"):
+        data = dict(data, paint=paint)
+        facts = dict(facts, archive=data)
+    if not data or not paint:
+        return facts
+    config = archive_effects.preview(state.effects, (facts.get("native") or {}).get("parent"), data)
     if not config:
         return facts
-    maps = {}
+    maps = dict(data.get("maps", {}))
     pending = {}
     for slot in config["slots"]:
+        if slot in maps:
+            continue
         ref = data["textures"].get(slot)
         if not ref:
             return facts
@@ -395,7 +447,9 @@ class AssetState:
             return {}
         facts = self.reader.facts(material)
         native = facts.get("native")
-        if not native or native["parent"] not in rule.parents:
+        if not native:
+            return {}
+        if rule.require_compiled and facts.get("surface_compiled") is not True:
             return {}
         if rule.require_compiled and facts.get("surface_compiled") is not True:
             return {}
@@ -740,8 +794,9 @@ def _write_object(state, package, payload):
             portrait = _portrait(state, facts, out, textures["base", part["base"]][1])
             if portrait:
                 component["portrait"] = portrait
-        if mesh["uv"] and facts.get("archive") and "sha256" in resources.get("diffuse", {}):
-            facts = _stage_surface(state, facts, out, resources["diffuse"]["sha256"])
+        if state.effects:
+            paint = resources.get("diffuse", {}).get("sha256") if mesh["uv"] else None
+            facts = _stage_surface(state, facts, out, paint)
         selected = state.selected.get(part["material"])
         if facts.get("ancestors"):
             component["unreal"]["parents"] = facts["ancestors"]

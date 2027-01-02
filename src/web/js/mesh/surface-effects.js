@@ -176,12 +176,15 @@ export function archiveResponse(state, direction, light) {
     } else {
       // Approximate the authored Kajiya lobes in the same strand frame as NTE.
       // The mask's red channel is a preview assumption until the shader is traced.
-      let lobes = TSL.float(0);
+      let lobes = TSL.vec3(0);
       for (const lobe of config.lobes) {
         const exponent = Math.max(1, (2 / (lobe.roughness * lobe.roughness) - 2) / Math.max(0.1, lobe.width));
-        lobes = lobes.add(strandLobe(alignment.add(lobe.shift), Math.min(256, exponent)));
+        // Use the authored tint when available. Older exports without color
+        // controls follow the paint so a neutral lobe cannot wash out dark hair.
+        const tint = lobe.color ? TSL.vec3(...lobe.color) : TSL.diffuseColor.rgb;
+        lobes = lobes.add(tint.mul(strandLobe(alignment.add(lobe.shift), Math.min(256, exponent))));
       }
-      contribution = TSL.vec3(b.specular_mask.textureNode.r.mul(lobes).mul(facing).mul(0.5));
+      contribution = lobes.mul(b.specular_mask.textureNode.r).mul(facing).mul(0.5);
     }
   } else {
     contribution = reflectionLayer(b.single, c, facing, 0.25);
@@ -281,6 +284,31 @@ function directionalHighlight(b, half, c) {
   return tint.mul(shine).mul(b.anisotropy.textureNode.r).mul(0.22);
 }
 
+function glitterStar(uv, cell, noise) {
+  const jitter = TSL.vec2(noise, cell.dot(TSL.vec2(39.346, 11.135)).sin().mul(24634.6345).fract())
+    .sub(0.5)
+    .mul(0.8);
+  const p = uv.fract().sub(0.5).sub(jitter);
+  const footprint = TSL.dFdx(uv).abs().add(TSL.dFdy(uv).abs()).mul(0.4);
+  const gaussian = (x, y) => {
+    const sigma = footprint
+      .mul(footprint)
+      .add(TSL.vec2(x * x, y * y))
+      .sqrt();
+    const q = p.div(sigma);
+    return q
+      .dot(q)
+      .mul(-1)
+      .exp()
+      .mul(TSL.float(x * y).div(sigma.x.mul(sigma.y)));
+  };
+  return gaussian(0.045, 0.045)
+    .add(gaussian(0.22, 0.012))
+    .add(gaussian(0.012, 0.22))
+    .clamp(0, 1)
+    .mul(noise.mul(noise).mul(1.3).add(0.3));
+}
+
 function luster(b, direction, c) {
   const view = TSL.positionViewDirection;
   const half = direction.add(view).normalize();
@@ -293,18 +321,42 @@ function luster(b, direction, c) {
     const shine = facing.pow(8).mul(0.75).add(0.25);
     result = result.add(color.mul(shine).mul(b.crystal.textureNode.r).mul(c.scatter));
   }
-  if (b.glitter) {
-    const cell = TSL.uv()
-      .mul(64 / Math.max(0.125, c.scale_one))
-      .floor();
+  if (b.glitter || b.glitter_map) {
+    const scale = Math.max(0.125, c.scale_one);
+    const tiling = c.glitter_tiling || [4 / scale, 4 / scale, 0, 0];
+    const patternUv = TSL.uv().mul(TSL.vec2(tiling[0], tiling[1])).add(TSL.vec2(tiling[2], tiling[3]));
+    const cell = b.glitter_map
+      ? patternUv.floor()
+      : TSL.uv()
+          .mul(64 / scale)
+          .floor();
     const noise = cell.dot(TSL.vec2(12.9898, 78.233)).add(c.seed).sin().mul(43758.5453).fract();
     const phase = noise.add(n.dot(view).mul(c.camera_speed)).fract().sub(0.5).abs();
-    const sparkle = TSL.smoothstep(0.005, 0.05, phase).oneMinus();
+    const mask = b.glitter ? b.glitter.textureNode.r : TSL.float(1);
+    // The authored pattern already contains sparse bright flakes. Keep them
+    // visible while the view changes, and use procedural flakes for mask-only inputs.
+    const sparkle = b.glitter_map
+      ? phase.mul(2).oneMinus().mul(0.5).add(0.5)
+      : TSL.smoothstep(0.005, 0.05, phase).oneMinus();
+    // The extracted pattern contains the authored top mip. Sample it directly.
+    const pattern = c.glitter_star
+      ? sample(b.glitter_map, TSL.vec2(0.5))
+          .level(0)
+          .rgb.mul(glitterStar(patternUv, cell, noise))
+      : b.glitter_map
+        ? sample(b.glitter_map, patternUv).level(0).rgb
+        : TSL.vec3(1);
+    const gold = c.glitter_color ? TSL.vec3(...c.glitter_color.slice(0, 3)) : TSL.vec3(1);
+    const hue = Math.max(0, Math.min(1, c.glitter_hue ?? 0));
+    const tint = TSL.mix(gold, TSL.vec3(1, 0.25, 0.4), noise.mul(hue));
+    const highlight = Math.max(0, Math.min(4, (c.glitter_highlight ?? 8) / 8));
     result = result.add(
-      b.glitter.textureNode.r
+      pattern
+        .mul(tint)
+        .mul(mask)
         .mul(sparkle)
         .mul(facing)
-        .mul(c.glitter_gain * 0.3),
+        .mul(c.glitter_gain * highlight * (b.glitter_map ? 0.75 : 0.3)),
     );
   }
   return result.mul(n.dot(direction).mul(0.5).add(0.5).clamp(0, 1));

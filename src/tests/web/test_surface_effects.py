@@ -126,13 +126,13 @@ def test_eye_mask_limits_secondary_highlight(module_page):
       return samples;
     }""", material_profile_for("wuwa", "wwmi").to_metadata())
     plain, open_mask, closed_mask = result
-    assert not errors
+    assert not errors, "\n".join(errors)
     assert open_mask[0] > plain[0], (plain, open_mask, closed_mask)
     assert closed_mask == plain
 
 
 @pytest.mark.parametrize("kind", [
-    "hair", "relief", "single", "strand", "strand_ramp", "hair_highlight", "coat", "regions", "luster", "metal", "caps",
+    "hair", "relief", "single", "strand", "strand_ramp", "hair_highlight", "coat", "regions", "luster", "glitter_pattern", "metal", "caps",
     "shadow", "stockings", "masked_band",
 ])
 def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
@@ -142,13 +142,17 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
         "single": dict(slots=["single"], controls=dict(gain=1, low=0.6, high=1)),
         "strand": dict(slots=["strand"], controls=dict(power=1, offset=0)),
         "strand_ramp": dict(slots=["strand", "atlas"], row=0, controls=dict(power=1, offset=0, stretch=1)),
-        "hair_highlight": dict(slots=["specular_mask"], lobes=[dict(roughness=0.5, shift=0.1, width=1)]),
+        "hair_highlight": dict(slots=["specular_mask"], lobes=[dict(roughness=0.5, shift=0.1, width=1, color=[1, 0, 0])]),
         "coat": dict(slots=["coat", "reflection"], controls=dict(thickness=1, normal=1, scale=3, lit=1, shade=0.8)),
         "regions": dict(slots=["region", "atlas", "cap_two"],
                         layers=[dict(code=50, row=9, slot="cap_two", low=0, high=1, gain=1)]),
         "luster": dict(slots=["anisotropy", "glitter", "crystal", "sparkle"],
                        controls=dict(direction=0, roughness=0.5, blend=0.5, glitter_gain=1, seed=2,
                                      scale_one=0.25, camera_speed=0.2, scatter=1, distortion=0.5)),
+        "glitter_pattern": dict(slots=["glitter", "glitter_map"],
+                                controls=dict(glitter_gain=4, seed=0, scale_one=0.8, camera_speed=5,
+                                              glitter_tiling=[4, 4, 0, 0], glitter_color=[0.88, 0.43, 0.11, 1],
+                                              glitter_hue=0.6, glitter_highlight=8, glitter_star=True)),
     }
     game, api = "wuwa", "wwmi"
     if kind == "masked_band":
@@ -168,8 +172,9 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
                       layers=[dict(region=i, mode=i, slot=f"unity_cap{i}", color=1, alpha=1, tint=[1] * 3)
                               for i in range(3)])
     elif kind in archive:
-        game, api = ("silver_palace", "svp") if kind in ("luster", "coat", "hair_highlight") else ("nte", "nte")
-        config = dict(archive[kind], kind="strand" if kind == "strand_ramp" else kind, uv=0)
+        game, api = ("silver_palace", "svp") if kind in ("luster", "glitter_pattern", "coat", "hair_highlight") else ("nte", "nte")
+        effect_kind = {"strand_ramp": "strand", "glitter_pattern": "luster"}.get(kind, kind)
+        config = dict(archive[kind], kind=effect_kind, uv=0)
     else:
         config = dict(asset_spec("WWMI").surface_effects["previews"][kind])
     if kind == "hair":
@@ -211,13 +216,15 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
       diffuse.needsUpdate = true;
       const effect = new T.DataTexture(new Uint8Array([255, surface.masked_band ? 200 : 90, 40, 255]), 1, 1);
       effect.needsUpdate = true;
+      const pattern = new T.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+      pattern.needsUpdate = true;
       const region = new T.DataTexture(new Uint8Array([50, 255, 255, 255]), 1, 1);
       region.needsUpdate = true;
       const idMap = new T.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1);
       const coverageMap = new T.DataTexture(new Uint8Array([0, 0, 255, 255]), 1, 1);
       idMap.needsUpdate = coverageMap.needsUpdate = true;
       const sample = async (count, mask = idMap, coverage = coverageMap) => {
-        const maps = slots.map((k,i)=>[k,i<count?(k==='region'?region:effect):null]);
+        const maps = slots.map((k,i)=>[k,i<count?(k==='region'?region:k==='glitter_map'?pattern:effect):null]);
         const packed = surface.unity ? {light_map: mask, material_map: coverage} : {};
         M.updateGameMaterialTextures(mesh, {diffuse, ...packed, ...Object.fromEntries(maps)});
         await new Promise(requestAnimationFrame);
@@ -232,6 +239,19 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
       const plain = await sample(0), partial = await sample(slots.length-1);
       const active = await sample(slots.length), restored = await sample(0);
       let channelSums;
+      if (surface.archive?.kind === 'hair_highlight') {
+        const change = [0, 0, 0];
+        active.forEach((v, i) => { if (i % 4 < 3) change[i % 4] += v - plain[i]; });
+        if (!(change[0] > Math.abs(change[2]))) throw Error('Hair highlight lost its authored tint');
+      }
+      if (slots.includes('glitter_map')) {
+        pattern.image.data.fill(0, 0, 3);
+        pattern.needsUpdate = true;
+        const blackPattern = await sample(slots.length);
+        if (!plain.every((v,i)=>v===blackPattern[i])) throw Error('Black glitter pattern contributed light');
+        pattern.image.data.fill(255, 0, 3);
+        pattern.needsUpdate = true;
+      }
       if (surface.hair) {
         // A bright ramp must not add a veil over black paint.
         for (let i = 0; i < pixels.length; i += 4) pixels.fill(0, i, i + 3);
@@ -283,6 +303,7 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
       idMap.dispose();
       coverageMap.dispose();
       region.dispose();
+      pattern.dispose();
       M.disposeGameMaterial(material);
       for (const resource of [material, geometry, diffuse, effect, target, renderer]) resource.dispose();
       const same = a => a.every((v,i)=>v===plain[i]);

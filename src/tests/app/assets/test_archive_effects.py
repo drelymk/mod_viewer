@@ -194,11 +194,66 @@ def test_glitter_survives_unbound_anisotropy_default():
     assert archive_effects.preview(profile, parent, proof) is None
 
 
-def test_glitter_requires_linear_grayscale():
+@pytest.mark.parametrize("variant", ["on", "off", "unknown_switch", "pattern_off", "missing_mask", "missing_pattern"])
+def test_glitter_exports_independently_of_parent_switch_and_other_input(tmp_path, variant):
+    profile = asset_spec("SVP").archive_effects
+    names = profile["textures"]
+    params = {names["glitter"]: "Client/Content/Mask", names["glitter_map"]: "Client/Content/Pattern"}
+    facts = dict(native=dict(parent="Client/Content/Other", package="Client/Content/Instance"),
+                 params=params, references={key: (0, value.rsplit("/", 1)[-1]) for key, value in params.items()},
+                 archive=dict(controls=dict(glitter=None if variant == "unknown_switch" else variant != "off",
+                                            glitter_map=variant != "pattern_off"),
+                              compiled={}, textures={}))
+
+    def texture(package, reference):
+        if (variant == "missing_mask" and package.endswith("/Mask")
+                or variant == "missing_pattern" and package.endswith("/Pattern")):
+            raise ValueError("Unavailable")
+        if package.endswith("/Mask"):
+            return dict(format="PF_G8", srgb=False, width=2, height=2, data=bytes([0, 64, 128, 255]))
+        return dict(format="PF_DXT1", srgb=True, width=4, height=4, data=bytes(8))
+
+    state = SimpleNamespace(effects=profile, texture=texture, texture_warnings=[], surface_budget=4096)
+    staged = _stage_surface(state, facts, tmp_path, None)["archive"]
+    expected = {"glitter", "glitter_map"} - ({"glitter"} if variant == "missing_mask" else set())
+    if variant == "missing_pattern":
+        expected.remove("glitter_map")
+    assert set(staged["maps"]) == expected
+    assert all((tmp_path / name).is_file() for name in staged["maps"].values())
+    native = dict(facts["native"], archive=staged)
+    resolved = archive_effects.resolve(profile, native, dict(material=native["package"], textures=params))
+    if variant in ("off", "unknown_switch"):
+        assert resolved is None
+    else:
+        preview_slots = expected - ({"glitter_map"} if variant == "pattern_off" else set())
+        assert set(resolved["previews"]["archive"]["slots"]) == preview_slots
+
+
+@pytest.mark.parametrize("known_star", [False, True])
+def test_glitter_preview_uses_authored_vectors_from_older_assets(known_star):
+    profile = asset_spec("SVP").archive_effects
+    package = profile["glitter_star_texture"] if known_star else "Client/Content/Pattern"
+    native = dict(package="Client/Content/Instance", parent="Client/Content/Other",
+                  vectors={"Glitter1 Tilling&Offset": dict(R=200, G=200, B=0, A=0),
+                           "Glitter Color1": dict(R=0.8, G=0.4, B=0.1, A=1)},
+                  floats={"Glitter Color Hue Shift": 0.6, "Glitter Highlight Strength": 8},
+                  archive=dict(controls=dict(glitter=True), compiled={},
+                               textures=dict(glitter_map=dict(package=package)),
+                               maps=dict(glitter_map="Surface-" + "a" * 64 + ".dds")))
+    result = archive_effects.resolve(profile, native, dict(material=native["package"], textures={}))
+    controls = result["previews"]["archive"]["controls"]
+    assert controls["glitter_tiling"] == [200, 200, 0, 0]
+    assert controls["glitter_color"] == [0.8, 0.4, 0.1, 1]
+    assert controls["glitter_hue"] == 0.6
+    assert controls["glitter_highlight"] == 8
+    assert controls.get("glitter_star", False) is known_star
+
+
+def test_glitter_grayscale_preserves_color_space():
     info = dict(format="PF_G8", srgb=False, width=2, height=1, data=bytes([0, 128]))
     assert _auxiliary_dds("glitter", info)[-8:] == bytes([0, 0, 0, 255, 128, 128, 128, 255])
-    with pytest.raises(ValueError, match="linear"):
-        _auxiliary_dds("glitter", dict(info, srgb=True))
+    assert struct.unpack_from("<I", _auxiliary_dds("glitter", info), 128)[0] == 28
+    assert struct.unpack_from("<I", _auxiliary_dds("glitter", dict(info, srgb=True)), 128)[0] == 29
 
 
 @pytest.mark.parametrize("variant", ["enabled", "disabled", "missing_mask", "wrong_family", "invalid_roughness", "missing_width"])
@@ -239,3 +294,19 @@ def test_hair_highlight_stages_only_proven_materials(tmp_path, variant):
     assert resolved["previews"]["archive"]["kind"] == "hair_highlight"
     assert resolved["previews"]["archive"]["lobes"] == [dict(roughness=0.5, shift=0.1, width=1)]
     assert (tmp_path / staged["maps"]["specular_mask"]).is_file()
+
+
+@pytest.mark.parametrize("color,expected", [
+    (dict(R=0.2, G=0.1, B=0.05), [0.2, 0.1, 0.05]),
+    (dict(R=1, G=-1, B=0), None),
+    (dict(R=1, G=0), None),
+    (None, None),
+])
+def test_hair_highlight_preserves_valid_lobe_tints(color, expected):
+    profile = asset_spec("SVP").archive_effects
+    data = dict(hair_parent=profile["parents"]["hair"],
+                textures=dict(specular_mask=dict(package="Client/Content/Test/Mask")),
+                compiled={}, controls=dict(hair_base=1, hair_base_roughness=0.5, hair_base_shift=0,
+                                           hair_base_color=color, hair_one=0, hair_two=0))
+    lobe = archive_effects.preview(profile, profile["parents"]["hair"], data)["lobes"][0]
+    assert lobe.get("color") == expected

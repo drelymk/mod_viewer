@@ -62,6 +62,7 @@
     },
     "archive_effects": {
       "switch_table": "RuntimeEntries[7]",
+      "glitter_star_texture": "Client/Content/MasterMaterial/Temp_Resource/Texture/BaseMap/T_Glitter_1",
       "parents": {
         "hair": "Client/Content/MasterMaterial/Shaders/Materials/Character/Base/M_NewHair",
         "coat": "Client/Content/MasterMaterial/Shaders/MainMaterialInstance/Character/MIT_CharacterPBR_ClearCoat",
@@ -85,6 +86,7 @@
         "glow": "EmissiveMap",
         "anisotropy": "Anisotropy Mask",
         "glitter": "Glitter Mask",
+        "glitter_map": "Glitter Map",
         "crystal": "Crystal Mask",
         "sparkle": "Crystal Sparkle Map"
       },
@@ -93,7 +95,15 @@
         "anisotropy": "AnisotropyLight Enable",
         "second": "AnisotropyHighLight02 Enable",
         "glitter": "Enable Glitter",
+        "glitter_map": "Enable Glitter Map",
         "gem": "Enable CharacterGems"
+      },
+      "vectors": {
+        "hair_base_color": "BaseKajiya_Color",
+        "hair_one_color": "Kajiya1_Inner Color",
+        "hair_two_color": "Kajiya2_Color",
+        "glitter_color": "Glitter Color1",
+        "glitter_tiling": "Glitter1 Tilling&Offset"
       },
       "paired_floats": {
         "direction": "Aniso Dirction2",
@@ -121,6 +131,10 @@
         "power_two": "AnisotropyHighLight02 Intensity",
         "blend": "Aniso BaseColor Blend",
         "glitter_gain": "Glitter Strength",
+        "glitter_hue": "Glitter Color Hue Shift",
+        "glitter_highlight": "Glitter Highlight Strength",
+        "glitter_speed": "Glitter1 Speed",
+        "glitter_mask": "Glitter1 Mask",
         "seed": "Glitter1 Seed",
         "scale_one": "Glitter1 Scale",
         "camera_speed": "Glitter1 Camera Speed",
@@ -179,6 +193,8 @@
       },
       "allow_extra_chains": true,
       "facial_folders": ["PlotEdit/Facial", "PlotEdit/Pupil", "PlotEdit/LookAt"],
+      "prop_animation_folder": "PropAnim",
+      "prop_animation_sockets": {"Battle/Weapon": "soc_wp_hand_r"},
       "companion_rest": "skinned",
       "notes": [
         "The hair master uses Opacity Masked Value (default 1) with saturation at 0.99. Effect variants can also use vertex coverage. BaseMap alpha is not the cutout.",
@@ -206,7 +222,6 @@
   },
   "texture": {
     "normal_y_sign": -1,
-    "bind_normal_map": true,
     "normal_transport_role": "normal_map",
     "notes": "The primary NormalMap uses linear TC_Normalmap BC5 tangent X and Y. Detail and effect maps have independent UV controls."
   },

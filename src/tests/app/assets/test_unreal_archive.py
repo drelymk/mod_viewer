@@ -134,7 +134,7 @@ def test_existing_archive_mask_requires_unique_matching_instance_evidence(tmp_pa
 
 
 @pytest.mark.parametrize("encoding,fmt,compression", [("masks", "PF_DXT5", "TC_Masks"), ("bc7", "PF_BC7", "TC_BC7")])
-def test_surface_binding_requires_verified_parent_remap_and_linear_format(tmp_path, monkeypatch, encoding, fmt, compression):
+def test_surface_binding_requires_matching_remap_and_linear_format(tmp_path, monkeypatch, encoding, fmt, compression):
     from core.games.archive_extraction import parse_surface
 
     parent = "Client/Content/Family"
@@ -157,7 +157,7 @@ def test_surface_binding_requires_verified_parent_remap_and_linear_format(tmp_pa
     native["floats"]["Scale"] = 1
     assert not state.surface_keys("Instance")
     native.update(parent="Client/Content/Other", floats={})
-    assert not state.surface_keys("Instance")
+    assert state.surface_keys("Instance") == dict(material_map=source)
     state.texture_metadata["C"] = [("Map", dict(CompressionSettings=compression))]
     info = dict(width=4, height=4, data=bytes(range(16)), format=fmt, srgb=False)
     assert state.surface_dds(info, *source).endswith(info["data"])

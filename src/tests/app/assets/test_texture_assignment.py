@@ -297,6 +297,36 @@ def test_only_metadata_proves_the_diffuse_slot(asset_type, component_metadata, l
     assert draw.texture_default("diffuse") == expected
 
 
+@pytest.mark.parametrize("asset_type", ["ZZMI", "GIMI", "WWMI", "NTE", "FutureGame"])
+def test_named_filter_replay_is_available_for_every_asset_layout(tmp_path, monkeypatch, asset_type):
+    import numpy as np
+    from app.assets import enrichment
+    from core.textures.dhash import dhash_pixels
+    from tests.support.dds_data import uncompressed_dds
+
+    pixels = np.full((8, 9, 4), 255, dtype=np.uint8)
+    pixels[..., :3] = np.linspace(255, 0, 9, dtype=np.uint8)[None, :, None]
+    original = tmp_path / "original.dds"
+    original.write_bytes(uncompressed_dds(pixels.tobytes(), width=9, height=8, dxgi_format=28))
+    reference = dhash_pixels(pixels / 255.0, srgb=False)
+    monkeypatch.setattr(enrichment, "_hash_evidence", lambda binding, cache: [
+        TextureSemanticEvidence("diffuse", "aaaaaaaa", file_reference=str(original), slot=3)])
+    binding = AssetComponentBinding(status="exact", component_status="exact", range_status="exact",
+                                    asset_type=asset_type, root=str(tmp_path))
+    draw = DrawCall(slot_textures=[
+        SlotTextureBinding(-1, "ResourceFirst", "first.dds", filter="FilterOne",
+                           filter_match=("rgba8_unorm", reference, 0.75), order=1),
+        SlotTextureBinding(-1, "ResourceLast", "last.dds", filter="FilterTwo",
+                           filter_match=("rgba8_unorm", reference, 0.75), order=2),
+    ])
+
+    enrichment.apply([{"draws": [draw]}], [[binding]], inventory={})
+
+    assert draw.texture_default("diffuse") == "last.dds"
+    assert [(row["filter"], row["slot"]) for row in draw.asset_slot_evidence if "filter" in row] == [
+        ("FilterOne", 3), ("FilterTwo", 3)]
+
+
 def test_filter_replay_shares_only_selector_results(monkeypatch):
     from app.assets import enrichment
     from core.geometry.draw_call import SlotTextureBinding

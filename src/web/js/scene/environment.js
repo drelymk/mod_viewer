@@ -865,7 +865,7 @@ function iceHalo(direction, chord, moon, time) {
   const from = chord.sub(ICE_HALO.chord);
   const ring = exp(from.div(ICE_HALO.width).pow(2).negate());
   const tint = mix(color(0xffc8a8), color(moon), smoothstep(-ICE_HALO.width, ICE_HALO.width, from));
-  const haze = mx_noise_float(vec3(direction.mul(3), time.mul(ICE_HALO.haze)))
+  const haze = mx_noise_float(direction.mul(3).add(vec3(0, 0, time.mul(ICE_HALO.haze))))
     .mul(0.6)
     .add(0.6);
   return tint.mul(ring.mul(max(haze, 0)).mul(ICE_HALO.strength));

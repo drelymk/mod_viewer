@@ -494,9 +494,7 @@ export function refreshMeshTexture(mesh, { render = true } = {}) {
   }
   const packed = showMaterialMaps && map ? packedFeatures(mesh) : null;
   const normalMap =
-    showNormal && normalSource === 'normal_map' && mesh.userData.normalMapEnabled !== false
-      ? texture(mesh.userData.normalMapKey, packed?.normalKey)
-      : null;
+    showNormal && normalSource === 'normal_map' ? texture(mesh.userData.normalMapKey, packed?.normalKey) : null;
   const normalData =
     usePackedSource('normal_data') ||
     (showNormal && normalSource === 'normal_data' && gameMaterialSources.has('normal_data'))
@@ -750,7 +748,6 @@ export function buildMesh(name, data, materialProfile = null, options = {}) {
   // The authored blend survives material replacement (profile swaps rebuild the material from it).
   mesh.userData.blend = blend;
   mesh.userData.shadingRamp = data.shading_ramp;
-  mesh.userData.normalMapEnabled = data.normal_map_enabled !== false;
   mesh.userData.normalMapYSign = Number.isFinite(data.normal_map_y_sign) ? data.normal_map_y_sign : -1;
   // Keep the authored normal-map default even while a packed profile hides
   // it. A later profile swap may need to restore that role in place.

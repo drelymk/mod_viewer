@@ -17,10 +17,16 @@ from .archive_assets import MAX_CHARACTERS, MAX_CHARACTER_MESHES
 MAX_CHARACTER_ID = 200
 FORMAT = 4
 # Selective plans also bind the extracted bytes, including material-selected texture exports.
-SELECTIVE_FORMAT = 14
+SELECTIVE_FORMAT = 17
 MAX_BYTES = 16 * 1024 * 1024
 SEGMENT = r"[A-Za-z0-9_-]{1,256}"
 _BUILD_LOCK = Lock()
+
+
+class PropTraceUnavailable(Exception):
+    """Optional prop dependencies could not be traced on the full provider."""
+
+
 # Only this helper-based catalog shared the discovery rules of the corresponding index version.
 _LEGACY_VERSIONS = {"direct-4-cb909733773d": "direct-26-cb909733773d"}
 
@@ -163,10 +169,31 @@ def _valid_archives(archives):
             and all(isinstance(name, str) and 1 <= len(name) <= 1024 for name in archives))
 
 
-def _animation_packages(adapter, client, character, cancel):
+def _animation_packages(adapter, client, character, cancel, *, trace_props=False):
     root = adapter.spec.folder(adapter.spec.animation_root, character)
     packages = {kind: runtime.list_packages(client, kind, root, cancel) for kind in ("AnimSequence", "AnimMontage")}
     identities = {kind: sorted(paths) for kind, paths in packages.items()}
+    if adapter.spec.prop_folders:
+        from . import archive_props
+
+        try:
+            found, skipped = archive_props.discover(client, packages["AnimSequence"], adapter.spec.prop_folders, cancel)
+            identities["prop_meshes"] = sorted((p, mesh, skeleton) for p, (mesh, skeleton, _) in found.items())
+            identities["prop_skipped"] = sorted((row["source"], row["reason"]) for row in skipped)
+        except runtime.ExtractionCancelled:
+            raise
+        except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
+            if trace_props:
+                raise PropTraceUnavailable from error
+            identities["prop_discovery_error"] = True
+        else:
+            if trace_props:
+                try:
+                    archive_props.trace_dependencies(client, found, adapter.spec, adapter.EXTRACTION, cancel)
+                except runtime.ExtractionCancelled:
+                    raise
+                except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
+                    raise PropTraceUnavailable from error
     return packages, hashlib.sha256(json.dumps(identities).encode()).hexdigest()
 
 
@@ -178,7 +205,7 @@ def _trace_rig(adapter, client, character, index, cancel):
         trace = adapter.open_source_client(source, Path(work), cancel)
         try:
             trace.configure_archives(trace=True)
-            _, digest = _animation_packages(adapter, trace, character, cancel)
+            _, digest = _animation_packages(adapter, trace, character, cancel, trace_props=True)
             archives = trace.call("archiveUsage", reset=True).get("archives")
         finally:
             trace.close()
@@ -218,7 +245,14 @@ def rig_packages(adapter, client, character, cancel):
         packages, _ = _animation_packages(adapter, client, character, cancel)
         return packages, index["fingerprint"]
     if "rig_archives" not in plan:
-        plan = _trace_rig(adapter, client, character, index, cancel)
+        try:
+            plan = _trace_rig(adapter, client, character, index, cancel)
+        except PropTraceUnavailable:
+            # An optional prop trace must not prevent the body rig from being built.
+            # Do not publish an incomplete subset; retry tracing on the next build.
+            client.configure_archives()
+            packages, _ = _animation_packages(adapter, client, character, cancel)
+            return packages, index["fingerprint"]
     client.configure_archives(plan["rig_archives"])
     packages, digest = _animation_packages(adapter, client, character, cancel)
     if digest != plan["rig_digest"]:

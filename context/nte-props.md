@@ -33,8 +33,11 @@ See [Neverness To Everness extraction](game-extract-nte.md).
   so an `AnimationSingleNode` component's `AnimationData.AnimToPlay` (`AnimClass` ignored; a saved position or
   rate refuses), else the animation Blueprint: root <- slot <- one sequence player. A montage
   on the mesh's Skeleton the notify does not select makes it ambiguous (refused). The animation must cover
-  the whole window and must not be authored in character space. The
-  sequence converts like WuWa props (a rest scale unlike its Skeleton's refuses); one keying every bone at
+  whole window. Compare aligned prop samples with the character socket world and notify offset
+  for each spawn window. When every window of a clip proves the prop already carries the socket motion,
+  bake geometry at the origin and play without a socket. Mixed evidence across windows refuses that
+  clip. Unaligned or unreadable samples retain socket-relative playback. The sequence converts like
+  WuWa props (a rest scale unlike its Skeleton's refuses); one keying every bone at
   the mesh's own rest (absolute keys) is still.
 
 ## Equipped weapons and refusals
@@ -53,3 +56,18 @@ See [Neverness To Everness extraction](game-extract-nte.md).
   fades are cuts). Untimed notifies, multi-clip montages and non-1x rates skip the clip. Props sharing mesh,
   placement and track layout merge into one.
 - Refusals are in `skipped_props` (`kind: spawn`) with reasons. Skin-reuse builds (outfits on another Skeleton) copy no clips, so they show no props.
+
+## Persistent weather equipment evidence
+
+- Jin's umbrella idle and walk sequences have no weapon-play notify. The character
+  animation Blueprint enables weather mode and explicitly maps its walk overrides
+  to the umbrella sequences. The transitions carry equip checks and weapon-play
+  notifies, selecting Open1, Open2 and Close on the same weapon montage.
+- The weapon Blueprint attaches both tagged mesh pieces to the same hand bone.
+  Transition notifies select the first piece and set visibility for both. Clip-local
+  notify extraction cannot establish visibility for the intervening idle or walk.
+- The weapon animation Blueprint declares an IdleStateAnim. Its pose near the
+  Open2 end matches that endpoint much more closely than the closed-idle sequence
+  does in local bone comparisons. This supports an open-state preview candidate.
+  The native weather/equipment state selection and exact persistent pose mapping
+  remain unverified. Never infer persistence from a clip name alone.

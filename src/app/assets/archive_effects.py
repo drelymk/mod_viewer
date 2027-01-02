@@ -43,7 +43,8 @@ def _scoped_names(chain):
     names = set()
     for row, _ in chain.values():
         props = row["Properties"]
-        for group in (switch_entries(props), props.get("TextureParameterValues"), props.get("ScalarParameterValues")):
+        for group in (switch_entries(props), props.get("TextureParameterValues"), props.get("ScalarParameterValues"),
+                      props.get("VectorParameterValues")):
             for entry in group or ():
                 info = entry["ParameterInfo"]
                 if info.get("Index", -1) != -1 or info.get("Association", "GlobalParameter") not in (
@@ -64,7 +65,7 @@ def evidence(chain, facts, profile):
         result["hair_parent"] = hair
     effective = facts["effective"]
     invalid = _scoped_names(chain).union(facts.get("ambiguous", ()))
-    for group in ("switches", "floats", "textures"):
+    for group in ("switches", "floats", "vectors", "textures"):
         for role, name in profile[group].items():
             dest = result["textures" if group == "textures" else "controls"]
             if name.casefold() in invalid:
@@ -126,8 +127,31 @@ def _luster(family, c, used, refs):
     return None
 
 
+def _glitter(data, c):
+    """Use available glitter inputs for a preview, independently of the parent."""
+    if c.get("glitter") is False:
+        return None
+    available = data.get("maps", data.get("textures", {}))
+    if not isinstance(available, dict):
+        return None
+    slots = [slot for slot in ("glitter", "glitter_map") if available.get(slot)
+             and not (slot == "glitter_map" and c.get("glitter_map") is False)]
+    if not slots:
+        return None
+    defaults = dict(glitter_gain=1, seed=0, scale_one=1, camera_speed=1)
+    controls = {key: c[key] if _number(c.get(key)) else value for key, value in defaults.items()}
+    for key in ("glitter_color", "glitter_tiling"):
+        value = c.get(key)
+        if isinstance(value, dict) and all(_number(value.get(channel)) for channel in "RGBA"):
+            controls[key] = [value[channel] for channel in "RGBA"]
+    for key in ("glitter_hue", "glitter_highlight", "glitter_speed", "glitter_mask"):
+        if _number(c.get(key)):
+            controls[key] = c[key]
+    return dict(kind="luster", slots=slots, uv=0, controls=controls)
+
+
 def preview(profile, parent, data):
-    """Require the exact parent and unanimous names in the nearest permutation."""
+    """Resolve preview controls separately from extraction of authored glitter inputs."""
     if not profile or not parent or not isinstance(data, dict):
         return None
     c, used = data.get("controls"), data.get("compiled")
@@ -150,11 +174,29 @@ def preview(profile, parent, data):
             width = c.get(name + "_width") if name + "_width" in profile["floats"] else 1
             if not all(_number(v) for v in (roughness, shift, width)) or not 0 < roughness <= 1 or width <= 0:
                 return None
-            lobes.append(dict(roughness=roughness, shift=max(-1, min(1, shift)), width=min(width, 4)))
+            lobe = dict(roughness=roughness, shift=max(-1, min(1, shift)), width=min(width, 4))
+            color = c.get(name + "_color")
+            if isinstance(color, dict) and all(_number(color.get(channel)) and 0 <= color[channel] <= 1
+                                               for channel in "RGB"):
+                lobe["color"] = [color[channel] for channel in "RGB"]
+            lobes.append(lobe)
         if lobes:
             return dict(kind="hair_highlight", slots=["specular_mask"], uv=0, lobes=lobes)
         return None
     families = [key for key, value in parents.items() if value == parent]
+    glitter = _glitter(data, c) if "glitter" not in profile["switches"] or c.get("glitter") is True else None
+    if glitter:
+        pattern = data.get("textures", {}).get("glitter_map")
+        if ("glitter_map" in glitter["slots"] and isinstance(pattern, dict) and profile.get("glitter_star_texture")
+                and pattern.get("package") == profile["glitter_star_texture"]):
+            glitter["controls"]["glitter_star"] = True
+        if len(families) == 1 and (families[0] == "glitter" or families[0].startswith("fabric")):
+            luster = _luster(families[0], c, used, data.get("textures", {}))
+            if luster:
+                slots = [slot for slot in luster["slots"] if slot not in ("glitter", "glitter_map")]
+                glitter["slots"] = list(dict.fromkeys(slots + glitter["slots"]))
+                glitter["controls"].update(luster["controls"])
+        return glitter
     if len(families) != 1:
         return None
     family = families[0]
@@ -223,11 +265,23 @@ def curve_rows(config):
 
 def resolve(profile, native, unreal):
     data = native.get("archive")
+    if isinstance(data, dict) and profile:
+        controls = dict(data.get("controls", {}))
+        for group in ("floats", "vectors"):
+            values = native.get(group, {})
+            for role, name in profile.get(group, {}).items():
+                if role not in controls:
+                    match = next((key for key in values if key.casefold() == name.casefold()), None)
+                    if match:
+                        controls[role] = values[match]
+        data = dict(data, controls=controls)
     if not unreal or unreal.get("material") != native.get("package"):
         return None
     config = preview(profile, native.get("parent"), data)
     if not config or not isinstance(data.get("maps"), dict):
         return None
+    if config["kind"] == "luster" and "anisotropy" in config["slots"] and "anisotropy" not in data["maps"]:
+        config = dict(config, slots=[slot for slot in config["slots"] if slot != "anisotropy"])
     if config["kind"] == "regions" and data.get("curve_rows") != curve_rows(config):
         return None
     if config["kind"] == "strand" and "strand_ramp" in profile and not strand_curve_name(
@@ -249,4 +303,7 @@ def resolve(profile, native, unreal):
         name = profile["textures"][slot].casefold()
         if name in bindings and bindings[name] != ref["package"]:
             return None
-    return dict(maps=maps, previews=dict(archive=config), paint=data.get("paint"))
+    result = dict(maps=maps, previews=dict(archive=config))
+    if data.get("paint"):
+        result["paint"] = data["paint"]
+    return result

@@ -1172,11 +1172,14 @@ def _discover_motion(
         client, layout, root, character_root, skin_root, skeleton, mesh, facial_names, rig, originals,
         cancel):
     anim_root = character_root if layout.animation_root is None else layout.animation_root(skeleton)
+    discovered = {}
 
     def discover(kind):
         if layout.animation_packages is not None:
             return layout.animation_packages[kind]
-        return list_packages(client, kind, anim_root, cancel)
+        if kind not in discovered:
+            discovered[kind] = list_packages(client, kind, anim_root, cancel)
+        return discovered[kind]
 
     packages = discover("AnimSequence")
     if not packages:
@@ -1520,6 +1523,9 @@ def _compose_motion(client, layout, root, record, captured, proven, palette_by_c
                 palettes={index: palette_by_component[index] for index in proven if index not in companions},
                 mesh_package=mesh_package, mesh_document=mesh_document, rig=rig, skeleton=skeleton,
                 own_clips=own_clips, clip_effects=clip_effects, library=clips.library, cancel=cancel,
+                game=layout.game, prop_packages=motion.discover("AnimSequence"),
+                prop_clips={item["id"]: (item["source"], clips.existing[item["id"]]["frame_count"],
+                                         clips.entries[item["id"]]["duration"]) for item in clips.provenance},
                 shown=clip_shown, placed=clip_placed, windows=clip_windows,
                 clip_spawns=clip_spawns, weapon=(clip_weapon, unmapped_weapon))
         except ExtractionCancelled:
