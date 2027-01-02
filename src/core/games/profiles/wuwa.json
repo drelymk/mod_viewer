@@ -51,7 +51,7 @@
         "offset_channel": "g", "highlight_channel": "r",
         "start": 0.1, "power": 0.56, "offset": 0.42, "cutoff": 0.05,
         "threshold": 0.55, "bias": 0.1, "width": 0.01,
-        "blend": 0.65, "highlight_gain": 0.18
+        "blend": 0.65, "highlight_gain": 0.54
       },
       "previews": {
         "hair": {

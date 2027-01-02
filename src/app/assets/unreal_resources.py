@@ -13,7 +13,7 @@ def resources(component):
     result = {}
     if not isinstance(rows, dict):
         return result
-    for role in ("diffuse", "normal_map", "material_map", "emission_map"):
+    for role in ("diffuse", "normal_map", "material_map", "emission_map", "shadow_mask"):
         row = rows.get(role)
         if not isinstance(row, dict) or authored_role(component, 0, role):
             continue

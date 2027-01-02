@@ -136,7 +136,7 @@ def test_eye_mask_limits_secondary_highlight(module_page):
 
 @pytest.mark.parametrize("kind", [
     "hair", "relief", "single", "strand", "strand_ramp", "hair_highlight", "coat", "regions", "luster", "glitter_pattern", "metal", "caps",
-    "shadow", "stockings", "masked_band",
+    "shadow", "stockings", "masked_band", "palette",
 ])
 def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
     errors = []
@@ -158,7 +158,10 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
                                               glitter_hue=0.6, glitter_highlight=8, glitter_star=True)),
     }
     game, api = "wuwa", "wwmi"
-    if kind == "masked_band":
+    if kind == "palette":
+        game, api = "nte", "nte"
+        config = dict(palette=asset_spec("NTE").archive_effects["hair_palette"], slots=["band_mask"], uv=0)
+    elif kind == "masked_band":
         config = dict(asset_spec("WWMI").surface_effects[kind], slots=["band_mask"], uv=0)
     elif kind == "metal":
         game, api = "genshin", "gimi"
@@ -188,7 +191,13 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
                       controls=dict(relief_height=2, relief_min=4, relief_max=4, relief_scale=2,
                                     relief_flow=0.2, flow_scale=1, coverage_gain=1))
     profile = material_profile_for(game, api, material_kind="body")
+    if kind in ("strand", "strand_ramp"):
+        # Exercise the optional strand renderer separately from the labelled mask profile.
+        assert "strand" not in profile.surface_models
+        profile = replace(profile, surface_models=(*profile.surface_models, "strand"))
     key = "highlights" if kind in archive else "packed" if kind in ("metal", "caps", "shadow", "stockings") else kind
+    if kind == "palette":
+        key = "masked_band"
     proof = {"surface": {key: config}, "textures": {}}
     assert "surface" not in render_features(proof, replace(profile, surface_models=()))
     surface = render_features(proof, profile)["surface"]
@@ -271,7 +280,17 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
         const black = await sample(0), ramped = await sample(slots.length);
         if (!black.every((v,i)=>v===ramped[i])) throw Error('Hair ramp brightened black paint');
       }
-      if (surface.masked_band) {
+      if (surface.masked_band?.palette) {
+        channelSums = [];
+        for (const rgb of [[255,66,0], [255,185,0], [0,66,255], [0,66,0]]) {
+          effect.image.data.set(rgb);
+          effect.needsUpdate = true;
+          const pixels = await sample(1);
+          channelSums.push(pixels.reduce((a,b)=>a+b,0));
+          if (rgb[0] === 0 && rgb[2] === 0 && !pixels.every((v,i)=>v===plain[i]))
+            throw Error('Green background changed the hair');
+        }
+      } else if (surface.masked_band) {
         effect.image.data[0] = 0;
         effect.needsUpdate = true;
         const noHighlight = await sample(1);
@@ -281,6 +300,31 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
         const dark = await sample(1);
         const sum = pixels => pixels.reduce((a,b)=>a+b,0);
         channelSums = [active, noHighlight, dark].map(sum);
+        key.intensity = 0;
+        const unlit = await sample(1);
+        effect.image.data[0] = 255;
+        effect.needsUpdate = true;
+        const painted = await sample(1);
+        const shadedGain = sum(painted) - sum(unlit);
+        key.position.set(0, 0, 2);
+        key.intensity = 1;
+        const litPaint = await sample(1);
+        effect.image.data[0] = 0;
+        effect.needsUpdate = true;
+        const litBase = await sample(1);
+        // Highlight compression brings the two gains closer together on screen.
+        const ratio = shadedGain / (sum(litPaint) - sum(litBase));
+        if (!(ratio > 0.4 && ratio < 0.8)) throw Error('Unexpected shaded hair gain: ' + ratio);
+        key.intensity = 0;
+        const gradient = new T.DataTexture(new Uint8Array([0,74,0,255, 255,74,0,255]), 2, 1);
+        gradient.magFilter = gradient.minFilter = T.LinearFilter;
+        gradient.needsUpdate = true;
+        M.updateGameMaterialTextures(mesh, {diffuse, band_mask: gradient});
+        renderer.render(scene, camera);
+        const row = await renderer.readRenderTargetPixelsAsync(target, 0, 16, 32, 1);
+        const levels = new Set(row.filter((_, i) => i % 4 === 1));
+        gradient.dispose();
+        if (levels.size < 8) throw Error('Magnified hair mask has stepped edges: ' + [...levels]);
       }
       if (surface.packed) {
         const off = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
@@ -327,3 +371,5 @@ def test_surface_preview_needs_all_maps_and_restores_pixels(module_page, kind):
     assert result[:3] == [True, False, True]
     if kind == "masked_band":
         assert result[3] > result[4] > result[5], result
+    if kind == "palette":
+        assert result[3] > result[4] > result[5] > result[6], result

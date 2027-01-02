@@ -7,7 +7,7 @@ from functools import cache
 from .draw_arguments import immutable_draw_constants, resolve_drawindexed
 from .helper_draws import helper_draw_arguments, note_helper_assignment
 from .animation_clocks import frame_condition
-from .blend_state import custom_shader_opacity
+from .blend_state import custom_shader_blend
 from .effects_mask import (
     EFFECTS_MASK_SLOT, call_conditions, call_dominates, calls_after_write, calls_cover,
     is_external_library_call, mask_bindings_at_draw, path_conditions)
@@ -823,15 +823,18 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
         if trace and scope:
             trace.add("enter", tuple(scope))
         outer_opacity = info.get("_cur_blend_opacity")
+        outer_color_noop = info.get("_cur_color_noop", False)
         if section_name.casefold().startswith("customshader"):
             # A custom shader that sets no blend key keeps the caller's state.
-            declared, opacity = custom_shader_opacity(
+            declared, opacity, color_noop = custom_shader_blend(
                 command.text for command in commands[section_name])
             if declared:
                 info["_cur_blend_opacity"] = opacity
+                info["_cur_color_noop"] = color_noop
         scan_commands(info, cond_stack, visiting, section_name, phase,
                       execution_path, values)
         info["_cur_blend_opacity"] = outer_opacity
+        info["_cur_color_noop"] = outer_color_noop
         values.leave_scope(scope)
         if trace and scope:
             trace.add("leave")
@@ -846,6 +849,10 @@ def _scan_sections_for_draws(sections, var_prefix=None, gating_vars=None,
     def record_draw(info, arguments, automatic, raw, cond_stack, phase,
                     occurrence):
         """Record one authored or helper-issued draw at the current state."""
+        # A ZERO/ONE colour and alpha pass only preserves the target. Its
+        # depth work must not become an opaque copy of the visible draw.
+        if info.get("_cur_color_noop"):
+            return
         if automatic:
             info["drawindexed_auto"] = True
             info["auto_guards"].append(_condition_path(cond_stack))

@@ -76,6 +76,8 @@
   and atlas, an integral row, and a matching authored curve at that index.
   Stage the linear atlas and mask together. Preserve the verified curve name
   with the material evidence and reject mismatches on load.
+- Archive extraction can stage a `ShadowMask` metadata label through
+  `texture_slot_labels`, independently of preview effects.
 
 - The optional portrait `static_blush` model uses profile UV coefficients and
   native color and scalar values. Require a unique face section with matching
@@ -92,15 +94,14 @@
   switch and compiled-role evidence. Preserve their color spaces and export identities.
   Other auxiliary surface DDS files require matching parent, switch and compiled-role evidence.
   Require the material digest, original geometry, paint digest when present and auxiliary
-  digests on load. Missing evidence can disable the preview.
+  digests on load. Stage available maps independently. Missing evidence can disable the preview.
 - SVP pupil and cornea glow requires a compiled binding on new extracts. Preserve older portrait
   data. Apply the cornea's authored additive gain where available.
 
-- NTE regional previews use the base curve rows only. Require a unique CurveLinearColorAtlas,
-  128-square half-float samples and exact RampID2/3/4 row references to curves labeled
-  50/100/150. Encode linear RGB divided by four in a linear DDS. Compensate for DDS vertical
-  orientation at row centers. Match ID_Tex red within four byte levels, leaving other codes alone.
-  Each reflection needs its own switch and compiled slot. Do not infer time-of-day blends.
+- NTE regions use RampID2/3/4 rows of 128-square half-float samples regardless of
+  curve names or sRGB. Encode linear RGB / 4, compensating for DDS orientation.
+  Match ID_Tex red within four byte levels. Reflections need their own switch
+  and compiled slot. Do not infer time-of-day blends.
 - SVP highlights and crystal sparkle require matching shader evidence. Exclude constant
   anisotropy fallbacks. Expand G8 masks without gamma conversion. Modulate glitter patterns
   with authored tiling, color, the mask and view response. Approximate the known star

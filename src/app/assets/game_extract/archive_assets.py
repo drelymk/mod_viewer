@@ -9,7 +9,6 @@ come from the caller: the game's adapter or its profile.
 
 import hashlib
 import json
-import re
 from pathlib import Path
 import struct
 
@@ -18,6 +17,7 @@ from core.games.registry import extraction_profile
 from app.assets.portrait import extraction_settings, map_filename
 from app.assets import archive_effects, opacity as opacity_sidecar, paths, surface_effects
 from app.assets.loader.component_metadata import _metadata_paths
+from app.assets.texture_rows import next_extra_label
 from .unreal_materials import MaterialExport
 from .materials import MASKED_BLEND, OPAQUE_BLEND, MaterialReader, blend_mode, mesh_sections, parameter_name, section_material
 from .native import read_mesh
@@ -222,18 +222,13 @@ def _identity(ref):
     return None if identity == (None, None) else identity
 
 
-def _atlas_dds(info, curves, expected):
+def _atlas_dds(info):
     """Encode linear half-float curve samples in [0,4] for the standard linear DDS path."""
     import numpy as np
 
-    if (info.get("srgb") or info["format"] != "PF_FloatRGBA" or info["width"] != 128 or info["height"] != 128
-            or len(info["data"]) != 128 * 128 * 8 or not isinstance(curves, list)):
+    if (info["format"] != "PF_FloatRGBA" or info["width"] != 128 or info["height"] != 128
+            or len(info["data"]) != 128 * 128 * 8):
         raise ValueError("Unsupported curve atlas.")
-    for row, code in expected.items():
-        curve = curves[int(row)] if int(row) < len(curves) else None
-        name = curve.get("ObjectName") if isinstance(curve, dict) else None
-        if not isinstance(name, str) or not re.fullmatch(rf"CurveLinearColor'[^']+_{code}'", name):
-            raise ValueError("Unverified atlas region.")
     samples = np.frombuffer(info["data"], dtype="<f2").reshape(128, 128, 4).astype(np.float32)
     if not np.isfinite(samples).all():
         raise ValueError("Non-finite curve samples.")
@@ -257,6 +252,18 @@ def _auxiliary_dds(slot, info):
         rgba[3::4] = bytes([255]) * size
         info = dict(info, format="PF_R8G8B8A8", data=bytes(rgba))
     return texture_dds(info, info["srgb"])
+
+
+def _store_surface(state, out, dds, package):
+    name = surface_effects.map_filename(dds)
+    path = out / name
+    if not path.exists():
+        if len(dds) > state.surface_budget:
+            state.texture_warnings.append(dict(texture=package, reason="Surface texture budget exceeded."))
+            return None
+        path.write_bytes(dds)
+        state.surface_budget -= len(dds)
+    return name
 
 
 def _stage_glitter(state, facts, out):
@@ -286,13 +293,9 @@ def _stage_glitter(state, facts, out):
         try:
             info = state.texture(ref["package"], _identity(ref))
             dds = _auxiliary_dds(slot, info)
-            filename = surface_effects.map_filename(dds)
-            exists = (out / filename).exists()
-            if not exists and len(dds) > state.surface_budget:
-                raise ValueError("Surface texture budget exceeded.")
-            if not exists:
-                (out / filename).write_bytes(dds)
-                state.surface_budget -= len(dds)
+            filename = _store_surface(state, out, dds, ref["package"])
+            if not filename:
+                continue
             data["textures"][slot] = ref
             data["maps"][slot] = filename
             changed = True
@@ -315,13 +318,12 @@ def _stage_surface(state, facts, out, paint):
     if not config:
         return facts
     maps = dict(data.get("maps", {}))
-    pending = {}
     for slot in config["slots"]:
         if slot in maps:
             continue
         ref = data["textures"].get(slot)
         if not ref:
-            return facts
+            continue
         package = ref["package"]
         try:
             info = state.texture(package, _identity(ref))
@@ -329,35 +331,24 @@ def _stage_surface(state, facts, out, paint):
                 data = dict(data, constant_anisotropy=True)
                 continue
             if slot == "atlas":
-                curves = state.atlas_curves(package, ref["export_name"] or package.rsplit("/", 1)[-1])
                 if config["kind"] == "strand":
+                    curves = state.atlas_curves(package, ref["export_name"] or package.rsplit("/", 1)[-1])
                     name = archive_effects.strand_curve(
                         curves, config["row"], state.effects["strand_ramp"]["curve_pattern"])
                     data = dict(data, strand_curve=name)
-                    dds = _atlas_dds(info, curves, {})
                 else:
                     data = dict(data, curve_rows=archive_effects.curve_rows(config))
-                    dds = _atlas_dds(info, curves, data["curve_rows"])
+                dds = _atlas_dds(info)
             else:
                 dds = _auxiliary_dds(slot, info)
+            if filename := _store_surface(state, out, dds, package):
+                maps[slot] = filename
         except ExtractionCancelled:
             raise
         except (ValueError, OSError):
             state.texture_warnings.append(dict(texture=package, reason="Unavailable surface map."))
-            return facts
-        name = surface_effects.map_filename(dds)
-        if not (out / name).exists():
-            pending[name] = dds
-        maps[slot] = name
     if not maps:
         return facts
-    size = sum(map(len, pending.values()))
-    if size > state.surface_budget:
-        state.texture_warnings.append(dict(texture=package, reason="Surface texture budget exceeded."))
-        return facts
-    state.surface_budget -= size
-    for name, dds in pending.items():
-        (out / name).write_bytes(dds)
     return dict(facts, archive=dict(data, maps=maps, paint=paint))
 
 
@@ -374,6 +365,7 @@ class AssetState:
         self.portrait = extraction_settings(game)
         profile = extraction_profile(game).asset if self.normal_parameter else None
         self.surface = profile.surface_map if profile else None
+        self.shadow_parameter = profile.shadow_parameter if profile else None
         self.solid_mask_master = profile.solid_mask_master if profile else None
         self.selected = {}
         self.texture_metadata = {}
@@ -416,16 +408,19 @@ class AssetState:
             return package, _reference(facts, name)
         return package, None
 
-    def normal_key(self, material):
-        if not self.normal_parameter or not material:
+    def parameter_key(self, material, parameter, *, require_native=False):
+        if not parameter or not material:
             return None
         facts = self.reader.facts(material)
-        if not facts.get("native"):
+        if require_native and not facts.get("native"):
             return None
-        name = parameter_name(facts["params"], self.normal_parameter)
+        name = parameter_name(facts["params"], parameter)
         if not name:
             return None
         return facts["params"][name], _reference(facts, name)
+
+    def normal_key(self, material):
+        return self.parameter_key(material, self.normal_parameter, require_native=True)
 
     def section_blend(self, facts):
         blend = facts["blend"]
@@ -704,7 +699,9 @@ def _write_object(state, package, payload):
         slots = {bone: number for number, bone in enumerate(palette)}
         parts.append(dict(ordinal=ordinal, first=first, count=count, native=native, material=material, base=state.texture_key(material, base), mode=mode, opacity=opacity,
                           surface=state.surface_keys(material) if mesh["uv"] else {},
-                          normal=state.normal_key(material) if mesh["uv"] else None, vb=_vertex_buffer(mesh, native, slots),
+                          normal=state.parameter_key(material, state.normal_parameter, require_native=True) if mesh["uv"] else None,
+                          shadow=state.parameter_key(material, state.shadow_parameter) if mesh["uv"] else None,
+                          vb=_vertex_buffer(mesh, native, slots),
                           ib=struct.pack(f"<{count}I", *(local[index] for index in indices))))
     # One file per texture per object, named by the ordinals of the components that reference it.
     users = {}
@@ -713,6 +710,8 @@ def _write_object(state, package, payload):
             users.setdefault(("base", part["base"]), []).append(part["ordinal"])
         if part["normal"]:
             users.setdefault(("normal", part["normal"]), []).append(part["ordinal"])
+        if part["shadow"]:
+            users.setdefault(("shadow", part["shadow"]), []).append(part["ordinal"])
         if part["surface"]:
             users.setdefault(("surface", part["surface"]["material_map"]), []).append(part["ordinal"])
     out = payload / vb0
@@ -726,8 +725,10 @@ def _write_object(state, package, payload):
                 dds = state.surface_dds(info, *texture_package)
                 if info["format"] == "PF_DXT5":
                     alpha_maps.add(texture_package)
+            elif role == "normal":
+                dds = state.normal_dds(info, *texture_package)
             else:
-                dds = state.normal_dds(info, *texture_package) if role == "normal" else texture_dds(info, info["srgb"])
+                dds = texture_dds(info, role != "shadow" and info["srgb"])
         except ExtractionCancelled:
             raise
         except OSError:
@@ -737,7 +738,9 @@ def _write_object(state, package, payload):
             state.texture_warnings.append(dict(texture=texture_package[0], reason=str(error)))
             continue
         digest = hashlib.sha256(info["data"]).hexdigest()[:8]
-        name = "Components-" + "-".join(map(str, ordinals)) + f" t={digest}.dds"
+        # Identical mip bytes can have different color spaces in paint and mask roles.
+        suffix = "-shadow" if role == "shadow" else ""
+        name = "Components-" + "-".join(map(str, ordinals)) + f" t={digest}{suffix}.dds"
         (out / name).write_bytes(dds)
         textures[role, texture_package] = (digest, name, hashlib.sha256(dds).hexdigest())
     components, index_total, vertex_total = [], 0, 0
@@ -781,6 +784,8 @@ def _write_object(state, package, payload):
             record("surface", surface, "TextureExtra02", "MaterialMap", "material_map")
             if "emission_map" in part["surface"] and surface in alpha_maps:
                 record("surface", surface, "TextureExtra03", "EmissionMap", "emission_map")
+        if part["shadow"]:
+            record("shadow", part["shadow"], next_extra_label(rows), "ShadowMask", "shadow_mask")
         component = dict(component_name=f"Object_{vb0} Component{number + 1:03d} {part['material'].rsplit('/', 1)[-1]}",
                          classification="A", index_offset=index_total, index_count=part["count"],
                          vertex_count=len(part["native"]), ib_hash=vb0, texture_hashes=[rows],

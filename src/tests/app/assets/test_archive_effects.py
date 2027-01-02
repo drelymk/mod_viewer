@@ -6,13 +6,37 @@ from types import SimpleNamespace
 import pytest
 
 from app.assets import archive_effects
-from app.assets.game_extract.archive_assets import _atlas_dds, _auxiliary_dds, _portrait, _stage_surface
+from app.assets.texture_rows import canonical_rows, row_role
+from app.assets.game_extract.archive_assets import AssetState, _atlas_dds, _auxiliary_dds, _portrait, _stage_surface
 from app.assets.game_extract.materials import MaterialReader, switch_value
 from core.games.registry import asset_spec
 
 
 def _info(name):
     return dict(Name=name, Index=-1, Association="GlobalParameter")
+
+
+def test_nte_shadow_mask_uses_a_metadata_label():
+    spec = asset_spec("NTE")
+    assert spec.texture_slot_labels == {"LightMap": "ShadowMask"}
+    assert "strand" not in spec.archive_effects["textures"]
+    assert "strand_ramp" not in spec.archive_effects
+    state = SimpleNamespace(reader=SimpleNamespace(
+        facts=lambda material: dict(params={"LightMap": "Client/Content/Mask"}, references={})))
+    assert AssetState.parameter_key(state, "material", spec.shadow_parameter) == ("Client/Content/Mask", None)
+    row = ["TextureExtra01", ".dds", "12345678", "mask.dds", "ShadowMask"]
+    assert canonical_rows([row])[0] == row
+    assert row_role(row) is None
+
+
+def _strand_profile():
+    profile = dict(asset_spec("NTE").archive_effects)
+    profile["parents"] = dict(profile["parents"], strand="Client/Content/Hair")
+    profile["textures"] = dict(profile["textures"], strand="Mask")
+    profile["switches"] = dict(profile["switches"], strand="Enabled", mask="UseMask")
+    profile["floats"] = dict(profile["floats"], power="Power", offset="Offset", strand_row="Row")
+    profile["strand_ramp"] = dict(curve_pattern=r"(?P<row>[0-9]{2})_.+_hair(?:_w|_H)?", mask_channel="r")
+    return profile
 
 
 @pytest.mark.parametrize(("runtime", "expected"), [(None, True), ({}, None), ({"StaticSwitchParameters": []}, None)])
@@ -26,7 +50,7 @@ def test_runtime_switch_table_supersedes_legacy(runtime, expected):
 
 @pytest.mark.parametrize("variant", ["default", "off", "inherit", "null", "mixed", "unreadable", "ambiguous"])
 def test_archive_overrides_and_nearest_permutation(tmp_path, variant):
-    profile = asset_spec("NTE").archive_effects
+    profile = _strand_profile()
     names = profile["textures"]
     parent = profile["parents"]["strand"]
     master = "Client/Content/Master"
@@ -70,7 +94,9 @@ def test_archive_overrides_and_nearest_permutation(tmp_path, variant):
                             texture=texture, atlas_curves=lambda *args: [
                                 dict(ObjectName="CurveLinearColor'00_sample_hair'")])
     staged = _stage_surface(state, facts, tmp_path, "paint")["archive"]
-    assert bool(staged.get("maps")) == (variant in ("default", "inherit"))
+    expected = ({"strand", "atlas"} if variant in ("default", "inherit")
+                else {"atlas"} if variant in ("null", "ambiguous") else set())
+    assert set(staged.get("maps", {})) == expected
 
 
 @pytest.mark.parametrize("active", [True, False, None])
@@ -90,7 +116,7 @@ def test_emission_needs_compiled_texture(tmp_path, active):
 
 @pytest.mark.parametrize("variant", ["matching", "conflicting", "ambiguous"])
 def test_archive_map_checks_unreal_names_case_insensitively(variant):
-    profile = asset_spec("NTE").archive_effects
+    profile = _strand_profile()
     material, package = "Client/Content/Instance", "Client/Content/Mask"
     name = profile["textures"]["strand"]
     bindings = {name.swapcase(): "Client/Content/Other" if variant == "conflicting" else package}
@@ -103,6 +129,7 @@ def test_archive_map_checks_unreal_names_case_insensitively(variant):
     native = dict(package=material, parent=profile["parents"]["strand"], archive=proof)
     result = archive_effects.resolve(profile, native, dict(material=material, textures=bindings))
     assert bool(result) == (variant == "matching")
+
 
 
 def test_single_reflection_excludes_regions_and_unproven_slots():
@@ -131,15 +158,36 @@ def test_region_needs_both_permutation_and_switch_for_reflection():
     assert archive_effects.preview(profile, parent, proof) is None
 
 
-def test_curve_rows_require_matching_labels_and_keep_above_white_samples():
-    curves = [None] * 9 + [dict(ObjectName="CurveLinearColor'Sample_50'")]
+def test_atlas_conversion_keeps_above_white_samples_regardless_of_srgb():
     data = struct.pack("<4e", 2, 1, 0, 0) * (128 * 128)
     info = dict(format="PF_FloatRGBA", width=128, height=128, data=data)
+    assert _atlas_dds(dict(info, srgb=True)) == _atlas_dds(info)
+    assert _atlas_dds(info)[-4:] == bytes([128, 64, 0, 255])
     with pytest.raises(ValueError, match="Unsupported curve atlas"):
-        _atlas_dds(dict(info, srgb=True), curves, {"9": 50})
-    assert _atlas_dds(info, curves, {"9": 50})[-4:] == bytes([128, 64, 0, 255])
-    with pytest.raises(ValueError, match="region"):
-        _atlas_dds(info, curves, {"9": 100})
+        _atlas_dds(dict(info, data=data[:-1]))
+
+
+@pytest.mark.parametrize("failure", ["missing", "unreadable", "budget"])
+def test_surface_stages_other_maps_when_one_fails(tmp_path, monkeypatch, failure):
+    slots = ["region", "atlas", "cap_two"]
+    monkeypatch.setattr(archive_effects, "preview", lambda *args: dict(kind="regions", slots=slots, layers=[]))
+    refs = {slot: dict(package=f"Client/Content/{slot}", export_index=None, export_name=None) for slot in slots}
+    if failure == "missing":
+        del refs["atlas"]
+
+    def texture(package, reference):
+        if package.endswith("atlas") and failure == "budget":
+            return dict(format="PF_FloatRGBA", width=128, height=128, srgb=False,
+                        data=struct.pack("<4e", 1, 1, 1, 1) * (128 * 128))
+        return dict(format="PF_DXT1", width=4, height=4, srgb=False, data=package.encode()[-1:] * 8)
+
+    state = SimpleNamespace(effects={}, texture=texture, texture_warnings=[], surface_budget=400)
+    facts = dict(native=dict(parent="parent"), archive=dict(textures=refs))
+    staged = _stage_surface(state, facts, tmp_path, "paint")["archive"]
+    assert set(staged["maps"]) == {"region", "cap_two"}
+    assert all((tmp_path / name).is_file() for name in staged["maps"].values())
+    assert state.surface_budget == 400 - sum((tmp_path / name).stat().st_size for name in staged["maps"].values())
+    assert len(state.texture_warnings) == (0 if failure == "missing" else 1)
 
 
 @pytest.mark.parametrize(("name", "row", "valid"), [
@@ -148,7 +196,7 @@ def test_curve_rows_require_matching_labels_and_keep_above_white_samples():
     ("00_sample_body", 0, False), ("00_sample_hair", -1, False),
 ])
 def test_strand_curve_requires_profile_and_row(name, row, valid):
-    pattern = asset_spec("NTE").archive_effects["strand_ramp"]["curve_pattern"]
+    pattern = _strand_profile()["strand_ramp"]["curve_pattern"]
     assert archive_effects.strand_curve_name(name, row, pattern) is valid
     if row >= 0:
         curves = [None] * row + [dict(ObjectName=f"CurveLinearColor'{name}'")]
@@ -161,7 +209,7 @@ def test_strand_curve_requires_profile_and_row(name, row, valid):
 
 @pytest.mark.parametrize("variant", ["valid", "no_atlas", "bad_row", "unverified_curve"])
 def test_strand_ramp_requires_complete_evidence(variant):
-    profile = asset_spec("NTE").archive_effects
+    profile = _strand_profile()
     parent = profile["parents"]["strand"]
     controls = dict(strand=True, mask=True, power=1, offset=0, stretch=1, strand_row=0)
     compiled = dict(strand=True, atlas=True)

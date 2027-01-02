@@ -18,8 +18,8 @@ import re
 
 
 _KEY = re.compile(r"([A-Za-z_][A-Za-z_0-9]*(?:\[\s*\d+\s*\])?)\s*=\s*(.*?)\s*$")
-_INDEXED = re.compile(r"(blend|alpha|mask)\[\s*\d+\s*\]", re.I)
-_FACTOR = re.compile(r"blend_factor\[\s*(\d+)\s*\]", re.I)
+_INDEXED = re.compile(r"(blend|alpha|mask)\[0*([0-7])\]")
+_FACTOR = re.compile(r"blend_factor\[0*([0-3])\]")
 _BLEND_KEYS = {"blend", "alpha", "mask", "alpha_to_coverage", "sample_mask", "blend_state_merge"}
 _TRUE = {"1", "true", "yes", "on"}
 
@@ -41,57 +41,97 @@ def _float(value):
     return number if number == number and abs(number) != float("inf") else None
 
 
+def _blend_settings(lines):
+    """Read XXMI's global settings, target overrides and blend factors."""
+    settings, targets, factors = {}, {}, {}
+    for text in lines:
+        match = _KEY.fullmatch(text.strip())
+        if not match:
+            continue
+        key, value = re.sub(r"\s+", "", match.group(1).casefold()), match.group(2)
+        if factor := _FACTOR.fullmatch(key):
+            factors[int(factor[1])] = value
+        elif indexed := _INDEXED.fullmatch(key):
+            targets.setdefault(int(indexed[2]), {})[indexed[1]] = value
+        elif key in _BLEND_KEYS:
+            settings[key] = value
+    return settings, targets, factors
+
+
+def _target_settings(settings, targets, index):
+    """XXMI copies unindexed settings to every target, then applies indexed overrides."""
+    overrides = targets.get(index, {})
+    target = {**settings, **overrides}
+    # The unindexed 'disable' returns before XXMI reads the global alpha.
+    if settings.get("blend", "").casefold() == "disable" and "alpha" not in overrides:
+        target.pop("alpha", None)
+    # ParseBlendRenderTarget assigns the default write mask on each indexed
+    # visit, even when mask[index] is absent (XXMI IniHandler.cpp).
+    if "mask" not in overrides:
+        target.pop("mask", None)
+    return target
+
+
+def _equation(value):
+    return tuple(_token(word) for word in value.split())
+
+
+def custom_shader_blend(lines):
+    """Return (declares_blend, constant target-0 opacity, color_noop).
+
+    The viewer displays the primary color target. Other targets can override
+    its defaults independently. A proven color/alpha destination pass changes
+    no displayed pixels and is omitted from the viewer's color draws.
+    """
+    settings, targets, factors = _blend_settings(lines)
+    if not settings and not targets and not factors:
+        return False, None, False
+    if settings.get("blend_state_merge", "").casefold() in _TRUE:
+        return True, None, False
+    effective = _target_settings(settings, targets, 0)
+    noop = all(
+        _equation(target.get("blend", "")) == ("ADD", "ZERO", "ONE")
+        and _equation(target.get("alpha", "")) == ("ADD", "ZERO", "ONE")
+        for target in (_target_settings(settings, targets, i) for i in range(8))
+    )
+    if settings.get("alpha_to_coverage", "").casefold() in _TRUE:
+        return True, None, False
+    if "mask" in effective:
+        try:
+            if int(effective["mask"], 16) & 0xF != 0xF:
+                return True, None, noop
+        except ValueError:
+            return True, None, False
+    equation = _equation(effective.get("blend", ""))
+    if len(equation) != 3 or equation[0] != "ADD":
+        return True, None, noop
+    source, destination = equation[1:]
+    if (source, destination) == ("BLEND_FACTOR", "INV_BLEND_FACTOR"):
+        invert = False
+    elif (source, destination) == ("INV_BLEND_FACTOR", "BLEND_FACTOR"):
+        invert = True
+    else:
+        return True, None, noop
+
+    channels = []
+    for index in range(3):
+        number = _float(factors[index]) if index in factors else 0.0
+        if number is None:
+            return True, None, False
+        channels.append(min(1.0, max(0.0, number)))
+    if channels[0] != channels[1] or channels[1] != channels[2]:
+        return True, None, False
+    opacity = 1.0 - channels[0] if invert else channels[0]
+    return True, (opacity if opacity < 1.0 else None), False
+
+
 def custom_shader_opacity(lines):
-    """``(declares_blend, opacity)`` of one CustomShader section's command texts.
+    """Return (declares_blend, constant target-0 opacity).
 
     ``declares_blend`` is False when the section sets no blend key, so it leaves the caller's state in
     force. ``opacity`` is the constant colour opacity in [0, 1) the section's blend equation applies to
     its draws, or None when the section blends in a way this cannot prove (including full opacity,
     which draws exactly like an unblended part).
     """
-    settings = {}
-    factors = {}
-    for text in lines:
-        match = _KEY.fullmatch(text.strip())
-        if not match:
-            continue
-        key, value = match.group(1).casefold().replace(" ", ""), match.group(2)
-        factor = _FACTOR.fullmatch(key)
-        if factor:
-            factors[int(factor.group(1))] = value
-        elif key in _BLEND_KEYS or _INDEXED.fullmatch(key):
-            settings[key] = value
-    if not settings and not factors:
-        return False, None
-    if any(_INDEXED.fullmatch(key) for key in settings):
-        # Per-target equations: the viewer cannot tell which target carries the colour.
-        return True, None
-    if (settings.get("blend_state_merge", "").casefold() in _TRUE
-            or settings.get("alpha_to_coverage", "").casefold() in _TRUE):
-        return True, None
-    if "mask" in settings:
-        try:
-            if int(settings["mask"], 16) & 0xF != 0xF:
-                return True, None
-        except ValueError:
-            return True, None
-    equation = settings.get("blend", "").split()
-    if len(equation) != 3 or "ADD" != _token(equation[0]):
-        return True, None
-    source, destination = _token(equation[1]), _token(equation[2])
-    if (source, destination) == ("BLEND_FACTOR", "INV_BLEND_FACTOR"):
-        invert = False
-    elif (source, destination) == ("INV_BLEND_FACTOR", "BLEND_FACTOR"):
-        invert = True
-    else:
-        return True, None
-    channels = []
-    for index in range(3):
-        number = _float(factors[index]) if index in factors else 0.0
-        if number is None:
-            return True, None
-        channels.append(min(1.0, max(0.0, number)))
-    if channels[0] != channels[1] or channels[1] != channels[2]:
-        return True, None
-    opacity = 1.0 - channels[0] if invert else channels[0]
-    return True, (opacity if opacity < 1.0 else None)
+    declared, opacity, _ = custom_shader_blend(lines)
+    return declared, opacity

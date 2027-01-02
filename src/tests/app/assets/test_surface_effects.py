@@ -490,6 +490,63 @@ def test_preview_requires_resolved_controls_and_complete_bindings(kind, missing,
         assert surface_effects.resolve(evidence, "abcd", b"vertices", b"indices", rows, SPEC) is None
 
 
+@pytest.mark.parametrize("variant", ["valid", "switch_off", "wrong_package", "ambiguous", "wrong_parent",
+                                     "swapped_mask", "wrong_paint", "wrong_export"])
+def test_painted_hair_requires_native_and_labelled_mask(variant):
+    spec = asset_spec("NTE")
+    profile = spec.archive_effects
+    parent = profile["parents"]["painted_hair"]
+    packages = dict(BaseColor="Client/Content/Paint", LightMap="Client/Content/Mask")
+    switches = {profile["switches"][k]: True for k in ("painted_hair", "hair_mask")}
+    native = dict(package="Client/Content/Material", parent=parent, floats={}, switches=switches,
+                  textures={key: dict(package=value) for key, value in packages.items()})
+    unreal = dict(material=native["package"], parents=[parent, spec.solid_mask_master], textures=packages,
+                  resources=dict(diffuse=dict(package=packages["BaseColor"], file="paint.dds", sha256="a" * 64),
+                                 shadow_mask=dict(package=packages["LightMap"], file="mask.dds", sha256="b" * 64)))
+    rows = [["TextureSlot00", ".dds", "12345678", "paint.dds", "Diffuse"],
+            ["TextureExtra01", ".dds", "abcdef01", "mask.dds", "ShadowMask"]]
+    if variant == "switch_off":
+        switches[profile["switches"]["hair_mask"]] = False
+    elif variant == "wrong_package":
+        packages["LightMap"] = "Client/Content/Other"
+    elif variant == "ambiguous":
+        rows.append(["TextureExtra02", ".dds", "abcdef02", "other.dds", "ShadowMask"])
+    elif variant == "wrong_export":
+        native["textures"]["LightMap"]["export_index"] = 1
+        unreal["resources"]["shadow_mask"]["export_index"] = 2
+    elif variant == "swapped_mask":
+        rows[1][3] = "other.dds"
+    elif variant == "wrong_paint":
+        unreal["resources"]["diffuse"]["package"] = "Client/Content/Other"
+    elif variant == "wrong_parent":
+        unreal["parents"].pop()
+    row = section()[0]["components"][0]
+    result = surface_effects.resolve((row, native), "abcd", b"vertices", b"indices", rows, spec, unreal)
+    if variant == "valid":
+        assert result["maps"] == {"band_mask": "mask.dds"}
+        assert result["previews"]["masked_band"]["palette"] == profile["hair_palette"]
+    else:
+        assert result is None
+
+
+@pytest.mark.parametrize("format_id, changed, enabled", [(98, False, True), (99, False, False), (98, True, False)])
+def test_painted_mask_requires_original_linear_bc7(tmp_path, format_id, changed, enabled):
+    folder = tmp_path / "Object"
+    folder.mkdir()
+    name = "Components-0 t=abcdef01-shadow.dds"
+    mask = unity_dds.wrap(4, 4, format_id, bytes(16))
+    (folder / name).write_bytes(mask[:-1] + b"x" if changed else mask)
+    paint = folder / "paint.dds"
+    paint.write_bytes(b"paint")
+    data = dict(maps=dict(band_mask=name), mask_digest=hashlib.sha256(mask).hexdigest(),
+                paint=hashlib.sha256(b"paint").hexdigest(), previews=dict(masked_band=dict(slots=["band_mask"])))
+    part = SimpleNamespace(surface_effects=data, uvs=b"uv", metadata_path="Object/Metadata.json",
+                           asset_path="Object", component_ordinal=0, textures=dict(diffuse=SimpleNamespace(path=paint)))
+    textures = {}
+    surface_effects.register(part, dict(tex_key="paint"), str(tmp_path), textures, None, make_texture)
+    assert bool(textures) is enabled
+
+
 def test_masked_band_uses_distinct_mask_without_ramp_maps():
     document, _ = section()
     binding = SPEC.surface_effects["auxiliary_textures"]["band_mask"]
