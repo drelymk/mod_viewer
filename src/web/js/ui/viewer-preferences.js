@@ -7,6 +7,7 @@ import {
   getBloomEnabled,
   setAmbientMotion,
   setBloomEnabled,
+  setCharacterLightingLook,
   setEnvironmentLight,
   setKeyLightIntensity,
   toggleGrid,
@@ -59,6 +60,9 @@ export function initViewerPreferences({ applyEnvironmentPreset, syncToolControls
         applyEnvironmentPreset(value);
       } else if (name === 'textureMode') {
         setTextureDisplayMode(value, activeMeshes);
+      } else if (name === 'characterLook') {
+        setCharacterLightingLook(value);
+        syncToolControls();
       } else if (Object.hasOwn(lightingControls, name)) {
         setCharacterLighting(name, value);
         requestRender();

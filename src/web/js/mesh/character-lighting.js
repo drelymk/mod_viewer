@@ -20,6 +20,32 @@ export const lighting = Object.fromEntries(
   Object.entries(lightingControls).map(([name, { initial }]) => [name, uniform(initial / 100)]),
 );
 
+// Viewer look budgets multiply the user's existing controls without changing them.
+export const characterLooks = ['classic', 'inspection', 'anime-studio', 'environment-matched'];
+export const lookLighting = Object.fromEntries(
+  ['fill', 'diffuseIBL', 'specularIBL', 'lift'].map((name) => [name, uniform(1)]),
+);
+export const modernLook = uniform(0);
+const lookBudgets = {
+  classic: [1, 1, 1, 1],
+  inspection: [0.48, 0.42, 0.9, 0.25],
+  'anime-studio': [0.48, 0.45, 0.95, 0.45],
+  'environment-matched': [0.55, 0.48, 1, 0.5],
+};
+let currentLook = 'classic';
+export function getCharacterLook() {
+  return currentLook;
+}
+export function setCharacterLook(value) {
+  if (!characterLooks.includes(value)) return false;
+  currentLook = value;
+  modernLook.value = value === 'classic' ? 0 : 1;
+  Object.keys(lookLighting).forEach((name, index) => {
+    lookLighting[name].value = lookBudgets[value][index];
+  });
+  return true;
+}
+
 // Broad cloth-like reflections are the safe fallback for unclassified surfaces.
 // A body may contain several materials, so only narrow the lobe with evidence.
 export function studioRoughness(data) {

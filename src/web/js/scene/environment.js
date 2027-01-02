@@ -1801,6 +1801,9 @@ export function createEnvironmentController({
   let disposed = false;
   let preparationEnabled = false;
   let pmremGenerator = null;
+  let characterLook = 'classic';
+  let synchronizedKey = false;
+  const neutralLook = () => characterLook === 'inspection' || characterLook === 'anime-studio';
   // Shared by every preset's background floor; updated from the locked ground
   // frame without rebuilding nodes or regenerating IBL.
   const floorUniforms = freeze({
@@ -1850,6 +1853,7 @@ export function createEnvironmentController({
       id,
       {
         promise: null,
+        capturePromise: null,
         compiling: null,
         compiled: false,
         backgroundNode: id === 'default' ? defaultBackdrop : null,
@@ -1868,6 +1872,45 @@ export function createEnvironmentController({
   function setEnvironment(texture, intensity = 0) {
     environmentNode.value = texture ?? neutralEnvironment.texture;
     scene.environmentIntensity = texture ? intensity : 0;
+  }
+
+  // Subject IBL uses the cached neutral room in the two backdrop-independent looks.
+  // Water keeps its own preset probe and the displayed scenery remains untouched.
+  function refreshCharacterLook() {
+    if (disposed) return;
+    const preset = getPreset();
+    const resource = resources.get(currentPresetId);
+    const capture = resource.available ? resource.texture : null;
+    if (neutralLook()) {
+      ambientLight.color.set(0xffffff);
+      ambientLight.intensity = characterLook === 'inspection' ? 0.18 : 0.2;
+      hemisphereLight.color.set(0xffffff);
+      hemisphereLight.groundColor.set(characterLook === 'inspection' ? 0x777777 : 0x8492aa);
+      hemisphereLight.intensity = 0.18;
+      applyAccent(null);
+      const room = resources.get('default');
+      setEnvironment(room.available ? room.texture : null, ENVIRONMENT_PRESETS.default.ibl.intensity);
+    } else {
+      if (currentPresetId === 'default') {
+        restoreLightState(ambientLight, originalAmbient);
+        restoreLightState(hemisphereLight, originalHemisphere);
+        applyAccent(null);
+      } else {
+        applyLights(preset, capture ? preset.ibl : preset.lights);
+        if (characterLook === 'environment-matched') {
+          accentLight.intensity *= synchronizedKey && preset.keyDirection ? 0 : 0.35;
+        }
+      }
+      setEnvironment(capture, preset.ibl.intensity);
+    }
+  }
+
+  function setCharacterLook(look, synchronized = false) {
+    characterLook = look;
+    synchronizedKey = synchronized;
+    refreshCharacterLook();
+    if (preparationEnabled && neutralLook()) void ensureCapture('default', true);
+    onVisualChange?.();
   }
 
   function applyAccent(config) {
@@ -1951,6 +1994,7 @@ export function createEnvironmentController({
       setEnvironment(capture, preset.ibl.intensity);
     }
     if (enteringMirror) warmMirror();
+    refreshCharacterLook();
     updateLoadingFade();
     syncMotion();
     onPresetApplied?.();
@@ -2071,7 +2115,7 @@ export function createEnvironmentController({
         // The capture then builds what it needs as it draws.
         console.debug(`${id} capture shaders could not be prepared.`, error);
       }
-      if (!wanted(id)) return;
+      if (!wanted(id) && !(id === 'default' && neutralLook() && !disposed)) return;
       generateIblResource(id, captureScene);
     } catch (error) {
       resource.attempted = true;
@@ -2080,6 +2124,21 @@ export function createEnvironmentController({
     } finally {
       disposeCaptureScene(captureScene);
     }
+  }
+
+  function ensureCapture(id, retry = false) {
+    const resource = resources.get(id);
+    if (disposed || resource.available || (resource.attempted && !retry)) return Promise.resolve();
+    if (!resource.capturePromise) {
+      resource.capturePromise = captureSky(id).finally(() => {
+        resource.capturePromise = null;
+        if (!disposed && id === 'default' && neutralLook()) {
+          refreshCharacterLook();
+          onVisualChange?.();
+        }
+      });
+    }
+    return resource.capturePromise;
   }
 
   function prepareResource(id, retry = false) {
@@ -2098,7 +2157,7 @@ export function createEnvironmentController({
         await nextTask();
         if (!wanted(id)) return false;
         if (id !== 'default') ensureNodes(id);
-        if (needsCapture()) await captureSky(id);
+        if (needsCapture()) await ensureCapture(id, retry);
         if (!wanted(id)) return false;
         // Water reflects the capture. Set before its backdrop compiles, so the
         // stand-in's PMREM conversion never runs.
@@ -2127,6 +2186,7 @@ export function createEnvironmentController({
       preparationEnabled = true;
       // Default shows first; its staged pipeline outlives a switch to another preset.
       void compileBackdrop('default');
+      if (neutralLook()) void ensureCapture('default', true);
     }
     return prepareResource(requestedPresetId);
   }
@@ -2238,7 +2298,9 @@ export function createEnvironmentController({
     prepare,
     setPreset,
     setAmbientMotion,
+    setCharacterLook,
     getPreset,
+    getNeutralRim: () => ENVIRONMENT_PRESETS.studio.rim,
     getDominantLightDirection,
     getDebugState,
     compileReflection,

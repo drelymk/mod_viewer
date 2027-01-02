@@ -1216,6 +1216,9 @@ button:focus-visible, input:focus-visible, select:focus-visible,
 }
 .lighting-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .lighting-heading h3 { font-size: 14px; margin: 0; }
+.lighting-look-label { display: block; font-size: 12px; margin-bottom: 4px; }
+.lighting-look-select { width: 100%; color: inherit; background: var(--panel-background, #242932); border: 1px solid #58616e; border-radius: 4px; padding: 5px; }
+.lighting-help { font-size: 11px; line-height: 1.35; opacity: .8; margin: 5px 0 10px; }
 #lighting-controls .range-control-row { margin-bottom: 4px; font-size: 12px; }
 
 #right-dock {

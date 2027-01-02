@@ -24,6 +24,7 @@ import { setMaxTextureDimension } from '../textures/gpu-limits.js';
 import { waitForModelTextures } from '../mesh/mesh-factory.js';
 import { setAnimationComputeRenderer, withAnimationGpuAccess } from '../mesh/deformation-gpu.js';
 import { setFaceKeyLight, setViewerRimLook } from '../mesh/material-profile.js';
+import { getCharacterLook, setCharacterLook as setLook } from '../mesh/character-lighting.js';
 import { setWireframeBloomHandler } from './wireframe-bloom.js';
 
 const container = document.getElementById('canvas-container');
@@ -208,14 +209,34 @@ const keyLightController = createKeyLightController({
   light: keyLight,
   onChange: requestRender,
 });
+let environmentLightPreference = false;
+
+function syncCharacterLight() {
+  const look = getCharacterLook();
+  const neutral = look === 'inspection' || look === 'anime-studio';
+  const synced = environmentLightPreference && !neutral;
+  const scale =
+    look === 'classic' ? 1 : look === 'inspection' ? 0.9 : look === 'anime-studio' ? 0.88 : synced ? 0.72 : 0.9;
+  keyLightController.setIntensityScale(scale);
+  keyLightController.setEnvironmentLight(synced, getEnvironmentPreset().keyDirection);
+  environmentController.setCharacterLook(look, synced);
+}
 
 // Update the key alongside the shown backdrop and floor shadow.
 function applyEnvironmentLook() {
   const preset = environmentController.getPreset();
-  setViewerRimLook(preset.rim);
-  keyLight.color.setRGB(...preset.keyColor);
-  if (isEnvironmentLightEnabled()) setEnvironmentLight(true);
-  characterShadowController.setShade(preset.shadowShade);
+  const neutral = ['inspection', 'anime-studio'].includes(getCharacterLook());
+  setViewerRimLook(neutral ? getNeutralRim() : preset.rim);
+  keyLight.color.setRGB(...(neutral ? [1, 1, 1] : preset.keyColor));
+  syncCharacterLight();
+  const look = getCharacterLook();
+  const ratio = neutral ? 1.5 : look === 'environment-matched' ? (environmentLightPreference ? 0.9 : 1.1) : 1;
+  characterShadowController.setShade(
+    look === 'classic' ? preset.shadowShade : preset.shadowShade.map((shade) => shade / (shade + (1 - shade) * ratio)),
+  );
+}
+function getNeutralRim() {
+  return environmentController.getNeutralRim();
 }
 applyEnvironmentLook();
 
@@ -352,11 +373,19 @@ export function getKeyLightIntensity() {
 }
 
 export function isEnvironmentLightEnabled() {
-  return keyLightController.isEnvironmentLightEnabled();
+  return environmentLightPreference;
 }
 
 export function setEnvironmentLight(enabled) {
-  keyLightController.setEnvironmentLight(enabled, getEnvironmentPreset().keyDirection);
+  environmentLightPreference = enabled === true;
+  applyEnvironmentLook();
+}
+
+export function setCharacterLightingLook(look) {
+  if (!setLook(look)) return false;
+  applyEnvironmentLook();
+  requestRender();
+  return true;
 }
 
 export function frameView(meshes = [], direction = null, targetYOffset = 0) {

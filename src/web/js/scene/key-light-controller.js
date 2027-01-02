@@ -61,6 +61,7 @@ export function createKeyLightController({ scene, camera, renderer, controls, li
   let drag = null;
   let pointerInside = false;
   let environmentEnabled = false;
+  let intensityScale = 1;
   let environmentDirection = null;
   const manualPosition = light.position.clone();
   let intensity = Number.isFinite(light.intensity)
@@ -184,7 +185,7 @@ export function createKeyLightController({ scene, camera, renderer, controls, li
     if (next === intensity) return false;
     intensity = next;
     if (!environmentEnabled) {
-      light.intensity = intensity;
+      light.intensity = intensity * intensityScale;
       handle.visible = intensity > 0;
     }
     updateCursor();
@@ -197,12 +198,17 @@ export function createKeyLightController({ scene, camera, renderer, controls, li
     if (!enabled && environmentEnabled) light.position.copy(manualPosition);
     environmentEnabled = enabled;
     environmentDirection = direction;
-    light.intensity = enabled ? KEY_LIGHT_MAX_INTENSITY : intensity;
+    light.intensity = (enabled ? KEY_LIGHT_MAX_INTENSITY : intensity) * intensityScale;
     handle.visible = !enabled && intensity > 0;
     if (enabled && drag) finishDrag(drag);
     update();
     updateCursor();
     onChange?.();
+  }
+
+  function setIntensityScale(scale) {
+    intensityScale = scale;
+    light.intensity = (environmentEnabled ? KEY_LIGHT_MAX_INTENSITY : intensity) * intensityScale;
   }
 
   // The home view starts with the light slightly in front of the model (toward
@@ -241,6 +247,7 @@ export function createKeyLightController({ scene, camera, renderer, controls, li
 
   return {
     setIntensity,
+    setIntensityScale,
     getIntensity: () => intensity,
     setEnvironmentLight,
     isEnvironmentLightEnabled: () => environmentEnabled,

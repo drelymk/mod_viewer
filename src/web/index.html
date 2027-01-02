@@ -493,6 +493,7 @@
     <input id="environment-light" type="checkbox"/>
     <span data-i18n="render.environmentLight">Environment light</span>
   </label>
+  <p id="lighting-direction-help" class="lighting-help" data-i18n="render.manualLookHelp" hidden>Neutral looks use the manual key.</p>
 </div>
 <div id="glossy-popover" class="ui-popover tool-popover range-popover" role="dialog"
      aria-label="Glossy materials" data-i18n-aria-label="render.glossyLabel" hidden>
@@ -509,6 +510,14 @@
     <h3 id="lighting-title" data-i18n="render.characterLighting">Character lighting</h3>
     <button type="button" id="lighting-reset" class="ui-button" data-i18n="common.reset">Reset</button>
   </div>
+  <label class="lighting-look-label" for="character-look" data-i18n="render.characterLook">Lighting look</label>
+  <select id="character-look" class="lighting-look-select" aria-describedby="character-look-help">
+    <option value="classic" data-i18n="render.lookClassic">Classic</option>
+    <option value="inspection" data-i18n="render.lookInspection">Inspection</option>
+    <option value="anime-studio" data-i18n="render.lookAnime">Anime Studio</option>
+    <option value="environment-matched" data-i18n="render.lookMatched">Environment Matched</option>
+  </select>
+  <p id="character-look-help" class="lighting-help"></p>
   <div id="lighting-controls"></div>
 </div>
 

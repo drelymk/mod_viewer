@@ -1,6 +1,6 @@
 // Toolbar controls that only coordinate DOM state and viewer-wide controls.
 
-import { lighting, lightingControls, setCharacterLighting } from '../mesh/character-lighting.js';
+import { getCharacterLook, lighting, lightingControls, setCharacterLighting } from '../mesh/character-lighting.js';
 import { requestRender } from '../scene/render-scheduler.js';
 import { activeMeshes } from '../mesh/visibility.js';
 import { ENVIRONMENT_PRESETS } from '../scene/environment.js';
@@ -9,6 +9,7 @@ import {
   getEnvironmentPreset,
   getKeyLightIntensity,
   isEnvironmentLightEnabled,
+  setCharacterLightingLook,
   setEnvironmentLight,
   setEnvironmentPreset,
   setKeyLightIntensity,
@@ -121,6 +122,8 @@ export function initToolPopovers(onChange = () => {}) {
   const glossyValue = $('glossy-value');
   const lightSlider = $('light-slider');
   const environmentLight = $('environment-light');
+  const lookSelect = $('character-look');
+  const neutralLook = () => ['inspection', 'anime-studio'].includes(getCharacterLook());
   const lightValue = $('light-value');
   const close = (popover) => {
     if (!popover) return;
@@ -170,6 +173,10 @@ export function initToolPopovers(onChange = () => {}) {
       slider.setAttribute('aria-valuetext', output.value);
       changed ||= value !== initial;
     }
+    const look = getCharacterLook();
+    lookSelect.value = look;
+    $('character-look-help').textContent = t(`render.lookHelp.${look}`);
+    changed ||= look !== 'classic';
     lightingButton.classList.toggle('active', changed);
     $('lighting-reset').disabled = !changed;
   }
@@ -180,9 +187,21 @@ export function initToolPopovers(onChange = () => {}) {
     onChange(name, value, { persist });
   }
   $('lighting-reset').addEventListener('click', () => {
+    if (getCharacterLook() !== 'classic') {
+      setCharacterLightingLook('classic');
+      onChange('characterLook', 'classic');
+      updateLightingControls();
+      updateKeyLightControl();
+    }
     for (const { name, initial, slider } of rows) {
       if (slider.valueAsNumber !== initial) applyLighting(name, initial, true);
     }
+  });
+  lookSelect.addEventListener('change', () => {
+    if (!setCharacterLightingLook(lookSelect.value)) return;
+    onChange('characterLook', getCharacterLook());
+    updateLightingControls();
+    updateKeyLightControl();
   });
 
   const updateGlossyControl = () => {
@@ -234,13 +253,17 @@ export function initToolPopovers(onChange = () => {}) {
   }
 
   const updateKeyLightControl = () => {
-    const enabled = isEnvironmentLightEnabled();
+    const enabled = isEnvironmentLightEnabled() && !neutralLook();
     const level = enabled ? 100 : intensityToKeyLightLevel(getKeyLightIntensity());
     if (lightSlider) {
       lightSlider.value = String(level);
       lightSlider.disabled = enabled;
     }
-    if (environmentLight) environmentLight.checked = enabled;
+    if (environmentLight) {
+      environmentLight.checked = isEnvironmentLightEnabled();
+      environmentLight.disabled = neutralLook();
+      $('lighting-direction-help').hidden = !neutralLook();
+    }
     if (lightValue) {
       lightValue.value = level + '%';
       lightValue.textContent = level + '%';
@@ -287,7 +310,7 @@ export function initToolPopovers(onChange = () => {}) {
     lightingButton?.setAttribute('aria-expanded', 'true');
     activeToolPopover = { popover: lightingPopover, button: lightingButton };
     positionPopover(lightingPopover, lightingButton);
-    rows[0].slider.focus();
+    lookSelect.focus();
   }
 
   function toggleGlossyPopover() {
