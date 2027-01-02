@@ -229,8 +229,7 @@ const lookTransition = createCharacterLookTransition({
 
 function syncCharacterLight() {
   const look = getCharacterLook();
-  const neutral = look === 'inspection' || look === 'anime-studio';
-  const synced = environmentLightPreference && !neutral;
+  const synced = environmentLightPreference;
   const scale =
     look === 'classic' ? 1 : look === 'inspection' ? 0.9 : look === 'anime-studio' ? 0.88 : synced ? 0.72 : 0.9;
   keyLightController.setIntensityScale(scale);

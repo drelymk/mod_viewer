@@ -1,6 +1,6 @@
 // Toolbar controls that only coordinate DOM state and viewer-wide controls.
 
-import { getCharacterLook, lighting, lightingControls, setCharacterLighting } from '../mesh/character-lighting.js';
+import { lighting, lightingControls, setCharacterLighting } from '../mesh/character-lighting.js';
 import { requestRender } from '../scene/render-scheduler.js';
 import { activeMeshes } from '../mesh/visibility.js';
 import { ENVIRONMENT_PRESETS } from '../scene/environment.js';
@@ -125,7 +125,6 @@ export function initToolPopovers(onChange = () => {}) {
   const lightSlider = $('light-slider');
   const environmentLight = $('environment-light');
   const lookSelect = $('character-look');
-  const neutralLook = () => ['inspection', 'anime-studio'].includes(getCharacterLook());
   const lightValue = $('light-value');
   const close = (popover) => {
     if (!popover) return;
@@ -269,7 +268,7 @@ export function initToolPopovers(onChange = () => {}) {
   }
 
   const updateKeyLightControl = () => {
-    const enabled = isEnvironmentLightEnabled() && !neutralLook();
+    const enabled = isEnvironmentLightEnabled();
     const level = enabled ? 100 : intensityToKeyLightLevel(getKeyLightIntensity());
     if (lightSlider) {
       lightSlider.value = String(level);
@@ -277,8 +276,6 @@ export function initToolPopovers(onChange = () => {}) {
     }
     if (environmentLight) {
       environmentLight.checked = isEnvironmentLightEnabled();
-      environmentLight.disabled = neutralLook();
-      $('lighting-direction-help').hidden = !neutralLook();
     }
     if (lightValue) {
       lightValue.value = level + '%';

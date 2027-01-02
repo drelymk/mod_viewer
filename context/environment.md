@@ -103,8 +103,8 @@ See [Frontend ownership](frontend.md).
 
 - `characterLook` is an explicit viewer preference. Missing values use Classic.
   Looks multiply the existing slider values without writing them. Reset restores
-  Classic and the lighting sliders. The saved environment-light checkbox survives
-  switching to Inspection or Anime Studio, which use the manual key.
+  Classic and the lighting sliders. Environment light controls the key direction
+  in every look.
 - Neutral looks use the cached Default room capture for the subject. Water keeps
   its own preset probe. Capture preparation is shared with Default, off the frame
   path. Keep the displayed look and its reflections intact until the room is

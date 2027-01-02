@@ -21,9 +21,9 @@ def test_character_look_restores_without_changing_manual_controls(viewer):
     open_model(page, "fixture-01")
     wait_loaded(page)
     page.locator("#light-btn").click()
-    assert page.locator("#environment-light").is_disabled()
+    assert page.locator("#environment-light").is_enabled()
     assert page.locator("#environment-light").is_checked()
-    assert page.locator("#light-slider").is_enabled()
+    assert page.locator("#light-slider").is_disabled()
     page.locator("#light-btn").click()
     page.locator("#lighting-btn").click()
     assert page.locator("#lighting-ambientFill").input_value() == "43"
