@@ -419,6 +419,9 @@ class AssetState:
             return None
         return facts["params"][name], _reference(facts, name)
 
+    def normal_key(self, material):
+        return self.parameter_key(material, self.normal_parameter, require_native=True)
+
     def section_blend(self, facts):
         blend = facts["blend"]
         if self.solid_mask_master and self.reader.solid_mask(facts, self.solid_mask_master):
