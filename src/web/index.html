@@ -44,6 +44,10 @@
   <symbol id="icon-wireframe" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3ZM4 7.5l8 4.5 8-4.5M12 12v9"/></symbol>
   <symbol id="icon-outline" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="icon-lighting" viewBox="0 0 24 24"><path d="M3 5h4m4 0h10M3 12h10m4 0h4M3 19h5m4 0h9"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="19" r="2"/></symbol>
+  <symbol id="icon-look-classic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v16M12 7a5 5 0 0 1 0 10"/></symbol>
+  <symbol id="icon-look-inspection" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m14.5 14.5 6 6M7 10h6m-3-3v6"/></symbol>
+  <symbol id="icon-look-anime-studio" viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3ZM19 2v4m-2-2h4"/></symbol>
+  <symbol id="icon-look-environment-matched" viewBox="0 0 24 24"><path d="M3 16h18M5 20h14M7 16a5 5 0 0 1 10 0M12 3v3M4 8l2 2m14-2-2 2"/></symbol>
   <symbol id="icon-glossy" viewBox="0 0 24 24"><path d="m12 3 1.8 6.2L20 11l-6.2 1.8L12 19l-1.8-6.2L4 11l6.2-1.8L12 3Z"/><path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z"/></symbol>
   <symbol id="icon-grid" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 10h16M4 16h16M10 4v16M16 4v16"/></symbol>
   <symbol id="icon-shading" viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16Z"/><path d="M12 4v16"/></symbol>
@@ -191,8 +195,17 @@
 <div id="toolbar-hotzone" class="bar-hotzone" data-edge="top" aria-hidden="true" hidden></div>
 <div id="footer-hotzone" class="bar-hotzone" data-edge="bottom" aria-hidden="true" hidden></div>
 <div id="environment-panel-hotzone" class="dock-hotzone" data-edge="top" aria-hidden="true"></div>
-<div id="environment-panel" class="dock-tabs environment-tabs" role="tablist"
-     aria-label="Environment presets" data-i18n-aria-label="toolbar.environmentPresets"></div>
+<div id="environment-panel" class="dock-tabs environment-tabs" role="group"
+     aria-label="Environment" data-i18n-aria-label="toolbar.environmentPresets">
+  <button id="character-look-btn" class="environment-look-button" type="button" aria-haspopup="menu"
+          aria-expanded="false" aria-controls="character-look-menu">
+    <svg class="ui-icon" aria-hidden="true"><use href="#icon-look-classic"></use></svg>
+  </button>
+  <span class="environment-divider" aria-hidden="true"></span>
+  <div id="environment-tabs" class="environment-tab-list" role="tablist"
+       aria-label="Environment presets" data-i18n-aria-label="toolbar.environmentPresets"></div>
+</div>
+<div id="character-look-menu" class="character-look-menu" role="menu" hidden></div>
 
 <div id="left-dock">
   <div id="left-dock-header">

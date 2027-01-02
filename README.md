@@ -59,7 +59,8 @@ To hide one INI of a multi-INI mod, right-click its header in `Meshes` and choos
 its tools into:
 
 - **Display:** wireframe, outlines, smooth shading, grid, `Glossy materials`,
-  `Character lighting` (ambient and camera fill, warmth, shadow tint, light wrap,
+  `Character lighting` (Classic, Inspection, Anime Studio and Environment Matched
+  looks, ambient and camera fill, warmth, shadow tint, light wrap,
   highlight compression and self-shadow strength), the texture filter (`All maps`,
   `Diffuse and NormalMap`, `Diffuse only`, `No textures`) and `Emission bloom`
   when a GlowMap is found.

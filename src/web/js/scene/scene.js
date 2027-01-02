@@ -6,6 +6,7 @@ import { createBackdropPrecompiler } from './backdrop-precompile.js';
 import { deferBackgroundDraw } from './background-order.js';
 import { createCameraFrame } from './camera-frame.js';
 import { createCharacterShadowController } from './character-shadow-controller.js';
+import { createCharacterLookTransition } from './character-look-transition.js';
 import { createEnvironmentController } from './environment.js';
 import { createKeyLightController } from './key-light-controller.js';
 import {
@@ -24,6 +25,7 @@ import { setMaxTextureDimension } from '../textures/gpu-limits.js';
 import { waitForModelTextures } from '../mesh/mesh-factory.js';
 import { setAnimationComputeRenderer, withAnimationGpuAccess } from '../mesh/deformation-gpu.js';
 import { setFaceKeyLight, setViewerRimLook } from '../mesh/material-profile.js';
+import { getCharacterLook, isNeutralLook, setCharacterLook as setLook } from '../mesh/character-lighting.js';
 import { setWireframeBloomHandler } from './wireframe-bloom.js';
 
 const container = document.getElementById('canvas-container');
@@ -197,6 +199,7 @@ const environmentController = createEnvironmentController({
 });
 window.addEventListener('pagehide', (event) => {
   if (event.persisted) return;
+  lookTransition.dispose();
   environmentController.dispose();
   backdropPrecompiler.dispose();
 });
@@ -208,14 +211,35 @@ const keyLightController = createKeyLightController({
   light: keyLight,
   onChange: requestRender,
 });
+export const CHARACTER_LOOK_EVENT = 'mod-viewer-character-look-status';
+const lookTransition = createCharacterLookTransition({
+  neutralReady: () => environmentController.isNeutralCaptureReady(),
+  async prepareNeutral(retry, isCurrent) {
+    if (!(await rendererReady) || !isCurrent()) return false;
+    return environmentController.prepareNeutralCapture(retry, isCurrent);
+  },
+  apply(look) {
+    setLook(look);
+    applyEnvironmentLook();
+    requestRender();
+  },
+  onChange: () => window.dispatchEvent(new Event(CHARACTER_LOOK_EVENT)),
+});
 
-// Update the key alongside the shown backdrop and floor shadow.
-function applyEnvironmentLook() {
+function applyEnvironmentLook(synced = isEnvironmentLightEnabled()) {
   const preset = environmentController.getPreset();
-  setViewerRimLook(preset.rim);
-  keyLight.color.setRGB(...preset.keyColor);
-  if (isEnvironmentLightEnabled()) setEnvironmentLight(true);
-  characterShadowController.setShade(preset.shadowShade);
+  const look = getCharacterLook();
+  const neutral = isNeutralLook(look);
+  setViewerRimLook(neutral ? environmentController.getNeutralRim() : preset.rim);
+  keyLight.color.setRGB(...(neutral ? [1, 1, 1] : preset.keyColor));
+  const scale =
+    look === 'classic' ? 1 : look === 'inspection' ? 0.9 : look === 'anime-studio' ? 0.88 : synced ? 0.72 : 0.9;
+  keyLightController.setEnvironmentLight(synced, preset.keyDirection, scale);
+  environmentController.setCharacterLook(look, synced);
+  const ratio = neutral ? 1.5 : look === 'environment-matched' ? (synced ? 0.9 : 1.1) : 1;
+  characterShadowController.setShade(
+    look === 'classic' ? preset.shadowShade : preset.shadowShade.map((shade) => shade / (shade + (1 - shade) * ratio)),
+  );
 }
 applyEnvironmentLook();
 
@@ -356,7 +380,15 @@ export function isEnvironmentLightEnabled() {
 }
 
 export function setEnvironmentLight(enabled) {
-  keyLightController.setEnvironmentLight(enabled, getEnvironmentPreset().keyDirection);
+  applyEnvironmentLook(enabled === true);
+}
+
+export function getCharacterLightingState() {
+  return lookTransition.getState();
+}
+
+export function setCharacterLightingLook(look, retry = false) {
+  return lookTransition.request(look, retry);
 }
 
 export function frameView(meshes = [], direction = null, targetYOffset = 0) {

@@ -68,6 +68,7 @@ const GROUPS = [
     edge: 'top',
     centered: true,
     pair: 'top',
+    pinned: () => !!document.querySelector('#character-look-menu:not([hidden])'),
   },
   { members: ['toolbar'], hotzone: 'toolbar-hotzone', bar: true, pair: 'top', pinned: headerMenuOpen },
   { members: ['footer'], hotzone: 'footer-hotzone', bar: true, pair: 'bottom' },

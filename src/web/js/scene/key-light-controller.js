@@ -61,6 +61,7 @@ export function createKeyLightController({ scene, camera, renderer, controls, li
   let drag = null;
   let pointerInside = false;
   let environmentEnabled = false;
+  let intensityScale = 1;
   let environmentDirection = null;
   const manualPosition = light.position.clone();
   let intensity = Number.isFinite(light.intensity)
@@ -184,7 +185,7 @@ export function createKeyLightController({ scene, camera, renderer, controls, li
     if (next === intensity) return false;
     intensity = next;
     if (!environmentEnabled) {
-      light.intensity = intensity;
+      light.intensity = intensity * intensityScale;
       handle.visible = intensity > 0;
     }
     updateCursor();
@@ -192,12 +193,13 @@ export function createKeyLightController({ scene, camera, renderer, controls, li
     return true;
   }
 
-  function setEnvironmentLight(enabled, direction) {
+  function setEnvironmentLight(enabled, direction, scale = 1) {
+    intensityScale = scale;
     if (enabled && !environmentEnabled) manualPosition.copy(light.position);
     if (!enabled && environmentEnabled) light.position.copy(manualPosition);
     environmentEnabled = enabled;
     environmentDirection = direction;
-    light.intensity = enabled ? KEY_LIGHT_MAX_INTENSITY : intensity;
+    light.intensity = (enabled ? KEY_LIGHT_MAX_INTENSITY : intensity) * intensityScale;
     handle.visible = !enabled && intensity > 0;
     if (enabled && drag) finishDrag(drag);
     update();

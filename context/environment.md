@@ -99,6 +99,28 @@ See [Frontend ownership](frontend.md).
   the shown preset. Disabling it restores manual position and intensity. Save its
   checkbox as `viewerPreferences.environmentLight`.
 
+## Character lighting looks
+
+- `characterLook` is an explicit viewer preference. Missing values use Classic.
+  Looks multiply the existing slider values without writing them. Reset restores
+  Classic and the lighting sliders. Environment light controls the key direction
+  in every look.
+- The Environment panel exposes the four looks in an icon-only circular menu.
+  Tooltips describe each look. Selecting a failed look again explicitly retries it.
+- Neutral looks use the cached Default room capture for the subject. Water keeps
+  its own preset probe. Capture preparation is shared with Default, off the frame
+  path. Keep the displayed look and its reflections intact until the room is
+  ready. Only the latest selection may commit. Failure keeps the displayed look
+  and offers an explicit retry. Passive scene changes never retry a failed room.
+  Disposal prevents pending work from generating or applying a capture.
+- Environment Matched uses the shown preset and a bounded key. When the key
+  follows a preset direction, suppress its competing accent. The actual key
+  remains the source of face shading and floor shadows. Non-key light uses a
+  broad diffuse response in the new looks.
+- Scale diffuse IBL separately from specular radiance before physical lighting.
+  Keep native response gates, AO, emission and debug outputs intact. The new
+  budgets retain the global no-tone-mapping contract and add no render pass.
+
 ## Floor and shadows
 
 - Floor, grid and shadow receiver share one ground frame locked from the visible

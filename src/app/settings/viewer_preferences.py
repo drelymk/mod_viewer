@@ -13,6 +13,7 @@ BOOLEAN_KEYS = {
     LEGACY_AUTO_LOAD_KEY, *AUTO_LOAD_KEYS,
 }
 CHOICES = {
+    "characterLook": ("classic", "inspection", "anime-studio", "environment-matched"),
     "language": ("en", "zh-CN", "ja", "ko", "es", "ru"),
     "environment": ("default", "studio", "indoor", "outdoor", "sunset", "night"),
     "textureMode": ("all", "diffuse-normal", "diffuse", "none"),

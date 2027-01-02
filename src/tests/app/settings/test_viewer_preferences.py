@@ -117,6 +117,7 @@ def test_legacy_auto_load_weight_rig_migrates_to_split_preferences(tmp_path):
     {"autoLoadRig": "true"}, {"autoLoadRig": 1},
     {"autoLoadAnimation": "true"}, {"autoLoadAnimation": 1},
     {"environment": "unknown"}, {"textureMode": "unknown"},
+    {"characterLook": "unknown"}, {"characterLook": True},
     {"ambientFill": True}, {"studioShading": 101}, {"diffuseWrap": -1}, {"shadowTint": 201},
     {"warmth": 101}, {"selfShadow": 101}, {"cameraFill": 0.5}, {"keyLightIntensity": 1.6},
     {"keyLightIntensity": float("nan")}, {"keyLightIntensity": float("inf")},

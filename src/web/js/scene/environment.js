@@ -42,6 +42,7 @@ import {
   varyingProperty,
 } from 'three/tsl';
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
+import { isNeutralLook } from '../mesh/character-lighting.js';
 import { DEFAULT_SHADOW_SHADE } from './character-shadow-controller.js';
 import { WIND_DIRECTION, cloudShade, createGrassField, lawnTurf } from './grass-field.js';
 import { createWindClock, loadingFade, resolved } from './procedural.js';
@@ -1801,6 +1802,9 @@ export function createEnvironmentController({
   let disposed = false;
   let preparationEnabled = false;
   let pmremGenerator = null;
+  let characterLook = 'classic';
+  let synchronizedKey = false;
+  const neutralCaptureRequests = new Set();
   // Shared by every preset's background floor; updated from the locked ground
   // frame without rebuilding nodes or regenerating IBL.
   const floorUniforms = freeze({
@@ -1850,6 +1854,7 @@ export function createEnvironmentController({
       id,
       {
         promise: null,
+        capturePromise: null,
         compiling: null,
         compiled: false,
         backgroundNode: id === 'default' ? defaultBackdrop : null,
@@ -1870,6 +1875,70 @@ export function createEnvironmentController({
     scene.environmentIntensity = texture ? intensity : 0;
   }
 
+  // Subject IBL uses the cached neutral room in the two backdrop-independent looks.
+  // Water keeps its own preset probe and the displayed scenery remains untouched.
+  function refreshCharacterLook() {
+    if (disposed) return;
+    const preset = getPreset();
+    const resource = resources.get(currentPresetId);
+    const capture = resource.available ? resource.texture : null;
+    if (isNeutralLook(characterLook)) {
+      ambientLight.color.set(0xffffff);
+      ambientLight.intensity = characterLook === 'inspection' ? 0.18 : 0.2;
+      hemisphereLight.color.set(0xffffff);
+      hemisphereLight.groundColor.set(characterLook === 'inspection' ? 0x777777 : 0x8492aa);
+      hemisphereLight.intensity = 0.18;
+      applyAccent(null);
+      const room = resources.get('default');
+      setEnvironment(room.available ? room.texture : null, ENVIRONMENT_PRESETS.default.ibl.intensity);
+    } else {
+      if (currentPresetId === 'default') {
+        restoreLightState(ambientLight, originalAmbient);
+        restoreLightState(hemisphereLight, originalHemisphere);
+        applyAccent(null);
+      } else {
+        applyLights(preset, capture ? preset.ibl : preset.lights);
+        if (characterLook === 'environment-matched') {
+          accentLight.intensity *= synchronizedKey && preset.keyDirection ? 0 : 0.35;
+        }
+      }
+      setEnvironment(capture, preset.ibl.intensity);
+    }
+    if (preset.grass) {
+      grass.setFill(
+        (preset.lights.ambient + preset.lights.hemisphere) / (ambientLight.intensity + hemisphereLight.intensity),
+      );
+    }
+  }
+
+  function setCharacterLook(look, synchronized = false) {
+    if (characterLook === look && synchronizedKey === synchronized) return;
+    characterLook = look;
+    synchronizedKey = synchronized;
+    refreshCharacterLook();
+    onVisualChange?.();
+  }
+
+  function isNeutralCaptureReady() {
+    return !disposed && resources.get('default').available;
+  }
+
+  // The caller keeps the current look displayed until this capture is ready.
+  // A completed superseded capture may be cached, but never selects a look.
+  async function prepareNeutralCapture(retry = false, isCurrent = () => true) {
+    if (disposed || !preparationEnabled || !isCurrent()) return false;
+    neutralCaptureRequests.add(isCurrent);
+    try {
+      await ensureCapture('default', retry);
+      const room = resources.get('default');
+      // A default-preset request may have been superseded during precompile.
+      if (!disposed && isCurrent() && !room.available && !room.attempted) await ensureCapture('default', retry);
+      return isNeutralCaptureReady();
+    } finally {
+      neutralCaptureRequests.delete(isCurrent);
+    }
+  }
+
   function applyAccent(config) {
     accentLight.intensity = config?.intensity ?? 0;
     if (!config) return;
@@ -1885,7 +1954,6 @@ export function createEnvironmentController({
     hemisphereLight.groundColor.set(preset.lightColors.ground);
     hemisphereLight.intensity = intensities.hemisphere;
     applyAccent(preset.accent);
-    grass.setFill((preset.lights.ambient + preset.lights.hemisphere) / (intensities.ambient + intensities.hemisphere));
   }
 
   function applyDefault() {
@@ -1938,19 +2006,13 @@ export function createEnvironmentController({
     const enteringMirror = usesMirror(id) && !usesMirror(currentPresetId);
     currentPresetId = id;
     shownState = stateOf(id);
-    if (id === 'default') applyDefault();
-    else {
-      const preset = ENVIRONMENT_PRESETS[id];
-      const resource = ensureNodes(id);
-      const capture = resource.available ? resource.texture : null;
-      scene.background = originalBackground;
-      scene.backgroundNode = resource.backgroundNode;
-      if (preset.grass) lawn.set(preset);
-      grass.setLook(preset.grass ?? null);
-      applyLights(preset, capture ? preset.ibl : preset.lights);
-      setEnvironment(capture, preset.ibl.intensity);
-    }
+    const preset = getPreset();
+    scene.background = originalBackground;
+    scene.backgroundNode = id === 'default' ? defaultBackdrop : ensureNodes(id).backgroundNode;
+    if (preset.grass) lawn.set(preset);
+    grass.setLook(preset.grass ?? null);
     if (enteringMirror) warmMirror();
+    refreshCharacterLook();
     updateLoadingFade();
     syncMotion();
     onPresetApplied?.();
@@ -2071,7 +2133,8 @@ export function createEnvironmentController({
         // The capture then builds what it needs as it draws.
         console.debug(`${id} capture shaders could not be prepared.`, error);
       }
-      if (!wanted(id)) return;
+      const neutralWanted = id === 'default' && [...neutralCaptureRequests].some((isCurrent) => isCurrent());
+      if (disposed || (!wanted(id) && !neutralWanted)) return;
       generateIblResource(id, captureScene);
     } catch (error) {
       resource.attempted = true;
@@ -2080,6 +2143,21 @@ export function createEnvironmentController({
     } finally {
       disposeCaptureScene(captureScene);
     }
+  }
+
+  function ensureCapture(id, retry = false) {
+    const resource = resources.get(id);
+    if (disposed || resource.available || (resource.attempted && !retry)) return Promise.resolve();
+    if (!resource.capturePromise) {
+      resource.capturePromise = captureSky(id).finally(() => {
+        resource.capturePromise = null;
+        if (!disposed && id === 'default' && isNeutralLook(characterLook)) {
+          refreshCharacterLook();
+          onVisualChange?.();
+        }
+      });
+    }
+    return resource.capturePromise;
   }
 
   function prepareResource(id, retry = false) {
@@ -2098,7 +2176,7 @@ export function createEnvironmentController({
         await nextTask();
         if (!wanted(id)) return false;
         if (id !== 'default') ensureNodes(id);
-        if (needsCapture()) await captureSky(id);
+        if (needsCapture()) await ensureCapture(id, retry);
         if (!wanted(id)) return false;
         // Water reflects the capture. Set before its backdrop compiles, so the
         // stand-in's PMREM conversion never runs.
@@ -2153,7 +2231,9 @@ export function createEnvironmentController({
       environmentActive: !!capture,
       environmentTexture: capture?.uuid ?? null,
       environmentIntensity: scene.environmentIntensity,
-      preparationInFlight: resourceList.some((resource) => resource.promise !== null || resource.compiling !== null),
+      preparationInFlight: resourceList.some(
+        (resource) => resource.promise !== null || resource.compiling !== null || resource.capturePromise !== null,
+      ),
       resources: Object.fromEntries(
         [...resources].map(([id, { attempted, available, compiled, generationCount, error }]) => [
           id,
@@ -2238,7 +2318,11 @@ export function createEnvironmentController({
     prepare,
     setPreset,
     setAmbientMotion,
+    setCharacterLook,
+    isNeutralCaptureReady,
+    prepareNeutralCapture,
     getPreset,
+    getNeutralRim: () => ENVIRONMENT_PRESETS.studio.rim,
     getDominantLightDirection,
     getDebugState,
     compileReflection,

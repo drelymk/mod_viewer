@@ -1,14 +1,22 @@
 // Toolbar controls that only coordinate DOM state and viewer-wide controls.
 
-import { lighting, lightingControls, setCharacterLighting } from '../mesh/character-lighting.js';
+import {
+  characterLooks as looks,
+  lighting,
+  lightingControls,
+  setCharacterLighting,
+} from '../mesh/character-lighting.js';
 import { requestRender } from '../scene/render-scheduler.js';
 import { activeMeshes } from '../mesh/visibility.js';
 import { ENVIRONMENT_PRESETS } from '../scene/environment.js';
 import {
   ENVIRONMENT_APPLIED_EVENT,
+  CHARACTER_LOOK_EVENT,
+  getCharacterLightingState,
   getEnvironmentPreset,
   getKeyLightIntensity,
   isEnvironmentLightEnabled,
+  setCharacterLightingLook,
   setEnvironmentLight,
   setEnvironmentPreset,
   setKeyLightIntensity,
@@ -48,7 +56,86 @@ function intensityToKeyLightLevel(value) {
  * The selected tab is busy until its preset, prepared in the background, shows.
  */
 export function initEnvironmentControl(onChange = () => {}) {
-  const list = $('environment-panel');
+  const list = $('environment-tabs');
+  const lookButton = $('character-look-btn');
+  const lookMenu = $('character-look-menu');
+  const lookOptions = looks.map((look) => {
+    const option = document.createElement('button');
+    option.type = 'button';
+    option.dataset.characterLook = look;
+    option.setAttribute('role', 'menuitemradio');
+    option.innerHTML = `<svg class="ui-icon" aria-hidden="true"><use href="#icon-look-${look}"></use></svg>`;
+    lookMenu.append(option);
+    return option;
+  });
+  function updateLook() {
+    const { selection, status } = getCharacterLightingState();
+    lookButton.querySelector('use').setAttribute('href', `#icon-look-${selection}`);
+    const description = t(`render.lookHelp.${selection}`);
+    lookButton.dataset.tip =
+      status === 'preparing' ? t('render.lookPreparing') : status === 'failed' ? t('render.lookFailed') : description;
+    lookButton.setAttribute('aria-label', `${t('render.characterLook')}: ${description}`);
+    lookButton.setAttribute('aria-busy', String(status === 'preparing'));
+    for (const option of lookOptions) {
+      const help = t(`render.lookHelp.${option.dataset.characterLook}`);
+      option.dataset.tip = help;
+      option.setAttribute('aria-label', help);
+      option.setAttribute('aria-checked', String(option.dataset.characterLook === selection));
+    }
+  }
+  function closeLookMenu(restoreFocus = false) {
+    lookMenu.hidden = true;
+    lookButton.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) lookButton.focus();
+  }
+  function positionLookMenu() {
+    const rect = lookButton.getBoundingClientRect();
+    const size = lookMenu.offsetWidth;
+    lookMenu.style.left = `${Math.max(8, Math.min(window.innerWidth - size - 8, rect.left + rect.width / 2 - size / 2))}px`;
+    lookMenu.style.top = `${Math.max(8, Math.min(window.innerHeight - size - 8, rect.bottom + 6))}px`;
+  }
+  lookButton.addEventListener('click', () => {
+    if (!lookMenu.hidden) return closeLookMenu(true);
+    lookMenu.hidden = false;
+    lookButton.setAttribute('aria-expanded', 'true');
+    positionLookMenu();
+    lookOptions[looks.indexOf(getCharacterLightingState().selection)]?.focus();
+  });
+  lookOptions.forEach((option) =>
+    option.addEventListener('click', () => {
+      const look = option.dataset.characterLook;
+      if (setCharacterLightingLook(look, true)) onChange('characterLook', look);
+      closeLookMenu(true);
+    }),
+  );
+  lookMenu.addEventListener('keydown', (event) => {
+    const index = lookOptions.indexOf(document.activeElement);
+    const target = {
+      ArrowRight: (index + 1) % looks.length,
+      ArrowDown: (index + 1) % looks.length,
+      ArrowLeft: (index + looks.length - 1) % looks.length,
+      ArrowUp: (index + looks.length - 1) % looks.length,
+      Home: 0,
+      End: looks.length - 1,
+    }[event.key];
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeLookMenu(true);
+    } else if (target !== undefined) {
+      event.preventDefault();
+      lookOptions[target].focus();
+    } else if (event.key === 'Tab') closeLookMenu();
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (!lookMenu.hidden && !lookMenu.contains(event.target) && !lookButton.contains(event.target)) closeLookMenu();
+  });
+  window.addEventListener('resize', () => {
+    if (!lookMenu.hidden) positionLookMenu();
+  });
+  window.addEventListener(CHARACTER_LOOK_EVENT, updateLook);
+  window.addEventListener(LANGUAGE_CHANGED, updateLook);
+  updateLook();
   let currentId = getEnvironmentPreset().id;
   const tabs = Object.values(ENVIRONMENT_PRESETS).map((preset) => {
     const tab = document.createElement('button');
@@ -170,6 +257,8 @@ export function initToolPopovers(onChange = () => {}) {
       slider.setAttribute('aria-valuetext', output.value);
       changed ||= value !== initial;
     }
+    const { selection: look } = getCharacterLightingState();
+    changed ||= look !== 'classic';
     lightingButton.classList.toggle('active', changed);
     $('lighting-reset').disabled = !changed;
   }
@@ -180,10 +269,15 @@ export function initToolPopovers(onChange = () => {}) {
     onChange(name, value, { persist });
   }
   $('lighting-reset').addEventListener('click', () => {
+    if (getCharacterLightingState().selection !== 'classic') {
+      setCharacterLightingLook('classic');
+      onChange('characterLook', 'classic');
+    }
     for (const { name, initial, slider } of rows) {
       if (slider.valueAsNumber !== initial) applyLighting(name, initial, true);
     }
   });
+  window.addEventListener(CHARACTER_LOOK_EVENT, updateLightingControls);
 
   const updateGlossyControl = () => {
     const level = getGlossyLevel();

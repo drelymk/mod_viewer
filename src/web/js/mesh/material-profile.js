@@ -27,7 +27,7 @@ import {
   tintHexFromRgb,
   tintRgbFromHex,
 } from './color-adjustment.js';
-import { lighting, studioRoughness } from './character-lighting.js';
+import { lighting, lookLighting, modernLook, studioRoughness } from './character-lighting.js';
 import { bindPortrait, portraitBaseColor, portraitOutput, portraitShade, updatePortrait } from './portrait.js';
 import { packedReflection } from './packed-reflection.js';
 import {
@@ -862,7 +862,7 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
       .max(0)
       .mul(smoothstep(-0.6, 1, facing))
       .mul(lighting.cameraFill);
-    let fill = base.mul(lighting.ambientFill).add(camera);
+    let fill = base.mul(lighting.ambientFill).add(camera).mul(lookLighting.fill);
     const key = builder.context.characterKey;
     if (key) {
       // Keep the frontal softbox, but let forms turn away from it. Use the
@@ -890,6 +890,11 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
       const reflection = studioFill.mul(card).mul(metalness).mul(lighting.studioShading).mul(0.92);
       builder.context.radiance.addAssign(reflection);
     }
+    // Scale the physical diffuse and specular environment terms separately.
+    // Keep AO and the material's physical response inside the standard model.
+    builder.context.iblIrradiance.mulAssign(lookLighting.diffuseIBL);
+    builder.context.radiance.mulAssign(lookLighting.specularIBL);
+    if (this.clearcoatRadiance) this.clearcoatRadiance.mulAssign(lookLighting.specularIBL);
     super.indirect(builder);
 
     // Balance linear RGB around neutral luminance. Leave highlights and emission intact.
@@ -900,7 +905,7 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
     // lift so muted colors gain chroma while equal channels stay equal.
     const brightest = diffuse.r.max(diffuse.g).max(diffuse.b);
     const lift = brightest.oneMinus().max(0).mul(0.42);
-    const gain = lift.sub(brightest.sub(diffuse).mul(0.22)).mul(lighting.studioShading).add(1);
+    const gain = lift.sub(brightest.sub(diffuse).mul(0.22)).mul(lighting.studioShading).mul(lookLighting.lift).add(1);
     const balance = warmth.mul(gain).toVar();
     directDiffuse.mulAssign(balance);
     indirectDiffuse.mulAssign(balance);
@@ -930,10 +935,17 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
     surfaceSpecular(state, reflectedLight, specularBefore);
 
     const { bindings, packed, specularAreaNode } = state;
-    const wrapped = wrappedDiffuse(lightDirection);
-    let factor =
-      packed && state.profile.hair_shadow_threshold != null ? hairDiffuse(state, lightDirection, wrapped) : wrapped;
     const isKey = lightData.lightNode.light === faceKeyLight;
+    const wrapped = isKey
+      ? wrappedDiffuse(lightDirection)
+      : mix(
+          wrappedDiffuse(lightDirection),
+          smoothstep(-0.6, 0.9, orientedGeometryNormal.dot(lightDirection)),
+          modernLook,
+        );
+    const hairFactor =
+      packed && state.profile.hair_shadow_threshold != null ? hairDiffuse(state, lightDirection, wrapped) : wrapped;
+    let factor = isKey ? hairFactor : mix(hairFactor, wrapped, modernLook);
     if (isKey && state.surface?.masked_band?.offset_channel) {
       factor = maskedBand(state, lightDirection, factor);
     }
@@ -975,7 +987,7 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
         visible: lightColor.dot(vec3(1 / 3)).clamp(0, 1),
         direction: lightDirection,
       };
-      direct = direct.mul(lighting.studioShading.mul(0.2).add(1));
+      direct = direct.mul(lighting.studioShading.mul(0.2).mul(lookLighting.lift).add(1));
     }
     let diffuse = direct.mul(BRDF_Lambert({ diffuseColor: diffuseContribution }));
     if (isKey && state.surface?.highlights) {
@@ -995,7 +1007,12 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
       const spread = alignment.pow(mix(float(14), float(6), specularAreaNode));
       const visibility = smoothstep(0.08, 0.5, packed.visibility);
       const sheen = spread.mul(visibility).mul(packed.hair).mul(lighting.studioShading.mul(0.12).add(0.17));
-      reflectedLight.directSpecular.addAssign(lightColor.mul(diffuseColor.rgb).mul(sheen));
+      reflectedLight.directSpecular.addAssign(
+        lightColor
+          .mul(diffuseColor.rgb)
+          .mul(sheen)
+          .mul(isKey ? 1 : modernLook.oneMinus()),
+      );
     }
   }
 }
