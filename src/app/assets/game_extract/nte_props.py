@@ -747,11 +747,6 @@ def extract(client, rig, skeleton, clip_spawns, library, cancel, weapon=None):
             if differs(items[sequence], skeleton_of(exports)):
                 raise ValueError("The prop animation is for another skeleton.")
             frames, binary, length = prepare(client, sequence, items[sequence], native["bones"], {})
-            if bone is not None and any(in_space(poses, clip, bone, frames, binary, native["bones"], plan["windows"][clip]) for clip in clips):
-                raise ValueError("The prop animation is authored in the character's space, which the socket would apply twice.")
-            entries, failures, extra = write_tracks(writer, {sequence: (frames, binary, length, None)}, native["bones"], anchor)
-            if sequence in failures:
-                raise ValueError(failures[sequence])
         except ExtractionCancelled:
             raise
         except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
@@ -759,17 +754,53 @@ def extract(client, rig, skeleton, clip_spawns, library, cancel, weapon=None):
             for clip in clips:
                 skip(sequence, clip, reason)
             continue
-        entry, reach = entries[sequence], min(covers, length) + TOLERANCE
+        reach = min(covers, length) + TOLERANCE
         for clip in clips:
             ordered = sorted(plan["windows"][clip])
             if any(end - start > reach for start, end in ordered):
                 skip(sequence, clip, "The prop animation ends before the prop does.")
         placed = {clip: sorted(plan["windows"][clip]) for clip in clips
                   if all(end - start <= reach for start, end in plan["windows"][clip])}
-        # The n-th window of each clip is the n-th instance of the prop.
-        place(part["mesh"], parts, bone, anchor, len(native["bones"]), extra,
-              [{clip: dict(entry, start=windows[number][0], end=windows[number][1]) for clip, windows in placed.items() if number < len(windows)}
-               for number in range(max(map(len, placed.values()), default=0))], plan["unverified"])
+        spaces = {False: {}, True: {}}
+        try:
+            local = np.linalg.inv(worlds[bone]) @ anchor if bone is not None else None
+        except ValueError:
+            for clip in placed:
+                skip(sequence, clip, "The prop's socket transform is not invertible.")
+            continue
+        for clip, windows in placed.items():
+            matches = [in_space(poses, clip, bone, frames, binary, native["bones"], start, end, length, local)
+                       if bone is not None else False for start, end in windows]
+            if any(matches) and not all(matches):
+                skip(sequence, clip, "The prop's attachment space differs between spawn windows.")
+                continue
+            spaces[all(matches)][clip] = windows
+        for component, windows_by_clip in spaces.items():
+            if not windows_by_clip:
+                continue
+            try:
+                placement = np.eye(4) if component else anchor
+                placed_parts = parts
+                if component:
+                    # Character-space tracks already contain the socket motion.
+                    # Bake geometry at the origin and omit the playback socket.
+                    _, _, placed_parts = mesh_parts(client, part["mesh"], placement)
+                    placed_parts = _materials(native, exports, placed_parts, part["overrides"])
+                entries, failures, extra = write_tracks(writer, {sequence: (frames, binary, length, None)},
+                                                       native["bones"], placement, component=component)
+                if sequence in failures:
+                    raise ValueError(failures[sequence])
+                entry = entries[sequence]
+                # The n-th window of each clip is the n-th instance of the prop.
+                place(part["mesh"], placed_parts, None if component else bone, placement, len(native["bones"]), extra,
+                      [{clip: dict(entry, start=windows[number][0], end=windows[number][1])
+                        for clip, windows in windows_by_clip.items() if number < len(windows)}
+                       for number in range(max(map(len, windows_by_clip.values()), default=0))], plan["unverified"])
+            except ExtractionCancelled:
+                raise
+            except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
+                for clip in windows_by_clip:
+                    skip(sequence, clip, str(error) if isinstance(error, ValueError) else "The prop animation could not be baked.")
     for group in instances.values():
         for tracks, unverified in zip(group["sets"], group["unverified"], strict=True):
             writer.add(group["mesh"], group["parts"], socket=group["bone"], bone_count=group["bone_count"], tracks=tracks, **group["extra"],
@@ -787,10 +818,12 @@ def differs(item, skeleton):
     return not skeleton or declared != skeleton
 
 
-def in_space(poses, clip, bone, frames, binary, bones, windows):
-    """Whether the animation is authored in the character's space on the socket in this clip."""
+def in_space(poses, clip, bone, frames, binary, bones, start, end, duration, local):
+    """Whether aligned prop samples already contain the socket and spawn offset motion."""
     try:
-        return in_component_space(binary, frames, bones, poses.socket_from(clip, bone, min(start for start, _end in windows)))
+        samples, sockets = poses.socket_samples(clip, bone, start, end, frames, duration)
+        data = np.frombuffer(binary, "<f4").reshape(frames, len(bones), 10)[samples].tobytes()
+        return in_component_space(data, len(samples), bones, sockets @ local)
     except (ValueError, KeyError, TypeError, IndexError):
         return False
 

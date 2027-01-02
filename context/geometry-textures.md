@@ -143,7 +143,7 @@
   authored in the draw's own override applies even to a file named for another
   component, and that file also joins the pool. Asset-side default selection from
   the group-shared pool still filters by the draw's ordinal.
-- WWMI `ps-t[Filter]` bindings resolve only on an exact component binding, by
+- For every game, `ps-t[Filter]` bindings resolve only on an exact component binding, by
   replaying the XXMI runtime (`core.textures.dhash`): dHash of each primary-pass
   Metadata row's DDS (smallest embedded mip with both sides at least 256,
   otherwise mip 0, SRV sRGB decoded), `match_format`

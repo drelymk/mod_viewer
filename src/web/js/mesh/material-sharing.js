@@ -134,7 +134,6 @@ function sharingKey(mesh, material) {
     source.blend ?? null,
     source.ramp,
     ...INPUT_FIELDS.map((field) => data[field] || null),
-    data.normalMapEnabled !== false,
     data.normalMapYSign ?? -1,
     normalStrength(mesh),
     isNeutralColorAdjustment(color) ? null : color,

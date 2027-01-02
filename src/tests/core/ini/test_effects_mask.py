@@ -116,7 +116,7 @@ filename = mask.dds
     assert plain.texture_default("opacity_map") is None and not plain.texture_rules("opacity_map")
 
     class _Registry:
-        profile = type("Profile", (), {"normal_y_sign": -1, "bind_normal_map": True,
+        profile = type("Profile", (), {"normal_y_sign": -1,
                                       "normal_transport_role": "normal_map"})()
 
         def resolve(self, filename):

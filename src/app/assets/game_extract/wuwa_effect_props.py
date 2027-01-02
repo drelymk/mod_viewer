@@ -322,6 +322,27 @@ class ClipPoses:
         data, frames = self.frames(clip, start, 3600.0)
         return poses(data[frames], self.bones)[:, index]
 
+    def socket_samples(self, clip, index, start, end, frames, duration):
+        """Prop sample indexes and socket worlds within one visibility window.
+
+        Refuse unaligned samples instead of comparing unrelated frame indices.
+        """
+        data, _ = self.frames(clip, start, end)
+        clip_duration = self.cache[clip][1]
+        if frames < 2 or duration <= 0 or clip_duration <= 0 or not 0 <= start < end <= clip_duration:
+            raise ValueError("The socket sample timing is invalid.")
+        times = start + np.arange(frames) * duration / (frames - 1)
+        times = times[times <= end + 1e-3]
+        if len(times) < 3:
+            raise ValueError("The socket sample window is too short.")
+        indexes = np.rint(times / clip_duration * (len(data) - 1)).astype(int)
+        aligned = indexes * clip_duration / (len(data) - 1)
+        if np.any(indexes < 0) or np.any(indexes >= len(data)) or np.max(np.abs(aligned - times)) > 1e-3:
+            raise ValueError("The socket and prop sample times do not align.")
+        # Bound pose assembly for long clips while covering the entire window.
+        samples = np.unique(np.rint(np.linspace(0, len(indexes) - 1, min(128, len(indexes)))).astype(int))
+        return samples, poses(data[indexes[samples]], self.bones)[:, index]
+
     def socket(self, clip, index, start, end):
         """The socket's world at ``start`` and whether it stays there until ``end``."""
         data, frames = self.frames(clip, start, end)

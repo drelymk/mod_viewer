@@ -64,8 +64,10 @@
   vertex effects do not justify cutting by diffuse alpha. Preserve native masked evidence.
   Only incomplete chains may fall back to the full typed instance signature. Ambiguous
   scalars cannot prove defaults. New exports mark `coverage_resolved` to preserve that decision.
-- Bind `surface_map` only for verified parent packages, scalar defaults and linear export
-  formats. Preserve distinct MaterialMap and EmissionMap roles for a shared export.
+- Bind the named `surface_map` across parent materials with matching scalar defaults and
+  linear export formats. Preserve distinct MaterialMap and EmissionMap roles for a shared
+  export. Emission still requires the exact `emissive_parent`. Channel interpretation
+  for additional parents is a preview assumption.
 
 ## Optional archive effects
 
@@ -86,9 +88,11 @@
   Keep optional controls, export identities and unanimous compiled roles in the native record's
   archive field. Never promote defaults to instance texture overrides. Unknown local permutations
   block parent shader fallback. Keep the nearest compiled evidence separate from package hints.
-- Stage auxiliary surface DDS files only for exact parent, switch and compiled-role matches.
-  Require the material digest, original geometry, paint digest and all auxiliary digests on load.
-  Retain typed color spaces and export selection. Missing evidence disables the preview.
+- Stage authored `glitter` masks and `glitter_map` patterns independently of parent,
+  switch and compiled-role evidence. Preserve their color spaces and export identities.
+  Other auxiliary surface DDS files require matching parent, switch and compiled-role evidence.
+  Require the material digest, original geometry, paint digest when present and auxiliary
+  digests on load. Missing evidence can disable the preview.
 - SVP pupil and cornea glow requires a compiled binding on new extracts. Preserve older portrait
   data. Apply the cornea's authored additive gain where available.
 
@@ -97,10 +101,11 @@
   50/100/150. Encode linear RGB divided by four in a linear DDS. Compensate for DDS vertical
   orientation at row centers. Match ID_Tex red within four byte levels, leaving other codes alone.
   Each reflection needs its own switch and compiled slot. Do not infer time-of-day blends.
-- SVP directional highlights, glitter and crystal sparkle need the profile parent, switches,
-  unanimous compiled maps and instance export identities. Exclude constant 1x1 anisotropy
-  fallbacks. Expand linear G8 glitter masks without gamma conversion. The red mask channels,
-  two directional lobes, view-dependent sparkle and glitter are preview approximations.
+- SVP highlights and crystal sparkle require matching shader evidence. Exclude constant
+  anisotropy fallbacks. Expand G8 masks without gamma conversion. Modulate glitter patterns
+  with authored tiling, color, the mask and view response. Approximate the known star
+  texture analytically with a pixel footprint filter. Hue, motion, red mask channels
+  and directional lobes remain preview approximations.
 
 ## Registration and selective mounts
 
@@ -126,7 +131,7 @@
 
 - Rig: the one character mesh matching `rig_mesh` is the sole rig candidate (a face or accessory mesh can match more captured
   parts and would otherwise win with a smaller skeleton); zero or several are an error. Clips come from
-  `animation_root`; props, spawn props, physics layers, shared layers and structural fallback are off.
+  `animation_root`; spawn props, physics layers, shared layers and structural fallback are off.
 - Optional `facial_folders` are relative to that same indexed animation root. Only accept additive sequences with
   a verified Skeleton and a character-local animation-frame reference. Read raw ACL deltas before reference
   baking, remap authored rows through the Skeleton, and bind curves to proven companion mesh targets.
@@ -141,14 +146,20 @@
 
 ### Separate animated props
 
-- Silver Palace stores some prop meshes outside the character's Role mesh folder and their clips on separate
-  prop Skeletons under `PropAnim`. The body clip and prop clip can share a name prefix, frame count and
-  duration. Resolve the prop mesh by its declared Skeleton and require a unique pairing. Name and timing
-  alone do not establish a runtime attachment or visibility rule.
-- Sampled paired clips can already move the prop in character component space, including positions away
-  from the hand before it is held. Verify space against the body's socket motion and the prop's grip before
-  applying any socket transform. Applying both motions would move the prop twice. The archive adapter
-  currently has no prop extraction hook, so these clips are omitted from the prop library.
+- Profiles may opt into a `prop_animation_folder` for component-space props and
+  `prop_animation_sockets` for relative animation folders mapped to character socket names.
+  Resolve meshes by their declared Skeleton, requiring a unique match. Pair to converted body clips by
+  longest name prefix and matching frame count and duration. For related weapon names, allow a shared
+  `_C_` action suffix when one preceding stem extends the other. Reject ambiguous pairs. Multiple props
+  can pair with one body clip. Name and timing pairing is a preview heuristic.
+- Silver Palace `PropAnim` tracks use character space. Bake them at the character origin without a socket.
+  `Battle/Weapon` uses the configured `soc_wp_hand_r` socket and socket-relative tracks. Resolve the socket
+  against the character Skeleton and place geometry at its rest transform. Show each prop for its paired
+  clip. Separate runtime visibility events and other weapon attachment states have not been established.
+- Trace prop mesh, animation, Skeleton and material texture dependencies on the full mount before using
+  the selective rig mount. Include resolved mesh identities in the rig discovery digest.
+  If optional prop tracing fails, keep the full mount for that build and leave the subset unpublished
+  so a later build can retry.
 
 ## Companions and container access
 

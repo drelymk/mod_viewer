@@ -11,7 +11,7 @@ _ARCHIVE_KEYS = frozenset({
     "exclude_meshes", "rig_mesh", "animation_root", "base_color_parameter", "opacity_scalar", "companion_rest", "allow_extra_chains",
     "read_container_soft_references", "selective_mount_base_folders", "non_recursive_archive_folders", "facial_folders",
     "inherit_material_parameters", "diffuse_aliases", "effect_alpha", "translucent_gradient", "normal_parameter",
-    "scalar_mask", "notes"})
+    "scalar_mask", "prop_animation_folder", "prop_animation_sockets", "notes"})
 _ARCHIVE_ENGINE_RE = re.compile(r"GAME_[A-Za-z0-9_]+")
 _ARCHIVE_SEGMENT_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _ARCHIVE_CHARACTER = "{character}"
@@ -96,6 +96,13 @@ class ArchiveSpec:
     diffuse_aliases: tuple = ()
     effect_alpha: bool = False
     scalar_mask: ScalarMask | None = None
+    prop_animation_folder: str | None = None
+    prop_animation_sockets: tuple = ()  # (relative animation folder, character socket) pairs
+
+    @property
+    def prop_folders(self):
+        return ((self.prop_animation_folder,) if self.prop_animation_folder else ()) + tuple(
+            folder for folder, _ in self.prop_animation_sockets)
 
     def recursive_for(self, folder):
         return self.recursive_archives and folder not in self.non_recursive_archive_folders
@@ -186,6 +193,18 @@ def parse_archive(value, source):
     if not isinstance(facial, list) or len(facial) > 16:
         _fail(source, f"{path}.facial_folders", "must list up to 16 relative animation folders")
     lists = {"facial_folders": tuple(_archive_folder(item, source, f"{path}.facial_folders") for item in facial)}
+    prop_folder = archive.get("prop_animation_folder")
+    if prop_folder is not None and (not isinstance(prop_folder, str) or not _ARCHIVE_SEGMENT_RE.fullmatch(prop_folder)):
+        _fail(source, f"{path}.prop_animation_folder", "must be a single folder name")
+    sockets = archive.get("prop_animation_sockets", {})
+    if not isinstance(sockets, dict) or len(sockets) > 16:
+        _fail(source, f"{path}.prop_animation_sockets", "must map up to 16 animation folders to sockets")
+    for folder, socket in sockets.items():
+        _archive_folder(folder, source, f"{path}.prop_animation_sockets")
+        if not isinstance(socket, str) or not _ARCHIVE_SEGMENT_RE.fullmatch(socket):
+            _fail(source, f"{path}.prop_animation_sockets", "must contain single socket names")
+    if len({folder.casefold() for folder in sockets}) != len(sockets):
+        _fail(source, f"{path}.prop_animation_sockets", "must contain distinct folders")
     for key, virtual in (("archive_folders", False), ("character_roots", True)):
         items = archive[key]
         if not isinstance(items, list) or not 0 < len(items) <= 8:
@@ -269,4 +288,5 @@ def parse_archive(value, source):
     return ArchiveSpec(
         engine=engine,
         content_root=_archive_folder(archive["content_root"], source, f"{path}.content_root"),
-        companion_rest=rest, **flags, **templates, **lists, **patterns, **names)
+        companion_rest=rest, prop_animation_folder=prop_folder, prop_animation_sockets=tuple(sockets.items()),
+        **flags, **templates, **lists, **patterns, **names)

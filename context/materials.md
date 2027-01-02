@@ -12,15 +12,16 @@
   Shadow brightness scales diffuse shadow tones and reduces cast shadow strength as
   it rises. Softness widens transitions, light coverage shifts the lit boundary,
   and rim strength scales the environment rim.
-  Their neutral values preserve the existing material response.
+  Neutral settings preserve their response.
   Warmth affects diffuse lighting only. Zero Studio shading restores the original
   lighting. Studio shading varies roughness by reliable or overridden kind (part of
   sharing), existing metalness and Glossy. Reuse the key shadow for indirect
   contact and keep verified AO indirect. Preserve authored highlight gates,
   emission, diagnostic views and the environment.
   Only emission bloom needs a viewport postprocessing pass.
-  Character fill follows the camera in view space and enters indirect irradiance
-  before texture-based contact shading. Wrap direct diffuse and soften cast shadows on characters only.
+  Camera fill enters indirect irradiance before contact shading. Studio shading
+  also reflects it as a directional card in proportion to mapped metalness.
+  Wrap direct diffuse and soften cast shadows on characters only.
   Keep floor projection independent and compress direct highlights after authored
   gates and sheen. Directional shadow filtering stays deterministic at close zoom.
 

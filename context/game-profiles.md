@@ -16,6 +16,8 @@
 - The file stem is the profile id; ids and Asset types are unique; `unknown`/`none` are
   reserved. Game ids and Asset types are persisted contracts (config, metadata, packages):
   never rename a shipped one.
+- Texture profiles select normal orientation and transport role. Normal-map
+  binding has no per-game enable setting.
 - Formats live in `src/core/games/format_profiles/*.json`, validated by
   `core.games.formats`. A format id is the value on the detection runtime and texture-API
   axes. Every detection weight on all three axes (game, runtime, texture API) is profile

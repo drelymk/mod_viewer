@@ -158,7 +158,7 @@ def test_new_format_and_game_work_without_code(tmp_path):
         "order": 50,
         "formats": ["exfmt"],
         "detection": {"evidence": {"exfmt_runtime_marker": 100}},
-        "texture": {"normal_y_sign": -1, "bind_normal_map": True},
+        "texture": {"normal_y_sign": -1},
         "geometry": {"reverse_winding": True},
         "materials": [
             {"texture_apis": ["rabbitfx"], "fields": {
@@ -267,7 +267,7 @@ def test_new_profile_works_without_code(tmp_path):
         "order": 50,
         "formats": ["rabbitfx"],
         "detection": {"evidence": {"rabbitfx_settextures": 60}},
-        "texture": {"normal_y_sign": -1, "bind_normal_map": True},
+        "texture": {"normal_y_sign": -1},
         "geometry": {"reverse_winding": True},
         "materials": [
             {"texture_apis": ["rabbitfx"], "fields": {
@@ -288,7 +288,6 @@ def test_new_profile_works_without_code(tmp_path):
         assert detection.game == "examplegame"
         texture = texture_profile_for(detection)
         assert texture.normal_y_sign == -1
-        assert texture.bind_normal_map
         assert geometry_convention_for("examplegame").reverse_winding
 
         base = material_profile_for(detection)

@@ -147,10 +147,15 @@ class Adapter(archive_index.CharacterCatalog):
         """The pipeline layout of *character*: its clips are under the profile's animation root."""
         spec = self.spec
         animation_root = spec.folder(spec.animation_root, character)
+        props = None
+        if spec.prop_folders:
+            from functools import partial
+            from . import archive_props
+            props = partial(archive_props.extract, spec=spec, game=self.EXTRACTION)
         return pipeline.Layout(
             game=self.EXTRACTION, search_root=spec.character_roots[0], extra_search_roots=spec.character_roots[1:],
             character_root=lambda mesh: mesh.rsplit("/", 1)[0], animation_root=lambda skeleton: animation_root,
-            shared_layers=False, structural_fallback=None, allow_extra_chains=spec.allow_extra_chains,
+            shared_layers=False, structural_fallback=None, allow_extra_chains=spec.allow_extra_chains, extract_props=props,
             rig_package=rig_package, animation_packages=packages, facial_folders=spec.facial_folders,
             # Leftover parts are proven against the other meshes of the rig mesh's own folder.
             companions=lambda client, folder: meshes, companion_rest=spec.companion_rest)

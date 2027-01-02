@@ -10,7 +10,7 @@ from .profile_types import TextureProfile as TextureProfile, TEXTURE_ROLES as TE
 
 # Unknown mods retain authored keys for inspection; the renderer only applies a
 # semantic packed-map response when a separate material profile justifies it.
-_UNKNOWN = TextureProfile("unknown", 1, False)
+_UNKNOWN = TextureProfile("unknown", 1)
 
 
 def texture_profile_for(game=None):

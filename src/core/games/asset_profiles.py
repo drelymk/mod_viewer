@@ -307,10 +307,16 @@ def _archive_effects(asset, source):
     if "surface_effects" in asset or asset.get("layout") != "component_metadata":
         _fail(source, "asset.archive_effects", "requires a dedicated component metadata profile")
     data = _object(asset["archive_effects"], source, "asset.archive_effects",
-                   groups | {"switch_table", "paired_floats", "strand_ramp"})
+                   groups | {"switch_table", "paired_floats", "strand_ramp", "vectors", "glitter_star_texture"})
     if data.get("switch_table") not in ("RuntimeEntries[7]", "RuntimeEntries[8]"):
         _fail(source, "asset.archive_effects", "expected cooked switch table")
     result = {"switch_table": data["switch_table"]}
+    if "glitter_star_texture" in data:
+        path = data["glitter_star_texture"]
+        if (not isinstance(path, str) or len(path) > 1024
+                or not re.fullmatch(r"Client/Content/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+", path)):
+            _fail(source, "asset.archive_effects.glitter_star_texture", "expected a texture package")
+        result["glitter_star_texture"] = path
     if "strand_ramp" in data:
         ramp = _object(data["strand_ramp"], source, "asset.archive_effects.strand_ramp",
                        {"curve_pattern", "mask_channel"})
@@ -322,8 +328,8 @@ def _archive_effects(asset, source):
         if not compiled or "row" not in compiled.groupindex or ramp.get("mask_channel") not in ("r", "g", "b", "a"):
             _fail(source, "asset.archive_effects.strand_ramp", "expected a named row group and mask channel")
         result["strand_ramp"] = MappingProxyType(dict(ramp))
-    for group in groups:
-        names = data.get(group)
+    for group in groups | {"vectors"}:
+        names = data.get(group, {} if group == "vectors" else None)
         if not isinstance(names, dict) or len(names) > 32 or not all(
                 _ID_RE.fullmatch(k) and isinstance(v, str) and v.strip() for k, v in names.items()):
             _fail(source, "asset.archive_effects", "expected parameter and parent names")

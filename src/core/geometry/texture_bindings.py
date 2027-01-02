@@ -154,7 +154,6 @@ def apply_draw_texture_bindings(entry, draw, *, registry):
         "diffuse", identity=asset_default.get("key"))
     entry["tex_key"] = default_key
     entry["normal_map_y_sign"] = profile.normal_y_sign
-    entry["normal_map_enabled"] = profile.bind_normal_map
 
     # NormalMap is a user-facing authored role, but its transport is
     # profile-owned. Genshin/ZZZ keep the authored source under normal_map;

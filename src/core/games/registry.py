@@ -286,20 +286,17 @@ def parse_profile(data, source="<profile>", expected_id=None, *, formats=None):
         strengths[code] = strength
 
     texture = _object(data.get("texture", {}), source, "texture",
-                      ("normal_y_sign", "bind_normal_map", "normal_transport_role", "notes"))
+                      ("normal_y_sign", "normal_transport_role", "notes"))
     _check_notes(texture.get("notes"), source, "texture.notes")
     normal_y_sign = texture.get("normal_y_sign", 1)
     if not _is_int(normal_y_sign) or normal_y_sign not in (-1, 1):
         _fail(source, "texture.normal_y_sign", "must be -1 or 1")
-    bind_normal_map = texture.get("bind_normal_map", False)
-    if not isinstance(bind_normal_map, bool):
-        _fail(source, "texture.bind_normal_map", "must be a boolean")
     transport_role = texture.get("normal_transport_role", "normal_map")
     if not isinstance(transport_role, str):
         _fail(source, "texture.normal_transport_role", "must be a string")
     try:
         texture_profile = TextureProfile(
-            profile_id, normal_y_sign, bind_normal_map,
+            profile_id, normal_y_sign,
             normal_transport_role=transport_role)
     except ValueError as exc:
         _fail(source, "texture.normal_transport_role", str(exc))

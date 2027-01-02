@@ -354,6 +354,66 @@ def test_nte_layout_enables_spawn_props_only_for_nte():
     assert nte_layout.LAYOUT.spawn_props and not wuwa_layout.LAYOUT.spawn_props
 
 
+def test_socket_samples_require_aligned_times_and_bound_pose_work(tmp_path):
+    rig = dict(bones=[dict(name="Root", parent=-1, translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1])])
+    body = np.zeros((301, 1, 7), dtype="<f4")
+    body[..., 6] = 1
+    body[:, 0, 0] = np.arange(301)
+    (tmp_path / "clip.bin").write_bytes(body.tobytes())
+    (tmp_path / "clip.json").write_text(json.dumps(dict(layout="frame-major-tq-f32le", frame_count=301,
+                                                         bone_count=1, duration=3, data_file="clip.bin")))
+    poses = nte_props.ClipPoses(tmp_path, rig)
+    samples, sockets = poses.socket_samples("clip", 0, 0, 3, 301, 3)
+    assert len(samples) == 128 and samples[0] == 0 and samples[-1] == 300
+    np.testing.assert_allclose(sockets[:, 0, 3], samples)
+    with pytest.raises(ValueError, match="align"):
+        poses.socket_samples("clip", 0, 0.005, 1, 101, 1)
+
+
+@pytest.mark.parametrize("component", [False, True])
+def test_animated_spawn_uses_proven_space_and_preserves_window(tmp_path, monkeypatch, component):
+    identity = [0, 0, 0, 1]
+    rig = dict(bones=[dict(name="Root", parent=-1, translation=[0, 0, 0], rotation=identity, scale=[1, 1, 1]),
+                      dict(name="Hand", parent=0, translation=[10, 0, 0], rotation=identity, scale=[1, 1, 1])])
+    bones = [dict(name="Prop", parent=-1, translation=[0, 0, 0], rotation=identity, scale=[1, 1, 1])]
+    body = np.zeros((3, 2, 7), dtype="<f4")
+    body[..., 6] = 1
+    body[:, 1, 0] = [10, 15, 20]
+    (tmp_path / "clip.bin").write_bytes(body.tobytes())
+    (tmp_path / "clip.json").write_text(json.dumps(dict(layout="frame-major-tq-f32le", frame_count=3,
+                                                         bone_count=2, duration=1, data_file="clip.bin")))
+    prop = np.zeros((3, 1, 10), dtype="<f4")
+    prop[..., 6:] = 1
+    if component:
+        prop[:, 0, :3] = [[10, 2, 0], [15, 2, 0], [20, 2, 0]]
+    local = np.eye(4)
+    local[1, 3] = 2
+    anchors = []
+    monkeypatch.setattr(nte_props, "socket_table", lambda *args: {"handsocket": [("Hand", local)]})
+    monkeypatch.setattr(nte_props, "blueprint", lambda *args: dict(mesh=MESH, static=False, overrides=[]))
+    def mesh_parts(client, mesh, anchor):
+        anchors.append(anchor.copy())
+        return dict(bones=bones), [], [(None, (b"geometry", 3, 3))]
+    monkeypatch.setattr(nte_props, "mesh_parts", mesh_parts)
+    monkeypatch.setattr(nte_props, "_materials", lambda native, exports, parts, overrides: parts)
+    monkeypatch.setattr(nte_props, "_animation", lambda *args: ("sequence", float("inf")))
+    monkeypatch.setattr(nte_props, "rest_only", lambda *args: False)
+    monkeypatch.setattr(nte_props, "sequence_items", lambda *args: {"sequence": {}})
+    monkeypatch.setattr(nte_props, "differs", lambda *args: False)
+    monkeypatch.setattr(nte_props, "prepare", lambda *args: (3, prop.tobytes(), 1.0))
+    monkeypatch.setattr(nte_props, "_attach_textures", lambda *args: None)
+    spawn = dict(unreadable=False, blueprint=BLUEPRINT, socket="HandSocket", offset=None, tag=None, montage="",
+                 section=None, start=0.0, end=1.0, end_destroy=True, span_life=0.0)
+    entries, skipped = nte_props.extract(None, rig, SKELETON, {"clip": (1.0, [spawn])}, tmp_path, threading.Event())
+    assert not skipped and len(entries) == 1
+    entry = entries[0]
+    assert entry["socket"] == (None if component else 1)
+    assert (entry["tracks"]["clip"]["start"], entry["tracks"]["clip"]["end"]) == (0, 1)
+    track = np.frombuffer((tmp_path / entry["tracks"]["clip"]["file"]).read_bytes(), "<f4").reshape(3, 1, 7)
+    np.testing.assert_allclose(track[:, 0, :3], prop[:, 0, :3], atol=1e-5)
+    np.testing.assert_allclose(anchors[-1][:3, 3], [0, 0, 0] if component else [10, 2, 0])
+
+
 def test_blueprint_material_overrides_replace_the_mesh_materials_by_slot():
     exports = [dict(Type="SkeletalMesh", LODModels=[dict(Sections=[dict(BaseIndex=0, MaterialIndex=1), dict(BaseIndex=3, MaterialIndex=0)])])]
     native = dict(sections=[(0, 3), (3, 3), (6, 0)])
