@@ -10,7 +10,9 @@ import re
 import struct
 
 from app.assets.verified_files import file_sha256
-from core.games.registry import asset_capability, asset_spec
+from core.games.registry import asset_capability, asset_spec, game_for_asset_type, game_profile
+from core.materials.profiles import material_profile_for
+from core.materials.resolution import bindings_match, invalidate_kind
 
 from . import opacity, paths
 from .textures import asset_texture_key
@@ -18,7 +20,30 @@ from .game_extract import gi_runtime, unity_dds
 
 FILENAME = opacity.FILENAME
 _DIGEST = re.compile("[0-9a-f]{64}")
-_ROLES = (("tex_key", "_MainTex"), ("normal_map_key", "_BumpMap"), ("light_map_key", "_LightMapTex"))
+_PRIMARY_FIELDS = (("tex_key", "diffuse"), ("normal_map_key", "normal_map"), ("light_map_key", "light_map"))
+
+
+def native_profile(asset_type):
+    """Native names belong to the source Asset, independent of the Mod's rendering API."""
+    game = game_profile(game_for_asset_type(asset_type))
+    if not game or not game.asset or not game.asset.texture_api:
+        return None
+    return material_profile_for(game.id, game.asset.texture_api)
+
+
+def primary_fields(profile):
+    bindings = dict(profile.native_bindings) if profile else {}
+    return [(field, bindings[role]) for field, role in _PRIMARY_FIELDS if role in bindings]
+
+
+def primary_names_for(asset_type, profile):
+    """Resolve primary names from the source Asset's format."""
+    portrait = dict(asset_spec(asset_type).portrait) if asset_type else {}
+    if "atlas" in portrait:
+        from .game_extract.unity_surface import ATLAS_PACKED_FIELDS
+
+        return {"tex_key": portrait["atlas"], **ATLAS_PACKED_FIELDS}
+    return dict(primary_fields(profile))
 
 
 def material_id(facts):
@@ -109,84 +134,98 @@ def read(root, asset, runtime=gi_runtime):
 
 
 # Native switches alone are insufficient when the associated inputs are missing.
-def _iris_layers(floats):
-    switches = {f"_ParallaxLayer{i}": floats.get(f"_ParallaxLayer{i}", 0) for i in range(1, 4)}
-    if any(value not in (0, 1) for value in switches.values()):
+def _iris_layers(floats, parameters):
+    switches = [(i, parameters[f"layer_{i}_enabled"]) for i in range(1, 4)
+                if f"layer_{i}_enabled" in parameters]
+    if any(floats.get(key, 0) not in (0, 1) for _, key in switches):
         return []
-    return [slot for slot, enabled in switches.items() if enabled]
+    return [i for i, key in switches if floats.get(key, 0)]
 
 
-def _iris_parameters(floats, *, embedded=False):
+def _iris_parameters(floats, parameters, indices, *, embedded=False):
     """Only project the supported blend operations and bounded authored controls."""
+    def get(key, default=None):
+        return floats.get(parameters.get(key), default) if key in parameters else None
+
     def bounded(key, low, high):
-        value = floats.get(key)
+        value = get(key)
         if type(value) not in (float, int) or not low <= value <= high:
             raise ValueError(key)
         return value
 
     try:
         if embedded:
-            if (floats.get("_EyeMatcapBlendMode") != 1 or floats.get("_UseEyeMask", 1) != 1
-                    or floats.get("_EyeMatcapUseBinary", 0) != 0):
+            if (get("eye_matcap_blend") != 1 or get("eye_mask_enabled", 1) != 1
+                    or get("eye_matcap_binary", 0) != 0):
                 return None
-        elif floats.get("_BaseMatcapBlendMode") != 0:
+        elif get("base_matcap_blend") != 0:
             return None
         layers = []
-        for prefix in _iris_layers(floats):
-            mode = floats.get(prefix + "BlendMode")
-            if mode not in (0, 2) or any(floats.get(prefix + flag, 0) != 0
-                                         for flag in ("UseRamp", "UseClockTick")):
+        for index in indices:
+            prefix = f"layer_{index}_"
+            mode = get(prefix + "blend")
+            if mode not in (0, 2) or any(get(prefix + flag, 0) != 0 for flag in ("ramp", "clock")):
                 return None
-            layers.append(dict(slot=prefix + "Tex", additive=mode == 2,
-                               intensity=bounded(prefix + "Intensity", 0, 2),
-                               scale=bounded(prefix + "ParallaxScale", -0.1, 0.1)))
+            layers.append(dict(slot=f"iris_layer_{index}", additive=mode == 2,
+                               intensity=bounded(prefix + "intensity", 0, 2),
+                               scale=bounded(prefix + "scale", -0.1, 0.1)))
             if embedded:
-                layers[-1]["depth"] = bounded(prefix + "DepthOffsetStrength", 0, 1)
-            elif floats.get(prefix + "DepthOffsetStrength", 0) != 0:
+                layers[-1]["depth"] = bounded(prefix + "depth", 0, 1)
+            elif get(prefix + "depth", 0) != 0:
                 return None
         if embedded:
-            radius = bounded("_EyeDiscRadius", 0.01, math.sqrt(0.5))
-            return dict(embedded=True, radius=radius, feather=bounded("_EyeDiscFeather", 0.001, radius),
-                        intensity=bounded("_EyeMatcapIntensity", 0, 2), layers=layers)
-        return dict(size=bounded("_BaseMatcapSize", 0.5, 2),
-                    intensity=bounded("_BaseMatcapIntensity", 0, 2), layers=layers)
+            radius = bounded("eye_radius", 0.01, math.sqrt(0.5))
+            return dict(embedded=True, radius=radius, feather=bounded("eye_feather", 0.001, radius),
+                        intensity=bounded("eye_intensity", 0, 2), layers=layers)
+        return dict(size=bounded("base_size", 0.5, 2),
+                    intensity=bounded("base_intensity", 0, 2), layers=layers)
     except ValueError:
         return None
 
 
-def classify(floats, maps, native):
+def classify(floats, maps, native, *, bindings, parameters):
     features = []
     kinds = []
-    if floats.get("_UseFaceSDF") == 1 and "_FaceSdfMap" in maps:
+    iris = None
+
+    def enabled(role):
+        return role in parameters and floats.get(parameters[role]) == 1
+
+    def present(role, table=maps):
+        return role in bindings and bool(table.get(bindings[role]))
+
+    if enabled("face_sdf") and present("face_sdf"):
         features.append("face_sdf")
         kinds.append("face")
-    layers = _iris_layers(floats)
-    if (layers and "_EyeMaskWithMatcap" in maps and ("_BaseMatcapTex" in maps or (
-            "_BaseMatcapTex" not in native and "_MainTex" in maps and _iris_parameters(floats, embedded=True)))
-            and all(prefix + "Tex" in maps for prefix in layers)):
+    layers = _iris_layers(floats, parameters)
+    embedded = not present("eye_matcap")
+    if (layers and present("diffuse") and present("eye_mask")
+            and (not embedded or bindings.get("eye_matcap") not in native)
+            and all(present(f"iris_layer_{i}") for i in layers)
+            and (iris := _iris_parameters(floats, parameters, layers, embedded=embedded))):
         features.append("layered_iris")
         kinds.append("eye")
-    if floats.get("_UseHairMap") == 1 and "_LightMapTex" in maps:
+    if enabled("hair_map") and present("light_map"):
         features.append("hair_map")
         kinds.append("hair")
-    if floats.get("_EnableShell") == 1 and {"_ShellHeight", "_ShellMask"} <= maps.keys():
+    if enabled("shell") and present("shell_height") and present("shell_mask"):
         features.append("shell")
         kinds.append("special")
-    if (floats.get("_EnableFakeDiamondInternalLight") == 1 and floats.get("_EnableMatCap") == 1
-            and floats.get("_EnableRefraction") == 1 and native.get("_MatCap")):
+    if (enabled("crystal_light") and enabled("crystal_matcap")
+            and enabled("crystal_refraction") and present("crystal_matcap", native)):
         features.append("crystal")
         kinds.append("special")
     if len(kinds) > 1:
-        return None, []
-    if floats.get("_UseCharacterStockings") == 1 and "_StockingsDetailTex" in maps:
+        return None, [], None
+    if enabled("stockings") and present("stockings_detail"):
         features.append("stockings")
-    if floats.get("_UseCharacterShining_V2") == 1:
+    if enabled("shining"):
         features.append("shining_v2")
-    if floats.get("_UseNormalBAsID") == 1 and "_BumpMap" in maps:
+    if enabled("normal_b_id") and present("normal_map"):
         features.append("normal_b_id")
-    if floats.get("_UseLightMapColorAO") == 1 and "_LightMapTex" in maps:
+    if enabled("light_map_ao") and present("light_map"):
         features.append("light_map_ao")
-    return kinds[0] if kinds else None, features
+    return kinds[0] if kinds else None, features, iris
 
 
 def _fingerprint(path, source, *, staged_rgb24=False):
@@ -243,6 +282,12 @@ class Resolver:
         self.tables = {}
         self.metadata = {}
         self.images = {}
+        self.profiles = {}
+
+    def source_profile(self, asset_type):
+        if asset_type not in self.profiles:
+            self.profiles[asset_type] = native_profile(asset_type)
+        return self.profiles[asset_type]
 
     def lookup(self, root, asset, metadata, geometry_hash, first, count, *, asset_type=None):
         if not root or not asset or not metadata:
@@ -311,18 +356,30 @@ class Resolver:
         if "atlas" in portrait:
             self._atlas(entry, portrait, files, source, row, facts, expected, replacement)
             return
+        profile = self.source_profile(asset_type)
+        if not profile or not profile.native_bindings:
+            return
+        native_bindings = dict(profile.native_bindings)
+        parameters = dict(profile.native_parameters)
         bindings, maps = {}, {}
-        for field, name in _ROLES:
+        changed = False
+        for field, name in primary_fields(profile):
             active = entry.get(field)
             if active:
                 required = expected.pop(name, None)
                 if not matches_capture(row, name, required, self._image(files.get(active), source)):
-                    return
+                    changed = True
+                    continue
                 bindings[field] = active
                 maps[name] = active
-            elif name == "_MainTex" or (replacement and name in expected):
-                return
-        if expected:
+            elif field == "tex_key" or (replacement and name in expected):
+                changed = True
+        scale = facts["floats"].get(parameters.get("normal_strength"))
+        normal = bindings.get("normal_map_key")
+        strength = normal and normal.startswith("normal_map::") and _valid_strength(scale)
+        if changed and not strength:
+            return
+        if expected and not changed:
             by_digest = {}
             for key, path in (auxiliary if replacement else files).items():
                 digest = self._image(path, source)
@@ -335,21 +392,22 @@ class Resolver:
                             if matches_capture(row, name, digest, actual) for key in group]
                 if len(keys) == 1:
                     maps[name] = keys[0]
-        kind, features = classify(facts["floats"], maps, facts["textures"])
-        scale = facts["floats"].get("_BumpScale")
-        if "normal_map_key" in bindings and type(scale) in (int, float) and 0 <= scale <= 2:
+        kind, features, iris = (None, [], None) if changed else classify(
+            facts["floats"], maps, facts["textures"], bindings=native_bindings, parameters=parameters)
+        if strength:
             features.append("normal_strength")
         if not features:
             return
         entry["material_features"] = dict(id=row["material"], features=features, textures=maps,
+                                          native_bindings=native_bindings,
                                           unavailable=sorted(k for k, v in facts["textures"].items() if v and k not in maps),
                                           bindings=bindings, origin="replacement" if replacement else "asset")
         if "normal_strength" in features:
             entry["material_features"]["normal_strength"] = scale
-        if "layered_iris" in features:
-            parameters = _iris_parameters(facts["floats"], embedded="_BaseMatcapTex" not in maps)
-            if parameters:
-                entry["material_features"]["iris"] = parameters
+        if changed:
+            entry["material_features"] = _normal_proof(entry["material_features"], entry)
+        if iris:
+            entry["material_features"]["iris"] = iris
         if kind:
             entry["material_kind_evidence"] = dict(kind=kind, reliable=True, reason="verified native material features")
 
@@ -380,25 +438,33 @@ class Resolver:
         proof = entry.get("material_features")
         if not proof:
             return
+        # The entry may share its proof with a cached source or another draw.
+        proof = {**proof, "bindings": dict(proof["bindings"]), "textures": dict(proof["textures"])}
+        if "renderTextures" in proof:
+            proof["renderTextures"] = proof["renderTextures"].copy()
+        entry["material_features"] = proof
         originals = {t.key: t.path for t in part.textures.values()}
-        roles = _ROLES
-        if "material_map_key" in proof["bindings"]:
-            roles = (("tex_key", "_MainTex"), ("light_map_key", "_OtherDataTex"),
-                     ("material_map_key", "_OtherDataTex2"))
-        for field, name in roles:
+        for field in ("tex_key", "normal_map_key", "light_map_key", "material_map_key"):
+            if field not in proof["bindings"]:
+                continue
             old = proof["bindings"].get(field)
             new = entry.get(field)
             if new == old:
                 continue
             path = registry.material_files.get(new)
             original = originals.get(old)
-            if not original or not path or new not in registry.sources:
-                break
+            if (not isinstance(old, str) or not isinstance(new, str)
+                    or not original or not path or new not in registry.sources
+                    or not new.startswith(old.split("::", 1)[0] + "::")):
+                continue
             digest = self._image(path, registry.source)
             if not digest or digest != self.images.get(original):
-                break
+                continue
             proof["bindings"][field] = new
-            proof["textures"][name] = new
+            for table in (proof["textures"], proof.get("renderTextures", {})):
+                for name, key in table.items():
+                    if key == old:
+                        table[name] = new
         invalidate_changed(entry)
 
     def asset(self, root, part, entry, blob, textures, texture_source):
@@ -409,18 +475,19 @@ class Resolver:
             if not self.resolve(entry, match, blob, files, asset_type=part.asset_type):
                 return
             from . import unity_preview
-
-            atlas = "atlas" in dict(asset_spec(part.asset_type).portrait)
+            profile = self.source_profile(part.asset_type)
+            primary_names = primary_names_for(part.asset_type, profile)
             unity_preview.register(entry, *match, root, part.asset_path, files, textures, texture_source,
-                                   self._image, atlas=atlas)
+                                   self._image, models=profile.surface_models if profile else (), primary_names=primary_names)
             proof = entry.get("material_features")
             if proof:
                 features = proof["features"]
+                bindings = proof.get("native_bindings", {})
                 _register_face_maps(proof, root, files, textures, texture_source)
-                if "hair_map" in features:
-                    _register_linear_map(proof, root, files, textures, texture_source, "_LightMapTex")
-                if "normal_b_id" in features:
-                    _register_linear_map(proof, root, files, textures, texture_source, "_BumpMap", "normal_map")
+                if "hair_map" in features and bindings.get("light_map") in proof["textures"]:
+                    _register_linear_map(proof, root, files, textures, texture_source, bindings["light_map"])
+                if "normal_b_id" in features and bindings.get("normal_map") in proof["textures"]:
+                    _register_linear_map(proof, root, files, textures, texture_source, bindings["normal_map"], "normal_map")
             if evidence := entry.get("material_kind_evidence"):
                 entry.update(material_kind=evidence["kind"], material_kind_reliable=True,
                              material_kind_reason=evidence["reason"])
@@ -429,13 +496,33 @@ class Resolver:
 def invalidate_changed(entry):
     """Drop evidence after saved bindings or Asset Fill rules replace its inputs."""
     proof = entry.get("material_features")
-    if proof and (any(entry.get(field) != proof["bindings"].get(field) for field, _ in _ROLES)
-                  or any(entry.get(field) != value for field, value in proof["bindings"].items())):
-        entry.pop("material_features")
-        if not entry.get("material_kind_override"):
-            entry.pop("material_kind_evidence", None)
-            entry.update(material_kind="unknown", material_kind_reliable=False,
-                         material_kind_reason="Material inputs changed.")
+    if proof and not bindings_match(proof, entry):
+        if normal_proof := _normal_proof(proof, entry):
+            entry["material_features"] = normal_proof
+        else:
+            entry.pop("material_features", None)
+        invalidate_kind(entry)
+
+
+def _valid_strength(scale):
+    return type(scale) in (int, float) and math.isfinite(scale) and 0 <= scale <= 2
+
+
+def _normal_proof(proof, entry):
+    normal = proof.get("bindings", {}).get("normal_map_key")
+    native = proof.get("native_bindings", {}).get("normal_map")
+    scale = proof.get("normal_strength")
+    if (proof.get("id") and "normal_strength" in proof.get("features", ())
+            and isinstance(normal, str) and normal.startswith("normal_map::")
+            and entry.get("normal_map_key") == normal and native
+            and proof.get("textures", {}).get(native) == normal
+            and _valid_strength(scale)):
+        # Never retain dependent textures, descriptors or surface evidence.
+        return dict(id=proof["id"], features=["normal_strength"], normal_strength=scale,
+                    **({"renderTextures": {"normal_map": normal}} if "renderTextures" in proof else {}),
+                    native_bindings=dict(proof["native_bindings"]), textures={native: normal},
+                    bindings={"normal_map_key": normal}, origin=proof.get("origin"))
+    return None
 
 
 def _register_linear_map(proof, root, files, textures, texture_source, prop, role="light_map"):
@@ -452,10 +539,11 @@ def _register_linear_map(proof, root, files, textures, texture_source, prop, rol
 
 
 def _register_face_maps(proof, root, files, textures, texture_source):
+    bindings = proof.get("native_bindings", {})
     if "face_sdf" in proof["features"]:
-        _register_linear_map(proof, root, files, textures, texture_source, "_FaceSdfMap")
+        _register_linear_map(proof, root, files, textures, texture_source, bindings["face_sdf"])
     if proof.get("iris"):
-        _register_linear_map(proof, root, files, textures, texture_source, "_EyeMaskWithMatcap")
+        _register_linear_map(proof, root, files, textures, texture_source, bindings["eye_mask"])
 
 
 def _face_candidates(built, binding):
@@ -488,10 +576,16 @@ def replacements(built, context, texture_source=None):
                                 binding.first_index, binding.index_count, asset_type=binding.asset_type)
         if not match:
             continue
-        files = {entry[field]: built.material_files.get(entry[field]) for field, _ in _ROLES
+        profile = resolver.source_profile(binding.asset_type)
+        if not profile:
+            continue
+        files = {entry[field]: built.material_files.get(entry[field])
+                 for field in primary_names_for(binding.asset_type, profile)
                  if entry.get(field)}
         floats = match[1]["floats"]
-        auxiliary = _face_candidates(built, binding) if floats.get("_UseFaceSDF") == 1 or _iris_layers(floats) else {}
+        parameters = dict(profile.native_parameters)
+        auxiliary = (_face_candidates(built, binding)
+                     if floats.get(parameters.get("face_sdf")) == 1 or _iris_layers(floats, parameters) else {})
         resolver.resolve(entry, match, built.geometry, files, source=context.source, auxiliary=auxiliary,
                          asset_type=binding.asset_type)
         proof = entry.get("material_features")
@@ -511,9 +605,12 @@ def refresh(meshes, proofs):
         identity, binding, features, kind = proofs[label]
         entry["material_features"] = None
         if entry.get("identity", {}).get("key") != identity or entry.get("asset_binding") != binding:
+            invalidate_kind(entry)
             continue
         entry["material_features"] = features
         if kind:
             entry["material_kind_evidence"] = kind
+        else:
+            entry.pop("material_kind_evidence", None)
         invalidate_changed(entry)
         entry.setdefault("material_features", None)

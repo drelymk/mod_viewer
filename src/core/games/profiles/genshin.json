@@ -2,12 +2,18 @@
   "schema": 1,
   "id": "genshin",
   "label": "Genshin Impact",
-  "formats": ["gimi"],
+  "formats": [
+    "gimi"
+  ],
   "order": 10,
   "asset": {
     "type": "GIMI",
-    "add_fields": ["dump_folder"],
-    "settings_fields": ["default_animation"],
+    "add_fields": [
+      "dump_folder"
+    ],
+    "settings_fields": [
+      "default_animation"
+    ],
     "layout": "hash_components",
     "index_dialect": "gimi",
     "texture_api": "gimi",
@@ -61,10 +67,12 @@
         "rabbitfx"
       ],
       "fields": {
+        "surface_models": ["metal", "shadow", "stockings"],
         "normal_xy": [
           "r",
           "g"
         ],
+        "normal_strength_model": "verified",
         "shadow_mask": "light_map.g",
         "material_id": "light_map.a",
         "material_id_decoder": "five_region_scalar",
@@ -74,12 +82,80 @@
         "metalness_scale": 0.08,
         "specular_scale": 1.0,
         "specular_influence": 0.15,
-        "hair_shadow_threshold": 0.6
+        "hair_shadow_threshold": 0.6,
+        "native_bindings": {
+          "diffuse": "_MainTex",
+          "normal_map": "_BumpMap",
+          "light_map": "_LightMapTex",
+          "face_sdf": "_FaceSdfMap",
+          "eye_mask": "_EyeMaskWithMatcap",
+          "eye_matcap": "_BaseMatcapTex",
+          "iris_layer_1": "_ParallaxLayer1Tex",
+          "iris_layer_2": "_ParallaxLayer2Tex",
+          "iris_layer_3": "_ParallaxLayer3Tex",
+          "shell_height": "_ShellHeight",
+          "shell_mask": "_ShellMask",
+          "crystal_matcap": "_MatCap",
+          "stockings_detail": "_StockingsDetailTex"
+        },
+        "native_parameters": {
+          "face_sdf": "_UseFaceSDF",
+          "hair_map": "_UseHairMap",
+          "normal_strength": "_BumpScale",
+          "normal_b_id": "_UseNormalBAsID",
+          "light_map_ao": "_UseLightMapColorAO",
+          "shell": "_EnableShell",
+          "crystal_light": "_EnableFakeDiamondInternalLight",
+          "crystal_matcap": "_EnableMatCap",
+          "crystal_refraction": "_EnableRefraction",
+          "stockings": "_UseCharacterStockings",
+          "shining": "_UseCharacterShining_V2",
+          "eye_matcap_blend": "_EyeMatcapBlendMode",
+          "eye_mask_enabled": "_UseEyeMask",
+          "eye_matcap_binary": "_EyeMatcapUseBinary",
+          "base_matcap_blend": "_BaseMatcapBlendMode",
+          "eye_radius": "_EyeDiscRadius",
+          "eye_feather": "_EyeDiscFeather",
+          "eye_intensity": "_EyeMatcapIntensity",
+          "base_size": "_BaseMatcapSize",
+          "base_intensity": "_BaseMatcapIntensity",
+          "layer_1_enabled": "_ParallaxLayer1",
+          "layer_1_blend": "_ParallaxLayer1BlendMode",
+          "layer_1_ramp": "_ParallaxLayer1UseRamp",
+          "layer_1_clock": "_ParallaxLayer1UseClockTick",
+          "layer_1_intensity": "_ParallaxLayer1Intensity",
+          "layer_1_scale": "_ParallaxLayer1ParallaxScale",
+          "layer_1_depth": "_ParallaxLayer1DepthOffsetStrength",
+          "layer_2_enabled": "_ParallaxLayer2",
+          "layer_2_blend": "_ParallaxLayer2BlendMode",
+          "layer_2_ramp": "_ParallaxLayer2UseRamp",
+          "layer_2_clock": "_ParallaxLayer2UseClockTick",
+          "layer_2_intensity": "_ParallaxLayer2Intensity",
+          "layer_2_scale": "_ParallaxLayer2ParallaxScale",
+          "layer_2_depth": "_ParallaxLayer2DepthOffsetStrength",
+          "layer_3_enabled": "_ParallaxLayer3",
+          "layer_3_blend": "_ParallaxLayer3BlendMode",
+          "layer_3_ramp": "_ParallaxLayer3UseRamp",
+          "layer_3_clock": "_ParallaxLayer3UseClockTick",
+          "layer_3_intensity": "_ParallaxLayer3Intensity",
+          "layer_3_scale": "_ParallaxLayer3ParallaxScale",
+          "layer_3_depth": "_ParallaxLayer3DepthOffsetStrength"
+        }
       },
       "notes": [
         "LightMap G shapes verified hair shadows, B controls strand highlight width and A classifies the authored material region.",
         "R drives specular response and bounded metalness."
       ]
+    },
+    {
+      "texture_apis": [
+        "gimi"
+      ],
+      "fields": {
+        "packed_model": "character_packed",
+        "face_model": "directional_sdf",
+        "eye_model": "layered_iris"
+      }
     }
   ]
 }

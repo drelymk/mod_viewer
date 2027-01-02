@@ -5,6 +5,7 @@ import { adoptModelMeshes, fitTo, invalidateCharacterShadowVisibility, prepareTo
 import { requestRender } from '../scene/render-scheduler.js';
 import { addTexture, getTexturePreviewIdentity, hasTexture, removeTextures } from '../mesh/mesh-factory.js';
 import { buildPayloadMeshes } from '../mesh/mesh-model-builder.js';
+import { stageMaterialProfiles } from '../mesh/material-profiles.js';
 import { activeMeshes, removeMeshes } from '../mesh/visibility.js';
 import { appendMeshPanel, removeAssetFillMeshPanel } from '../panels/mesh-panel.js';
 import { alertDialog } from '../ui/dialogs.js';
@@ -227,12 +228,14 @@ export async function loadMissingAssetParts({ automatic = false, deferReveal = n
       return false;
     }
     const before = new Set(activeMeshes);
+    const profileStage = stageMaterialProfiles(payload.metadata?.material_profiles || {});
     try {
       const entries = payload.meshes || {};
       const liveMeshes = buildPayloadMeshes(entries, null, {}, payload.metadata?.material_profiles || {}, {
         texturePools: payload.texture_pools || {},
         animations: payload.animations || {},
         animationRigToken: payload.metadata?.asset?.rig_session,
+        profileStage,
       });
       appendMeshPanel(entries, liveMeshes, null, {
         replace: false,
@@ -267,6 +270,11 @@ export async function loadMissingAssetParts({ automatic = false, deferReveal = n
     } else {
       await revealMissingAssetParts();
     }
+    if (!assetFillOperationIsCurrent(operation, path)) {
+      await rollback();
+      return false;
+    }
+    profileStage.commit();
     return true;
   } catch (error) {
     await rollback();

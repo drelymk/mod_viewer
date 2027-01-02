@@ -11,21 +11,13 @@ from core.geometry.identity import DrawOccurrence, MeshIdentity
 from core.geometry.migoto_dump import pack_indices
 from core.geometry.transport import GeometryBlob, canonicalize_uvs
 from core.geometry.vertex_attributes import VertexAttributeSource, decode_normals
-from core.materials.profiles import material_profile_for
+from core.materials.profiles import standalone_bc5_profile
+from core.materials.resolution import MaterialResolver
 from app.assets import shader_evidence
 from . import archive_assets, native, pipeline
 from .package_original import Original, PreviewTexture, preview_texture
 from .runtime import ExtractionCancelled, check_cancelled
 from .unreal_textures import texture_dds
-
-
-def _preview_profile(game, texture_api, *, standalone):
-    profile = material_profile_for(game, texture_api)
-    if standalone:
-        # Standalone normal bindings are published only after linear BC5 and
-        # normal-compression verification. Reconstruct Z from the two channels.
-        return replace(profile, id="unreal:bc5-normal", texture_api="unreal", normal_xy=("r", "g"))
-    return profile
 
 
 def _characters(client, plan, selected, cancel, assets):
@@ -88,7 +80,8 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
     spec = asset_spec(plan.asset_type)
     limits = spec.package_mods.preview_limits if spec and spec.package_mods else PreviewLimits()
     reverse = standalone or geometry_convention_for(plan.game).reverse_winding
-    profile = _preview_profile(plan.game, plan.asset_type.lower(), standalone=standalone)
+    materials = MaterialResolver()
+    profile = standalone_bc5_profile() if standalone else None
     blob, entries, meshes, textures = GeometryBlob(), {}, [], {}
 
     def add_section(key, package, label, ordinal, first, count, refs, appearance, depth_write=False):
@@ -96,11 +89,12 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
         identity = MeshIdentity(package, label, None, count, first, 0, DrawOccurrence(key, ordinal))
         entries[key] = dict(
             refs, component=label, display_name=label, source=package, sources=[], conditions=[],
-            drawindexed=[count, first, 0], identity=identity.to_dict(), material_profile_id=profile.id,
+            drawindexed=[count, first, 0], identity=identity.to_dict(),
             material_kind="unknown", material_kind_reliable=False, tex_key=None, texture_variants=[],
             blend_mode=blend, opacity=opacity, depth_write=depth_write, skinning_available=False,
             texture_pending=bool(base),
         )
+        materials.resolve(entries[key], plan.game, plan.asset_type.lower(), profile=profile)
         if cutoff is not None:
             entries[key]["alpha_cutoff"] = cutoff
         if base:
@@ -219,6 +213,8 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
                         uv=blob.add(part.uvs) if part.uvs else None)
             add_section(key, package, part.label, part.component_ordinal, part.first_index, part.index_count,
                         refs, original.appearance(part, state, replacements), part.depth_write)
+            if part.extra_uvs:
+                entries[key]["extra_uvs"] = {str(i): blob.add(data) for i, data in part.extra_uvs.items()}
             if part.uvs and (normal := original.normal(part, state, replacements)):
                 textures.setdefault(normal, []).append(key)
             if part.uvs:
@@ -234,7 +230,7 @@ def _geometry(state, plan, packages, original, missing, *, standalone=False, fai
     resolved = {}
     for binding, keys in textures.items():
         resolved.setdefault(original.resolve(binding, replacements), []).extend(keys)
-    return blob.to_bytes(), entries, {profile.id: profile.to_metadata()}, meshes, resolved
+    return blob.to_bytes(), entries, materials.profiles, meshes, resolved
 
 
 def preview(client, plan, character, job, assets):

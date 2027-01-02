@@ -56,6 +56,7 @@ import {
   refreshControlSemantics as refreshControlSemanticsFlow,
   refreshMeshSemantics as refreshMeshSemanticsFlow,
   refreshPresentState as refreshPresentStateFlow,
+  previewComponentMaterialKind,
 } from './app/semantic-refresh.js';
 import { viewerState } from './app/state.js';
 import { initExportMenu } from './app/model-export.js';
@@ -141,7 +142,10 @@ function semanticHandlers() {
 
 function modelHandlers() {
   return {
-    onMaterialKindChanged: () => refreshMeshSemanticsFlow(semanticHandlers()),
+    onMaterialKindChanged: (choice) =>
+      choice?.transient
+        ? previewComponentMaterialKind(choice, semanticHandlers())
+        : refreshMeshSemanticsFlow(semanticHandlers()),
     onPresentChange: handlePresentChange,
     onReload: reloadCurrentMod,
     onToggleChange: handleToggleChange,
@@ -323,7 +327,9 @@ function syncBloomControl() {
   button.classList.toggle('active', enabled);
   button.setAttribute('aria-pressed', String(enabled));
   const label = available
-    ? t('render.emissionBloom', { state: enabled ? t('common.on') : t('common.off') })
+    ? t('render.emissionBloom', {
+        state: enabled ? t('common.on') : t('common.off'),
+      })
     : t('render.bloomUnavailable');
   button.dataset.tip = label;
   button.setAttribute('aria-label', label);
@@ -411,7 +417,10 @@ rendererReady.then(async (ready) => {
     switchMod,
     onRegistryChanged: updateEmptyFolderAction,
   });
-  const assetFolderPanel = initAssetFolderPanel({ switchAsset, getCurrentSource: () => viewerState.currentSource });
+  const assetFolderPanel = initAssetFolderPanel({
+    switchAsset,
+    getCurrentSource: () => viewerState.currentSource,
+  });
   window.addEventListener('mod-viewer-source-cleared', () => {
     modFolderPanel.setActivePath(null);
     assetFolderPanel.setActivePath(null);
@@ -437,7 +446,7 @@ rendererReady.then(async (ready) => {
       reason: mesh?.userData.materialKindReason,
       materialKindOverride: mesh?.userData.materialKindOverride || null,
       component: mesh?.userData.component || null,
-      profileId: mesh?.userData.materialProfileId,
+      profileId: mesh?.userData.materialProfile?.id || 'none',
       profile: mesh?.userData.materialProfile,
       materialIdDecoder: game?.profile?.material_id_decoder || null,
       directSpecularModel: game?.profile?.direct_specular_model || null,

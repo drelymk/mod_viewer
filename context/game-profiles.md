@@ -184,3 +184,48 @@ unchanged. `set_game_settings` rejects unlisted settings.
   affected preview if the requested stream is absent or invalid.
   The viewer consumes these declarations and verified section evidence without
   branching on game identifiers.
+
+## Shared model rendering
+
+- Asset, Mod, Fill and package adapters supply the same mesh fields and binary
+  geometry references. They retain source identity, permissions and evidence.
+  `core.materials.resolution.MaterialResolver` selects and registers profiles
+  after evidence and viewer overrides are applied, including on refresh.
+- Material rules declare `native_bindings` and `native_parameters` as semantic
+  names mapped to unique native identifiers. Ordered rules replace each mapping
+  as a whole. Declare both mappings and ordered `surface_models` on base
+  rules because discovery precedes classification. Validate dependencies with
+  the same ordered composition used during rendering. Region caps require a
+  distinct packed layout from metal, shadow and stockings.
+- The source Asset's game and native texture API select its native mappings.
+  The effective Mod game and API select rendering capabilities independently.
+  Python retains source names for diagnostics and Fill, projects verified
+  texture roles into `renderTextures` and filters surface descriptors before
+  publication. The browser consumes semantic slots, including iris layers.
+  Native parameter and binding tables stay out of browser profile metadata.
+  Missing switches, content matches or required maps leave features inactive.
+- `face_model`, `eye_model` and `normal_strength_model` independently select
+  shared rendering behavior. Native names alone never enable these models.
+  GIMI selects directional SDF and layered iris alongside character packing.
+  RabbitFX shares verified normal strength and channel interpretation without
+  selecting those specialized graphs.
+- The effective game selects the `material_profiles` loading module after Asset
+  enrichment. Prepare published saved selections before its single assignment
+  pass. The bridge commits publication without reclassifying meshes. Retain the
+  base profile and any verified source profile alongside active interpretations.
+- Native normal strength requires a verified matching normal binding and a
+  finite value in [0, 2]. The shared GIMI/RabbitFX binding does not enable the
+  GIMI packed shader model. Unsupported bindings use strength 1.
+- Changing another primary texture disables dependent techniques while retaining
+  independently verified normal strength. A changed normal binding resets it.
+- The layered iris model supports standard and embedded reflection. Validate
+  both modes' shared controls and bindings after rule composition. Require at
+  least one complete layer with its own texture and controls, including depth.
+  Unselected models may retain native names for source discovery. Runtime
+  values, switches and texture proof still determine whether a graph can run.
+  Material classification also requires a valid runtime iris descriptor.
+- To add a game, declare its existing techniques, bindings and channel rules in
+  its validated profile. Supply an adapter when its source needs one. To enable
+  a technique elsewhere, declare its model and provide the required evidence
+  and textures. A new technique needs a shared shader implementation, schema
+  validation and focused rendering tests.

@@ -106,6 +106,8 @@ def _field_specs():
         base = [arg for arg in args if arg is not type(None)] if nullable else [hint]
         if item.name in _CHANNEL_FIELDS:
             kind = "channel"
+        elif item.name in ("native_bindings", "native_parameters", "surface_models"):
+            kind = item.name
         elif item.name == "normal_xy":
             kind = "normal_xy"
         elif base[0] is float:
@@ -146,6 +148,14 @@ def _parse_channel(value, source, path):
 
 def _parse_field(name, value, source, path):
     kind, nullable = _FIELD_SPECS[name]
+    if kind == "surface_models":
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            _fail(source, path, "must be a list of surface models")
+        return tuple(value)
+    if kind in ("native_bindings", "native_parameters"):
+        if not isinstance(value, dict):
+            _fail(source, path, "must map semantic names to native identifiers")
+        return tuple(value.items())
     if value is None:
         if nullable:
             return None
@@ -331,6 +341,19 @@ def parse_profile(data, source="<profile>", expected_id=None, *, formats=None):
     materials = tuple(
         _parse_rule(item, source, f"materials[{index}]", profile_id)
         for index, item in enumerate(raw_materials))
+    from ..materials.profiles import compose_material
+
+    apis = {api for rule in materials if rule.texture_apis for api in rule.texture_apis}
+    for api in sorted(apis | {"<other>"}):
+        for kind in sorted({rule.material_kind for rule in materials if rule.matches(api)}):
+            try:
+                if effective := compose_material(profile_id, materials, api, kind):
+                    effective.validate_native_composition()
+            except (TypeError, ValueError) as exc:
+                _fail(source, "materials", f"{api}/{kind}: {exc}")
+    for index, rule in enumerate(materials):
+        if rule.material_kind != "unknown" and {"native_bindings", "native_parameters", "surface_models"} & rule.fields.keys():
+            _fail(source, f"materials[{index}]", "native mappings and surface discovery must be declared on base rules")
 
     return GameProfile(
         id=profile_id,

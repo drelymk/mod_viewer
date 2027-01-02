@@ -383,6 +383,40 @@ def test_failed_asset_fill_rolls_back_frontend_and_backend_transaction(viewer, a
     assert page.locator('#asset-fill-btn').get_attribute('data-state') == 'load'
 
 
+def test_failed_fill_does_not_publish_profiles_before_retry(viewer):
+    from core.materials.profiles import material_profile_for
+
+    base = model_payload()
+    base['asset_resolution'] = {'configured_roots': 1}
+    fill = model_payload(2)
+    profile = material_profile_for('genshin', 'gimi').to_metadata()
+    profile['id'] = 'sample:fill'
+    fill['metadata']['material_profiles'] = {profile['id']: profile}
+    for i, mesh in enumerate(fill['meshes'].values()):
+        mesh.update(component='part', asset_fill=True, material_profile_id=profile['id'],
+                    texture_pool_id=f'pool-{i}')
+        mesh['identity']['component'] = 'part'
+    page = viewer({'fixture-01': base, 'fixture-fill': fill})
+    open_model(page, 'fixture-01')
+    wait_loaded(page)
+    page.locator('#asset-fill-btn').click()
+    page.locator('#dialog-backdrop.show').wait_for()
+    page.locator('#dialog-ok').click()
+    assert page.evaluate('window.modViewer.activeMeshes.length') == 1
+    page.evaluate("""() => {
+      const api = window.pywebview.api, load = api.load_missing_asset_parts;
+      api.load_missing_asset_parts = async (...args) => {
+        const result = await load(...args);
+        for (const mesh of Object.values(result.payload.meshes)) mesh.texture_pool_id='pool-0';
+        result.payload.metadata.material_profiles['sample:fill'].specular_scale = 0.5;
+        return result;
+      };
+    }""")
+    page.locator('#asset-fill-btn').click()
+    page.wait_for_function('window.modViewer.activeMeshes.length === 3')
+    page.wait_for_function('document.querySelector("#asset-fill-btn").dataset.state === "remove"')
+
+
 @pytest.mark.parametrize("destination", ["fixture-01", "fixture-02"])
 def test_slow_fill_cannot_remove_a_new_fill_using_the_same_texture(viewer, destination):
     base = model_payload()

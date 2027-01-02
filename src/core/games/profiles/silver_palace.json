@@ -232,6 +232,7 @@
     {
       "texture_apis": "*",
       "fields": {
+        "surface_models": ["portrait", "coat", "luster", "hair_highlight"],
         "normal_xy": ["r", "g"],
         "metalness": "material_map.r",
         "roughness": "material_map.g",

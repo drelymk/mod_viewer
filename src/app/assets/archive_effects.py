@@ -186,12 +186,15 @@ def preview(profile, parent, data):
     families = [key for key, value in parents.items() if value == parent]
     glitter = _glitter(data, c) if "glitter" not in profile["switches"] or c.get("glitter") is True else None
     if glitter:
-        pattern = data.get("textures", {}).get("glitter_map")
+        refs = data.get("textures")
+        if not isinstance(refs, dict):
+            return None
+        pattern = refs.get("glitter_map")
         if ("glitter_map" in glitter["slots"] and isinstance(pattern, dict) and profile.get("glitter_star_texture")
                 and pattern.get("package") == profile["glitter_star_texture"]):
             glitter["controls"]["glitter_star"] = True
         if len(families) == 1 and (families[0] == "glitter" or families[0].startswith("fabric")):
-            luster = _luster(families[0], c, used, data.get("textures", {}))
+            luster = _luster(families[0], c, used, refs)
             if luster:
                 slots = [slot for slot in luster["slots"] if slot not in ("glitter", "glitter_map")]
                 glitter["slots"] = list(dict.fromkeys(slots + glitter["slots"]))
@@ -266,14 +269,18 @@ def curve_rows(config):
 def resolve(profile, native, unreal):
     data = native.get("archive")
     if isinstance(data, dict) and profile:
-        controls = dict(data.get("controls", {}))
+        controls = data.get("controls")
+        if not isinstance(controls, dict):
+            return None
+        controls = controls.copy()
         for group in ("floats", "vectors"):
             values = native.get(group, {})
+            if not isinstance(values, dict):
+                continue
+            parameters = unique_parameters(values.items())
             for role, name in profile.get(group, {}).items():
-                if role not in controls:
-                    match = next((key for key in values if key.casefold() == name.casefold()), None)
-                    if match:
-                        controls[role] = values[match]
+                if name.casefold() in parameters:
+                    controls.setdefault(role, parameters[name.casefold()])
         data = dict(data, controls=controls)
     if not unreal or unreal.get("material") != native.get("package"):
         return None
@@ -282,6 +289,8 @@ def resolve(profile, native, unreal):
         return None
     if config["kind"] == "luster" and "anisotropy" in config["slots"] and "anisotropy" not in data["maps"]:
         config = dict(config, slots=[slot for slot in config["slots"] if slot != "anisotropy"])
+        if not config["slots"]:
+            return None
     if config["kind"] == "regions" and data.get("curve_rows") != curve_rows(config):
         return None
     if config["kind"] == "strand" and "strand_ramp" in profile and not strand_curve_name(
@@ -303,7 +312,7 @@ def resolve(profile, native, unreal):
         name = profile["textures"][slot].casefold()
         if name in bindings and bindings[name] != ref["package"]:
             return None
-    result = dict(maps=maps, previews=dict(archive=config))
+    result = dict(maps=maps, previews=dict(highlights=config))
     if data.get("paint"):
         result["paint"] = data["paint"]
     return result

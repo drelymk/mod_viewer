@@ -24,6 +24,7 @@ import { setMaxTextureDimension } from '../textures/gpu-limits.js';
 import { waitForModelTextures } from '../mesh/mesh-factory.js';
 import { setAnimationComputeRenderer, withAnimationGpuAccess } from '../mesh/deformation-gpu.js';
 import { setFaceKeyLight, setViewerRimLook } from '../mesh/material-profile.js';
+import { setWireframeBloomHandler } from './wireframe-bloom.js';
 
 const container = document.getElementById('canvas-container');
 const openButton = document.getElementById('open-btn');
@@ -223,6 +224,7 @@ const viewportRenderPipeline = createViewportRenderPipeline({
   scene,
   camera,
 });
+setWireframeBloomHandler(setBloomSuppressedByWireframe);
 setCharacterShadowMapInvalidator(({ request = true } = {}) => {
   characterShadowController.invalidateMap();
   if (request) requestRender();

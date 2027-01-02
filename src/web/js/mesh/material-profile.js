@@ -29,18 +29,20 @@ import {
 } from './color-adjustment.js';
 import { lighting, studioRoughness } from './character-lighting.js';
 import { bindPortrait, portraitBaseColor, portraitOutput, portraitShade, updatePortrait } from './portrait.js';
-import { unityReflection } from './unity-reflection.js';
+import { packedReflection } from './packed-reflection.js';
 import {
-  archiveResponse,
+  highlightResponse,
   regionDiffuse,
   strandDiffuse,
   bindSurface,
   hairResponse,
   surfaceSpecular,
 } from './surface-effects.js';
-import { bindIris, irisLighting } from './iris.js';
+import { bindIris, irisEnabled, irisLighting } from './iris.js';
 import { headLightDirection, prepareFaceCoordinates } from './face-frame.js';
+import { graphInputs } from './material-construction.js';
 import { SOLID_ALPHA, blendPlan, normalizeBlend } from './blend-state.js';
+import { supportsCharacterPacked } from './material-eligibility.js';
 import {
   abs,
   cameraViewMatrix,
@@ -146,19 +148,19 @@ const PLACEHOLDERS = Object.freeze({
   coverage: PACKED_PLACEHOLDER,
   eye_mask: createPlaceholder('eye-mask', [0, 0, 0, 0], NoColorSpace),
   glow: createPlaceholder('glow', [0, 0, 0, 0], SRGBColorSpace),
-  unity_metal: createPlaceholder('unity_metal', [0, 0, 0, 0], NoColorSpace),
-  unity_shadow: createPlaceholder('unity_shadow', [255, 255, 255, 255], SRGBColorSpace),
-  unity_stockings: createPlaceholder('unity_stockings', [128, 128, 128, 255], SRGBColorSpace),
+  packed_metal: createPlaceholder('packed_metal', [0, 0, 0, 0], NoColorSpace),
+  packed_shadow: createPlaceholder('packed_shadow', [255, 255, 255, 255], SRGBColorSpace),
+  packed_stockings: createPlaceholder('packed_stockings', [128, 128, 128, 255], SRGBColorSpace),
   ...Object.fromEntries(
     Array.from({ length: 5 }, (_, i) => [
-      'unity_cap' + i,
-      createPlaceholder('unity_cap' + i, [0, 0, 0, 0], SRGBColorSpace),
+      'packed_cap' + i,
+      createPlaceholder('packed_cap' + i, [0, 0, 0, 0], SRGBColorSpace),
     ]),
   ),
   matcap: createPlaceholder('matcap', [0, 0, 0, 255], SRGBColorSpace),
-  _EyeMaskWithMatcap: createPlaceholder('iris-mask', [0, 0, 0, 0], NoColorSpace),
+  eye_matcap: createPlaceholder('eye-matcap', [0, 0, 0, 0], SRGBColorSpace),
   ...Object.fromEntries(
-    ['_BaseMatcapTex', '_ParallaxLayer1Tex', '_ParallaxLayer2Tex', '_ParallaxLayer3Tex'].map((slot) => [
+    ['iris_layer_1', 'iris_layer_2', 'iris_layer_3'].map((slot) => [
       slot,
       createPlaceholder(slot, [0, 0, 0, 0], SRGBColorSpace),
     ]),
@@ -933,9 +935,15 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
       const studio = state.studioPortrait.mul(lighting.studioShading);
       const facing = orientedGeometryNormal.dot(lightDirection);
       const soft = smoothstep(-0.55, 0.85, facing).mul(0.75).add(0.25);
-      direct = mix(direct, characterLight(lightData).mul(soft), studio.x.mul(0.45).mul(falloff));
+      const faceFallback = bindings.face_sdf
+        ? bindings.face_sdf.enabledNode.and(bindings.diffuse.enabledNode).select(float(0), float(1))
+        : float(1);
+      const eyeFallback = state.iris ? irisEnabled(state).select(float(0), float(1)) : float(1);
+      direct = mix(direct, characterLight(lightData).mul(soft), studio.x.mul(faceFallback).mul(0.45).mul(falloff));
       const alignment = normalView.dot(lightDirection.add(positionViewDirection).normalize()).clamp(0, 1);
-      reflectedLight.directSpecular.addAssign(lightColor.mul(alignment.pow(96)).mul(studio.y).mul(0.35));
+      reflectedLight.directSpecular.addAssign(
+        lightColor.mul(alignment.pow(96)).mul(studio.y).mul(eyeFallback).mul(0.35),
+      );
       const source = lightData.lightNode.baseColorNode || lightColor;
       const power = source.dot(vec3(1 / 3)).clamp(0, 1);
       const blocked = source
@@ -950,12 +958,12 @@ class CharacterLightingModel extends ThreePhysicalLightingModel {
       direct = direct.mul(lighting.studioShading.mul(0.2).add(1));
     }
     let diffuse = direct.mul(BRDF_Lambert({ diffuseColor: diffuseContribution }));
-    if (isKey && state.surface?.archive) {
-      if (state.surface.archive.kind === 'regions') diffuse = regionDiffuse(state, diffuse, lightDirection);
-      if (state.surface.archive.kind === 'strand') diffuse = strandDiffuse(state, diffuse, lightDirection);
-      reflectedLight.directSpecular.addAssign(archiveResponse(state, lightDirection, lightColor));
+    if (isKey && state.surface?.highlights) {
+      if (state.surface.highlights.kind === 'regions') diffuse = regionDiffuse(state, diffuse, lightDirection);
+      if (state.surface.highlights.kind === 'strand') diffuse = strandDiffuse(state, diffuse, lightDirection);
+      reflectedLight.directSpecular.addAssign(highlightResponse(state, lightDirection, lightColor));
     }
-    if (isKey && state.surface?.unity) diffuse = unityReflection(state, diffuse, direct, lightDirection);
+    if (isKey && state.surface?.packed) diffuse = packedReflection(state, diffuse, direct, lightDirection);
     if (isKey && state.surface?.hair) diffuse = hairResponse(state, diffuse, lightDirection);
     reflectedLight.directDiffuse.assign(diffuseBefore.add(diffuse));
 
@@ -1080,9 +1088,9 @@ function visibleSide(value) {
 
 /** Create the stock or physical material appropriate for one profile. */
 export function createGameMaterial(profile, fallbackColor, options = {}) {
-  const hasUv = options.hasUv !== false;
+  const inputs = graphInputs(options);
+  const { hasUv, blend } = inputs;
   const packedResponse = hasPackedResponse(profile) && hasUv;
-  const blend = normalizeBlend(options.blend, hasUv);
   const plan = blendPlan(blend);
   const materialOptions = {
     side: visibleSide(blend.side),
@@ -1099,35 +1107,8 @@ export function createGameMaterial(profile, fallbackColor, options = {}) {
         specularIntensity: 1.0,
       })
     : new GameStandardNodeMaterial(materialOptions);
-  const portrait = hasUv && options.portrait?.layer !== 'skin' ? options.portrait || null : null;
-  const surface = hasUv ? options.surface || null : null;
-  const iris = hasUv ? options.iris || null : null;
-  const faceSdf = hasUv && options.faceSdf === true;
-  const ramp = hasUv && options.ramp ? options.ramp : null;
-  configureGameMaterial(material, profile, {
-    iris,
-    portrait,
-    surface,
-    ramp,
-    faceSdf,
-    packedResponse,
-    hasUv,
-    fallbackColor,
-    blend,
-  });
-  // The construction inputs: equal inputs build the same node graph, so they let
-  // meshes share one material and let a sharer split off an equivalent copy.
-  material.userData.gameMaterialSource = {
-    profile: profile || null,
-    fallbackColor,
-    hasUv,
-    blend,
-    faceSdf,
-    iris,
-    portrait,
-    surface,
-    ramp,
-  };
+  configureGameMaterial(material, profile, { ...inputs, packedResponse, fallbackColor });
+  material.userData.gameMaterialSource = { profile: profile || null, fallbackColor, ...inputs };
   return material;
 }
 
@@ -1248,7 +1229,7 @@ export function configureGameMaterial(material, profile, options = {}) {
   // stable for the lifetime of the material. Conservative no-UV materials
   // deliberately keep these as scalar fallbacks, so no packed texture node
   // can become reachable in that path.
-  if (hasUv && resolvedProfile.texture_api === 'gimi') {
+  if (hasUv && supportsCharacterPacked(resolvedProfile)) {
     const flags = uniform(new Vector2());
     const light = state.bindings.light_map.enabledNode;
     const hair = light.select(flags.x, float(0));
@@ -1353,8 +1334,8 @@ export function updateGameMaterialTextures(mesh, maps = {}, options = {}) {
   const data = mesh.userData;
   const kind = data.materialKindOverride || (data.materialKindReliable && data.materialKind);
   const weights = state.studioPortrait.value;
-  const face = kind === 'face' && !state.bindings.face_sdf ? 1 : 0;
-  const eye = kind === 'eye' && !state.iris && !state.portrait ? 1 : 0;
+  const face = kind === 'face' ? 1 : 0;
+  const eye = kind === 'eye' && !state.portrait ? 1 : 0;
   const faceSurface = kind === 'face' ? 1 : 0;
   changed ||= weights.x !== face || weights.y !== eye || weights.z !== faceSurface;
   weights.set(face, eye, faceSurface);
@@ -1417,8 +1398,8 @@ export function getGameMaterialSources(material) {
   const state = material?.userData?.gameMaterial;
   if (!state || !state.hasUv) return new Set();
   const sources = new Set(profileRenderSources(state.profile));
-  if (state.surface?.unity) sources.add('light_map');
-  if (state.surface?.unity?.kind === 'regions') sources.add('material_map');
+  if (state.surface?.packed) sources.add('light_map');
+  if (state.surface?.packed?.kind === 'region_caps') sources.add('material_map');
   for (const source of profileNormalSources(state.profile)) {
     sources.add(source);
   }

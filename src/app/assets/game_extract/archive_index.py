@@ -180,20 +180,14 @@ def _animation_packages(adapter, client, character, cancel, *, trace_props=False
             found, skipped = archive_props.discover(client, packages["AnimSequence"], adapter.spec.prop_folders, cancel)
             identities["prop_meshes"] = sorted((p, mesh, skeleton) for p, (mesh, skeleton, _) in found.items())
             identities["prop_skipped"] = sorted((row["source"], row["reason"]) for row in skipped)
+            if trace_props:
+                archive_props.trace_dependencies(client, found, adapter.spec, adapter.EXTRACTION, cancel)
         except runtime.ExtractionCancelled:
             raise
         except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
             if trace_props:
                 raise PropTraceUnavailable from error
             identities["prop_discovery_error"] = True
-        else:
-            if trace_props:
-                try:
-                    archive_props.trace_dependencies(client, found, adapter.spec, adapter.EXTRACTION, cancel)
-                except runtime.ExtractionCancelled:
-                    raise
-                except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
-                    raise PropTraceUnavailable from error
     return packages, hashlib.sha256(json.dumps(identities).encode()).hexdigest()
 
 
@@ -239,23 +233,19 @@ def rig_packages(adapter, client, character, cancel):
     if character not in index["plans"]:
         raise ValueError("The character is no longer in the game index. Re-index the game in Settings.")
     plan = index["plans"][character]
-    if plan is None:
-        # An installed Asset can outlive its trace. Keep the full provider for this rig session.
-        client.configure_archives()
-        packages, _ = _animation_packages(adapter, client, character, cancel)
-        return packages, index["fingerprint"]
-    if "rig_archives" not in plan:
+    if plan is not None and "rig_archives" not in plan:
         try:
             plan = _trace_rig(adapter, client, character, index, cancel)
         except PropTraceUnavailable:
-            # An optional prop trace must not prevent the body rig from being built.
-            # Do not publish an incomplete subset; retry tracing on the next build.
-            client.configure_archives()
-            packages, _ = _animation_packages(adapter, client, character, cancel)
-            return packages, index["fingerprint"]
-    client.configure_archives(plan["rig_archives"])
+            # Keep the full mount and retry the optional trace on the next build.
+            plan = None
+    # An installed Asset can also outlive its trace.
+    if plan is None:
+        client.configure_archives()
+    else:
+        client.configure_archives(plan["rig_archives"])
     packages, digest = _animation_packages(adapter, client, character, cancel)
-    if digest != plan["rig_digest"]:
+    if plan is not None and digest != plan["rig_digest"]:
         raise ValueError("The indexed archives did not reproduce the animation packages. Re-index the game in Settings.")
     return packages, index["fingerprint"]
 

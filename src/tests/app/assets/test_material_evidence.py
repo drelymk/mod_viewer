@@ -14,6 +14,28 @@ from app.assets.game_extract import gi_materials, unity_dds, unity_index, unity_
 from app.assets.loader.models import AssetLoadResult, AssetMeshPart, build_asset_fill_payload, make_texture
 from app.assets.resolver import AssetComponentBinding
 from core.geometry.transport import GeometryBlob
+from core.materials.profiles import material_profile_for
+
+
+def classify(floats, maps, native, **overrides):
+    profile = evidence.native_profile("GIMI")
+    return evidence.classify(floats, maps, native, **({
+        "bindings": dict(profile.native_bindings), "parameters": dict(profile.native_parameters),
+    } | overrides))[:2]
+
+
+
+@pytest.mark.parametrize("switch,texture,expected", [(1, "light_map::field", ("face", ["face_sdf"])),
+                                                    (0, "light_map::field", (None, [])),
+                                                    (1, None, (None, []))])
+def test_source_adapter_uses_profile_bindings_for_shared_feature(switch, texture, expected):
+    profile = replace(material_profile_for("genshin", "gimi"), id="sample:format", game="sample",
+                      native_bindings=(("face_sdf", "FaceField"),))
+    maps = {"FaceField": texture} if texture else {}
+    kind, features = classify({"FaceEnabled": switch}, maps, maps,
+                              bindings=dict(profile.native_bindings),
+                              parameters={"face_sdf": "FaceEnabled"})
+    assert (kind, features) == expected
 
 
 @pytest.mark.parametrize(("switches", "slots", "kind", "features"), [
@@ -26,7 +48,7 @@ from core.geometry.transport import GeometryBlob
     ({"_UseNormalBAsID": 1, "_UseLightMapColorAO": 1, "_UseHairMap": 1},
      ["_BumpMap", "_LightMapTex"], "hair", ["hair_map", "normal_b_id", "light_map_ao"]),
     ({"_EnableShell": 1}, ["_ShellHeight", "_ShellMask"], "special", ["shell"]),
-    ({"_ParallaxLayer1": 1}, ["_ParallaxLayer1Tex", "_EyeMaskWithMatcap", "_BaseMatcapTex"], "eye", ["layered_iris"]),
+    ({"_ParallaxLayer1": 1}, ["_ParallaxLayer1Tex", "_EyeMaskWithMatcap", "_BaseMatcapTex"], None, []),
     ({"_ParallaxLayer1": 1, "_ParallaxLayer2": 1},
      ["_ParallaxLayer1Tex", "_EyeMaskWithMatcap", "_BaseMatcapTex"], None, []),
     ({"_EnableFakeDiamondInternalLight": 1, "_EnableMatCap": 1, "_EnableRefraction": 1},
@@ -35,7 +57,23 @@ from core.geometry.transport import GeometryBlob
 ])
 def test_structural_features(switches, slots, kind, features):
     maps = dict.fromkeys(slots, "texture")
-    assert evidence.classify(switches, maps, maps) == (kind, features)
+    assert classify(switches, maps, maps) == (kind, features)
+
+
+@pytest.mark.parametrize("field", [None, "_BaseMatcapBlendMode", "_BaseMatcapSize",
+                                    "_BaseMatcapIntensity", "_ParallaxLayer1BlendMode",
+                                    "_ParallaxLayer1Intensity", "_ParallaxLayer1ParallaxScale"])
+def test_standard_iris_requires_valid_runtime_controls(field):
+    floats = dict(_ParallaxLayer1=1, _BaseMatcapBlendMode=0, _BaseMatcapSize=1,
+                  _BaseMatcapIntensity=0.5, _ParallaxLayer1BlendMode=0,
+                  _ParallaxLayer1Intensity=1, _ParallaxLayer1ParallaxScale=0.05)
+    if field:
+        del floats[field]
+    maps = dict.fromkeys(("_MainTex", "_EyeMaskWithMatcap", "_BaseMatcapTex", "_ParallaxLayer1Tex"), "key")
+    assert classify(floats, maps, maps) == (("eye", ["layered_iris"]) if field is None else (None, []))
+    if field:
+        floats[field] = 9
+        assert classify(floats, maps, maps) == (None, [])
 
 @pytest.mark.parametrize("missing", [None, "_MainTex", "_EyeMaskWithMatcap", "_ParallaxLayer2Tex",
                                      "_BaseMatcapTex", "depth", "mode"])
@@ -56,9 +94,11 @@ def test_embedded_eye_reflection(missing):
         floats["_EyeMatcapBlendMode"] = 2
     elif missing:
         del maps[missing]
-    assert evidence.classify(floats, maps, native) == ((None, []) if missing else ("eye", ["layered_iris"]))
+    profile = evidence.native_profile("GIMI")
+    kind, features, iris = evidence.classify(floats, maps, native, bindings=dict(profile.native_bindings),
+                                             parameters=dict(profile.native_parameters))
+    assert (kind, features) == ((None, []) if missing else ("eye", ["layered_iris"]))
     if not missing:
-        iris = evidence._iris_parameters(floats, embedded=True)
         assert iris["embedded"] and [layer["depth"] for layer in iris["layers"]] == [1, 0.4]
 
 
@@ -71,7 +111,7 @@ def test_single_layer_embedded_mask_without_switch(overrides, accepted):
                   _ParallaxLayer1=1, _ParallaxLayer1BlendMode=0, _ParallaxLayer1Intensity=1,
                   _ParallaxLayer1DepthOffsetStrength=0, _ParallaxLayer1ParallaxScale=0.06)
     maps = dict.fromkeys(["_MainTex", "_EyeMaskWithMatcap", "_ParallaxLayer1Tex"], "key")
-    assert evidence.classify(floats | overrides, maps, maps) == (("eye", ["layered_iris"]) if accepted else (None, []))
+    assert classify(floats | overrides, maps, maps) == (("eye", ["layered_iris"]) if accepted else (None, []))
 
 
 def _bc7_block(level):
@@ -279,6 +319,8 @@ def test_native_features_survive_matching_asset_fill_and_replacement_only(tmp_pa
         current = evidence.replacements(built, SimpleNamespace(source=None))
         data["asset_binding"] = binding.to_dict()
         evidence.refresh({"part": data}, current)
+        from core.materials.resolution import MaterialResolver
+        MaterialResolver().resolve(data, "genshin", "gimi")
         return data.get("material_features")
 
     assert replacement_proof([candidate], []) is None
@@ -305,7 +347,7 @@ def test_native_features_survive_matching_asset_fill_and_replacement_only(tmp_pa
     direct = AssetLoadResult.from_parts(*eye_args, geometry=GeometryBlob()).payload
     proof = direct["meshes"]["part"]["material_features"]
     assert proof["iris"] == dict(size=1.2, intensity=0.4, layers=[
-        dict(slot="_ParallaxLayer2Tex", scale=-0.04, intensity=1.1, additive=True)])
+        dict(slot="iris_layer_2", scale=-0.04, intensity=1.1, additive=True)])
     assert proof["textures"]["_EyeMaskWithMatcap"].startswith("light_map::")
     assert proof["textures"]["_BaseMatcapTex"] == candidates[1].key
     assert proof["textures"]["_ParallaxLayer2Tex"] == candidates[2].key
@@ -316,7 +358,7 @@ def test_native_features_survive_matching_asset_fill_and_replacement_only(tmp_pa
     assert replacement_proof(candidates, candidates[:-1]) is None
     native["floats"]["_ParallaxLayer2ParallaxScale"] = 10
     gi_materials.extract(SimpleNamespace(read=read), [], chosen, [component], routes, asset, threading.Event())
-    assert "iris" not in replacement_proof(candidates, candidates)
+    assert replacement_proof(candidates, candidates) is None
     doc["components"] *= 2
     sidecar.write_text(json.dumps(doc))
     assert not resolve(binding, subset)

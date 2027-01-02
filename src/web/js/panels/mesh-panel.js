@@ -86,7 +86,6 @@ function createComponentDescriptor(groupName, names, meshes, src, modPath, optio
   }
   const poolId = poolIds.values().next().value;
   const texturePool = poolId ? (options.texturePools || {})[poolId] || [] : [];
-  const componentKind = names.map((n) => meshes[n].material_kind_override).find(Boolean) || null;
   const componentIdentity =
     names.map((n) => meshes[n].identity?.component || meshes[n].component).find(Boolean) || null;
 
@@ -105,7 +104,6 @@ function createComponentDescriptor(groupName, names, meshes, src, modPath, optio
   );
   componentDescriptor.assetSummary = assetSummary;
   componentDescriptor.assetResolution = options.assetResolution || null;
-  let materialKind = componentKind;
   let materialKindInFlight = false;
   const canPersist = options.readOnlySource !== true && options.canPersistMetadata !== false && !!modPath;
   const canEdit = options.readOnlySource !== true && !!componentIdentity && !!modPath;
@@ -117,36 +115,28 @@ function createComponentDescriptor(groupName, names, meshes, src, modPath, optio
   const setMaterialKind = async (kind) => {
     if (!canEdit || materialKindInFlight) return false;
     if (!canPersist) {
-      // Compressed mods cannot persist metadata; keep this choice in viewer state.
-      materialKind = kind === 'auto' ? null : kind;
-      itemObjs.forEach((mesh) => {
-        mesh.userData.materialKindOverride = materialKind;
-      });
-      refreshFaceSeams();
-      notifyMeshStateChanged(itemObjs);
-      window.dispatchEvent(
-        new CustomEvent('mod-viewer-inspector-refresh', {
-          detail: { component: componentDescriptor, reason: 'material-kind' },
-        }),
-      );
-      return true;
+      materialKindInFlight = true;
+      try {
+        const applied = await options.onMaterialKindChanged?.({
+          transient: true,
+          source: src,
+          component: componentIdentity,
+          kind,
+        });
+        return !!applied;
+      } finally {
+        materialKindInFlight = false;
+      }
     }
-    const previousKind = materialKind;
     materialKindInFlight = true;
     try {
       const result = await saveComponentMaterialKind(modPath, src, componentIdentity, kind);
       if (result?.error || result?.saved === false) {
         throw new Error(result?.error || 'material kind was not saved');
       }
-      materialKind = kind === 'auto' ? null : kind;
       const refreshed = await options.onMaterialKindChanged?.();
-      if (refreshed === false) {
-        materialKind = previousKind;
-        return false;
-      }
-      return true;
+      return refreshed !== false;
     } catch (error) {
-      materialKind = previousKind;
       console.error(`Could not save material kind for ${groupName}`, error);
       return false;
     } finally {
@@ -170,7 +160,9 @@ function createComponentDescriptor(groupName, names, meshes, src, modPath, optio
     resolved: mesh.userData.resolvedTexKey || null,
   });
   const updateTextures = (reason = null) => {
-    recomputeTextureRuns(itemObjs);
+    const changed = recomputeTextureRuns(itemObjs);
+    if ([...changed].some((mesh) => mesh.userData.materialChoices?.verified.materialKind === 'face'))
+      refreshFaceSeams();
     notifyMeshStateChanged(itemObjs);
     if (reason)
       window.dispatchEvent(
@@ -181,7 +173,7 @@ function createComponentDescriptor(groupName, names, meshes, src, modPath, optio
     saveTextureState(modPath);
   };
   Object.assign(componentDescriptor, {
-    getMaterialKind: () => itemObjs[0]?.userData.materialKindOverride || materialKind,
+    getMaterialKind: () => itemObjs[0]?.userData.materialKindOverride ?? null,
     setMaterialKind: canEdit ? setMaterialKind : undefined,
     openTextureManager: () =>
       openTextureModal(groupName, texturePool, modPath, () => updateTextures('pool'), texturePicker),
@@ -194,7 +186,10 @@ function createComponentDescriptor(groupName, names, meshes, src, modPath, optio
 
 /** Build the panel for live meshes. */
 export function buildMeshPanel(meshes, liveMeshes, modPath, options = {}) {
-  return appendMeshPanel(meshes, liveMeshes, modPath, { ...options, replace: true });
+  return appendMeshPanel(meshes, liveMeshes, modPath, {
+    ...options,
+    replace: true,
+  });
 }
 
 export function appendMeshPanel(meshes, liveMeshes, modPath, options = {}) {
@@ -241,7 +236,12 @@ export function appendMeshPanel(meshes, liveMeshes, modPath, options = {}) {
         sourceHeader.addEventListener('contextmenu', (event) => {
           event.preventDefault();
           event.stopPropagation();
-          showMeshContextMenu(event, [{ key: 'asset.removeSection', run: () => options.onRemoveAssetSection(src) }]);
+          showMeshContextMenu(event, [
+            {
+              key: 'asset.removeSection',
+              run: () => options.onRemoveAssetSection(src),
+            },
+          ]);
         });
       } else if (inis.length === 1 && inis[0] && options.onRemoveIni && options.canPersistMetadata !== false) {
         sourceHeader.addEventListener('contextmenu', (event) => {

@@ -87,24 +87,21 @@ def pair(found, clips):
     """Pair a prop to one converted body clip using the longest name and exact timing.
 
     A body may have several different props. A prop with ambiguous body or timing is refused.
-    ``clips`` maps clip ids to (source package, frame count, duration).
+    ``clips`` groups (clip id, frame count, duration) by body sequence name.
     """
     pairs, skipped = {}, []
     for package, (mesh, skeleton, item) in sorted(found.items()):
         name = package.rsplit("/", 1)[-1]
-        matches = [(clip, _name_match(name, source.rsplit("/", 1)[-1]), frames, duration)
-                   for clip, (source, frames, duration) in clips.items()
-                   if _name_match(name, source.rsplit("/", 1)[-1]) != (0, 0)]
-        if matches:
-            best = max(row[1] for row in matches)
-            matches = [row for row in matches if row[1] == best]
+        ranks = {body: _name_match(name, body) for body in clips}
+        best = max(ranks.values(), default=(0, 0))
         meta = item["Properties"]
-        matches = [row for row in matches if row[2] == meta["NumFrames"]
-                   and abs(row[3] - meta["SequenceLength"]) <= 1e-4]
+        matches = [clip for body, rank in ranks.items() if rank == best and rank != (0, 0)
+                   for clip, frames, duration in clips[body] if frames == meta["NumFrames"]
+                   and abs(duration - meta["SequenceLength"]) <= 1e-4]
         if len(matches) != 1:
             skipped.append(dict(source=package, reason="The prop does not match one body clip with the same timing."))
             continue
-        pairs[package] = (mesh, skeleton, item, matches[0][0])
+        pairs[package] = (mesh, skeleton, item, matches[0])
     return pairs, skipped
 
 
@@ -184,10 +181,10 @@ def trace_dependencies(client, found, spec, game, cancel):
         _textures(state, SimpleNamespace(materials=materials, library=directory), strict=True)
 
 
-def extract(*, client, skeleton, rig, prop_clips, library, cancel, prop_packages, spec, game, **_):
+def extract(*, client, skeleton, rig, own_clips, library, cancel, prop_packages, spec, game, **_):
     """Bake paired tracks in component space or relative to a configured socket."""
     found, skipped = discover(client, prop_packages, spec.prop_folders, cancel)
-    pairs, rejected = pair(found, prop_clips)
+    pairs, rejected = pair(found, own_clips)
     skipped += rejected
     writer = geometry.Writer(library)
     grouped = defaultdict(list)

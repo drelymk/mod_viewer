@@ -4,8 +4,80 @@ import math
 
 import pytest
 
+from core.materials.profiles import material_profile_for
+
 from .payloads import append_stream, controlled_payload, model_payload, textured_payload
 from .support import bridge_calls, open_model, project_mesh_points, wait_loaded, widen_for_viewport_clicks
+
+
+@pytest.mark.parametrize("order", ["older-first", "newer-first", "controls", "failure"])
+def test_inspector_kind_tracks_coalesced_live_override(viewer, order):
+    payload = model_payload(2)
+    profile = material_profile_for("genshin", "gimi").to_metadata()
+    payload["metadata"].update(source_kind="zip", source_read_only=True,
+                               material_profiles={profile["id"]: profile})
+    for i, mesh in enumerate(payload["meshes"].values()):
+        mesh.update(source="source-01.ini", material_profile_id=profile["id"],
+                    material_kind_override="hair" if i == 0 else None)
+    page = viewer({"fixture-01": payload})
+    open_model(page, "fixture-01")
+    wait_loaded(page, 2)
+    page.evaluate("""async () => {
+      const base = await window.__fixtureLoad('fixture-01', false);
+      window.kindRequests = [];
+      const request = (path, choices) => new Promise((resolve,reject) => {
+        const meshes = structuredClone(base.meshes);
+        for (const choice of choices || []) {
+          for (const mesh of Object.values(meshes)) {
+            if (mesh.component === choice.component)
+              mesh.material_kind_override = choice.kind === 'auto' ? null : choice.kind;
+          }
+        }
+        window.kindRequests.push({resolve:()=>resolve({meshes, controls:base.controls, state:base.state,
+          material_profiles:base.metadata.material_profiles}), reject});
+      });
+      window.pywebview.api.get_mesh_semantics = request;
+      window.pywebview.api.get_semantic_state = request;
+    }""")
+    page.locator("#inspector-tab").click()
+    headers = page.locator(".group-hdr .group-name")
+    control = page.locator(".inspector-material-kind-control")
+    headers.nth(0).click()
+    assert control.input_value() == "hair"
+    control.select_option("auto")
+    page.wait_for_function("window.kindRequests.length === 1")
+    if order == "controls":
+        page.evaluate("() => { void window.modViewer.refreshSemanticState(); }")
+    else:
+        headers.nth(1).click()
+        control.select_option("eye")
+        headers.nth(0).click()
+    page.wait_for_function("window.kindRequests.length === 2")
+    if order == "older-first":
+        page.evaluate("window.kindRequests[0].resolve()")
+        page.wait_for_function("window.modViewer.activeMeshes[0].userData.materialKindOverride === 'hair'")
+    if order == "failure":
+        page.evaluate("window.kindRequests[1].reject(Error('fixture failure'))")
+        page.locator("#dialog-backdrop.show").wait_for()
+        page.locator("#dialog-ok").click()
+        page.wait_for_function("window.kindRequests.length === 3")
+        page.evaluate("window.kindRequests[2].resolve()")
+    else:
+        page.evaluate("window.kindRequests[1].resolve()")
+    page.wait_for_function("window.modViewer.activeMeshes[0].userData.materialKindOverride === null")
+    if order != "older-first":
+        page.evaluate("window.kindRequests[0].resolve()")
+    if order == "controls":
+        headers.nth(0).click()
+    page.wait_for_function("""() => {
+      const control = document.querySelector('.inspector-material-kind-control');
+      return control && !control.disabled && control.value === 'auto';
+    }""")
+    assert control.input_value() == "auto"
+    assert page.evaluate("window.modViewer.activeMeshes[0].userData.componentDescriptor.getMaterialKind()") is None
+    if order != "controls":
+        headers.nth(1).click()
+        assert control.input_value() == ("auto" if order == "failure" else "eye")
 
 
 def test_ini_header_remove_failure_retry_sibling_identity_last_ini_and_read_only(viewer):

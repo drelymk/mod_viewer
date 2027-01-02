@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 import os
 
 from core.games.registry import asset_spec, game_for_asset_type
-from core.materials.profiles import material_profile_for
+from core.materials.resolution import MaterialResolver
 from core.geometry.identity import (
     DrawOccurrence, MeshIdentity, make_geometry_match, normalize_identity_source,
 )
@@ -119,8 +119,8 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
     # Legacy previews without a declared API retain their persisted metadata.
     spec = asset_spec(asset_type)
     texture_api = spec.texture_api or spec.type.lower()
-    profile = material_profile_for(game, texture_api)
-    profiles = {profile.id: profile.to_metadata()}
+    materials = MaterialResolver()
+    materials.profile(game, texture_api, "unknown")
     resolver = (resolver or material_evidence.Resolver()) if material_evidence.enabled(asset_type) else None
     meshes = {}
     textures = {}
@@ -187,7 +187,6 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
             "material_kind": "unknown",
             "material_kind_reliable": False,
             "material_kind_reason": "Asset preview has no mod material override.",
-            "material_profile_id": profile.id,
             "blend_mode": part.blend_mode,
             "opacity": part.opacity,
             "depth_write": part.depth_write,
@@ -241,10 +240,7 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
             entry["extra_uvs"] = {str(i): geometry.add(data) for i, data in part.extra_uvs.items()}
         if resolver:
             resolver.asset(root, part, entry, geometry, textures, texture_source)
-            if entry["material_kind_reliable"]:
-                selected = material_profile_for(game, texture_api, material_kind=entry["material_kind"])
-                profiles.setdefault(selected.id, selected.to_metadata())
-                entry["material_profile_id"] = selected.id
+        materials.resolve(entry, game, texture_api)
         meshes[mesh_key] = entry
 
     asset_metadata = {
@@ -254,7 +250,7 @@ def _build_asset_payload(asset_type, root, record, parts, *, geometry,
                  "confidence": "authoritative"},
         "asset": {"type": asset_type, "path": source,
                   "root": root_id, "warnings": list(warnings)},
-        "material_profiles": profiles,
+        "material_profiles": materials.profiles,
     }
     if asset_fill:
         return {

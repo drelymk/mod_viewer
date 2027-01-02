@@ -4,6 +4,7 @@ from collections import Counter
 
 from core.textures import encode_texture_key, split_texture_key, texture_key_for_role
 from core.materials.kind import normalize_material_kind
+from core.materials.resolution import apply_saved_binding, binding_kind_evidence
 from core.geometry.skinning import (
     normalize_skinning_source_file, skinning_source_key,
 )
@@ -408,11 +409,26 @@ def save_component_material_kind(folder_path, source, component, material_kind):
         return _save(folder_path, data)
 
 
-def hydrate_component_material_kinds(meshes, data=None):
+def hydrate_component_material_kinds(meshes, data=None, transient_kinds=None):
     """Apply one saved component override to every draw in that component."""
     if not isinstance(meshes, dict):
         return {}
     saved = component_material_kinds(None, data)
+    # Transient choices are scoped to existing source/component identities.
+    # They never reach the metadata writer. Auto masks a saved override.
+    if transient_kinds is not None:
+        if not isinstance(transient_kinds, list) or len(transient_kinds) > 4096:
+            raise ValueError("Invalid transient material kinds")
+        for choice in transient_kinds:
+            if not isinstance(choice, dict):
+                raise ValueError("Invalid transient material kind")
+            source, component, value = (choice.get(k) for k in ("source", "component", "kind"))
+            if not isinstance(source, str) or not isinstance(component, str) or not component:
+                raise ValueError("Invalid transient component")
+            kind = normalize_material_kind(value, overrides_only=True)
+            if value != "auto" and kind is None:
+                raise ValueError("Invalid transient material kind")
+            saved.setdefault(source, {})[component] = kind
     hydrated = {}
     for name, entry in meshes.items():
         if not isinstance(entry, dict) or entry.get("error"):
@@ -425,6 +441,8 @@ def hydrate_component_material_kinds(meshes, data=None):
         if override is None:
             entry["material_kind_override"] = None
             continue
+        if evidence := binding_kind_evidence(entry):
+            entry.setdefault("material_source_kind", evidence)
         entry["material_kind_override"] = override
         entry["material_kind_evidence"] = {
             "kind": override,
@@ -435,45 +453,36 @@ def hydrate_component_material_kinds(meshes, data=None):
     return hydrated
 
 
-def hydrate_textures(folder_path, payload, data=None, texture_source=None,
-                     texture_profile=None, source=None):
-    """Restore sparse highlighted boundaries, then rebuild component pools.
+_MAP_ROLES = ("normal_map", "normal_data", "light_map", "material_map", "emission_map")
 
-    ``payload`` is the structured application payload; only its ``meshes``
-    and texture registry fields are mutated here.
-    """
-    data = load(folder_path) if data is None else data
-    meshes = payload.setdefault("meshes", {})
-    textures = payload.setdefault("textures", {})
-    saved = data.get("textures")
+
+def _merge_texture_option(old, option):
+    """Merge a saved option into an authored one, preserving manual clears."""
+    for field in _MAP_ROLES:
+        manual = field + "_manual"
+        if option.get(manual):
+            old[manual] = True
+            if option.get(field):
+                old[field] = option[field]
+            else:
+                old.pop(field, None)
+        elif option.get(field) and not old.get(manual):
+            old[field] = option[field]
+
+
+def _role_key(value, role):
+    return texture_key_for_role(value, role) if value else None
+
+
+def _saved_textures(meshes, data, texture_profile):
+    saved = data.get("textures") if isinstance(data, dict) else None
     if not isinstance(saved, dict):
-        saved = {}
+        return {}
 
     highlighted = {}
     packed_normal_transport = (
         texture_profile_for(texture_profile).normal_transport_role
         == "normal_data")
-
-    def _role_key(value, role):
-        if not value:
-            return None
-        return texture_key_for_role(value, role)
-
-    def _pool_option(value):
-        if not isinstance(value, dict):
-            return None
-        key = texture_key_for_role(value.get("tex_key"), "diffuse")
-        if not key:
-            return None
-        _role, relative_path = split_texture_key(key)
-        option = dict(value)
-        option["tex_key"] = key
-        option["file"] = relative_path
-        for field in ("normal_map", "normal_data", "light_map",
-                      "material_map", "emission_map"):
-            if field in option:
-                option[field] = _role_key(option[field], field)
-        return option
 
     for name, state in saved.items():
         if not isinstance(state, dict):
@@ -526,23 +535,79 @@ def hydrate_textures(folder_path, payload, data=None, texture_source=None,
                       if key in highlighted), None)
         if state:
             restored[mesh_key] = state
-            if state["manual"]:
-                entry["saved_texture_override"] = state["tex_key"]
+    return restored
 
+
+def project_saved_material_kinds(meshes, data, materials, texture_profile=None):
+    """Overlay edits since publication on the same indexed options used for initial loading."""
+    saved = _saved_textures(meshes, data, texture_profile)
+    if not saved:
+        return
+    changes, selections = {}, []
+    for entry in meshes.values():
+        if not isinstance(entry, dict) or entry.get("error"):
+            continue
+        state = saved.get(_canonical_mesh_key(entry))
+        group = (entry.get("source"), entry.get("component"))
+        if not state or group not in materials.options:
+            continue
+        key = state["tex_key"]
+        if key not in materials.published:
+            continue
+        option = changes.setdefault((group, key), dict(materials.options[group].get(key, {"tex_key": key})))
+        for role in _MAP_ROLES:
+            if state.get(role) and state[role] not in materials.published:
+                state.pop(role)
+                state.pop(role + "_manual", None)
+        _merge_texture_option(option, state)
+        if state["manual"]:
+            selections.append((entry, option))
+    for entry, option in selections:
+        apply_saved_binding(entry, option)
+
+
+def hydrate_textures(folder_path, payload, data=None, texture_source=None,
+                     texture_profile=None, source=None, materials=None):
+    """Restore sparse highlighted boundaries, then rebuild component pools.
+
+    ``payload`` is the structured application payload; only its ``meshes``
+    and texture registry fields are mutated here.
+    """
+    data = load(folder_path) if data is None else data
+    meshes = payload.setdefault("meshes", {})
+    textures = payload.setdefault("textures", {})
+
+    def _pool_option(value):
+        if not isinstance(value, dict):
+            return None
+        key = texture_key_for_role(value.get("tex_key"), "diffuse")
+        if not key:
+            return None
+        _role, relative_path = split_texture_key(key)
+        option = dict(value)
+        option["tex_key"] = key
+        option["file"] = relative_path
+        for field in _MAP_ROLES:
+            if field in option:
+                option[field] = _role_key(option[field], field)
+        return option
+
+    restored = _saved_textures(meshes, data, texture_profile)
     # Rebuild each shared component pool from ini options plus saved boundary
     # textures. The pool no longer needs to be duplicated for every draw in JSON.
-    pools = {}
     pool_options = {}
+    selected = []
     for name, entry in meshes.items():
         if not isinstance(entry, dict) or entry.get("error"):
             continue
         group = (entry.get("source"), entry.get("component"))
-        pool = pools.setdefault(group, [])
         options_by_key = pool_options.setdefault(group, {})
         candidates = list(entry.get("texture_options") or [])
         mesh_key = _canonical_mesh_key(entry)
         if mesh_key in restored:
             state = restored[mesh_key]
+            if state["manual"]:
+                selected.append((entry, group, state["tex_key"]))
             candidates.append({key: value for key, value in state.items()
                                if key != "manual"})
         for raw_opt in candidates:
@@ -551,51 +616,19 @@ def hydrate_textures(folder_path, payload, data=None, texture_source=None,
                 continue
             old = options_by_key.get(opt["tex_key"])
             if old is None:
-                pool.append(opt)
                 options_by_key[opt["tex_key"]] = opt
             else:
-                for field in ("normal_map", "normal_data", "light_map",
-                              "material_map", "emission_map"):
-                    manual_key = f"{field}_manual"
-                    if opt.get(manual_key):
-                        old[manual_key] = True
-                        # A saved manual flag without a value is an explicit
-                        # tombstone. Remove the fresh INI-derived value
-                        # instead of merely winning future writes.
-                        if field in opt:
-                            if opt[field]:
-                                old[field] = opt[field]
-                            else:
-                                old.pop(field, None)
-                        else:
-                            old.pop(field, None)
-                    elif opt.get(field):
-                        old[field] = opt[field]
+                _merge_texture_option(old, opt)
 
-    texture_pools = {}
-    pool_ids = {}
-    for name, entry in meshes.items():
-        if not isinstance(entry, dict) or entry.get("error"):
-            continue
-        group = (entry.get("source"), entry.get("component"))
-        pool_id = pool_ids.get(group)
-        if pool_id is None:
-            pool_id = f"p{len(pool_ids)}"
-            pool_ids[group] = pool_id
-            texture_pools[pool_id] = pools.get(group, [])
-        entry["texture_pool_id"] = pool_id
-        entry.pop("texture_options", None)
+    pool_ids = {group: f"p{i}" for i, group in enumerate(pool_options)}
+    for entry in meshes.values():
+        if isinstance(entry, dict) and not entry.get("error"):
+            entry["texture_pool_id"] = pool_ids[entry.get("source"), entry.get("component")]
+            entry.pop("texture_options", None)
 
-    role_fields = (
-        ("tex_key", "diffuse"),
-        ("normal_map", "normal_map"),
-        ("normal_data", "normal_data"),
-        ("light_map", "light_map"),
-        ("material_map", "material_map"),
-        ("emission_map", "emission_map"),
-    )
-    for pool in texture_pools.values():
-        for option in pool:
+    role_fields = [("tex_key", "diffuse"), *((role, role) for role in _MAP_ROLES)]
+    for options in pool_options.values():
+        for option in options.values():
             for field, role in role_fields:
                 key = option.get(field)
                 if not key or key in textures:
@@ -607,25 +640,21 @@ def hydrate_textures(folder_path, payload, data=None, texture_source=None,
                     textures[encoded["tex_key"]] = encoded["uri"]
 
     if texture_source is not None:
-        # Reuse publication eligibility; detached analysis has no image URLs.
-        for pool in texture_pools.values():
-            pool[:] = [option for option in pool
-                       if textures.get(option["tex_key"])]
-            for option in pool:
-                for field, _role in role_fields[1:]:
-                    if option.get(field) and not textures.get(option[field]):
-                        option.pop(field)
-        surviving = {key: {option["tex_key"] for option in pool}
-                     for key, pool in texture_pools.items()}
-        # A saved manual pick whose file is gone is not a choice the viewer
-        # can show; keeping it would pin the draw to a texture with no URL
-        # and hide the automatic (e.g. Asset) diffuse the list still names.
-        for entry in meshes.values():
-            if not isinstance(entry, dict) or "saved_texture_override" not in entry:
-                continue
-            if entry["saved_texture_override"] not in surviving.get(entry.get("texture_pool_id"), ()):
-                del entry["saved_texture_override"]
+        for options in pool_options.values():
+            for key, option in list(options.items()):
+                if not textures.get(key):
+                    del options[key]
+                    continue
+                for role in _MAP_ROLES:
+                    if not textures.get(option.get(role)):
+                        option.pop(role, None)
 
-    payload["texture_pools"] = texture_pools
-
+    for entry, group, key in selected:
+        if option := pool_options[group].get(key):
+            entry["saved_texture_override"] = key
+            apply_saved_binding(entry, option)
+    if materials is not None:
+        materials.options = pool_options
+        materials.published = {key for key, uri in textures.items() if uri}
+    payload["texture_pools"] = {pool_ids[group]: list(options.values()) for group, options in pool_options.items()}
     return restored

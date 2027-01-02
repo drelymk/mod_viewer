@@ -30,8 +30,7 @@ def test_pairing_requires_unique_longest_name_and_matching_timing():
     def item(frames=5, duration=2):
         return ("mesh", "skeleton", dict(Properties=dict(NumFrames=frames, SequenceLength=duration)))
 
-    clips = {"short": ("Root/Move", 5, 2), "long": ("Root/Move_Enter", 5, 2),
-             "duplicate": ("Other/Move_Enter", 5, 2)}
+    clips = {"Move": [("short", 5, 2)], "Move_Enter": [("long", 5, 2), ("duplicate", 5, 2)]}
     found = {"Root/Move_Hand": item(), "Root/Move_Enter_Hand": item(),
              "Root/Move_Enter_Box": item(6), "Root/Move_Book": item()}
     paired, skipped = archive_props.pair(found, clips)
@@ -42,13 +41,12 @@ def test_pairing_requires_unique_longest_name_and_matching_timing():
 def test_related_weapon_names_require_same_action_timing_and_unique_body():
     meta = dict(Properties=dict(NumFrames=25, SequenceLength=0.4))
     found = {"Battle/Weapon/AN_Hero_Revolver_C_P_FireOneShot": ("mesh", "skel", meta)}
-    clips = {"fire": ("Role/AN_Hero_RevolverNikkeShoot_C_P_FireOneShot", 25, 0.4),
-             "other": ("Role/AN_Hero_RevolverNikkeShoot_C_P_Reload", 25, 0.4)}
+    fire = "AN_Hero_RevolverNikkeShoot_C_P_FireOneShot"
+    clips = {fire: [("fire", 25, 0.4)], "AN_Hero_RevolverNikkeShoot_C_P_Reload": [("other", 25, 0.4)]}
     assert list(archive_props.pair(found, clips)[0].values())[0][3] == "fire"
-    clips["duplicate"] = ("Other/AN_Hero_RevolverNikkeShoot_C_P_FireOneShot", 25, 0.4)
+    clips[fire].append(("duplicate", 25, 0.4))
     assert not archive_props.pair(found, clips)[0]
-    clips["duplicate"] = ("Other/AN_Hero_RevolverNikkeShoot_C_P_FireOneShot", 24, 0.4)
-    clips["fire"] = ("Role/AN_Hero_RevolverNikkeShoot_C_P_FireOneShot", 24, 0.4)
+    clips[fire] = [("fire", 24, 0.4)]
     assert not archive_props.pair(found, clips)[0]
 
 
@@ -107,10 +105,10 @@ def test_extract_writes_tracks_in_the_configured_space(tmp_path, monkeypatch, so
     monkeypatch.setattr(tracks, "prepare", lambda *args: (2, local, 1))
     monkeypatch.setattr(archive_props.archive_assets, "AssetState", lambda *args, **kwargs: None)
     monkeypatch.setattr(archive_props, "_textures", lambda *args: None)
-    clips = {"move": ("Root/Move", 2, 1), "hold": ("Root/Hold", 2, 1)}
+    clips = {"Move": [("move", 2, 1)], "Hold": [("hold", 2, 1)]}
     rig = dict(bones=[dict(bones[0], translation=[10, 0, 0])])
     entries, skipped = archive_props.extract(client=SimpleNamespace(work=tmp_path), skeleton="BodySkeleton", rig=rig,
-        prop_clips=clips, library=tmp_path, cancel=threading.Event(), prop_packages=[],
+        own_clips=clips, library=tmp_path, cancel=threading.Event(), prop_packages=[],
         spec=SimpleNamespace(prop_folders=(folder,), prop_animation_sockets=((folder, "hand_r"),) if socket else (),
                              base_color_parameter="BaseMap", opacity_scalar=None), game="sample")
     assert not skipped and len(entries) == 1
@@ -143,7 +141,8 @@ def test_selective_digest_includes_resolved_prop_meshes(monkeypatch):
     assert archive_index._animation_packages(adapter, None, "Example", None)[1] != selective
 
 
-def test_optional_prop_trace_failure_keeps_full_rig_mount(tmp_path, monkeypatch):
+@pytest.mark.parametrize("stage", ["discover", "trace_dependencies"])
+def test_optional_prop_trace_failure_keeps_full_rig_mount(tmp_path, monkeypatch, stage):
     spec = SimpleNamespace(prop_folders=("Props",), animation_root="Root/{character}",
                            folder=lambda template, character: template.replace("{character}", character))
     adapter = SimpleNamespace(spec=spec, EXTRACTION="sample")
@@ -154,7 +153,7 @@ def test_optional_prop_trace_failure_keeps_full_rig_mount(tmp_path, monkeypatch)
     monkeypatch.setattr(archive_props, "discover", lambda *args: ({}, []))
     def fail(*args):
         raise OSError("Trace unavailable")
-    monkeypatch.setattr(archive_props, "trace_dependencies", fail)
+    monkeypatch.setattr(archive_props, stage, fail)
     monkeypatch.setattr(archive_index, "_trace_rig", lambda *args: archive_index._animation_packages(
         adapter, client, "Example", None, trace_props=True))
     client.rig_source, client.work = None, tmp_path
@@ -167,7 +166,7 @@ def test_duplicate_prop_tracks_for_one_mesh_and_clip_are_refused(tmp_path, monke
     meta = dict(Properties=dict(NumFrames=2, SequenceLength=1))
     found = {"A/Move_Prop": ("Mesh", "Other", meta), "B/Move_Prop": ("Mesh", "Other", meta)}
     monkeypatch.setattr(archive_props, "discover", lambda *args: (found, []))
-    entries, skipped = archive_props.extract(client=None, skeleton="Body", rig={}, prop_clips={"move": ("Root/Move", 2, 1)},
+    entries, skipped = archive_props.extract(client=None, skeleton="Body", rig={}, own_clips={"Move": [("move", 2, 1)]},
         library=tmp_path, cancel=threading.Event(), prop_packages=[],
         spec=SimpleNamespace(prop_folders=("PropAnim",), prop_animation_sockets=()), game="sample")
     assert not entries and len(skipped) == 2

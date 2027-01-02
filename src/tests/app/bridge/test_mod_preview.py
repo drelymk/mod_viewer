@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import json
+import threading
 
 import pytest
 
@@ -12,6 +14,54 @@ from app.session import edit as edit_session
 from app.mods import loader, metadata
 from core.geometry.mesh_builder import GeometryBlob
 from tests.support.model_data import basic_model_ini, triangle_geometry
+from app.runtime import server
+
+
+@pytest.mark.parametrize("reload", [False, True])
+@pytest.mark.parametrize("loaded", [False, True])
+def test_texture_pick_cannot_publish_into_reloaded_model(tmp_path, monkeypatch, reload, loaded):
+    preview = ModPreview(_Access())
+    folder = str(tmp_path)
+    publication = server.begin_texture_publication(folder)
+    publication.commit()
+    session = loader.MaterialSession()
+    if loaded:
+        preview._current_model_folder = folder
+        preview._materials[folder] = session
+    started, resume = threading.Event(), threading.Event()
+
+    def encode(*args, texture_source, **kwargs):
+        assert texture_source is not None
+        started.set()
+        assert resume.wait(5)
+        return dict(uri="/registered", tex_key="diffuse::picked.png")
+
+    monkeypatch.setattr("app.bridge.mod_preview.encode_texture_file", encode)
+    window = SimpleNamespace(create_file_dialog=lambda *a, **kw: ["picked.png"])
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            pick = executor.submit(preview.pick_texture_file, window, folder)
+            assert started.wait(5)
+            if reload:
+                preview.clear_loaded_model()
+                publication = server.begin_texture_publication(folder)
+                publication.commit()
+                preview._current_model_folder = folder
+                preview._materials[folder] = loader.MaterialSession()
+            resume.set()
+            result = pick.result(timeout=5)
+        if reload:
+            assert result is None
+            assert not preview._materials[folder].published
+            assert not session.published
+        elif loaded:
+            assert result["tex_key"] in session.published
+        else:
+            assert result["tex_key"] == "diffuse::picked.png"
+            assert not session.published
+    finally:
+        resume.set()
+        publication.release()
 
 
 class _Access:

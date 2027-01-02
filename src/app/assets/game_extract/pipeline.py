@@ -1523,9 +1523,7 @@ def _compose_motion(client, layout, root, record, captured, proven, palette_by_c
                 palettes={index: palette_by_component[index] for index in proven if index not in companions},
                 mesh_package=mesh_package, mesh_document=mesh_document, rig=rig, skeleton=skeleton,
                 own_clips=own_clips, clip_effects=clip_effects, library=clips.library, cancel=cancel,
-                game=layout.game, prop_packages=motion.discover("AnimSequence"),
-                prop_clips={item["id"]: (item["source"], clips.existing[item["id"]]["frame_count"],
-                                         clips.entries[item["id"]]["duration"]) for item in clips.provenance},
+                prop_packages=motion.discover("AnimSequence"),
                 shown=clip_shown, placed=clip_placed, windows=clip_windows,
                 clip_spawns=clip_spawns, weapon=(clip_weapon, unmapped_weapon))
         except ExtractionCancelled:

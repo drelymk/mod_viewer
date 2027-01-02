@@ -145,3 +145,48 @@ See [Viewer environment](environment.md).
 
 - `app/game-profiles.js` loads `get_game_profiles` at startup for Game Folder rows,
   Asset types, upright orientation and facing. No frontend game id or Asset type literals.
+
+## Model rendering lifecycle
+
+- `app/model-source.js` owns source permissions, rig context and panel callbacks.
+  `mesh/mesh-model-builder.js` constructs and registers meshes for initial loads
+  and incremental Fill. Keep binary geometry and lazy texture requests intact.
+- Intern immutable material profiles for the displayed model, including Fill and
+  semantic refresh. Reject conflicting IDs. Preserve copy-on-write material
+  ownership when live evidence or bindings change. Reuse stable texture nodes
+  for ordinary binding updates and rebuild only for construction changes.
+- Apply saved choices, variants and ordered runs before activating model
+  textures. Refresh face seams after the effective kinds are known.
+  `mesh-material-state.js` selects the profile before binding. Texture readiness
+  and display mode changes only rebind through `mesh-textures.js`. Never enter
+  profile selection recursively from a material replacement.
+- Resolve initial and replacement graphs through `material-construction.js`.
+  Compare with the actual material's retained construction inputs. Texture keys,
+  readiness and uniform values remain live state. Publish profile registrations
+  only after a successful mesh update or complete Fill insertion. Failed Fill
+  attempts leave no published profiles. Recheck conflicts when committing a
+  staged insertion after asynchronous work.
+- Read-only Mod kind choices use the same backend resolver as saved choices.
+  Keep transient choices with the displayed session, pass them on semantic
+  refresh, and clear them when the scene is cleared. No metadata is written.
+- Include pending independent kind choices in subsequent semantic requests.
+  Commit them only after a successful mesh update. Restore texture users,
+  bindings and draw ranges when a material or semantic update fails.
+- Inspector kind controls read the live component override, including null for
+  Auto, and reconcile on completion and mesh-state notifications.
+- The mesh directory contains shared rendering and binding code. Source parsing
+  and native identifiers belong in adapters and validated profiles. The
+  architectural regression check covers new mesh modules automatically.
+- The persisted `none` ID can describe multiple unsupported game/API pairs.
+  Intern those pairs separately while requiring identical fallback rendering
+  fields. Native face and iris construction and live binding eligibility share
+  `material-eligibility.js`; disabled bindings restore ordinary studio lighting.
+- Saved and live texture selections resolve the effective material kind and
+  profile against the source bindings. Preserve source proof so restoring those
+  bindings also restores the source kind and profile. Keep published texture
+  keys, selectable options and proofs together for the successful Mod preview.
+  Clear the session on failed loads and reset.
+- Publish source and fallback profile references during initial preparation.
+  Use the same binding decision on the first live change and semantic refresh.
+  Explicit kind overrides take precedence. Same-profile transitions update
+  uniforms and sharing without rebuilding the material graph.

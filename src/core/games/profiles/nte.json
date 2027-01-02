@@ -158,7 +158,11 @@
   "materials": [
     {
       "texture_apis": "*",
-      "fields": { "normal_xy": ["r", "g"], "specular": "material_map.r" }
+      "fields": {
+        "surface_models": ["portrait", "single", "strand", "regions"],
+        "normal_xy": ["r", "g"],
+        "specular": "material_map.r"
+      }
     }
   ],
   "notes": "Assets are built from the game archives (no 3DMigoto runtime): components follow the WWMI component_metadata layout in the UEFormat convention of the WuWa extraction, so winding matches it."

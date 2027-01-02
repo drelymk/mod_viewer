@@ -1,10 +1,10 @@
 // Viewer-only material display modes and their toolbar state.
 
-import { refreshMeshTexture, setTextureMode } from '../mesh/mesh-factory.js';
+import { bindMeshTextures, setTextureMode } from '../mesh/mesh-textures.js';
 import { setGameMaterialRimEnabled } from '../mesh/material-profile.js';
 import { setOutlineSuppressedByWireframe } from './outline-renderer.js';
 import { requestRender } from './render-scheduler.js';
-import { setBloomSuppressedByWireframe } from './scene.js';
+import { updateWireframeBloom } from './wireframe-bloom.js';
 import { LANGUAGE_CHANGED, t } from '../i18n/index.js';
 
 let wireframe = false;
@@ -73,7 +73,7 @@ export function initializeMeshRenderModes(mesh) {
 export function toggleWireframeMode(meshes) {
   wireframe = !wireframe;
   setOutlineSuppressedByWireframe(wireframe);
-  setBloomSuppressedByWireframe(wireframe);
+  updateWireframeBloom(wireframe);
   const button = document.getElementById('wire-btn');
   button.classList.toggle('active', wireframe);
   button.setAttribute('aria-pressed', String(wireframe));
@@ -141,7 +141,7 @@ export function setTextureDisplayMode(mode, meshes) {
   button.dataset.tip = label;
   button.setAttribute('aria-label', label);
   setTextureMode(mode);
-  meshes.forEach(refreshMeshTexture);
+  meshes.forEach(bindMeshTextures);
   requestRender();
   return true;
 }

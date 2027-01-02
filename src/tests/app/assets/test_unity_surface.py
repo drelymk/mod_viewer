@@ -9,6 +9,13 @@ import pytest
 from app.assets import material_evidence, unity_preview
 from app.assets.game_extract import unity_dds, unity_materials, unity_surface
 
+def register_fixture_preview(*args, atlas):
+    # These fixtures use the original Unity surface format bindings.
+    primary = {"tex_key": "_MainTex", "light_map_key": "_LightMapTex", "normal_map_key": "_BumpMap"}
+    if atlas:
+        primary.update(unity_surface.ATLAS_PACKED_FIELDS)
+    models = ("region_caps",) if atlas else ("metal", "shadow", "stockings")
+    return unity_preview.register(*args, models=models, primary_names=primary)
 
 def _image(number):
     data = bytes([number]) * 64
@@ -60,13 +67,13 @@ def test_metal_reuses_only_one_capture_and_validates_staged_bytes(tmp_path, dupl
 
     def preview():
         entry = dict(tex_key="_MainTex", light_map_key="_LightMapTex")
-        unity_preview.register(entry, row, facts, str(tmp_path), asset.name, files, {}, None,
+        register_fixture_preview(entry, row, facts, str(tmp_path), asset.name, files, {}, None,
                                material_evidence.Resolver()._image, atlas=False)
         return entry.get("material_features")
 
     proof = preview()
-    assert proof["surface"]["unity"]["scale"] == 1.2
-    assert proof["textures"]["unity_metal"].startswith("light_map::")
+    assert proof["surface"]["packed"]["scale"] == 1.2
+    assert proof["textures"]["packed_metal"].startswith("light_map::")
     if duplicates == 1:
         assert "surface_maps" not in row
     else:
@@ -102,20 +109,31 @@ def test_region_maps_deduplicate_and_require_matching_packed_sources(tmp_path):
 
     def preview():
         entry = dict(tex_key="_MainTex", light_map_key="_OtherDataTex", material_map_key="_OtherDataTex2")
-        unity_preview.register(entry, row, facts, str(tmp_path), asset.name, files, {}, None,
+        register_fixture_preview(entry, row, facts, str(tmp_path), asset.name, files, {}, None,
                                material_evidence.Resolver()._image, atlas=True)
         return entry
 
     entry = preview()
-    assert entry["material_features"]["surface"]["unity"]["slots"] == ["unity_cap0", "unity_cap1"]
+    assert entry["material_features"]["surface"]["packed"]["slots"] == ["packed_cap0", "packed_cap1"]
+    assert entry["material_features"]["bindings"]["material_map_key"] == "_OtherDataTex2"
+    original_files = files.copy()
+    del files["_OtherDataTex2"]
+    assert "material_features" not in preview()
+    files["_OtherDataTex2"] = files["_OtherDataTex"]
+    assert "material_features" not in preview()
+    files.update(original_files)
+    missing = dict(tex_key="_MainTex", light_map_key="_OtherDataTex")
+    register_fixture_preview(missing, row, facts, str(tmp_path), asset.name, files, {}, None,
+                             material_evidence.Resolver()._image, atlas=True)
+    assert "material_features" not in missing
     entry["material_map_key"] = "changed"
     material_evidence.invalidate_changed(entry)
     assert "material_features" not in entry
     floats["_MatCapBlendMode2"] = 9
-    assert preview()["material_features"]["surface"]["unity"]["slots"] == ["unity_cap0"]
+    assert preview()["material_features"]["surface"]["packed"]["slots"] == ["packed_cap0"]
     floats["_MatCapBlendMode2"] = 1
     del facts["colors"]["_MatCapColorTint"]
-    assert preview()["material_features"]["surface"]["unity"]["slots"] == ["unity_cap1"]
+    assert preview()["material_features"]["surface"]["packed"]["slots"] == ["packed_cap1"]
     files["_OtherDataTex"] = files["_OtherDataTex2"]
     assert "material_features" not in preview()
 
@@ -143,7 +161,7 @@ def test_genshin_shadow_ramp_and_stockings_require_enabled_native_maps(tmp_path)
     stage.publish()
 
     entry = dict(tex_key="main", light_map_key="light")
-    unity_preview.register(
+    register_fixture_preview(
         entry, row, facts, str(tmp_path), asset.name, files, {}, None,
         material_evidence.Resolver()._image, atlas=False,
     )
@@ -151,15 +169,15 @@ def test_genshin_shadow_ramp_and_stockings_require_enabled_native_maps(tmp_path)
     # The primary bindings must match the native fingerprints too; this keeps
     # the test on the same proof path as a real Asset draw.
     entry.update(tex_key="_MainTex", light_map_key="_LightMapTex")
-    unity_preview.register(
+    register_fixture_preview(
         entry, row, facts, str(tmp_path), asset.name, files, {}, None,
         material_evidence.Resolver()._image, atlas=False,
     )
-    surface = entry["material_features"]["surface"]["unity"]
+    surface = entry["material_features"]["surface"]["packed"]
     for slot in surface["slots"]:
         assert entry["material_features"]["textures"][slot].startswith("diffuse::")
     assert surface["kind"] == "composite"
-    assert surface["slots"] == ["unity_shadow", "unity_stockings"]
+    assert surface["slots"] == ["packed_shadow", "packed_stockings"]
     assert set(entry["material_features"]["textures"]) >= {
         "_PackedShadowRampTex", "_StockingsDetailTex"
     }
