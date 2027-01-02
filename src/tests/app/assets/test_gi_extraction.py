@@ -1058,7 +1058,7 @@ BLENDED = {"_SrcBlendMode": 5.0, "_DstBlendMode": 10.0, "_MainAlpha": 0.6}
 SHADOW = {"_SrcBlendMode": 0.0, "_DstBlendMode": 3.0}
 
 
-@pytest.mark.parametrize(("renderers", "entries", "unread"), [
+_GI_BLEND_CASES = [
     ([BLENDED], [dict(blend_mode="translucent", opacity=0.6, material="Material01")], None),
     ([BLENDED, BLENDED], [dict(blend_mode="translucent", opacity=0.6, material="Material01")], None),
     ([OPAQUE, OPAQUE], [dict(blend_mode="opaque", material="Material01")], None),
@@ -1077,6 +1077,23 @@ SHADOW = {"_SrcBlendMode": 0.0, "_DstBlendMode": 3.0}
     ([{"_SrcBlendMode": 0.0, "_DstBlendMode": 2.0}], [], "not modeled"),
     ([{}], [], "not modeled"),
     ([None], [], "could not be read"),
+]
+
+_GI_FULL_CASES = (0, 1, 4, 5, 15)
+
+
+@pytest.mark.parametrize(("renderers", "entries", "unread"), [
+    case for i, case in enumerate(_GI_BLEND_CASES) if i not in _GI_FULL_CASES
+])
+def test_gi_native_material_facts_and_passes(renderers, entries, unread):
+    from app.assets.game_extract import gi_opacity
+    from tests.support.unity_opacity_cases import check_component_facts
+
+    check_component_facts(renderers, entries, unread, gi_opacity, copies=False)
+
+
+@pytest.mark.parametrize(("renderers", "entries", "unread"), [
+    _GI_BLEND_CASES[i] for i in _GI_FULL_CASES
 ])
 def test_gi_component_blend_comes_from_the_materials_every_renderer_draws_it_with(tmp_path, renderers, entries, unread):
     root, asset, record, rows, client = animated_fixture(tmp_path)

@@ -118,14 +118,12 @@ def _separate_block(mode, rotation, index_mode=None):
     return bits.to_bytes(16, "little")
 
 
-# Keep one full block and representative width, height, and corner clipping.
-_EDGE_SIZES = ((4, 4), (2, 4), (4, 2), (1, 1))
-
 
 @pytest.mark.parametrize(
     ("mode", "valid_width", "valid_height"),
-    [(mode, width, height) for mode in range(8)
-     for width, height in _EDGE_SIZES])
+    [(mode, 4, 4) for mode in range(8)] + [
+        (0, 2, 4), (1, 4, 2), (2, 1, 1), (3, 2, 4),
+        (4, 4, 2), (5, 1, 1), (6, 2, 4), (7, 1, 1)])
 def test_decode_and_recolor_supports_every_bc7_mode(
         mode, valid_width, valid_height):
     block = (_color_block(mode) if mode < 4 else
@@ -268,17 +266,20 @@ def test_fixed_index_fitter_empty_and_degenerate_inputs_match_reference():
         assert prepared == expected
 
 
-@pytest.mark.parametrize(
-    ("weights", "indices", "targets"),
-    ((
-        (bc7.WEIGHTS_2, (0, 1, 2, 3), (0, 255, 128, 64)),
-        (bc7.WEIGHTS_3, (0, 1, 2, 3, 4), (17, 42, 201, 88, 254)),
-        (bc7.WEIGHTS_4, (0, 3, 6, 9), (255, 3, 127, 64)),
-    )),
-    ids=("weights2", "weights3", "weights4"))
-@pytest.mark.parametrize(
-    "codec_case", _ENDPOINT_CASES,
-    ids=lambda case: case[0])
+_WEIGHT_CASES = (
+    (bc7.WEIGHTS_2, (0, 1, 2, 3), (0, 255, 128, 64)),
+    (bc7.WEIGHTS_3, (0, 1, 2, 3, 4), (17, 42, 201, 88, 254)),
+    (bc7.WEIGHTS_4, (0, 3, 6, 9), (255, 3, 127, 64)),
+)
+
+
+@pytest.mark.parametrize("weights,indices,targets,codec_case", [
+    (*_WEIGHT_CASES[i % 3], codec) for i, codec in enumerate(_ENDPOINT_CASES)
+] + [
+    (*_WEIGHT_CASES[1], _ENDPOINT_CASES[1]),
+    (*_WEIGHT_CASES[2], _ENDPOINT_CASES[3]),
+    (*_WEIGHT_CASES[0], _ENDPOINT_CASES[5]),
+])
 def test_fixed_index_prepared_basis_matches_reference(
         weights, indices, targets, codec_case):
     _codec_name, codec, pbit0, pbit1 = codec_case

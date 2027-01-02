@@ -11,31 +11,43 @@ from app.mods.enrichment import _assign_material_profiles
 from app.mods.metadata import _MAP_ROLES
 
 
-@pytest.mark.parametrize("role", _MAP_ROLES)
-@pytest.mark.parametrize("clear", [False, True])
-@pytest.mark.parametrize("reverse", [False, True])
-def test_shared_pool_manual_map_wins_in_either_draw_order(tmp_path, role, clear, reverse):
-    keys = {"diffuse::paint.png", f"{role}::authored.png", f"{role}::picked.png"}
-    for name in ("paint.png", "authored.png", "picked.png"):
+@pytest.mark.parametrize("selection", ["override", "clear", "mixed"])
+@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reverse"])
+def test_shared_pool_manual_map_wins_in_either_draw_order(tmp_path, selection, reverse):
+    for name in ("paint.png", *(f"{role}_{kind}.png" for role in _MAP_ROLES for kind in ("authored", "picked"))):
         Image.new("RGB", (1, 1)).save(tmp_path / name)
-    bindings = {"tex_key": "diffuse::paint.png", f"{role}_key": f"{role}::authored.png"}
+    authored = {role: f"{role}::{role}_authored.png" for role in _MAP_ROLES}
+    picked = {role: f"{role}::{role}_picked.png" for role in _MAP_ROLES}
+    bindings = {"tex_key": "diffuse::paint.png", **{role + "_key": key for role, key in authored.items()}}
     draws = {name: dict(identity={"key": name}, source="sample.ini", component="part",
                         tex_key="diffuse::paint.png", material_features={"bindings": bindings},
                         material_kind_evidence={"kind": "body", "reliable": True},
-                        texture_options=[{"tex_key": "diffuse::paint.png", role: f"{role}::authored.png"}])
+                        texture_options=[{"tex_key": "diffuse::paint.png", **authored}])
              for name in ("first", "second")}
     if reverse:
         draws = dict(reversed(list(draws.items())))
-    saved = {"textures": {"first": dict(tex_key="paint.png", label="Pick", manual=True,
-                                      **{role + "_manual": True},
-                                      **({} if clear else {role: f"{role}::picked.png"}))}}
+    state = dict(tex_key="paint.png", label="Pick", manual=True)
+    expected = {}
+    for index, role in enumerate(_MAP_ROLES):
+        action = selection if selection != "mixed" else ("override", "clear", "authored")[index % 3]
+        if action != "authored":
+            state[role + "_manual"] = True
+        if action == "override":
+            state[role] = picked[role]
+        expected[role] = (picked[role] if action == "override" else
+                          None if action == "clear" else authored[role])
+    saved = {"textures": {"first": state}}
     semantic = deepcopy(draws)
     session = MaterialSession()
+    keys = {"diffuse::paint.png", *authored.values(), *picked.values()}
     payload = {"meshes": draws, "textures": {key: "/registered" for key in keys}}
     metadata.hydrate_textures(str(tmp_path), payload, saved, texture_source=lambda *_: "/registered", materials=session)
     option = session.options["sample.ini", "part"]["diffuse::paint.png"]
-    assert option[role + "_manual"] is True
-    assert option.get(role) == (None if clear else f"{role}::picked.png")
+    published = payload["texture_pools"][draws["first"]["texture_pool_id"]][0]
+    for role in _MAP_ROLES:
+        assert option.get(role + "_manual", False) is (role + "_manual" in state)
+        assert option.get(role) == published.get(role) == expected[role]
+    assert draws["first"]["saved_texture_override"] == "diffuse::paint.png"
     metadata.project_saved_material_kinds(semantic, saved, session)
     assert draws["first"]["material_kind"] == semantic["first"]["material_kind"] == "unknown"
 

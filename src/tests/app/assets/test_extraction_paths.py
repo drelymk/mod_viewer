@@ -48,14 +48,6 @@ def test_archive_directories_cannot_escape_picker_root(tmp_path, resolve, linked
         resolve(root)
 
 
-@pytest.mark.parametrize("module, data, blocks", [
-    (gi_runtime, "GenshinImpact_Data", "AssetBundles/blocks"),
-    (zzz_runtime, "ZenlessZoneZero_Data", "Blocks"),
-])
-def test_block_paths_match_native_reader(module, data, blocks):
-    assert module.BLOCK_DIRS == tuple(f"{data}/{tier}/{blocks}" for tier in ("StreamingAssets", "Persistent"))
-
-
 def test_unreal_search_roots_preserve_namespace_and_folder_boundaries():
     assert wuwa_props.CHARACTER_ROOT == "Client/Content/Aki/Character/"
     assert game_index.SCAN_ROOTS == (wuwa_props.CHARACTER_ROOT + "Role", wuwa_props.CHARACTER_ROOT + "Prop/RoleProp")

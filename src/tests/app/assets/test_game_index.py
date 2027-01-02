@@ -313,7 +313,10 @@ def test_unity_block_directories_match_native_contract(backend, field):
     native = Path(__file__).resolve().parents[4] / "native/zzz-extract/Program.cs"
     paths = native.read_text(encoding="utf-8").split(f"string[] {field} =", 1)[1].split(";", 1)[0]
     expected = tuple(re.findall(r'"([^"]+)/"', paths))
+    from app.assets.game_extract import gi_runtime, zzz_runtime
+    runtime = gi_runtime if backend == "gi" else zzz_runtime
     assert expected == _UNITY_BLOCKS[backend] == extraction_profile(backend).asset.extraction_paths["block_dirs"]
+    assert runtime.BLOCK_DIRS == expected
     raw = dict(extraction=backend, extraction_paths=dict(block_dirs=["Sample/Base", "Sample/Update"]))
     if backend == "gi":
         raw["extraction_paths"]["unsupported_data"] = "Sample"

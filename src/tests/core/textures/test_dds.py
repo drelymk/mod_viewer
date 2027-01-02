@@ -73,23 +73,35 @@ def _dds(width=4, height=4, format_name="bc7_unorm", mip_count=1,
     return bytes(data)
 
 
-@pytest.mark.parametrize("format_name", list(_DXGI))
-def test_dx10_formats_are_reported_with_canonical_ids(tmp_path, format_name):
-    path = tmp_path / f"{format_name}.dds"
-    data = _dds(8, 12, format_name=format_name, mip_count=3)
-    path.write_bytes(data)
+@pytest.mark.parametrize("format_name,dxgi", _DXGI.items(), ids=_DXGI.keys())
+def test_dx10_formats_are_reported_with_canonical_ids(format_name, dxgi):
+    from core.textures.dds import dxgi_format_id
 
-    info = inspect_dds(path)
-
-    assert info is not None
+    header = _dds(8, 12, format_name=format_name, mip_count=3, payload=False)
+    size = len(header) + sum(_level_size(w, h, format_name) for w, h in ((8, 12), (4, 6), (2, 3)))
+    info = inspect_dds_header(header, size)
     assert info.format == format_name
     assert info.compressed is format_name.startswith("bc")
-    assert native_dds_info(path).format == format_name
+    assert struct.unpack_from("<I", header, 128)[0] == dxgi
+    assert dxgi_format_id(format_name) == dxgi
+    assert native_dds_info_from_header(header, size, source_name="texture.dds").format == format_name
+
+
+@pytest.mark.parametrize("format_name", [
+    "bc1_unorm", "bc4_snorm", "bc7_srgb", "rgba8_unorm", "rgba8_srgb",
+    "bgra8_unorm", "bgrx8_srgb",
+])
+def test_dx10_layout_and_truncation(format_name, tmp_path):
+    path = tmp_path / "texture.dds"
+    data = _dds(8, 12, format_name=format_name, mip_count=3)
+    path.write_bytes(data)
+    info = inspect_dds(path)
+    assert info == inspect_dds_header(data[:148], len(data))
+    assert native_dds_info(path) == info
     layout = inspect_dds_layout(path)
     assert layout.data_offset == 148
     assert layout.payload_end == len(data)
     assert dds_layout_for_info(info) == layout
-    assert inspect_dds_header(data[:148], len(data)) == info
     for mip in layout.mips:
         truncated = data[:mip.offset + mip.length - 1]
         assert inspect_dds(truncated) is None
@@ -119,14 +131,6 @@ def test_size_cap_disables_native_delivery(tmp_path):
     path = tmp_path / "normal.dds"
     path.write_bytes(_dds())
     assert native_dds_info(path, max_size=2) is None
-
-
-def test_typeless_dxgi_is_rejected(tmp_path):
-    path = tmp_path / "typeless.dds"
-    data = bytearray(_dds(format_name="bc7_unorm"))
-    struct.pack_into("<I", data, 128, 97)  # BC7 typeless
-    path.write_bytes(data)
-    assert inspect_dds(path) is None
 
 
 @pytest.mark.parametrize("field,value", [

@@ -1029,14 +1029,15 @@ stride = 32
     assert draws[1].skinning_resolution["resolution_source"] == "direct"
 
 
-@pytest.mark.parametrize("suffix", ["", " Part 01", " Part \u03a9"])
-@pytest.mark.parametrize("prefix,target,starts", [
-    ("", "CommandListPart", [0, 3, 6, 9]),
-    ("pre ", "CommandListPart", [0, 6, 3, 9]),
-    ("post ", "CommandListPart", [3, 0, 6, 9]),
-    ("", "CustomShaderPart", [0, 6, 3, 9]),
-    ("pre ", "CustomShaderPart", [0, 6, 3, 9]),
-    ("PoSt\t", "CustomShaderPart", [3, 0, 6, 9]),
+@pytest.mark.parametrize("prefix,target,starts,suffix", [
+    ("", "CommandListPart", [0, 3, 6, 9], ""),
+    ("pre ", "CommandListPart", [0, 6, 3, 9], " Part 01"),
+    ("post ", "CommandListPart", [3, 0, 6, 9], " Part \u03a9"),
+    ("", "CustomShaderPart", [0, 6, 3, 9], " Part \u03a9"),
+    ("pre ", "CustomShaderPart", [0, 6, 3, 9], ""),
+    ("PoSt\t", "CustomShaderPart", [3, 0, 6, 9], " Part 01"),
+    ("", "CommandListPart", [0, 3, 6, 9], " Part \u03a9"),
+    ("PoSt\t", "CustomShaderPart", [3, 0, 6, 9], " Part \u03a9"),
 ])
 def test_nested_run_phases_preserve_order_guards_and_authored_sources(
         prefix, target, starts, suffix):

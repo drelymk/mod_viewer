@@ -421,11 +421,14 @@ def _synthetic_record(rng, encoding):
     return struct.pack("<I", rng.randrange(9))
 
 
-@pytest.mark.parametrize("encoding,stride,influences", [
-    ("gimi_f32_u32_4", 32, 4), ("gimi_f32_u32_2", 16, 2), ("wwmi_u8_4", 8, 4),
-    ("wwmi_u8_8", 16, 8), ("wwmi_u16_8", 32, 8), ("rigid_u32_1", 4, 1),
+@pytest.mark.parametrize("encoding,stride,influences,namespace,offset", [
+    (encoding, stride, influences, namespace, offset)
+    for encoding, stride, influences in (
+        ("gimi_f32_u32_4", 32, 4), ("gimi_f32_u32_2", 16, 2), ("wwmi_u8_4", 8, 4),
+        ("wwmi_u8_8", 16, 8), ("wwmi_u16_8", 32, 8), ("rigid_u32_1", 4, 1))
+    for namespace, offset in (("model", 0), ("wwmi_merged", 9) if encoding.startswith("wwmi")
+                              else ("model", 5))
 ])
-@pytest.mark.parametrize("namespace,offset", [("model", 0), ("model", 5), ("wwmi_merged", 9)])
 def test_batch_decode_matches_scalar_decoder(monkeypatch, encoding, stride, influences, namespace, offset):
     import random
     from core.geometry import skinning

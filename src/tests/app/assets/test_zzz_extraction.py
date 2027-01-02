@@ -2093,7 +2093,7 @@ NO_DEPTH = {**SEE_THROUGH, "_ZWrite": 0.0}
 LAYER = dict(blend_mode="translucent", depth_write=True)
 
 
-@pytest.mark.parametrize(("renderers", "entries", "unread"), [
+_ZZZ_BLEND_CASES = [
     ([[SEE_THROUGH]], [{**LAYER, "material": "Material01"}], None),
     ([[NO_DEPTH]], [dict(blend_mode="translucent", material="Material01")], None),
     ([[SOLID]], [dict(blend_mode="opaque", material="Material01")], None),
@@ -2108,6 +2108,23 @@ LAYER = dict(blend_mode="translucent", depth_write=True)
     ([[{"_SrcBlend": 1.0, "_DstBlend": 1.0}]], [], "not modeled"),
     ([[{"_SrcBlend": 1.0, "_DstBlend": 10.0}]], [], "depth write is not modeled"),
     ([[{}]], [], "not modeled"),
+]
+
+_ZZZ_FULL_CASES = (0, 3, 4, 5, 7, 8)
+
+
+@pytest.mark.parametrize(("renderers", "entries", "unread"), [
+    case for i, case in enumerate(_ZZZ_BLEND_CASES) if i not in _ZZZ_FULL_CASES
+])
+def test_zzz_native_material_facts_and_passes(renderers, entries, unread):
+    from app.assets.game_extract import zzz_opacity
+    from tests.support.unity_opacity_cases import check_component_facts
+
+    check_component_facts(renderers, entries, unread, zzz_opacity, copies=True)
+
+
+@pytest.mark.parametrize(("renderers", "entries", "unread"), [
+    _ZZZ_BLEND_CASES[i] for i in _ZZZ_FULL_CASES
 ])
 def test_zzz_component_blend_comes_from_the_materials_every_renderer_draws_it_with(tmp_path, renderers, entries, unread):
     import zlib

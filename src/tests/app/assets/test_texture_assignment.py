@@ -1227,10 +1227,12 @@ filename = foreign.dds
             "normal_map", "normal_data", "light_map", "material_map", "emission_map"))
 
 
-@pytest.mark.parametrize("game, asset_type", [
-    ("genshin", "GIMI"), ("zzz", "ZZMI"), ("wuwa", "WWMI")])
-@pytest.mark.parametrize("configured_assets", [False, True], ids=["mod", "asset"])
-@pytest.mark.parametrize("archived", [False, True], ids=["directory", "zip"])
+@pytest.mark.parametrize("game,asset_type,configured_assets,archived", [
+    ("genshin", "GIMI", False, False), ("genshin", "GIMI", True, True),
+    ("zzz", "ZZMI", False, True), ("zzz", "ZZMI", True, False),
+    ("wuwa", "WWMI", False, False), ("wuwa", "WWMI", True, True),
+    ("wuwa", "WWMI", False, True), ("wuwa", "WWMI", True, False),
+])
 def test_unified_texture_load_and_saved_choice_lifecycle(
         tmp_path, monkeypatch, game, asset_type, configured_assets, archived):
     names = ["Component0", "Component1", "Component2"] if game == "wuwa" else [

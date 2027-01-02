@@ -942,7 +942,9 @@ _MENU_ACTION_NAMES = ("flip", "shader-refresh", "modulo", "wrap", "literal", "pa
                  id=f"{driver}-{'helper' if helper else 'inline'}-{name}")
     for driver_index, driver in enumerate(("slot", "press", "press-elif", "release"))
     for action_index, (name, (action, values, paired)) in enumerate(zip(_MENU_ACTION_NAMES, _MENU_ACTION_CASES))
-    for helper in ((False, True) if paired else ((driver_index + action_index) % 2 == 0,))
+    for helper in ((False, True) if paired or (driver, name) in {
+        ("release", "literal"), ("press-elif", "literal"), ("slot", "modulo"), ("press", "wrap"),
+    } else ((driver_index + action_index) % 2 == 0,))
 ])
 def test_menu_drivers_share_inline_and_helper_action_semantics(driver, helper, action, values, paired):
     controls = {entry["var"]: entry for entry in _menu(_action_menu(action, driver, helper)).values()}
@@ -1030,12 +1032,19 @@ endif""", "slot", False)
     assert controls["Mode"]["effects"] == []
 
 
-@pytest.mark.parametrize("driver", ["slot", "press", "press-elif", "release"])
-@pytest.mark.parametrize("action", [
+_REJECT_MENU_ACTIONS = (
     "if $Mode == 0\n$Mode = 1 - $Mode\nendif",
     "$Mode = 1 - $Mode\n$Mode = $unresolved",
     "$Mode = 1 - $Mode\n$Mode = 1 - $Mode",
     "if $Mode == 0\nrun = CommandListCycle\nendif",
+)
+
+
+@pytest.mark.parametrize("driver,action", [
+    ("slot", _REJECT_MENU_ACTIONS[0]), ("press", _REJECT_MENU_ACTIONS[1]),
+    ("press-elif", _REJECT_MENU_ACTIONS[2]), ("release", _REJECT_MENU_ACTIONS[3]),
+    ("slot", _REJECT_MENU_ACTIONS[1]), ("slot", _REJECT_MENU_ACTIONS[2]),
+    ("slot", _REJECT_MENU_ACTIONS[3]), ("release", _REJECT_MENU_ACTIONS[0]),
 ])
 def test_all_menu_drivers_reject_partial_or_ambiguous_helpers(driver, action):
     text = _action_menu(action, driver, True)

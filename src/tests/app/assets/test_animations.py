@@ -319,7 +319,7 @@ def _mutated_sequences(mutate):
     return sequences
 
 
-@pytest.mark.parametrize("mutate", [
+_SEQUENCE_MUTATIONS = [
     None,
     lambda s: s[0]["steps"][0].update(clip="clip99"),
     lambda s: s.append(_valid_sequence()),
@@ -336,12 +336,30 @@ def _mutated_sequences(mutate):
     lambda s: s[0]["steps"][1].update(start=0.3),
     lambda s: s[0].update(restart=0.5),
     lambda s: s[0].update(by_name=1),
-], ids=[
+]
+
+_SEQUENCE_MUTATION_IDS = [
     "absent-key", "unknown-clip", "duplicate-id", "id-equals-clip-id", "start-not-before-leave",
     "leave-beyond-duration", "fade-beyond-remaining", "one-step", "non-bool-cyclic",
     "nan-number", "bool-number", "restart-not-before-head-duration",
     "fade-beyond-next-step-span", "restart-not-before-head-leave", "non-bool-by-name",
-])
+]
+
+_SEQUENCE_CATALOG_CASES = (0, 1, 11)
+_SEQUENCE_DIRECT_CASES = [i for i in range(len(_SEQUENCE_MUTATIONS)) if i not in _SEQUENCE_CATALOG_CASES]
+
+
+@pytest.mark.parametrize("mutate", [_SEQUENCE_MUTATIONS[i] for i in _SEQUENCE_DIRECT_CASES],
+                         ids=[_SEQUENCE_MUTATION_IDS[i] for i in _SEQUENCE_DIRECT_CASES])
+def test_invalid_sequences_rejected_by_shared_validator(mutate):
+    entries = {"clip01": {"duration": 1}}
+    assert animations._sequences([_valid_sequence()], entries)
+    assert animations._sequences(_mutated_sequences(mutate), entries) == []
+
+
+@pytest.mark.parametrize("mutate", [
+    _SEQUENCE_MUTATIONS[i] for i in _SEQUENCE_CATALOG_CASES
+], ids=[_SEQUENCE_MUTATION_IDS[i] for i in _SEQUENCE_CATALOG_CASES])
 def test_invalid_animation_sequences_drop_all_sequences_and_keep_clips(tmp_path, mutate):
     rig, source = sample()
     _, data = converter()(source, rig, 1)
@@ -376,7 +394,7 @@ def test_shared_clips_keep_their_library_folder_and_label_the_clip_part(asset_ty
     assert animations._clip_label(asset_type, clip) == label
 
 
-@pytest.mark.parametrize("asset_type, stored, listed", [
+_CLIP_LABEL_CASES = [
     ("ZZMI", "Avatar_Type01_Name01_Ani_Idle_Loop", "Idle_Loop"),
     ("ZZMI", "Idle_Loop", "Idle_Loop"),
     ("ZZMI", "Avatar_Type01_Name01_Ani_", "Avatar_Type01_Name01_Ani_"),
@@ -390,7 +408,20 @@ def test_shared_clips_keep_their_library_folder_and_label_the_clip_part(asset_ty
     ("SVP", "AN_Rosy_Akimbo_C_", "AN_Rosy_Akimbo_C_"),
     ("GIMI", "Avatar_Type01_Name01_Ani_Idle_Loop", "Avatar_Type01_Name01_Ani_Idle_Loop"),
     (None, "Avatar_Type01_Name01_Ani_Idle_Loop", "Avatar_Type01_Name01_Ani_Idle_Loop"),
+]
+
+
+_CLIP_CATALOG_CASES = (0, 2, 4, 7, 11, 12)
+
+
+@pytest.mark.parametrize("asset_type,stored,listed", [
+    case for i, case in enumerate(_CLIP_LABEL_CASES) if i not in _CLIP_CATALOG_CASES
 ])
+def test_clip_label_patterns_preserve_unmatched_names(asset_type, stored, listed):
+    assert animations._clip_label(asset_type, stored) == listed
+
+
+@pytest.mark.parametrize("asset_type,stored,listed", [_CLIP_LABEL_CASES[i] for i in _CLIP_CATALOG_CASES])
 def test_clips_are_listed_by_the_profile_label_pattern_without_changing_the_stored_name(tmp_path, asset_type, stored, listed):
     rig = dict(id="rig01", bones=[dict(name="Root", parent=-1, translation=[0, 0, 0], rotation=[0, 0, 0, 1], scale=[1, 1, 1])] * 2)
     directory = tmp_path / "Asset01" / "Animation"

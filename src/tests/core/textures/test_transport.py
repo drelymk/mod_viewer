@@ -454,13 +454,28 @@ def test_model_and_menu_dds_share_the_dimension_limit(tmp_path):
         publication.discard()
 
 
+@pytest.fixture(scope="module")
+def texture_http_server(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("texture-http")
+    handler = functools.partial(server._Handler, directory=str(directory))
+    httpd = server._ThreadingTCPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
 @pytest.mark.parametrize("extension,archived,content_type,dxgi_format", [
     ("png", False, "image/png", None), ("jpg", True, "image/jpeg", None),
     ("dds", True, "image/vnd-ms.dds", 98),
     ("dds", True, "image/vnd-ms.dds", 29),
 ])
 def test_textures_stream_original_bytes_lazily_from_disk_and_archive(
-        tmp_path, extension, archived, content_type, dxgi_format):
+        tmp_path, texture_http_server, extension, archived, content_type, dxgi_format):
     path = tmp_path / f"image.{extension}"
     if extension == "dds":
         path.write_bytes(dx10_dds(
@@ -478,11 +493,7 @@ def test_textures_stream_original_bytes_lazily_from_disk_and_archive(
         source = DirectoryModSource(tmp_path)
     candidate = source.resolve_resource(path.name)
     publication = server.begin_texture_publication(str(tmp_path), source=source)
-    httpd = server._ThreadingTCPServer(("127.0.0.1", 0), functools.partial(
-        server._Handler, directory=str(tmp_path)))
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-    thread.start()
-    base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+    base_url = texture_http_server
     try:
         with patch.object(source, "read_bytes", wraps=source.read_bytes) as read, \
                 patch.object(source, "read_prefix", wraps=source.read_prefix) as prefix, \
@@ -513,14 +524,11 @@ def test_textures_stream_original_bytes_lazily_from_disk_and_archive(
         assert expired.value.code == 404
     finally:
         publication.release()
-        httpd.shutdown()
-        httpd.server_close()
-        thread.join(timeout=5)
 
 
 @pytest.mark.parametrize("archive_suffix", [".7z", ".rar"])
 def test_sevenzip_native_dds_transport_reads_prefix_then_original_member(
-        tmp_path, archive_suffix):
+        tmp_path, texture_http_server, archive_suffix):
     dds = tmp_path / "native.dds"
     write_bc7_dds(dds)
     dds_bytes = dds.read_bytes()
@@ -546,7 +554,6 @@ def test_sevenzip_native_dds_transport_reads_prefix_then_original_member(
     source = SevenZipModSource(archive_path, client=client)
     publication = server.begin_texture_publication(
         str(archive_path), source=source)
-    httpd = None
     try:
         member = source.resolve_resource("native.dds")
         url = publication.register(member)
@@ -554,19 +561,12 @@ def test_sevenzip_native_dds_transport_reads_prefix_then_original_member(
         assert client.calls == ["list", "extract"]
 
         publication.commit()
-        handler = functools.partial(server._Handler, directory=str(tmp_path))
-        httpd = server._ThreadingTCPServer(("127.0.0.1", 0), handler)
-        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-        thread.start()
-        base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+        base_url = texture_http_server
         with urlopen(base_url + url) as response:
             assert response.headers["Content-Type"] == "image/vnd-ms.dds"
             assert response.read() == dds_bytes
         assert client.calls == ["list", "extract"]
     finally:
-        if httpd is not None:
-            httpd.shutdown()
-            httpd.server_close()
         publication.discard()
 
 

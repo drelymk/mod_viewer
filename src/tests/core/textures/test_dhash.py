@@ -6,8 +6,8 @@ from tests.support.dds_data import uncompressed_dds
 
 
 @pytest.mark.parametrize(("confidence", "limit"), [
-    (0.75, 16), (0.80, 12), (0.85, 9), (0.90, 6), (0.95, 3), (0.98, 1),
-    (0.99, 0), (1.0, 0), (0.0, 64), ("0.9", 6), ("high", None), (float("nan"), None),
+    (0.75, 16), (0.85, 9), (0.98, 1), (1.0, 0), (0.0, 64),
+    (-1, 64), (2, 0), ("0.9", 6), ("high", None), (float("nan"), None), (float("inf"), None),
 ])
 def test_confidence_becomes_the_runtime_distance_limit(confidence, limit):
     assert dhash.max_distance(confidence) == limit

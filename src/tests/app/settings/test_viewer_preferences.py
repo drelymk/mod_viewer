@@ -106,21 +106,11 @@ def test_legacy_auto_load_weight_rig_migrates_to_split_preferences(tmp_path):
 
 
 @pytest.mark.parametrize("changes", [
-    {"panelOpacity": -1}, {"panelOpacity": 101}, {"panelOpacity": 2.5},
-    {"panelOpacity": True}, {"panelOpacity": "58"}, {"panelOpacity": float("nan")},
-    {"panelOpacity": float("inf")}, {"panelOpacity": 10 ** 1000},
-    {"language": "unknown"}, {"language": None}, {"language": []},
-    None, [], {"orientation": 90}, {"wireframe": 1}, {"grid": "false"},
-    {"autoRestoreMissingAssetParts": "true"}, {"autoLoadWeightRig": 1},
-    {"autoLoadWeight": "true"}, {"autoLoadRig": 1}, {"autoLoadAnimation": "true"},
-    {"environment": "unknown"}, {"textureMode": "unknown"},
-    {"ambientFill": True}, {"keyLightIntensity": 1.6},
-    {"keyLightIntensity": float("nan")}, {"keyLightIntensity": float("inf")},
-    {"keyLightIntensity": 10 ** 1000},
-    {"environmentLight": 1}, {"environmentLight": "true"},
-    {"glossy": -1}, {"glossy": 101}, {"glossy": float("nan")},
-    {"leftDockWidth": 269}, {"leftDockWidth": 691}, {"leftDockWidth": 300.5},
-    {"rightDockWidth": True}, {"rightDockWidth": "316"}, {"rightDockWidth": 259},
+    {"panelOpacity": -1}, {"panelOpacity": True}, {"panelOpacity": "58"},
+    {"language": "unknown"}, None, [], {"orientation": 90},
+    {"wireframe": 1}, {"grid": "false"}, {"autoLoadWeightRig": 1}, {"autoLoadAnimation": "true"},
+    {"environment": "unknown"}, {"textureMode": "unknown"}, {"ambientFill": True},
+    {"keyLightIntensity": float("inf")}, {"glossy": float("nan")},
     {"environment": "studio", "bloom": "true"},
 ])
 def test_invalid_preference_patch_never_partially_writes(tmp_path, changes):
@@ -161,3 +151,28 @@ def test_lighting_controls_match_preference_limits():
         for value in (-1, high + 1, 0.5, True):
             with pytest.raises(ValueError):
                 viewer_preferences._validated_preferences({key: value})
+
+
+
+@pytest.mark.parametrize("key,low,high,invalid", [
+    ("panelOpacity", 0, 100, (2.5, float("nan"), float("inf"), 10 ** 1000)),
+    ("glossy", 0, 100, (-1, 101, float("nan"))),
+    ("keyLightIntensity", 0, 1.5, (-0.1, 1.6, float("nan"), float("inf"), 10 ** 1000)),
+    ("leftDockWidth", 270, 690, (269, 691, 300.5)),
+    ("rightDockWidth", 260, 640, (259, 641, True, "316")),
+])
+def test_non_lighting_preference_boundaries(key, low, high, invalid):
+    for value in (low, high):
+        assert viewer_preferences._validated_preferences({key: value}) == {key: value}
+    for value in invalid:
+        with pytest.raises(ValueError):
+            viewer_preferences._validated_preferences({key: value})
+
+
+@pytest.mark.parametrize("key,value", [
+    ("autoRestoreMissingAssetParts", "true"), ("autoLoadWeight", "true"),
+    ("autoLoadRig", 1), ("environmentLight", 1), ("environmentLight", "true"),
+])
+def test_boolean_preferences_reject_non_booleans(key, value):
+    with pytest.raises(ValueError):
+        viewer_preferences._validated_preferences({key: value})

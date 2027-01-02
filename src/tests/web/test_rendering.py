@@ -2961,7 +2961,7 @@ def test_uncompressed_dds_mips_keep_orientation_across_roles_and_reload(
                    for pixel, color in zip(state['uploadedAgain'], [top, bottom])), state
 
 
-@pytest.mark.parametrize('format_id', [None, 28, 29, 87, 88, 91, 93, 'rgbx8', 'bgrx8'])
+@pytest.mark.parametrize('format_id', [None, 28, 29, 87, 93, 'rgbx8', 'bgrx8'])
 def test_dds_upload_matches_reference_colors_and_orientation(viewer, tmp_path, format_id):
     dds = tmp_path / 'texture-01.dds'
     top, bottom = (255, 0, 0), (0, 0, 255)

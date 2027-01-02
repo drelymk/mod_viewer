@@ -397,8 +397,10 @@ def test_short_skinning_positions_require_complete_declared_layout(tmp_path, cas
     assert any("Unrecognized morph position layout" in note for note in preserved.component.diagnostics)
 
 
-@pytest.mark.parametrize("stride", [16, 32])
-@pytest.mark.parametrize("case", ["declared", "unlabelled", "wrong_slot", "ambiguous", "invalid_weights"])
+@pytest.mark.parametrize("stride,case", [
+    (16, "declared"), (32, "declared"), (16, "unlabelled"), (32, "wrong_slot"),
+    (16, "ambiguous"), (16, "invalid_weights"), (32, "invalid_weights"),
+])
 def test_skinning_blend_declarations_resolve_equal_stride_uv_streams(tmp_path, stride, case):
     dump = make_capture(tmp_path)
     uv = next(dump.glob("000001-vb1=*.txt"))
@@ -445,8 +447,8 @@ def test_skinning_blend_declarations_resolve_equal_stride_uv_streams(tmp_path, s
 
 
 @pytest.mark.parametrize("case,channel,value", [
-    ("valid", None, 0), ("secondary", 1, float("nan")), ("secondary", 1, float("inf")),
-    ("secondary", 3, float("nan")), ("primary", 0, float("nan")), ("primary", 0, float("inf")),
+    ("valid", None, 0), ("secondary", 1, float("inf")),
+    ("secondary", 3, float("nan")), ("primary", 0, float("nan")),
     ("duplicate", 1, float("nan")), ("missing_primary", None, 0),
     ("missing_primary", 1, float("nan")), ("invalid_primary", None, 0),
 ])

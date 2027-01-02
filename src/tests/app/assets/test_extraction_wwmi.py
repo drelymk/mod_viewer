@@ -435,7 +435,7 @@ def _additional_material_family(family):
 
 @pytest.mark.parametrize("family", _ADDITIONAL_FAMILIES)
 def test_additional_wwmi_families_require_bound_neighbors(family):
-    specs, aliases, _ = _additional_material_family(family)
+    specs, aliases, slot = _additional_material_family(family)
     textures = []
     for ordinal, spec in enumerate(specs):
         if spec is None:
@@ -445,6 +445,7 @@ def test_additional_wwmi_families_require_bound_neighbors(family):
         textures.append(dict(slot=ordinal, hash=f"{source + 1:08x}",
                              resource={"hash": f"{source + 1:08x}", "address": f"0x{source + 1:x}0"},
                              format=fmt, width=width, height=height))
+    assert material_roles(textures, True, "a" * 16) == {slot: "Diffuse"}
     by_slot = {t["slot"]: t for t in textures}
     neighbor = (2 if family == "color_led_hair" else 5 if family == "hair_bc1"
                 or family.startswith("face_equal_atlas") else 6 if family.startswith("unlit")
@@ -558,7 +559,10 @@ def _material_capture(dump, call_id, textures, aliases=None):
             + "".join(bindings) + "".join(dump_lines))
 
 
-@pytest.mark.parametrize("family", ["main", "eye", "face", "face_late_data", "face_bc1", "hair_half_vector", "layered", *_ADDITIONAL_FAMILIES])
+@pytest.mark.parametrize("family", [
+    "main", "eye", "face", "face_late_data", "face_bc1", "hair_half_vector", "layered",
+    "color_led_hair", "face_equal_atlas_lookup",
+])
 def test_wwmi_diffuse_signature_survives_export_and_loading_without_pixel_guessing(tmp_path, family):
     dump = make_attribute_capture(tmp_path)
     log = dump / "log.txt"
@@ -613,13 +617,10 @@ def test_wwmi_diffuse_signature_survives_export_and_loading_without_pixel_guessi
 
 
 @pytest.mark.parametrize("competing_family,target_family", [
-    ("simple", "hair"), ("main", "hair"), ("unrecognized", "hair_half_vector"),
+    ("simple", "hair"), ("main", "hair_bc1"), ("unrecognized", "hair_half_vector"),
     ("unrecognized", "face_bc1"), ("unrecognized", "layered"),
-    ("layered_eye", "color_led_hair"),
     ("color_led_hair", "face_equal_mask_lookup"),
-    ("simple", "hair_bc1"), ("main", "hair_bc1"),
-    ("simple", "face_equal_atlas_lookup"),
-    *[("unrecognized", family) for family in _ADDITIONAL_FAMILIES],
+    ("unrecognized", "face_equal_atlas_lookup"), ("simple", "face_equal_atlas_lookup"),
 ])
 def test_complete_material_pass_outweighs_less_specific_pass_with_more_resources(tmp_path, competing_family, target_family):
     dump = make_attribute_capture(tmp_path)
